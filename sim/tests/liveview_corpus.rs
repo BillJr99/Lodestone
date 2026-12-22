@@ -1,5 +1,5 @@
 //! Live View completeness (LINK-19.4, decision 289): for every screen the simulator reaches (the jump list, home in
-//! each slot and holder, broadcast, scan, entry with digits, toasts and alerts, About's pages), the texts the firmware
+//! each slot and holder, broadcast, scan, entry with digits, toasts and alerts, the read-only ring's pages), the texts the firmware
 //! drew and the UI readback it would send, written to `target/liveview/corpus.json`. Ferrite Console's
 //! `liveview-complete` test draws each readback with its Live View and fails on any drawn text it doesn't show, so a
 //! screen the radio changes and Console doesn't follow fails there. Run by Console's test, or by hand:
@@ -110,14 +110,13 @@ fn liveview_corpus() {
         r.run(script);
         out.push(entry(name, &mut r));
     }
-    // About's pages, ▶ by ▶ (HELP-1 to HELP-5).
-    let about = jump_names().position(|n| n.ends_with("About")).expect("About in the jump list");
+    // The read-only ring (home's #, then ▶ by ▶): Help's pages, the self-test and System (HELP-1 to HELP-5).
     let mut r = Radio::new();
-    r.sim.jump(about);
-    r.wait(1000);
-    for p in 1..=5 {
+    r.home();
+    r.run("press HASH; wait 1000ms");
+    for p in 1..=6 {
         r.run("press RIGHT; wait 500ms");
-        out.push(entry(&format!("About, page {}", p + 1), &mut r));
+        out.push(entry(&format!("Info ring, page {}", p + 1), &mut r));
     }
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/liveview");
     std::fs::create_dir_all(&dir).unwrap();

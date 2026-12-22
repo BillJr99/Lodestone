@@ -17,11 +17,20 @@ import zipfile
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import btf as btf_format  # noqa: E402
 import ffw  # noqa: E402
 
 SEED = bytes(range(32))
 BUILD = "abc1234"
 
+
+
+def fixture_btf():
+    image = bytearray(bytes(range(256)) * 40)
+    struct.pack_into("<II", image, 0, btf_format.SRAM_END, btf_format.APP_BASE + 0x201)
+    for offset in (btf_format.MODEL_OFF, btf_format.MODEL_OFF_BOOT):
+        image[offset:offset + len(btf_format.MODEL_TAG)] = btf_format.MODEL_TAG
+    return btf_format.pack(image)
 
 def part(magic, body, build=BUILD):
     return struct.pack("<4sHH16sII", magic, 1, 0, build.encode(), len(body), zlib.crc32(body)) + body
@@ -30,7 +39,7 @@ def part(magic, body, build=BUILD):
 def make(parts=None, sign=True, build=BUILD, edit=None, extra=None):
     """A .ffw's bytes and the test key's public key text. `edit(manifest)` changes the manifest before signing;
     `extra` adds files after."""
-    btf = bytes(range(256)) * 40
+    btf = fixture_btf()
     if parts is None:
         parts = [("text-en.bin", part(b"FTXT", b"\x01\x00\x00\x00\x08\x00\x00\x02hi"), 0x090000, 0x10000),
                  ("logo.bin", part(b"FLGO", b"\x00" * 100), 0x240000, 0x8000)]
@@ -69,7 +78,8 @@ class Check(unittest.TestCase):
 
     def test_the_pack_tool_makes_a_file_check_takes(self):
         with tempfile.TemporaryDirectory() as d:
-            open(os.path.join(d, "x.btf"), "wb").write(b"\0" * 2048)
+            with open(os.path.join(d, "x.btf"), "wb") as source:
+                source.write(fixture_btf())
             open(os.path.join(d, "text-en.bin"), "wb").write(part(b"FTXT", b"body"))
             json.dump([{"file": "text-en.bin", "magic": "FTXT", "addr": 0x090000, "max": 0x10000}], open(os.path.join(d, "parts.json"), "w"))
             ffw.pack(os.path.join(d, "x.ffw"), os.path.join(d, "x.btf"), d, "tx", BUILD, "0.9.0")
@@ -142,6 +152,29 @@ class Check(unittest.TestCase):
         parts = [("text-en.bin", part(b"FTXT", b"x", build="zzz9999"), 0x090000, 0x10000)]
         b, pub = make(parts=parts)
         self.assertTrue(any("doesn't name this build" in p for p in problems(b, pub)))
+
+    def test_the_airline_table_region_is_free_again(self):
+        """The ACARS airline table left with the decoder (slice 24): 0x0C0000 takes no part now."""
+        rows = b"AAAAL" + b"American Airlines".ljust(24, b"\0")
+        table = struct.pack("<4sHHI4x", b"FAIR", 1, 1, zlib.crc32(rows)) + rows
+        b, pub = make(parts=[("airlines.bin", table, 0x0C0000, 0x8000)])
+        self.assertTrue(any("outside" in p for p in problems(b, pub)))
+        self.assertFalse(hasattr(ffw, "airline_rows"))
+
+    def test_one_part_alone(self):
+        """flash.py --parts-only --part: ffw.pick keeps only the named part."""
+        b, pub = make()
+        m, entries, _ = ffw.check(b, pubkey_text=pub)
+        parts = ffw.spi_parts(m, entries)
+        self.assertEqual(ffw.pick(parts, None), parts)
+        one = ffw.pick(parts, ["logo.bin"])
+        self.assertEqual([n for n, _, _ in one], ["spi/logo.bin"])
+        with self.assertRaises(ffw.Refused):
+            ffw.pick(parts, ["airlines.bin"])
+        r = FakeRadio()
+        ffw.write_parts(r.ask, r.hello, one, say=lambda s: None, clock=Clock())
+        self.assertEqual({a for op, a in r.ops if op == "erase"}, {0x240000})
+        self.assertTrue(r.stamped)
 
     def test_unlisted_files_and_other_formats_are_refused(self):
         b, pub = make(extra={"spi/evil.bin": b"x"})

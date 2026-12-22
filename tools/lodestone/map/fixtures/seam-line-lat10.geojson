@@ -1,0 +1,13 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {"name": "seam-line-lat10"},
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [[170, 10], [179, 10], [-179, 10], [-170, 10]]
+      }
+    }
+  ]
+}

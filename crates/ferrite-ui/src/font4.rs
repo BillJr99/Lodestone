@@ -1,8 +1,7 @@
 //! 4-bit fonts and masks (`tools/mkassets.py` generates them into `assets.rs`).
 //!
 //! A font holds only the characters it is generated with (English: printable ASCII plus the few symbols the UI
-//! draws), as a sorted list of code points beside the glyphs. Lookup is direct for the dense run at the start
-//! (ASCII) and a binary search after it; a character the font lacks draws as '?'.
+//! draws), stored as pairs of first code point and count. A missing character draws as '?'.
 
 pub struct Glyph4 {
     /// Offset of the glyph's pixels in `bits` (two pixels per byte).
@@ -19,7 +18,7 @@ pub struct Font4 {
     pub ascent: u8,
     /// Each glyph's pixels run-length encoded as a [`Mask4`]'s (the big fonts), not two pixels per byte.
     pub rle: bool,
-    /// The characters, sorted; `glyphs[i]` draws `codes[i]`.
+    /// Sorted runs of consecutive code points, each stored as a start and a count.
     pub codes: &'static [u16],
     pub glyphs: &'static [Glyph4],
     pub bits: &'static [u8],
@@ -28,15 +27,20 @@ pub struct Font4 {
 impl Font4 {
     /// The glyph for a code point, if the font has it.
     pub fn glyph(&self, c: u32) -> Option<&Glyph4> {
-        let first = *self.codes.first()? as u32;
-        // the dense run: index = c - first
-        if let Some(&code) = self.codes.get(c.wrapping_sub(first) as usize) {
-            if code as u32 == c {
-                return self.glyphs.get((c - first) as usize);
+        self.glyphs.get(self.index(c)?)
+    }
+
+    /// Where a code point's glyph is in `glyphs`, if the font has it.
+    pub fn index(&self, c: u32) -> Option<usize> {
+        let mut i = 0;
+        for &[first, n] in self.codes.as_chunks::<2>().0 {
+            let k = c.wrapping_sub(first as u32);
+            if k < n as u32 {
+                return Some(i + k as usize);
             }
+            i += n as usize;
         }
-        let c = u16::try_from(c).ok()?;
-        self.codes.binary_search(&c).ok().and_then(|i| self.glyphs.get(i))
+        None
     }
 
     pub fn has(&self, c: char) -> bool {
@@ -108,5 +112,43 @@ pub fn rle_row(bits: &[u8], pos: &mut usize, w: usize, out: &mut [u8]) {
                 x += n.min(w - x);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::assets::*;
+
+    #[test]
+    fn matching_fonts_share_one_code_table() {
+        assert_eq!(core::mem::size_of::<super::Glyph4>(), 8);
+        assert!(core::ptr::eq(UI_12.codes, UI_12B.codes));
+        for f in [&DIG_17, &DIG_26, &DIG_28] {
+            assert!(core::ptr::eq(f.codes, DIG_46.codes));
+        }
+    }
+
+    /// Every font's runs cover its glyphs one for one, in order: each run's characters find their own glyphs, the
+    /// character after a run (when not the next run's) none, and the runs' counts add up to the glyphs.
+    #[test]
+    fn code_runs_index_every_glyph() {
+        for f in [&UI_12, &UI_12B, &UI_15B, &NAME_22, &NAME_26, &DIG_17, &DIG_26, &DIG_28, &DIG_46] {
+            assert_eq!(f.codes.len() % 2, 0);
+            let mut i = 0;
+            let runs: std::vec::Vec<_> = f.codes.as_chunks::<2>().0.iter().map(|&[a, n]| (a as u32, n as u32)).collect();
+            for (k, &(first, n)) in runs.iter().enumerate() {
+                assert!(n > 0 && runs.get(k + 1).is_none_or(|&(next, _)| next > first + n), "runs sorted, apart");
+                for c in first..first + n {
+                    assert_eq!(f.index(c), Some(i));
+                    assert!(core::ptr::eq(f.glyph(c).unwrap(), &f.glyphs[i]));
+                    i += 1;
+                }
+                assert_eq!(f.index(first + n), None);
+            }
+            assert_eq!(i, f.glyphs.len());
+            assert_eq!(f.index(0x1F), None);
+        }
+        assert_eq!((UI_12.index(' ' as u32), UI_12.index('~' as u32), UI_12.index('\u{2605}' as u32)), (Some(0), Some(94), Some(98)));
+        assert!(UI_15B.has('\u{b1}') && !UI_15B.has('\u{2605}') && DIG_46.has('-') && !DIG_46.has(','));
     }
 }

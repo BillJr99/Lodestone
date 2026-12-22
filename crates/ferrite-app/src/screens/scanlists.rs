@@ -3,8 +3,7 @@
 //! 8; SCAN-11; C13), which live in the Radio task's RAM for this scan only.
 
 use super::lists::*;
-use super::shared::*;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::data::{Op, RangePreset};
 use crate::keys::{KeyEvent, Press};
@@ -25,11 +24,15 @@ pub enum Page {
     Skips,
 }
 
+crate::screens::shared::mix_variants!(Page { Presets, Edit(n), Skips });
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ScanLists {
     pub page: Page,
     pub cur: Cursor,
 }
+
+crate::screens::shared::mix_fields!(ScanLists { page, cur });
 
 impl ScanLists {
     pub fn new(page: Page) -> Self {
@@ -299,12 +302,12 @@ impl View for ScanLists {
         }
     }
 
-    fn hints(self, _: &App) -> Hints {
+    fn hints(self, _: &App) -> HintList {
         match self.page {
-            Page::Presets => Hints::new(&[("OK", "Edit"), ("SIDE2", "Scan"), ("#", "New")]),
-            Page::Edit(1 | 2) => Hints::new(&[("OK", "Type"), ("Knob", "Change"), ("BACK", "Done")]), // MENU-31
-            Page::Edit(_) => Hints::new(&[(ARROWS_UD, "Move"), ("Knob", "Change"), ("BACK", "Done")]),
-            Page::Skips => Hints::new(&[("OK", "Unskip"), ("#", "Clear all"), ("BACK", "Back")]),
+            Page::Presets => crate::hints!("OK" "Edit", "SIDE2" "Scan", "#" "New").list(),
+            Page::Edit(1 | 2) => crate::hints!("OK" "Type", "Knob" "Change", "BACK" "Done").list(), // MENU-31
+            Page::Edit(_) => crate::hints!(UD "Move", "Knob" "Change", "BACK" "Done").list(),
+            Page::Skips => crate::hints!("OK" "Unskip", "#" "Clear all", "BACK" "Back").list(),
         }
     }
 }

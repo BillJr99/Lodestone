@@ -74,7 +74,6 @@ fn slot(app: &App, live: &LiveAll, s: u8, b: &mut [u8]) {
     let channel = sl.ch.filter(|_| on_ch).map_or(m::NONE, |c| c.num);
     let zone = match sl.zone {
         _ if !on_ch => m::NONE,
-        crate::local::LOCAL => m::LOCAL,
         z => z,
     };
     // what it receives now: a scan's step, else where it is tuned

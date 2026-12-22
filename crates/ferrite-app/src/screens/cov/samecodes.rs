@@ -41,7 +41,7 @@ fn type_keep_and_clear() {
     assert_eq!(t.toast(), "Location code / 053033");
     assert_eq!(t.app.set.same_codes[0], 53_033);
     t.shows("1 of 8");
-    t.shows("A warning shows when one of its areas is here.");
+    t.shows("A warning shows if one of its areas matches a code here.");
     t.tap(Key::Up); // wraps to the eighth
     t.tap(Key::Menu);
     digits(&mut t, &[0, 0, 0, 0, 0, 0]);

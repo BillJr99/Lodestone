@@ -1003,16 +1003,13 @@ fn gps_pb10_before_the_key_up() {
 }
 
 /// TX-43.1, TX-43.2 (TX audit F9): the cable sends nothing while keyed, except in the `tx-dry` build (the bench reads
-/// the chips over it with the PA drive at 0). SND-14: nothing at all with a speaker mic connected (PC10 is its bias).
+/// the chips over it with the PA drive at 0). SND-14 (decision 535): a speaker mic doesn't hold it, so a cable a radio
+/// takes for one still answers Console (ferrite#421).
 #[test]
 fn cable_held_while_keyed() {
     use crate::cable::may_send;
-    assert!(may_send(false, false, false) && !may_send(true, false, false));
-    assert!(may_send(true, true, false) && may_send(false, true, false));
-    // SND-14 (decision 146): a speaker mic connected: nothing, keyed or not, dry or not.
-    for (k, d) in [(false, false), (true, false), (false, true), (true, true)] {
-        assert!(!may_send(k, d, true), "keyed {k} dry {d}");
-    }
+    assert!(may_send(false, false) && !may_send(true, false));
+    assert!(may_send(true, true) && may_send(false, true));
 }
 
 /// GPS-1.1, GPS-1.2, GPS-4, GPS-25: powered with 0 6 1; off at once for a signal 0 6 8 covers, and back on only after
@@ -1487,4 +1484,30 @@ fn fsk_bench_tx_registers() {
     chip::fsk_bench_tx_end(&mut b, &c);
     let bus = b.release();
     assert_eq!((bus.last(reg::FSK_CTRL), bus.last(reg::TONE), bus.last(reg::FSK_MODE)), (Some(0x0078), Some(0), Some(0)));
+}
+/// HF-36 (ferrite#313): an HF retune keeps the speaker amplifier on only on the SI4732, from the SI4732, already up
+/// in the mode wanted; any change of receiver, a power-up or a change of mode goes quiet first.
+#[test]
+fn hf_36_same_mode_retune_keeps_the_speaker() {
+    use chip::{hf_keeps_speaker as keep, SiUp};
+    assert!(keep(true, true, SiUp::Am, false), "AM to AM on the SI4732: no click");
+    assert!(keep(true, true, SiUp::Ssb, true), "SSB/CW to SSB/CW with the patch up: no click");
+    assert!(!keep(true, true, SiUp::Am, true), "AM to SSB: the patch loads, quiet first");
+    assert!(!keep(true, true, SiUp::Ssb, false), "SSB to AM: quiet first");
+    assert!(!keep(true, true, SiUp::Other, false), "the SI4732 powering up (or in FM): quiet first");
+    assert!(!keep(true, false, SiUp::Am, false), "from a BK4829 onto the SI4732: quiet first");
+    assert!(!keep(false, true, SiUp::Am, false), "onto a BK4829 (18 MHz and up in AM): quiet first");
+}
+
+/// TX-49.1: a receive decoder's set-up left on the keyed chip (the SAME FSK modem, with tone generator 2 on in
+/// REG_70) is turned off by the transmit set-up, as stock's "tones off": it went out as a steady tone under the voice.
+#[cfg(feature = "tx")]
+#[test]
+fn tx_setup_turns_the_tone_generators_and_the_modem_off() {
+    let mut b = bk();
+    chip::same_arm(&mut b);
+    chip::tx_setup(&mut b, &setup(UHF, false, 0));
+    let bus = b.release();
+    assert_eq!(bus.last(reg::TONE), Some(0), "REG_70 off");
+    assert_eq!(bus.last(reg::FSK_MODE), Some(0), "the modem off");
 }

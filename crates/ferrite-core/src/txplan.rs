@@ -135,6 +135,8 @@ pub enum Refusal {
     /// The SI4732 is still playing a broadcast at key-up (TX-24: the UI stops it first, BCR-29; the Radio task's
     /// backstop, TX audit F11).
     Broadcast,
+    /// TX-52: Console is connected over the cable (a link session there): the radio's own PTT doesn't key.
+    Cable,
 }
 
 /// TX-37: a pair is allowed only when RX and TX need the band relay in the same state.
@@ -157,6 +159,17 @@ pub fn check(f: Freq10, region: Region, extend: bool) -> Result<(), Refusal> {
     } else {
         Err(Refusal::OutOfBand)
     }
+}
+
+/// Managed repeaters are limited to US 2 m or 70 cm FM/NFM with a valid repeater pair.
+pub fn nearby_pair(rx: Freq10, tx: Freq10, mode: u8, region: Region) -> bool {
+    let same_band = [(144, 148), (420, 450)].into_iter().any(|(low, high)| {
+        let band = mhz(low)..mhz(high);
+        band.contains(&rx) && band.contains(&tx)
+    });
+    region == Region::Us && mode < 2 && rx != tx && same_band
+        && crate::freq::receivable(rx) && relay_ok(rx, tx)
+        && check(rx, region, false).is_ok() && check(tx, region, false).is_ok()
 }
 
 /// The region's band nearest f, for "outside the 70 cm band in Canada (430-450)".

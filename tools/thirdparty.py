@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""THIRD-PARTY-LICENSES.md: the notices for what other people wrote that ends up in the firmware image.
+"""THIRD-PARTY-LICENSES.md: the notices for what other people wrote included in the firmware image or Companion.
 
     python3 tools/thirdparty.py           # writes THIRD-PARTY-LICENSES.md at the repo root
     python3 tools/thirdparty.py --check   # exit 1 if the file is stale (CI, before a release)
@@ -18,7 +18,6 @@ OUT = os.path.join(ROOT, "THIRD-PARTY-LICENSES.md")
 TARGET = "thumbv7em-none-eabihf"
 FONTS = [  # (name, use, licence file): fonts rasterised into the image (tools/fontgen.py, tools/mkassets.py)
     ("JetBrains Mono", "the interface text; Ferrite Mono Tight, the digits, is derived from it", "fonts/OFL-JetBrainsMono.txt"),
-    ("Barlow Semi Condensed", "the FERRITE wordmark", "fonts/OFL-BarlowSemiCondensed.txt"),
 ]
 MIT_TEXT = """Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
 documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
@@ -53,7 +52,11 @@ def crates():
         for d in nodes[i]["deps"]:
             if any(k["kind"] is None for k in d["dep_kinds"]):
                 stack.append(d["pkg"])
-    return sorted((pk[i] for i in seen if pk[i]["source"] is not None), key=lambda p: (p["name"], p["version"]))
+    return sorted(
+        (pk[i] for i in seen
+         if pk[i]["source"] is not None or pk[i]["license"] != "PolyForm-Noncommercial-1.0.0"),
+        key=lambda p: (p["name"], p["version"]),
+    )
 
 
 def chosen(expr):
@@ -68,8 +71,10 @@ def licence_text(p, lic):
     d = os.path.dirname(p["manifest_path"])
     names = sorted(os.listdir(d))
     pick = [n for n in names if n.upper().startswith(("LICENSE-MIT", "LICENCE-MIT"))] if lic == "MIT" else []
+    # The Apache file is only passed over when the crate is taken under MIT (the MIT file or the
+    # standard MIT text is used then); a crate taken under Apache must quote its own Apache file.
     pick = pick or [n for n in names if n.upper().startswith(("LICENSE", "LICENCE", "COPYING", "UNLICENSE"))
-                    and "APACHE" not in n.upper()]
+                    and (lic != "MIT" or "APACHE" not in n.upper())]
     if pick:
         return "\n\n".join(open(os.path.join(d, n), encoding="utf-8", errors="replace").read().strip() for n in pick)
     if lic == "MIT":
@@ -96,6 +101,9 @@ def render():
             "MIT License\n\nCopyright (c) The Rust Project Developers\n\n" + MIT_TEXT, "```", ""]
     for name, _, f in FONTS:
         out += [f"### {name}", "", "```", open(os.path.join(ROOT, f), encoding="utf-8").read().strip(), "```", ""]
+    companion = os.path.join(ROOT, "docs/lodestone/ft8/COMPANION-LICENSES.md")
+    with open(companion, encoding="utf-8") as notices:
+        out += ["", notices.read().rstrip(), ""]
     return "\n".join(out)
 
 

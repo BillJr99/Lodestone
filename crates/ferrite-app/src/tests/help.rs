@@ -1,10 +1,9 @@
-//! Help inside About (MENU 0 9 8; chapter 36, HELP-1 to HELP-5): the pages ◀▶ reach, the manual's QR code, and the
-//! key card's rows fitting one line each.
+//! Help inside the Info screen (# from home, chapter 36, HELP-1 to HELP-5): the pages ◀▶ reach, the manual's QR
+//! code, and the key card's rows fitting one line each.
 
 use super::T;
-use crate::screens::help::{Help, ACTION_W, ACTION_X, HOLD_KEYS, HOME_KEYS, MENU_NOS, SIDE_KEYS};
+use crate::screens::help::{rows_in, Help, ACTION_W, ACTION_X, HOLD_KEYS, HOME_KEYS, MENU_NOS, SIDE_KEYS};
 use crate::screens::info::{Info, Page};
-use crate::screens::nav::Dest;
 use crate::screens::shortcut::SHORTCUTS;
 use crate::Screen;
 use ferrite_core::keys::Key;
@@ -18,24 +17,23 @@ use ferrite_ui::widgets::{hint_width, key_label};
 fn page(t: &T) -> Page {
     match t.app.screen() {
         Screen::Info(Info { page }) => page,
-        s => panic!("not on About: {s:?}"),
+        s => panic!("not on the Info screen: {s:?}"),
     }
 }
 
-/// HELP-1, SELF-9: ▶ from About goes through System and the Help pages to the self-test and round to About; ◀ goes back.
+/// HELP-1, SELF-9: ▶ from System goes through the Help pages to the self-test and round to System; ◀ goes back.
 #[test]
-fn about_pages_go_round() {
+fn info_pages_go_round() {
     let mut t = T::new();
-    t.open(Dest::About);
+    t.app.screen = Screen::Info(Info { page: Page::System });
     let order = [
-        Page::System,
         Page::Help(Help::Manual),
         Page::Help(Help::HomeKeys),
         Page::Help(Help::SideKeys),
         Page::Help(Help::Digits),
         Page::Help(Help::MenuNos),
         Page::Checks,
-        Page::About,
+        Page::System,
     ];
     for p in order {
         // the hint bar names the page ▶ goes to (its status bar name or its title)
@@ -58,8 +56,8 @@ fn about_pages_go_round() {
 fn help_pages_draw_and_hints_fit() {
     let mut t = T::new();
     let mut fb = FrameBuffer::new();
-    t.open(Dest::About);
-    for _ in 0..8 {
+    t.app.screen = Screen::Info(Info { page: Page::System });
+    for _ in 0..7 {
         t.tap(Key::Right);
         t.render(&mut fb);
         let lit = (21..300).flat_map(|y| (0..240).map(move |x| (x, y))).filter(|&(x, y)| fb.at(x, y) != ferrite_ui::gfx::BG).count();
@@ -90,9 +88,8 @@ fn manual_qr_is_scannable() {
         let mut t = T::new();
         t.app.settings_mut().theme = theme;
         let mut fb = FrameBuffer::new();
-        t.open(Dest::About);
-        t.tap(Key::Right); // System (SELF-9)
-        t.tap(Key::Right);
+        t.app.screen = Screen::Info(Info { page: Page::System });
+        t.tap(Key::Right); // the manual
         t.render(&mut fb);
         let side = (QR_SIZE + 8) * 5;
         let (x0, y0) = ((240 - side) / 2, 30);
@@ -111,7 +108,7 @@ fn manual_qr_is_scannable() {
 #[test]
 fn key_rows_fit_one_line() {
     let mut fb = FrameBuffer::new();
-    for (key, action) in HOME_KEYS.iter().chain(SIDE_KEYS.iter()).chain(MENU_NOS.iter()) {
+    for (key, action) in [HOME_KEYS, SIDE_KEYS, MENU_NOS].into_iter().flat_map(rows_in).map(|r| r.parts()) {
         if key.is_empty() {
             assert!(text4_width(action.as_bytes(), &UI_12B) <= 224, "heading {action}");
             continue;
@@ -121,15 +118,15 @@ fn key_rows_fit_one_line() {
     }
 }
 
-/// HELP-1, HELP-4: the Holds page lists the hold digits from the shortcut list's own table (MENU 0 9 1 3, KEY-21),
+/// HELP-1, HELP-4: the Holds page lists the hold digits from the shortcut list's own table (MENU 0 9 1 2, KEY-21),
 /// then hold * and hold #, one row each; its name fits the status bar unshortened.
 #[test]
 fn help_digits_are_the_shortcut_table() {
     let mut t = T::new();
     let mut fb = FrameBuffer::new();
-    t.open(Dest::About);
-    for _ in 0..5 {
-        t.tap(Key::Right); // System (SELF-9), then the Help pages
+    t.app.screen = Screen::Info(Info { page: Page::System });
+    for _ in 0..4 {
+        t.tap(Key::Right); // the manual, home keys, side keys, then the holds
     }
     assert_eq!(page(&t), Page::Help(Help::Digits));
     t.render(&mut fb);
@@ -137,8 +134,8 @@ fn help_digits_are_the_shortcut_table() {
         assert!(text4_width(s.as_bytes(), &UI_12) <= ACTION_W, "{s} fits");
     }
     assert_eq!(SHORTCUTS.len(), 10);
-    assert_eq!(HOLD_KEYS.map(|r| r.0), ["ABC", "V/M", "MENU", "BACK", "*", "#"], "the key holds (decision 376)");
-    for (_, a) in HOLD_KEYS {
+    assert_eq!(rows_in(HOLD_KEYS).map(|r| r.parts().0).collect::<std::vec::Vec<_>>(), ["ABC", "V/M", "MENU", "BACK", "*", "#"], "the key holds (decision 376)");
+    for (_, a) in rows_in(HOLD_KEYS).map(|r| r.parts()) {
         assert!(text4_width(a.as_bytes(), &UI_12) <= ACTION_W, "{a} fits");
     }
     assert_eq!(crate::screens::short_title("Holds"), "Holds");

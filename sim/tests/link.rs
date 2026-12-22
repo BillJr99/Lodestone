@@ -230,3 +230,192 @@ fn a_power_cut_right_after_the_stamp_loses_nothing() {
     let r = ask(&mut sim, &mut t, msg::DATA_READ, 10, &w(READ, 0x1_0000, &[64]));
     assert_eq!(&r[1..], &rec[..]);
 }
+
+fn nearby_radio() -> (SimCore, u32, [u16; 5]) {
+    let mut sim = SimCore::new(1, false);
+    for t in (20..=6000).step_by(20) {
+        sim.step(t);
+    }
+    sim.device_mut().bench = false;
+    sim.app_mut().set_region(Some(ferrite_core::txplan::Region::Us), false);
+    sim.app_mut().go_home();
+    // Keep the sample's synthetic airband scan and carriers out of the idle fixture.
+    sim.radio_mut().cmd(ferrite_core::msg::RadioCmd::Scan { slot: 2, on: false });
+    sim.radio_mut().quiet = true;
+    assert!(sim.radio().live.slots.iter().all(|slot| !slot.scanning));
+    assert!(!sim.app().aprs_c());
+    let indices = [3995, 3996, 3997, 3998, 3999];
+    sim.store().nearby_test_own(indices, 1);
+    (sim, 6000, indices)
+}
+
+fn nearby_request(op: u8, generation: u32, index: u16) -> Vec<u8> {
+    let mut p = vec![op];
+    p.extend(generation.to_le_bytes());
+    p.extend(index.to_le_bytes());
+    p
+}
+
+fn nearby_replacement() -> ferrite_app::nearby::NearbyRecord {
+    let mut name = [0; 16];
+    name[..4].copy_from_slice(b"TEST");
+    ferrite_app::nearby::NearbyRecord { rx: 14_694_000, tx: 14_634_000, mode: 1, rx_tone: 885, tx_tone: 1000, name }
+}
+
+#[test]
+fn nearby_preview_apply_readback() {
+    use ferrite_app::chan::ChannelStore;
+    use ferrite_core::link::nearby;
+    let (mut sim, mut t, indices) = nearby_radio();
+    let neighbor = sim.store().get(0);
+    let before = (sim.app().slot(0).freq(), sim.app().slot(1).freq(), sim.app().slot(2).freq());
+    let info = ask(&mut sim, &mut t, msg::NEARBY, 1, &[nearby::INFO]);
+    assert_eq!(&info[..4], &[0, 1, 1, 0]);
+    let generation = u32::from_le_bytes(info[4..8].try_into().unwrap());
+    let mut a = nearby_request(nearby::APPLY, generation, indices[0]);
+    let r = ask(&mut sim, &mut t, msg::NEARBY, 2, &nearby_request(nearby::READ, generation, indices[0]));
+    assert_eq!(&r[1..65], &[0xff; 64]);
+    assert_eq!(r[65], 0);
+    a.extend_from_slice(&r[1..65]);
+    a.extend(nearby_replacement().encode());
+    assert_eq!(&ask(&mut sim, &mut t, msg::NEARBY, 3, &a), &[0]);
+    let r = ask(&mut sim, &mut t, msg::NEARBY, 4, &nearby_request(nearby::READ, generation, indices[0]));
+    assert_eq!(r[65], 1);
+    assert_eq!(&r[66..], &nearby_replacement().encode());
+    assert_eq!(sim.store().get(0), neighbor);
+    assert_eq!(before, (sim.app().slot(0).freq(), sim.app().slot(1).freq(), sim.app().slot(2).freq()));
+    assert!(!sim.radio().live.tx.keyed);
+    assert_eq!(sim.radio().nearby_lease, 0);
+    let [lo, hi] = indices[0].to_le_bytes();
+    let old_read = ask(&mut sim, &mut t, msg::READ_MANY, 5, &[what::CHANNEL, lo, hi, 1, 0]);
+    let [end_lo, end_hi] = (indices[0] + 1).to_le_bytes();
+    assert_eq!(&old_read, &[0, end_lo, end_hi], "cursor advances without exporting any record");
+    assert_ne!(ask(&mut sim, &mut t, msg::NEARBY, 6, &a)[0], 0, "old durable token is stale");
+}
+
+#[test]
+fn nearby_disconnect_after_first_record() {
+    use ferrite_core::link::nearby;
+    let (mut sim, mut t, indices) = nearby_radio();
+    let info = ask(&mut sim, &mut t, msg::NEARBY, 1, &[nearby::INFO]);
+    let generation = u32::from_le_bytes(info[4..8].try_into().unwrap());
+    let mut a = nearby_request(nearby::APPLY, generation, indices[0]);
+    a.extend([0xff; 64]);
+    a.extend(nearby_replacement().encode());
+    assert_eq!(&ask(&mut sim, &mut t, msg::NEARBY, 2, &a), &[0]);
+    // The peer leaves without applying the remaining records. A new Link session starts read-only.
+    t += 11_000;
+    sim.step(t);
+    ask(&mut sim, &mut t, msg::HELLO, 3, &[PROTOCOL, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let first = ask(&mut sim, &mut t, msg::NEARBY, 4, &nearby_request(nearby::READ, generation, indices[0]));
+    let next = ask(&mut sim, &mut t, msg::NEARBY, 5, &nearby_request(nearby::READ, generation, indices[1]));
+    assert_eq!(&first[66..], &nearby_replacement().encode());
+    assert_eq!(&next[1..65], &[0xff; 64]);
+    assert_eq!(next[65], 0);
+    assert!(!sim.radio().live.tx.keyed);
+}
+
+#[test]
+fn nearby_rejects_unreserved_or_stale() {
+    use ferrite_core::link::nearby;
+    let (mut sim, mut t, indices) = nearby_radio();
+    let info = ask(&mut sim, &mut t, msg::NEARBY, 1, &[nearby::INFO]);
+    let generation = u32::from_le_bytes(info[4..8].try_into().unwrap());
+    for (seq, gen, index) in [(2, generation, 0), (3, generation.wrapping_sub(1), indices[0])] {
+        let mut a = nearby_request(nearby::APPLY, gen, index);
+        a.extend([0xff; 64]);
+        a.extend(nearby_replacement().encode());
+        assert_ne!(ask(&mut sim, &mut t, msg::NEARBY, seq, &a)[0], 0);
+    }
+    assert_eq!(sim.radio().nearby_lease, 0);
+    assert!(!sim.radio().live.tx.keyed);
+}
+
+#[test]
+fn nearby_only_local_ptt_uses_live_region_policy_for_each_filled_slot() {
+    use ferrite_core::keys::{Key, PTT_A};
+    use ferrite_core::link::nearby;
+    use ferrite_core::txplan::Region;
+    let (mut sim, mut t, indices) = nearby_radio();
+    let info = ask(&mut sim, &mut t, msg::NEARBY, 1, &[nearby::INFO]);
+    let generation = u32::from_le_bytes(info[4..8].try_into().unwrap());
+
+    for (step, &index) in indices.iter().enumerate() {
+        let mut record = nearby_replacement();
+        record.rx += 500 * step as u32;
+        record.tx += 500 * step as u32;
+        let mut a = nearby_request(nearby::APPLY, generation, index);
+        a.extend([0xff; 64]);
+        a.extend(record.encode());
+        assert_eq!(ask(&mut sim, &mut t, msg::NEARBY, 2, &a)[0], 0);
+    }
+
+    for index in indices {
+        let [low, high] = index.to_le_bytes();
+        assert_eq!(ask(&mut sim, &mut t, msg::TUNE, 3, &[0, wire::tune::CHANNEL, low, high])[0], 0);
+        for _ in 0..8 { t += 20; sim.step(t); }
+        assert_eq!(ferrite_app::screens::transmit::ptt_refusal(sim.app(), 0), None);
+        sim.key(Key::Ptt(PTT_A), true);
+        t += 100;
+        sim.step(t);
+        assert!(sim.radio().live.tx.keyed, "slot {index}: {:?}", sim.radio().live.tx.refused);
+        sim.key(Key::Ptt(PTT_A), false);
+        t += 500;
+        sim.step(t);
+        assert!(!sim.radio().live.tx.keyed);
+        sim.app_mut().go_home();
+    }
+
+    sim.app_mut().settings_mut().set_region(Some(Region::Canada));
+    sim.app_mut().settings_mut().extend_tx = true;
+    assert_eq!(ferrite_app::screens::transmit::power_name(sim.app(), 0), "No TX");
+    sim.key(Key::Ptt(PTT_A), true);
+    t += 100;
+    sim.step(t);
+    assert!(!sim.radio().live.tx.keyed);
+    sim.key(Key::Ptt(PTT_A), false);
+}
+
+#[test]
+fn nearby_rejects_apply_during_selection_or_key() {
+    use ferrite_core::keys::{Key, PTT_A};
+    use ferrite_core::link::nearby;
+    let (mut sim, mut t, indices) = nearby_radio();
+    let info = ask(&mut sim, &mut t, msg::NEARBY, 1, &[nearby::INFO]);
+    let generation = u32::from_le_bytes(info[4..8].try_into().unwrap());
+    let mut a = nearby_request(nearby::APPLY, generation, indices[0]);
+    a.extend([0xff; 64]);
+    a.extend(nearby_replacement().encode());
+    sim.key(Key::Ptt(PTT_A), true);
+    t += 100;
+    sim.step(t);
+    assert!(sim.radio().live.tx.keyed);
+    assert_ne!(ask(&mut sim, &mut t, msg::NEARBY, 2, &a)[0], 0);
+    sim.key(Key::Ptt(PTT_A), false);
+    let r = ask(&mut sim, &mut t, msg::NEARBY, 3, &nearby_request(nearby::READ, generation, indices[0]));
+    assert_eq!(&r[1..65], &[0xff; 64]);
+    assert_eq!(r[65], 0);
+}
+
+/// LINK-60: a raw write the chip fails is answered `invalid` with the reason, not `busy`, each time it is sent; the
+/// failure is told once, so the next write goes. The simulated chip has no dictionary sectors: a write there fails.
+#[test]
+fn a_failed_raw_write_says_so() {
+    use ferrite_core::layout::DICTIONARY;
+    use ferrite_core::link::data::ERASE;
+    let mut sim = SimCore::new(1, false);
+    let mut t = 0;
+    while t < 6000 {
+        t += 20;
+        sim.step(t);
+    }
+    ask(&mut sim, &mut t, msg::HELLO, 1, &[PROTOCOL, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let mut e = vec![ERASE];
+    e.extend_from_slice(&DICTIONARY.start.to_le_bytes());
+    let a = ask(&mut sim, &mut t, msg::DATA_WRITE, 2, &e);
+    assert_eq!((a[0], &a[1..]), (wire::Status::Invalid as u8, &b"flash: a write failed"[..]));
+    assert_eq!(ask(&mut sim, &mut t, msg::DATA_WRITE, 3, &e)[0], wire::Status::Invalid as u8, "sent again: fails again");
+    let mut e = vec![ERASE];
+    e.extend_from_slice(&0x1_0000u32.to_le_bytes());
+    assert_eq!(ask(&mut sim, &mut t, msg::DATA_WRITE, 4, &e)[0], 0, "told once: the next write goes");
+}

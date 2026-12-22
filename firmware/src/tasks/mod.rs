@@ -1,7 +1,6 @@
 //! The six tasks (`docs/firmware-design.md`, "Software architecture"), each the only owner of its hardware, plus
 //! the input sampler that feeds the UI.
 
-pub mod acars;
 pub mod aprs;
 pub mod decode;
 pub mod dsp;
@@ -11,12 +10,30 @@ pub mod link;
 pub mod radio;
 pub mod restore;
 pub mod sstv;
+mod sstv_queue;
 pub mod storage;
 pub mod ui;
 
 use crate::chan::EVENTS;
 use core::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use ferrite_core::msg::{Event, Kind, Source};
+
+/// Poll a task step in a direct, non-inlined frame. Its scratch locals belong to that step's frame,
+/// and the target stack audit can resolve the poll separately from the enclosing task.
+pub(crate) struct OwnFrame<F>(F);
+
+impl<F: core::future::Future> core::future::Future for OwnFrame<F> {
+    type Output = F::Output;
+    #[inline(never)]
+    fn poll(self: core::pin::Pin<&mut Self>, cx: &mut core::task::Context<'_>) -> core::task::Poll<F::Output> {
+        // SAFETY: a plain projection to the only field, which is never moved out of the pinned wrapper.
+        unsafe { self.map_unchecked_mut(|s| &mut s.0) }.poll(cx)
+    }
+}
+
+pub(crate) fn own_frame<F: core::future::Future>(f: F) -> OwnFrame<F> {
+    OwnFrame(f)
+}
 
 /// Boot checks, in the order the boot screen lists them.
 pub const CHECK_MCU: u8 = 0;

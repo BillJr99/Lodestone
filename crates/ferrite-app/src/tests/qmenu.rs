@@ -429,7 +429,7 @@ fn transmit_refuses_while_the_box_is_up() {
 fn closes_when_home_goes() {
     let mut t = T::new();
     open(&mut t);
-    t.open(crate::screens::nav::Dest::Status);
+    t.open(crate::screens::nav::Dest::Group(1));
     assert!(t.app.qmenu.is_none());
     t.hold(Key::Exit);
     assert!(t.app.qmenu.is_none(), "not back by itself");

@@ -6,6 +6,7 @@ use crate::data::Data;
 use crate::screens::aprs::Aprs;
 
 fn station(t: &mut T, i: u16) -> String {
+    t.app.aprs_call = Default::default();
     t.app.screen = Screen::Aprs(Aprs { cur: crate::screens::lists::Cursor { sel: i, top: i.saturating_sub(3) }, station: true });
     t.draw();
     t.texts()
@@ -54,6 +55,7 @@ fn no_position_and_no_fix() {
     t.s.fix.set(None);
     let s = station(&mut t, 0);
     assert!(s.contains("No GPS fix here"), "{s}");
+    t.app.aprs_call = Default::default();
     t.app.screen = Screen::Aprs(Aprs { cur: Default::default(), station: false });
     t.draw();
     t.shows("VE3KPW-9");
@@ -74,4 +76,59 @@ fn fx25_station() {
     t.open(Dest::AprsHeard);
     let s = station(&mut t, i);
     assert!(s.contains("FX.25, 3") && s.contains("fixed"), "{s}"); // wrapped onto two lines
+}
+
+/// APRS-3: turning the knob on a station's page draws the next station's page as opening it does: a station with
+/// fewer rows (no Mic-E status, a shorter message) leaves nothing of the last one behind (Discord report, Dec 4,
+/// 2026).
+#[test]
+fn next_station_leaves_nothing_behind() {
+    let n = T::new().s.stations();
+    assert!(n > 2);
+    for i in 0..n - 1 {
+        let mut t = T::new();
+        station(&mut t, i);
+        t.knob(1);
+        t.draw();
+        let Screen::Aprs(a) = t.app.screen else { panic!("left the station page") };
+        let mut fresh = T::new();
+        fresh.app.screen = Screen::Aprs(a);
+        fresh.draw();
+        // the content area: the hint bar shows the knob's input for a moment, not the page
+        let (a0, a1) = (ferrite_ui::widgets::SBAR_H as usize * 240, ferrite_ui::widgets::HINT_Y as usize * 240);
+        assert!(t.fb.px[a0..a1] == fresh.fb.px[a0..a1], "station {i} -> {}: the page differs from a fresh one", a.cur.sel);
+    }
+}
+
+/// DISP-31, APRS-3 (ferrite#575, upstream `5c29fb25`): the weather station's page wraps two rows (wind,
+/// weather) and still draws the Message row above the hint bar. The base table drew wrapping rows full height,
+/// so the foot of the page ran past the table's end into the hints.
+#[test]
+fn weather_station_message_drawn_above_the_hint_bar() {
+    let mut t = T::new();
+    let texts = station(&mut t, 3); // VE3OBW, the weather station
+    assert!(texts.contains("Message"), "the Message row is drawn: {texts:?}");
+    assert!(t.app.drawn.table_end <= 298, "the page ends above the hint bar: {}", t.app.drawn.table_end);
+}
+
+/// Guard: no station's rows reach the hint bar. A row drawn past the table's end into the hints would stay there
+/// under the next station's shorter page. Every station page's strip from the table's end (298) down matches the
+/// shortest page's.
+#[test]
+fn no_station_leaves_pixels_behind() {
+    let n = T::new().s.stations();
+    let strip = |i: u16| {
+        let mut t = T::new();
+        station(&mut t, i);
+        t.fb.px[298 * 240..320 * 240].to_vec()
+    };
+    let short = (0..n).min_by_key(|&i| {
+        let mut t = T::new();
+        station(&mut t, i);
+        t.app.drawn.table_end
+    });
+    let want = strip(short.unwrap());
+    for i in 0..n {
+        assert!(strip(i) == want, "station {i}: its rows reach the hint bar");
+    }
 }

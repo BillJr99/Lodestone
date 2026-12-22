@@ -14,6 +14,7 @@ Ferrite is Rust on [Embassy](https://embassy.dev), for the AT32F403A in the RT-9
   - Arch: `sudo pacman -S arm-none-eabi-binutils`
   - macOS: `brew install arm-none-eabi-binutils`
 - Everything else is in this repo, the chip drivers and the digital modes included.
+- Or skip all of that and use the dev container: `.devcontainer/devcontainer.json` builds `tools/lodestone/Dockerfile.build`, the same image the landing gate uses, and installs the pinned toolchain when the container is created. It works in GitHub Codespaces (4-core machine or larger, no prebuilds) and in any editor that opens dev containers. The landing gate (host tests, lint and the Android Companion unit tests) runs there with `git rev-parse HEAD > merge-revision.txt && GATE_WORK=$PWD bash tools/lodestone/gate.sh full`. Keep secrets, signing keys and tokens out of a codespace.
 
 ## Commands
 
@@ -52,10 +53,10 @@ tools/mkbtf.sh tx-bench    # target/ferrite-txbench.ffw: plus bench commands, Dr
 tools/mkbtf.sh reader      # target/ferrite-reader.btf: the read-only backup reader Console loads
 ```
 
-- `mkbtf.sh` builds, checks what must sit in fast flash (`tools/slowcheck.py`), packs the image for the stock bootloader and the `.ffw` update file.
+- `mkbtf.sh` builds, checks what must sit in fast flash (`tools/slowcheck.py`), that shared registers change with interrupts off (`tools/regcheck.py`) and that the Radio task has no long wait its list does not name (`tools/stallcheck.py`), packs the image for the stock bootloader and the `.ffw` update file.
 - Install your build with Ferrite Console (Install › Advanced, or Firmware Update), or over the cable: `.venv/bin/python tools/flash.py PORT target/ferrite-tx.ffw --backup backup.bin --dev-unsigned` (it refuses without a whole-chip backup).
 - Your own builds aren't signed: Console takes them with "Allow unsigned files" ticked, `flash.py` with `--dev-unsigned`.
-- Your own builds say "Unofficial build" on About (and Console says "Unofficial firmware"): only the release workflow sets `FERRITE_OFFICIAL=1` (SELF-5.1). Changed something? Send it back ([CONTRIBUTING.md](CONTRIBUTING.md)); a build you share needs its own name ([TRADEMARKS.md](TRADEMARKS.md)).
+- Your own builds say "Unofficial build" on the boot screen (and Console says "Unofficial firmware"): only the release workflow sets `FERRITE_OFFICIAL=1` (SELF-5.1). Changed something? Send it back ([docs/upstream/CONTRIBUTING.md](docs/upstream/CONTRIBUTING.md)); a build you share needs its own name ([TRADEMARKS.md](TRADEMARKS.md)).
 - Flash the `.ffw`, not the bare `.btf`: the `.btf` leaves out the text and other parts kept in SPI flash.
 
 ## Before a commit
@@ -68,6 +69,8 @@ cargo fw-clippy -- -D warnings           # the radio's build (also --features tx
 cargo fw-reader-clippy -- -D warnings    # the reader
 python3 tools/uitest.py --sim auto       # the UI tests on the simulator
 ```
+
+Start `.github/workflows/ci.yml` and `.github/workflows/lodestone-release.yml` manually with “Run workflow” or `gh workflow run`. Pushes, pull requests, tags and schedules never start those two workflows. The separate landing gate (`tools/lodestone/gate.sh full`) covers every check in `ci.yml`: it calls `just test` and `just lint` with no arguments, and those recipes run the same driver-crate feature tests and the same default-feature `cargo clippy --all-targets -- -D warnings` that `ci.yml` runs directly, alongside the image builds, the size limit, slowcheck, the TX stack gate, the bring-up build and the companion app unit tests. While the repository is private, run the gate on the build host or in a codespace. The jobs in `gate.yml` run only when the repository is public (every job is guarded by `if: ${{ !github.event.repository.private }}` and the workflow triggers on `lodestone/**` and `train/**`). Merge a pull request only after the gate passes on its head commit.
 
 CI on Forgejo (`.forgejo/workflows/release.yml`) runs all of these on a release, then builds, signs and attaches the files.
 
@@ -82,7 +85,7 @@ CI on Forgejo (`.forgejo/workflows/release.yml`) runs all of these on a release,
 | [`crates/ferrite-radio`](crates/ferrite-radio) | The chips' recipes: tuning, modes, squelch, transmit sequences |
 | [`crates/ferrite-store`](crates/ferrite-store) | The SPI-flash store, safe against a power cut at any byte |
 | [`drivers/`](drivers) | Chip drivers: BK4829, SI4732, ST7789, W25Q, keypad, NMEA |
-| [`digimodes/`](digimodes) | AFSK and FX.25, APRS, POCSAG, DSC and their DSP |
+| [`digimodes/`](digimodes) | AFSK and FX.25, APRS, DSC and their DSP |
 | [`reader/`](reader) | The read-only backup reader |
 | [`sim/`](sim), [`sim-web/`](sim-web) | The radio on the PC, with the firmware's own code |
 | [`tools/`](tools) | Packing and flashing, the size and fast-flash checks, the UI and bench test runners |
@@ -109,6 +112,31 @@ Each piece of hardware has one owning task. Others send it commands; owners anno
 - **Never write** calibration (SPI 0x00F000-0x00FFFF), the update area (0x300000 and up) or the MCU's option bytes.
 - **The spec is the manual** ([FerriteFW/docs](https://github.com/FerriteFW/docs)). A behaviour change is a numbered rule there, with a test naming it.
 
+## KISS TNC notes (Lodestone)
+
+- The host-testable core is `uaprs::kiss::Tnc` (`digimodes/uaprs/src/kiss.rs`): decoder, parameters, an 8-frame FIFO (`TX_DEPTH`, about 340 bytes a frame), the Return flag and the drop counters. `firmware/src/tasks/aprs.rs` only moves frames between it and the transmit state machine, so the queue's rules are tested on the host (`just test`) without the firmware.
+- A frame's 5 s channel wait (`CLEAR_WAIT_MS`) starts when it becomes the head, not when it is queued. `Tnc::take_report` limits drop lines to one per 5 s; `ferrite_app::aprs_live::kiss_drops_text` formats the line for the event log (name "KISS dropped").
+- TXTAIL goes through `Frame::txtail_10ms` to `ferrite_core::audio::afsk_tx_tail`; `tail_flags` clamps 3 to 40 flags. Frames the app builds itself use 0, which is 3 flags.
+- Return calls `App::kiss_exit`, which is `set_aprs_select(0)` when KISS is on.
+- Changing `TX_DEPTH` costs about 340 bytes of RAM per frame in `.bss`; the reader and the link stack need 20 KB left, so check `arm-none-eabi-size` after a change.
+
+## Checks and merge process
+
+Each branch gets a quick check and reviews. Ready branches land on `master` together in a merge train, and the full landing gate runs once for the whole batch. Nothing lands without a full GREEN gate on exactly the commit that becomes `master`.
+
+1. **Quick check.** Every new commit on a branch gets a quick check: the RX firmware build with the size limit, `cargo check` and clippy on the crates it touches, and the Companion app tests it changed (it runs in the build image). A new commit cancels the quick check of the one before. A commit that only merges `master` in, and leaves the branch's own changes the same, keeps the earlier commit's quick check and reviews. The quick check never replaces the full gate.
+2. **Gate.** `tools/lodestone/gate.sh full` runs every check in the build image: the RX and TX image builds, the size budget, the fast-flash check, the source check, the TX stack gate, the bring-up build, the host tests, the bench terminal golden, lint and the Companion app unit tests. The commit under test goes in `merge-revision.txt`.
+3. **Sharding.** The gate can run as two parts at the same time: `gate.sh full --part fw` (the image builds and checks, the TX stack gate, the bring-up build, lint and the Companion app tests) and `gate.sh full --part host` (the host tests and the bench terminal golden). The two parts together check exactly the steps of `full`; `gate.sh --steps full --part fw` lists a part's steps. The verdict is GREEN only when every step of both parts passed on the same commit. The default, `--part all`, runs the whole gate in one container.
+4. **Where it runs.** While the repository is private, the quick check and the gate run on the build host or in a codespace. Once it is public, every push to a `lodestone/` or `train/` branch runs `.github/workflows/gate.yml`: the full gate, as its two parts in parallel jobs. That run also serves as the branch's quick check. The workflow's jobs are skipped while the repository is private, and `tools/ci/check_workflow_triggers.py` allows a `push` trigger only in such a workflow. The build host and codespaces stay as overflow.
+5. **Review order.** A cheap first-pass review starts with the quick check. The first full review starts once the quick check passes and the cheap review says SHIP. A branch is ready when its quick check passes and every review says SHIP, all on its latest commit.
+6. **Merge train.** Ready branches land together. The train takes the merge queue, so `master` cannot move during the run. It merges each branch onto the current `master` in a temporary integration branch, marks each branch's row in the PLAN.md Status table as merged, and runs one full gate on the result. A branch that conflicts with `master` or with an earlier branch in the train leaves the train and goes back to its author. On GREEN, a scan of every added line for personal details and keys runs, and then `master` moves forward to the gated commit. Nothing is force-pushed and no branch is deleted. On RED, the train splits the branches into halves and gates both halves at the same time, and keeps splitting each RED half until it finds the branch that fails on its own. That branch goes back to its author for a fix, and the others land only after a GREEN gate on exactly that set. If the branches fail only together, nothing lands. The gate still checks every step, including the 970,752-byte image limit.
+
+## Lodestone releases
+
+1. **Bump.** `tools/lodestone/release.sh bump [patch|minor|major]` raises `LODESTONE_VERSION` and the phone app's build number and commits.
+2. **Build offline on the build host** (see the `docker build` example at the top of `release.sh`; never on GitHub's minutes): `release-build.sh` writes `dist/lodestone-<version>/` with the firmware images, the phone app, the install tools and `SHA256SUMS`. Without the signing key mounted read-only the app is left out (or built unsigned with `--with-companion`).
+3. **Publish.** `tools/lodestone/release.sh publish dist/lodestone-<version>` refuses an unsigned phone app (an `-unsigned.apk` file, or `COMPANION-BUILD.txt` with `signed=no`) instead of publishing it as signed. It copies the version's two `.ffw` files and a `release/SHA256SUMS-<version>` into the committed `release/` folder and commits them (refusing to overwrite a version's files with different bytes), tags `v<version>`, pushes the tag and creates the GitHub release with every dist file. The GitHub release is a **prerelease** by default, while the firmware is not bench-verified; pass `--final` to turn that off. Publishing needs `gh` signed in with write access.
+
 ## Licence
 
-[PolyForm Noncommercial 1.0.0](LICENSE.md). Contributions: see the CLA once the repo is public.
+[PolyForm Noncommercial 1.0.0](LICENSE.md). Lodestone changes are also offered under that licence; see [NOTICE](NOTICE). Lodestone issues go to this repository, not to Ferrite.

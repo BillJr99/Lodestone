@@ -262,6 +262,7 @@ impl Term {
 
     /// Each row whose text changed, while the sink has room: the program draws it once into a hash, and again
     /// into the sink when the hash isn't what was sent.
+    #[inline(never)] // Keep row rendering scratch off the terminal input stack.
     pub(super) fn draw<S: ChannelStore>(&mut self, app: &mut App, store: &S, dev: &Device, live: &LiveAll, out: &mut impl Sink) {
         if self.dirty == 0 {
             return;

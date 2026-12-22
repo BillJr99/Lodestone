@@ -10,9 +10,10 @@
 //! Frames are the AX.25 bytes without the FCS, as `uafsk`'s demodulator gives them and its modulator takes them.
 
 use crate::aprs_traffic::{Kind, Traffic};
-use crate::aprs::{REPLY_HOLD_S, beacon_due, retry_wait_of, AprsCfg, LastBeacon, HEARD_MAX, INFO_MAX};
+use crate::aprs::{fresh, timed_next_s, REPLY_HOLD_S, beacon_due, retry_wait_of, AprsCfg, LastBeacon, HEARD_MAX, INFO_MAX};
 use crate::data::{Beacon, Fix, MsgState, Pos, Station, Sym, AGO_UNKNOWN};
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
+use crate::aprs_digi::{self, DigiAir, DigiIn, DigiOut};
 use ferrite_core::freq::Freq10;
 use ferrite_core::liveview::{fnv, FNV0};
 use ferrite_ui::text::Buf;
@@ -25,6 +26,11 @@ use uaprs::parse::{self, MessageKind, Packet};
 /// The largest frame: 10 addresses, control, PID and [`INFO_MAX`] bytes of information (`uafsk`'s HDLC limit
 /// less the FCS).
 pub const FRAME_MAX: usize = 328;
+
+/// KISS-2.1: a frame from a client needs at least 100 ms of flags (10 ms units).
+pub fn kiss_txdelay(asked: u8) -> u8 {
+    asked.max(10)
+}
 
 /// Our messages being tried at once, the acks owed, and the frames remembered for the digipeater's duplicate
 /// check.
@@ -53,8 +59,9 @@ const DIGI_GAP_S: u32 = 5;
 /// GPS-33: an automatic beacon whose fix is older than its interval waits this long for a fresh one (the GPS
 /// manager wakes the module for it), then is skipped until the next.
 const FIX_WAIT_S: u32 = 120;
-/// The destination ("tocall") that names the software: APZ is experimental, FER for Ferrite.
-const TOCALL: [u8; 6] = *b"APZFER";
+/// The destination ("tocall") that names the software. Lodestone must not use Ferrite's registered APZFER: APZ is
+/// the APRS experimental block, LDS for Lodestone (experimental, not registered).
+pub const TOCALL: [u8; 6] = *b"APZLDS";
 /// APRS-54.3: an uncompressed position report (APRS 1.0.1 chapter 8) has at most this many characters after its
 /// symbol code: the course and speed, the altitude and the comment together.
 pub const POSITION_TAIL_MAX: usize = 43;
@@ -213,6 +220,9 @@ pub struct Rx {
     pub changed: bool,
     /// APRS-4: the station at the front of the heard list ([`AprsLive::station`] 0) is due a stored row.
     pub row: bool,
+    /// APRS-58.1: the IGate that passed third-party traffic on ([`AprsLive::station`] 1 then) is due a stored
+    /// row too: the inner station's flag above replaced its own.
+    pub row_igate: bool,
     /// APRS-36: our own frame, heard back for the first time since we sent it, and the digipeater that sent it.
     pub echo: Option<Buf<10>>,
     /// APRS-6.4: a new message to everyone (CQ, QST, ALL): who sent it and its text, for a quiet toast and the log.
@@ -228,6 +238,9 @@ pub enum Sending {
     Beacons,
     /// Everything: APRS mode on.
     All,
+    /// The ARISS profile holds C: only its one confirmed position packet may go; everything else owed is
+    /// dropped, nothing is scheduled, and heard frames elicit no ack, reply or digipeat.
+    Ariss,
 }
 
 impl Sending {
@@ -236,8 +249,9 @@ impl Sending {
     /// queued while APRS held C never keys after C is given back.
     pub fn may_send(self, what: &str) -> bool {
         match self {
-            Sending::All => true,
+            Sending::All => what != "ARISS position",
             Sending::Beacons => what == "Beacon",
+            Sending::Ariss => what == "ARISS position",
             Sending::Nothing => false,
         }
     }
@@ -405,7 +419,7 @@ pub struct AprsLive {
     dupes: [Cell<(u16, u32)>; DUPES],
     dupe_at: Cell<u8>,
     /// A frame to digipeat, waiting for its turn, and the second it may go (0 5 7 3's wait).
-    digi: Cell<Option<([u8; FRAME_MAX], u16)>>,
+    digi: RefCell<DigiAir>,
     digi_at: Cell<u32>,
     last_digi: Cell<Option<u32>>,
     last_auto: Cell<Option<u32>>,
@@ -415,6 +429,8 @@ pub struct AprsLive {
     replied_at: Cell<u8>,
     beacon_last: Cell<Option<LastBeacon>>,
     beacon_now: Cell<bool>,
+    /// The ARISS profile's one confirmed position packet is owed (consumed by the next Ariss tick).
+    ariss_now: Cell<bool>,
     /// APRS-50.1: automatic beacons sent since power-on (wrapping), for the beacon text's rate.
     beacons: Cell<u8>,
     /// APRS-27: a beacon owed after a voice transmission (kept to APRS-9's spacing, unlike "beacon now").
@@ -472,43 +488,63 @@ impl Default for AprsLive {
 }
 
 impl AprsLive {
-    pub const fn new() -> Self {
-        AprsLive {
-            heard: [const { Cell::new(None) }; HEARD_MAX as usize],
-            det: [const { Cell::new(None) }; DET],
-            out: [const { Cell::new(None) }; OUT],
-            next_id: Cell::new(1),
-            acks: [const { Cell::new(None) }; ACKS],
-            seen: [const { Cell::new((0, 0)) }; SEEN],
-            seen_at: Cell::new(0),
-            query: Cell::new(None),
-            general: Cell::new(None),
-            last_general: Cell::new(None),
-            dupes: [const { Cell::new((0, 0)) }; DUPES],
-            dupe_at: Cell::new(0),
-            digi: Cell::new(None),
-            digi_at: Cell::new(0),
-            last_digi: Cell::new(None),
-            last_auto: Cell::new(None),
-            reply_due: Cell::new(None),
-            replied: [const { Cell::new(None) }; REPLIED],
-            replied_at: Cell::new(0),
-            beacon_last: Cell::new(None),
-            beacon_now: Cell::new(false),
-            beacons: Cell::new(0),
-            after_voice: Cell::new(false),
-            waiting: Cell::new(false),
-            fix_wait: Cell::new(None),
-            on_since: Cell::new(None),
-            now_s: Cell::new(0),
-            echo: Cell::new(false),
-            echo_by: Cell::new(Buf::new()),
-            sent: SentLog::new(),
-            sent_key: Cell::new(0),
-            sending: Cell::new(Sending::Nothing),
-            readings: Cell::new((0, None, 0)),
-            notices: [const { Cell::new(None) }; NOTICES],
-            traffic: Traffic::new(),
+    pub fn new() -> Self {
+        let mut s = core::mem::MaybeUninit::uninit();
+        // SAFETY: `init_at` writes every field (`init_fields!` checks).
+        unsafe {
+            Self::init_at(s.as_mut_ptr());
+            s.assume_init()
+        }
+    }
+
+    /// [`AprsLive::new`] written in place at `p` (SBAR-23: the store holding it is made in its static, never on the
+    /// stack). The arrays are written element by element; the all-zero parts from a constant (a memset).
+    ///
+    /// # Safety
+    /// `p` must be valid for writes and aligned.
+    #[inline(always)]
+    pub unsafe fn init_at(p: *mut Self) {
+        use ferrite_core::inplace::fill;
+        // SAFETY: the caller's.
+        unsafe {
+            ferrite_core::init_fields!(p, AprsLive {
+                heard => |q| fill(q, || Cell::new(None)),
+                det => |q| fill(q, || Cell::new(None)),
+                out => |q| fill(q, || Cell::new(None)),
+                next_id: Cell::new(1),
+                acks => |q| fill(q, || Cell::new(None)),
+                seen => |q| fill(q, || Cell::new((0, 0))),
+                seen_at: Cell::new(0),
+                query: Cell::new(None),
+                general: Cell::new(None),
+                last_general: Cell::new(None),
+                dupes => |q| fill(q, || Cell::new((0, 0))),
+                dupe_at: Cell::new(0),
+                digi: RefCell::new(DigiAir::new(0)),
+                digi_at: Cell::new(0),
+                last_digi: Cell::new(None),
+                last_auto: Cell::new(None),
+                reply_due: Cell::new(None),
+                replied => |q| fill(q, || Cell::new(None)),
+                replied_at: Cell::new(0),
+                beacon_last: Cell::new(None),
+                beacon_now: Cell::new(false),
+                ariss_now: Cell::new(false),
+                beacons: Cell::new(0),
+                after_voice: Cell::new(false),
+                waiting: Cell::new(false),
+                fix_wait: Cell::new(None),
+                on_since: Cell::new(None),
+                now_s: Cell::new(0),
+                echo: Cell::new(false),
+                echo_by: Cell::new(Buf::new()),
+                sent: (const { SentLog::new() }),
+                sent_key: Cell::new(0),
+                sending: Cell::new(Sending::Nothing),
+                readings: Cell::new((0, None, 0)),
+                notices => |q| fill(q, || Cell::new(None)),
+                traffic: (const { Traffic::new() }),
+            })
         }
     }
 
@@ -716,6 +752,7 @@ impl AprsLive {
         self.clear_out();
         self.reply_due.set(None); // APRS-57
         self.beacon_now.set(false);
+        self.ariss_now.set(false);
         self.waiting.set(false);
         self.acks.iter().for_each(|a| a.set(None));
         self.query.set(None);
@@ -723,7 +760,7 @@ impl AprsLive {
         self.beacon_last.set(None);
         self.after_voice.set(false);
         self.fix_wait.set(None);
-        self.digi.set(None);
+        self.digi.borrow_mut().cancel_fill_in();
     }
 
     /// A station heard now (`h`, with the details its frame gave in `d`): to the front, its old entry (if any)
@@ -789,6 +826,16 @@ impl AprsLive {
         self.beacon_now.set(true);
     }
 
+    /// The ARISS profile's one locally confirmed position packet is owed. Any tick whose sending is not
+    /// Ariss drops it, so a request never outlives the profile that confirmed it.
+    pub fn ariss_now(&self) {
+        self.ariss_now.set(true);
+    }
+
+    pub fn ariss_cancel(&self) {
+        self.ariss_now.set(false);
+    }
+
     /// APRS-54: the battery in millivolts (0: not read yet), the MCU's temperature in whole degrees (None: not
     /// read yet) and the APRS frequency, for the values in our position reports (the firmware's each turn).
     pub fn readings(&self, battery_mv: u16, mcu_c: Option<i8>, aprs_f: Freq10) {
@@ -802,11 +849,14 @@ impl AprsLive {
 
     /// The beacon's state for the APRS card (APRS-17, APRS-20).
     pub fn beacon(&self, cfg: &AprsCfg) -> Beacon {
-        let next_s = cfg.every_min().map(|m| match self.beacon_last.get() {
-            Some(l) => (l.at_s + m as u32 * 60).saturating_sub(self.now_s.get()),
-            None => 0,
-        });
-        Beacon { waiting: self.waiting.get(), next_s: next_s.filter(|_| self.on_since.get().is_some()), digi: self.echo_by.get() }
+        let next_s = cfg.every_min().map(|m| timed_next_s(m as u32, self.beacon_last.get(), self.now_s.get()));
+        Beacon { waiting: self.waiting.get(), ariss: self.sending.get() == Sending::Ariss, next_s: next_s.filter(|_| self.on_since.get().is_some()), digi: self.echo_by.get() }
+    }
+
+    /// M3: the schedule readout's inputs, the same ones [`crate::aprs::beacon_due`] takes: the last automatic
+    /// beacon and the task's clock (seconds). No timer of its own.
+    pub fn beacon_inputs(&self) -> (Option<LastBeacon>, u32) {
+        (self.beacon_last.get(), self.now_s.get())
     }
 
     /// APRS-53: the beacon framed last went out (the APRS task calls this as it plays it): a Sent entry. APRS-9.2
@@ -835,8 +885,9 @@ impl AprsLive {
     /// `cfg` has the digipeater's settings (0 5 7, off by default: APRS-12, APRS-26).
     pub fn receive(&self, frame: &[u8], now_s: u32, me: &[u8], cfg: &AprsCfg) -> Rx {
         self.now_s.set(now_s);
-        self.traffic.set_now(now_s);
-        let mut rx = Rx::default();
+        // A row's age may have crossed what its text shows (APRS-59.6): that alone is a change the store reports.
+        let aged = self.traffic.set_now(now_s);
+        let mut rx = Rx { changed: aged, ..Rx::default() };
         let Some(f) = Frame::parse(frame) else { return rx };
         if f.info.len() > INFO_MAX {
             return rx; // APRS-25
@@ -864,10 +915,12 @@ impl AprsLive {
             }
             return rx;
         }
-        let dupe = self.dupe(&f, now_s);
-        if cfg.digi_on() && !dupe && self.sending.get() == Sending::All {
+        let ariss = self.sending.get() == Sending::Ariss;
+        let my = my.filter(|_| !ariss);
+        let dupe = !ariss && self.dupe(&f, now_s);
+        if cfg.digi_fill_in() && !dupe && self.sending.get() == Sending::All {
             if let Some(m) = my {
-                if self.digipeat(&f, m, cfg.digi_mycall()) {
+                if self.digipeat(frame, &f, m, cfg.digi_mycall()) {
                     self.digi_at.set(now_s + cfg.digi_wait_s() as u32);
                 }
             }
@@ -891,30 +944,8 @@ impl AprsLive {
         let parsed = parse::parse(&dest[..dc.len()], f.info);
         self.traffic_in(&parsed, !via.is_empty(), &call); // APRS-59
         match parsed {
-            Ok(p @ (Packet::Position { pos, comment, .. } | Packet::Object { pos, comment, .. } | Packet::Item { pos, comment, .. })) => {
-                d.device = match p {
-                    Packet::Position { mic_e: Some(m), .. } => m.device,
-                    _ => None,
-                };
-                h.pos = Some(Pos { lat: pos.lat.saturating_mul(10), lon: pos.lon.saturating_mul(10) });
-                h.sym = sym(pos.table, pos.code);
-                d.course = pos.course.map(|c| (c, pos.speed.map_or(0, |k| (k as u32 * 1852 / 1000) as u16)));
-                // in i64: `/A=999999` (any 6 digits) times 3048 passes i32 (found by fuzzing, Oct 31)
-                d.alt_m = pos.altitude.map(|ft| (ft as i64 * 3048 / 10_000) as i32);
-                d.known |= DET_COURSE;
-                // APRS-23: a weather report's fields stay at the start of the comment for the station screen.
-                for b in comment.bytes().take(40) {
-                    d.comment.push(&[b]);
-                }
-                if !d.comment.is_empty() {
-                    d.known |= DET_COMMENT;
-                }
-                rx.row = self.hear(h, d);
-                rx.changed = true;
-            }
-            Ok(Packet::Status { text, .. }) => {
-                d.comment = Buf::from(&text[..text.len().min(40)]);
-                d.known |= if d.comment.is_empty() { 0 } else { DET_COMMENT };
+            Ok(p @ (Packet::Position { .. } | Packet::Object { .. } | Packet::Item { .. } | Packet::Status { .. })) => {
+                station_details(&p, &mut h, &mut d);
                 rx.row = self.hear(h, d);
                 rx.changed = true;
             }
@@ -942,10 +973,26 @@ impl AprsLive {
             // acks from APRS-IS stations and services (SMSGTE, EMAIL-2, WXBOT) aren't lost and a message sent to
             // one isn't shown as failed when it was delivered (a review of Nov 20, 2026: these were dropped).
             Ok(Packet::ThirdParty(t)) => {
-                rx.row = self.hear(h, d);
+                // L4: keep the IGate's own due flag: the inner station's replaces `row` below, and without this
+                // the IGate that passed the traffic on would leave no stored row.
+                let igate_row = self.hear(h, d);
+                rx.row = igate_row;
                 rx.changed = true;
                 let inner = third_party_call(t.src);
-                if let (Some(mine), Some(from), Ok(Packet::Message(m))) = (my, inner, parse::parse(t.dest, t.info)) {
+                // APRS-58.1 (ferrite#577, upstream `7e525e32`): the station inside is heard too, with its own
+                // position, symbol and comment (or status), the IGate as the one that passed it on; heard last,
+                // so its row is the one stored now.
+                let ip = parse::parse(t.dest, t.info);
+                if let (Some(from), Ok(p @ (Packet::Position { .. } | Packet::Object { .. } | Packet::Item { .. } | Packet::Status { .. }))) = (inner, &ip) {
+                    let mut ih = Heard { call: from, flags: HEARD_NOW, ..h };
+                    ih.pos = None;
+                    ih.sym = Sym::Ht;
+                    let mut id = Det { call: from, via: call, comment: Buf::new(), course: None, alt_m: None, device: None, ..d };
+                    station_details(p, &mut ih, &mut id);
+                    rx.row = self.hear(ih, id);
+                    rx.row_igate = igate_row;
+                }
+                if let (Some(mine), Some(from), Ok(Packet::Message(m))) = (my, inner, ip) {
                     if to_me(m.addressee, &mine) {
                         self.to_us(&from, m, &f, dupe, now_s, &mut rx);
                         if rx.inbound.is_some() {
@@ -1108,8 +1155,8 @@ impl AprsLive {
             trace(f, &mut b);
             Answer::Text(b)
         } else if is(b"?VER") || is(b"?VER?") {
-            b.push(b"Ferrite ");
-            b.push(ferrite_core::VERSION.as_bytes());
+            b.push(b"Lodestone ");
+            b.push(ferrite_core::LODESTONE_VERSION.as_bytes());
             Answer::Text(b)
         } else if starts(b"?APRS") || is(b"?WX?") || is(b"?IGATE?") {
             return Some(None);
@@ -1185,23 +1232,35 @@ impl AprsLive {
 
     /// A fill-in digipeater (APRS-26): the first unused path entry, when it is WIDE1-1 (or our callsign, with
     /// `mycall`), becomes our call, used. True when a frame is waiting to go.
-    fn digipeat(&self, f: &Frame, me: Address, mycall: bool) -> bool {
-        let wide1 = Address::from_text(b"WIDE1-1");
-        let Some(i) = f.digis().iter().position(|d| !d.repeated) else { return false };
-        let next = &f.digis()[i];
-        if !(wide1.is_some_and(|w| next.same(&w)) || mycall && next.same(&me)) {
-            return false;
+    fn digipeat(&self, raw: &[u8], f: &Frame, me: Address, mycall: bool) -> bool {
+        self.digi.borrow_mut().queue_fill_in(raw, f, me, mycall)
+    }
+
+    /// Copy the current candidate once, into the firmware owner's existing modem buffer, only on Play.
+    pub fn full_digi(&self, input: DigiIn<'_>, now: u32, out: &mut [u8; FRAME_MAX]) -> DigiOut<usize> {
+        match aprs_digi::digi_gate(&mut self.digi.borrow_mut(), input, now) {
+            DigiOut::Play(data) => {
+                let len = data.len();
+                out[..len].copy_from_slice(data);
+                DigiOut::Play(len)
+            }
+            DigiOut::None => DigiOut::None,
+            DigiOut::Drop => DigiOut::Drop,
+            DigiOut::Unkey { id } => DigiOut::Unkey { id },
+            DigiOut::RequestKey { id, hard_limit_ms } => DigiOut::RequestKey { id, hard_limit_ms },
         }
-        let mut path = [me; uaprs::ax25::MAX_DIGIS];
-        let n = f.digis().len();
-        path[..n].copy_from_slice(f.digis());
-        let mut used = me;
-        used.repeated = true;
-        path[i] = used;
-        let mut buf = [0u8; FRAME_MAX];
-        let Some(len) = Frame::new(f.src, f.dest, &path[..n], f.info).and_then(|g| g.write(&mut buf)) else { return false };
-        self.digi.set(Some((buf, len as u16)));
-        true
+    }
+
+    pub fn full_digi_ack_owed(&self) -> bool {
+        self.acks.iter().any(|ack| ack.get().is_some())
+    }
+
+    pub fn full_digi_pending(&self) -> bool {
+        self.digi.borrow().pending()
+    }
+
+    pub fn full_digi_waiting(&self, now: u32) -> bool {
+        self.digi.borrow().waiting(now)
     }
 
     // ---- transmit ----
@@ -1211,7 +1270,21 @@ impl AprsLive {
     /// beacons and our messages wait (no [`AprsLive::tick`] meanwhile).
     pub fn paused(&self) {
         self.acks.iter().for_each(|a| a.set(None));
-        self.digi.set(None);
+        self.digi.borrow_mut().cancel_fill_in();
+    }
+
+    /// Apply the listen-only policy before draining the decoder. The scheduler can be between ticks
+    /// when the profile takes C or when its last received frames are still queued on exit.
+    pub fn ariss_rx_only(&self) {
+        self.sending.set(Sending::Ariss);
+        self.acks.iter().for_each(|a| a.set(None));
+        self.digi.borrow_mut().cancel_fill_in();
+        self.reply_due.set(None);
+        self.query.set(None);
+        self.general.set(None);
+        self.beacon_now.set(false);
+        self.after_voice.set(false);
+        self.fix_wait.set(None);
     }
 
     /// A second of the APRS task. `send`: what may go (APRS mode: all, APRS-15; beacons alone: beacons, APRS-29;
@@ -1220,12 +1293,13 @@ impl AprsLive {
     /// A frame to send is written to `out`; the caller keys slot C, plays it, unkeys.
     pub fn tick(&self, now_s: u32, send: Sending, relay_ok: bool, me: &[u8], fix: Option<Fix>, cfg: &AprsCfg, out: &mut [u8; FRAME_MAX]) -> Tick {
         self.now_s.set(now_s);
-        self.traffic.set_now(now_s);
+        // A row's age may have crossed what its text shows (APRS-59.6): that alone is a change the store reports.
+        let aged = self.traffic.set_now(now_s);
         self.sending.set(send);
-        let mut t = Tick::default();
+        let mut t = Tick { changed: aged, ..Tick::default() };
         // 0 5 7 1 turned off while a digipeat waits its turn: it doesn't go (APRS-10.1).
-        if !cfg.digi_on() {
-            self.digi.set(None);
+        if !cfg.digi_fill_in() {
+            self.digi.borrow_mut().cancel_fill_in();
         }
         // APRS-33: queries are answered only in APRS mode with automatic beacons on, and not long after they came.
         if send != Sending::All || !cfg.beacons_on() {
@@ -1238,17 +1312,44 @@ impl AprsLive {
         if self.general.get().is_some_and(|g| now_s > g.due_s + QUERY_TTL_S) {
             self.general.set(None);
         }
+        if send != Sending::Ariss {
+            self.ariss_now.set(false);
+        }
+        if send == Sending::Ariss {
+            // The profile owns C: nothing terrestrial is owed or scheduled. Acks, digipeats, queries and
+            // beacon latches are dropped; our messages wait for APRS mode. Only the one confirmed packet goes.
+            self.ariss_rx_only();
+            t.changed = self.waiting.replace(false);
+            if !self.ariss_now.replace(false) {
+                return t;
+            }
+            let Some(my) = Address::from_text(me) else {
+                return Tick { what: "ARISS: no callsign", ..t };
+            };
+            if !relay_ok {
+                return Tick { what: "ARISS: relay mismatch", ..t };
+            }
+            let Some(f) = fresh(fix, cfg) else {
+                return Tick { what: if fix.is_some() { "ARISS: old fix" } else { "ARISS: no position" }, ..t };
+            };
+            let mut info = [0u8; INFO_MAX];
+            let mut dest = TOCALL;
+            let Some(n) = position_plain(&f, cfg, &mut info, &mut dest) else { return t };
+            self.last_auto.set(Some(now_s));
+            t.changed = true;
+            return self.framed_ariss(my, &dest, &info[..n], out, t);
+        }
         if send == Sending::Beacons {
             // APRS-29: beacons alone answer nothing: acks owed and a digipeat waiting are dropped.
             self.acks.iter().for_each(|a| a.set(None));
-            self.digi.set(None);
+            self.digi.borrow_mut().cancel_fill_in();
         }
         if send == Sending::Nothing {
             // Without APRS mode nothing is sent (APRS-22 only decodes): everything owed or asked for meanwhile is
             // dropped (acks, a digipeat, Beacon now, the beacon after voice), so turning the mode on later doesn't
             // send stale ones (APRS-10.1). Our messages wait for it (LINK-45).
             self.acks.iter().for_each(|a| a.set(None));
-            self.digi.set(None);
+            self.digi.borrow_mut().cancel_fill_in();
             self.beacon_now.set(false);
             self.after_voice.set(false);
             self.on_since.set(None);
@@ -1285,15 +1386,14 @@ impl AprsLive {
                 return self.framed(my, &dest, &info[..n], "Ack", cfg, out, t);
             }
         }
-        if let Some((buf, len)) = self.digi.take() {
-            if now_s < self.digi_at.get() {
-                self.digi.set(Some((buf, len))); // 0 5 7 3's wait
-            } else if self.last_digi.get().is_none_or(|l| now_s.wrapping_sub(l) >= DIGI_GAP_S) {
+        if now_s >= self.digi_at.get() && self.digi.borrow().has_fill_in() {
+            if self.last_digi.get().is_none_or(|l| now_s.wrapping_sub(l) >= DIGI_GAP_S) {
                 self.last_digi.set(Some(now_s));
-                out[..len as usize].copy_from_slice(&buf[..len as usize]);
-                return Tick { len: len as usize, what: "Digipeat", ..t };
+                let len = self.digi.borrow_mut().take_fill_in(out);
+                return Tick { len, what: "Digipeat", ..t };
             }
             // Over the rate: dropped, not delayed (the next station will carry it).
+            self.digi.borrow_mut().cancel_fill_in();
         }
         // APRS-13.4: a message is sent as one callsign throughout, since its ack comes back to that one. The
         // callsign changed since its first try: it ends as failed (one moved on per turn, as the store hears them).
@@ -1356,7 +1456,8 @@ impl AprsLive {
                 }
             }
         }
-        let beacon = beacon || self.after_voice.get() && auto_ok;
+        // APRS-27 (ferrite#150): Beacon Off (0 5 6 1) stops the beacon after voice too; Manual, timed and smart keep it
+        let beacon = beacon || self.after_voice.get() && auto_ok && cfg.mode() != 0;
         if beacon && (auto_ok || self.beacon_now.get()) {
             // GPS-33: never a fix older than the beacon interval as current (the fixed position stands in as
             // itself, GPS-3). An automatic beacon waits for a fresh fix, then is skipped (the caller logs it); one
@@ -1392,6 +1493,17 @@ impl AprsLive {
             }
         }
         t
+    }
+
+    /// The ARISS profile's one packet: our frame with only the ARISS alias in its path (PATHS index 5),
+    /// whatever the terrestrial path setting says. FX.25 stays off for it in the firmware task.
+    fn framed_ariss(&self, me: Address, dest: &[u8; 6], info: &[u8], out: &mut [u8; FRAME_MAX], t: Tick) -> Tick {
+        debug_assert!(crate::aprs::path_ok(b"ARISS"));
+        let path = [Address::from_text(crate::aprs::PATHS[5].1[0]).unwrap_or(me)];
+        let dest = Address::from_text(dest).unwrap_or(me);
+        let len = Frame::new(me, dest, &path, info).and_then(|f| f.write(out)).unwrap_or(0);
+        self.echo.set(self.echo.get() || len > 0);
+        Tick { len, what: "ARISS position", ..t }
     }
 
     /// Our frame with 0 5 9 1's path (APRS-26).
@@ -1450,15 +1562,8 @@ fn comment_values(r: Readings, power: u8) -> (Buf<24>, [usize; 3], usize) {
     (v, ends, k)
 }
 
-/// GPS-33: the fix a beacon (or a query's answer, APRS-33) may send: never one older than the beacon interval as
-/// current; the fixed position stands in as itself (GPS-3).
-fn fresh(fix: Option<Fix>, cfg: &AprsCfg) -> Option<Fix> {
-    let max_s = cfg.every_min().map_or(u32::MAX, |m| m as u32 * 60);
-    fix.filter(|f| f.age_s == crate::gpsdata::FIXED_AGE || f.age_s as u32 <= max_s)
-}
-
 /// Our position report: the beacon's, and a position query's answer (APRS-33), with 0 5 5 3's comment and
-/// 0 5 5 6's ambiguity; with 0 5 5 7 on, a Mic-E report (APRS-52), its latitude in `dest` in place of the tocall.
+/// 0 5 5 6's ambiguity; with 0 5 5 7 set to Mic-E, a Mic-E report (APRS-52), its latitude in `dest` in place of the tocall.
 /// With 0 5 6 4 on, the values (APRS-54) follow the comment, a space between: in the uncompressed form only as
 /// many whole values as keep the report within [`POSITION_TAIL_MAX`] after its symbol (dropped from the end, the
 /// comment itself never cut); Mic-E's comment has no limit but the frame's, so there all of them.
@@ -1470,6 +1575,7 @@ fn position_info(f: &Fix, cfg: &AprsCfg, rd: Readings, info: &mut [u8], dest: &m
 /// the telemetry values go on every one.
 fn position_text(f: &Fix, cfg: &AprsCfg, text: bool, rd: Readings, info: &mut [u8], dest: &mut [u8; 6]) -> Option<usize> {
     let (vals, ends, mut k) = if cfg.telemetry { comment_values(rd, cfg.power) } else { (Buf::new(), [0; 3], 0) };
+    let limited = cfg.position_format() == 0; // uncompressed only: compressed/Mic-E have no such tail limit
     loop {
         let mut c = Buf::<{ crate::aprs::COMMENT_LEN + 25 }>::from(if text { cfg.comment_text() } else { b"" });
         if k > 0 {
@@ -1479,17 +1585,16 @@ fn position_text(f: &Fix, cfg: &AprsCfg, text: bool, rd: Readings, info: &mut [u
             c.push(&vals.as_bytes()[..ends[k - 1]]);
         }
         let n = position_with(f, cfg, c.as_bytes(), info, dest)?;
-        if k == 0 || cfg.mic_e != 0 || n <= POSITION_HEAD + POSITION_TAIL_MAX {
+        if k == 0 || !limited || n <= POSITION_HEAD + POSITION_TAIL_MAX {
             return Some(n);
         }
         k -= 1;
     }
 }
 
-/// [`position_info`] with the comment given.
-fn position_with(f: &Fix, cfg: &AprsCfg, comment: &[u8], info: &mut [u8], dest: &mut [u8; 6]) -> Option<usize> {
+fn report_of<'c>(f: &Fix, cfg: &AprsCfg, comment: &'c [u8]) -> uaprs::build::Report<'c> {
     let (table, code) = cfg.symbol_chars(); // APRS-47
-    let r = uaprs::build::Report {
+    uaprs::build::Report {
         lat: f.pos.lat / 10,
         lon: f.pos.lon / 10,
         table,
@@ -1499,24 +1604,44 @@ fn position_with(f: &Fix, cfg: &AprsCfg, comment: &[u8], info: &mut [u8], dest: 
         messaging: true,
         timestamp: None,
         comment, // APRS-50, APRS-54
-        ambiguity: cfg.ambiguity,    // APRS-51: the uncompressed form carries it
-    };
-    if cfg.mic_e == 0 {
-        return uaprs::build::position(&r, info);
+        ambiguity: cfg.ambiguity.min(4), // APRS-51
     }
-    let mut d = [0u8; 6];
-    let n = uaprs::build::mic_e(&r, 8 - cfg.mic_e, &mut d, info)?;
-    *dest = d;
-    Some(n)
 }
 
-/// APRS-33: our status report, `>Ferrite v0.8.0` (no status text is set on the radio).
+/// The ARISS profile's position: always the plain uncompressed form, whatever terrestrial format is
+/// selected, with the beacon comment and readings a manual position packet carries. `dest` stays TOCALL.
+fn position_plain(f: &Fix, cfg: &AprsCfg, info: &mut [u8], _dest: &mut [u8; 6]) -> Option<usize> {
+    uaprs::build::position(&report_of(f, cfg, cfg.comment_text()), info)
+}
+
+/// [`position_info`] with the comment given.
+fn position_with(f: &Fix, cfg: &AprsCfg, comment: &[u8], info: &mut [u8], dest: &mut [u8; 6]) -> Option<usize> {
+    let r = report_of(f, cfg, comment);
+    match cfg.position_format() {
+        1 => {
+            // Compressed cannot represent ambiguity; refuse rather than silently reveal precision.
+            if r.ambiguity != 0 { return None; }
+            uaprs::build::compressed(&r, info)
+        }
+        2 => {
+            let status = cfg.mic_e;
+            if !(1..crate::aprs::MIC_E_NAMES.len() as u8).contains(&status) { return None; }
+            let mut d = [0u8; 6];
+            let n = uaprs::build::mic_e(&r, 8 - status, &mut d, info)?;
+            *dest = d;
+            Some(n)
+        }
+        _ => uaprs::build::position(&r, info),
+    }
+}
+
+/// APRS-33: our status report, `>Lodestone v0.1.0` (no status text is set on the radio).
 fn status_info(info: &mut [u8]) -> Option<usize> {
-    let v = ferrite_core::VERSION.as_bytes();
-    let n = 9 + v.len();
+    let v = ferrite_core::LODESTONE_VERSION.as_bytes();
+    let n = 11 + v.len();
     let o = info.get_mut(..n)?;
-    o[..9].copy_from_slice(b">Ferrite ");
-    o[9..].copy_from_slice(v);
+    o[..11].copy_from_slice(b">Lodestone ");
+    o[11..].copy_from_slice(v);
     Some(n)
 }
 
@@ -1666,10 +1791,59 @@ pub fn miss_text(m: &ferrite_core::audio::uafsk::Miss, peak: u16, name: &mut Buf
     }
 }
 
+/// The event log's line for KISS frames the TNC dropped (`now` since the last line, `total` since power-on): for
+/// example "2 full, 1 busy (7 in all)". Standard KISS has no way to say this to the host, so it
+/// goes to the log (and the count never travels in the KISS stream, which would break clients).
+pub fn kiss_drops_text(now: &uaprs::kiss::Drops, total: &uaprs::kiss::Drops, text: &mut Buf<64>) {
+    let mut first = true;
+    for (n, why) in [(now.full, "full"), (now.busy, "busy"), (now.refused, "refused"), (now.short, "short")] {
+        if n > 0 {
+            if !first {
+                text.push(b", ");
+            }
+            first = false;
+            let _ = uwrite!(text, "{} {}", n, why);
+        }
+    }
+    let _ = uwrite!(text, " ({} in all)", total.total());
+}
+
 /// APRS-56.2 (decision 366): a miss goes to the event log only with an AX.25 address field; one without (chance
 /// flags in noise, far more often than a packet's lost start) is counted as noise alone.
 pub fn miss_logged(m: &ferrite_core::audio::uafsk::Miss) -> bool {
     m.addresses
+}
+
+/// What a position, object, item or status report tells about its station: into the heard entry (position,
+/// symbol) and its details (course, altitude, comment). Shared by a station heard on air and one inside
+/// third-party traffic (APRS-58.1, upstream `7e525e32`).
+fn station_details(p: &Packet, h: &mut Heard, d: &mut Det) {
+    match *p {
+        Packet::Position { pos, comment, .. } | Packet::Object { pos, comment, .. } | Packet::Item { pos, comment, .. } => {
+            d.device = match *p {
+                Packet::Position { mic_e: Some(m), .. } => m.device,
+                _ => None,
+            };
+            h.pos = Some(Pos { lat: pos.lat.saturating_mul(10), lon: pos.lon.saturating_mul(10) });
+            h.sym = sym(pos.table, pos.code);
+            d.course = pos.course.map(|c| (c, pos.speed.map_or(0, |k| (k as u32 * 1852 / 1000) as u16)));
+            // in i64: `/A=999999` (any 6 digits) times 3048 passes i32 (found by fuzzing, Oct 31)
+            d.alt_m = pos.altitude.map(|ft| (ft as i64 * 3048 / 10_000) as i32);
+            d.known |= DET_COURSE;
+            // APRS-23: a weather report's fields stay at the start of the comment for the station screen.
+            for b in comment.bytes().take(40) {
+                d.comment.push(&[b]);
+            }
+            if !d.comment.is_empty() {
+                d.known |= DET_COMMENT;
+            }
+        }
+        Packet::Status { text, .. } => {
+            d.comment = Buf::from(&text[..text.len().min(40)]);
+            d.known |= if d.comment.is_empty() { 0 } else { DET_COMMENT };
+        }
+        _ => {}
+    }
 }
 
 /// APRS-58: a third-party packet's own sender as a callsign for the message list and our acks: 1 to 9 capitals,
@@ -1681,6 +1855,17 @@ fn third_party_call(src: &[u8]) -> Option<Buf<10>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn kiss_drops_are_one_short_log_line() {
+        use uaprs::kiss::Drops;
+        let mut t = Buf::<64>::new();
+        kiss_drops_text(&Drops { full: 2, busy: 1, refused: 0, short: 0 }, &Drops { full: 5, busy: 2, refused: 0, short: 0 }, &mut t);
+        assert_eq!(core::str::from_utf8(t.as_bytes()).unwrap(), "2 full, 1 busy (7 in all)");
+        let mut t = Buf::<64>::new();
+        let all = Drops { full: 9999, busy: 9999, refused: 9999, short: 9999 };
+        kiss_drops_text(&all, &all, &mut t);
+        assert!(t.as_bytes().ends_with(b"in all)"), "the longest line still fits: {:?}", core::str::from_utf8(t.as_bytes()));
+    }
     use super::*;
 
     fn frame(src: &[u8], dest: &[u8], path: &[&[u8]], info: &[u8]) -> ([u8; FRAME_MAX], usize) {
@@ -1867,7 +2052,7 @@ mod tests {
         assert_eq!(a.beacons_sent(), 0, "framed, not yet sent");
         a.beacon_sent(21);
         let info = Frame::parse(&out[..t.len]).unwrap().info.to_vec();
-        let copy = |via: &[&[u8]]| frame(me, b"APZFER", via, &info);
+        let copy = |via: &[&[u8]]| frame(me, b"APZLDS", via, &info);
         let (f, n) = copy(&[b"VE3RSB-1*", b"WIDE2-1"]);
         let rx = a.receive(&f[..n], 22, me, &AprsCfg::DEFAULT);
         assert!(rx.echo.is_some() && rx.changed);
@@ -2273,6 +2458,48 @@ mod tests {
         assert_eq!(Frame::parse(&out[..t.len]).unwrap().info, b":VA7NET-9 :ack5");
     }
 
+    /// APRS-58.1 (ferrite#577, upstream `7e525e32`, the report's packet): the station inside third-party traffic
+    /// is heard first, with its own position and comment and the IGate as its via; the IGate is heard too,
+    /// without the inner position. RED: only the IGate is heard.
+    #[test]
+    fn a_third_party_station_is_heard_with_its_own_position() {
+        let a = AprsLive::new();
+        let cfg = AprsCfg::DEFAULT;
+        let (f, n) = frame(b"IR3UGD-15", b"APDW17", &[b"WIDE1-1"], b"}IN3XXX-11>APLRG1,TCPIP,IR3UGD-15*:=L7)^5Q6?k# !GPayload message");
+        let rx = a.receive(&f[..n], 100, b"VE3XYZ", &cfg);
+        assert!(rx.changed);
+        let s = a.station(0).unwrap();
+        assert_eq!(s.call.as_bytes(), b"IN3XXX-11", "the station inside, newest");
+        assert!(s.pos.is_some(), "its own position");
+        assert_eq!(s.comment.as_bytes(), b"Payload message");
+        assert_eq!(s.via.as_bytes(), b"IR3UGD-15*", "passed on by the IGate");
+        let g = a.station(1).unwrap();
+        assert_eq!(g.call.as_bytes(), b"IR3UGD-15", "the IGate, heard on air");
+        assert!(g.pos.is_none() && g.comment.is_empty(), "not the inner station's position or comment");
+        // A third-party message (no position) adds no station of its own.
+        let (f, n) = frame(b"VE3IGT", b"APRS", &[], b"}VA7NET-9>APRS,TCPIP,VE3IGT*::VE3ABC   :Hi{5");
+        a.receive(&f[..n], 110, b"VE3XYZ", &cfg);
+        assert_eq!(a.station(0).unwrap().call.as_bytes(), b"VE3IGT");
+        assert_eq!(a.stations(), 3);
+    }
+
+    /// APRS-58.1 (ferrite#577, upstream `7e525e32`): the IGate that passed third-party traffic on keeps its own
+    /// stored row: a packet whose inner station is due no new row still marks the IGate's due one. RED: only the
+    /// inner station's flag is kept, so the IGate's due row is lost.
+    #[test]
+    fn a_third_party_igate_keeps_its_stored_row() {
+        let a = AprsLive::new();
+        let cfg = AprsCfg::DEFAULT;
+        let (f, n) = frame(b"K1XYZ", b"APRS", &[], b"!4525.51N/07554.20W>Home");
+        assert!(a.receive(&f[..n], 1000, b"VE3XYZ", &cfg).row, "the inner station's own row first");
+        assert!(!a.receive(&f[..n], 1060, b"VE3XYZ", &cfg).row, "nothing new a minute on");
+        let (f, n) = frame(b"K1IGT", b"APDW17", &[b"WIDE1-1"], b"}K1XYZ>APRS,TCPIP,K1IGT*:!4525.51N/07554.20W>Home");
+        let rx = a.receive(&f[..n], 1100, b"VE3XYZ", &cfg);
+        assert_eq!((a.station(0).unwrap().call.as_bytes(), a.station(1).unwrap().call.as_bytes()), (&b"K1XYZ"[..], &b"K1IGT"[..]));
+        assert!(!rx.row, "the inner station, heard with the same position, is due no row");
+        assert!(rx.row_igate, "the IGate, new on air, keeps its due row");
+    }
+
     /// APRS-58: a reply-ack inside a third-party message acks ours too (APRS 1.1).
     #[test]
     fn a_third_party_reply_ack_acks_ours() {
@@ -2419,8 +2646,8 @@ mod tests {
         let t = a.tick(1, Sending::All, true, b"VE3XYZ", Some(fix()), &cfg, &mut out);
         assert_eq!(t.what, "Beacon");
         let g = Frame::parse(&out[..t.len]).unwrap();
-        assert_eq!(g.dest.call(), b"APZFER");
-        match parse::parse(b"APZFER", g.info) {
+        assert_eq!(g.dest.call(), b"APZLDS");
+        match parse::parse(b"APZLDS", g.info) {
             Ok(Packet::Position { pos, .. }) => assert!((pos.lat - 45_425_200).abs() < 200 && (pos.lon + 75_690_100).abs() < 200),
             other => panic!("{other:?}"),
         }
@@ -2445,6 +2672,25 @@ mod tests {
         let early = (201..260).filter(|&s| a.tick(s, Sending::All, true, b"VE3XYZ", Some(fix()), &cfg, &mut out).what == "Beacon").count();
         assert_eq!(early, 0, "not again until a minute after it went out");
         assert_eq!(a.tick(260, Sending::All, true, b"VE3XYZ", Some(fix()), &cfg, &mut out).what, "Beacon");
+    }
+
+    #[test]
+    fn beacon_card_countdown_matches_the_schedule_readout() {
+        let a = AprsLive::new();
+        let mut out = [0u8; FRAME_MAX];
+        let cfg = AprsCfg { beacon: 2 + 3, ..AprsCfg::DEFAULT }; // every 10 min
+        a.tick(500, Sending::All, true, b"VE3XYZ", Some(fix()), &cfg, &mut out);
+        a.beacon_last.set(Some(LastBeacon::new(500, Some(fix()))));
+        assert_eq!(a.beacon(&cfg).next_s, Some(600));
+        assert!(!a.beacon(&cfg).ariss);
+        // The clock behind the last beacon: due now on the card too, as on the readout and in beacon_due.
+        a.beacon_last.set(Some(LastBeacon::new(9_000, Some(fix()))));
+        assert!(beacon_due(&cfg, a.beacon_last.get(), 500, None));
+        assert_eq!(a.beacon(&cfg).next_s, Some(0));
+        let (last, now) = a.beacon_inputs();
+        assert_eq!(a.beacon(&cfg).next_s, Some(crate::aprs::next_beacon_s(&cfg, last, now, None).unwrap()));
+        a.tick(501, Sending::Ariss, true, b"VE3XYZ", Some(fix()), &cfg, &mut out);
+        assert!(a.beacon(&cfg).ariss);
     }
 
     #[test]
@@ -2497,6 +2743,42 @@ mod tests {
         let (f, n) = frame(b"VE3OCB-7", b"APRS", &[b"WIDE1-1", b"WIDE2-1"], b">Again");
         a.receive(&f[..n], 90, b"VE3XYZ", &AprsCfg::DEFAULT);
         assert_eq!(a.tick(90, Sending::All, true, b"VE3XYZ", None, &AprsCfg::DEFAULT, &mut out).len, 0);
+    }
+
+    #[test]
+    fn full_preference_never_enables_legacy_fill_in() {
+        let a = AprsLive::new();
+        let mut out = [0u8; FRAME_MAX];
+        let full = AprsCfg { digi: DIGI.digi | crate::aprs::DIGI_FULL, ..DIGI };
+        let me = b"VE3XYZ";
+        a.tick(9, Sending::All, true, me, None, &full, &mut out);
+        let (f, n) = frame(b"VE3OCB-7", b"APRS", &[b"WIDE1-1"], b">Direct");
+        a.receive(&f[..n], 10, me, &full);
+        assert_eq!(a.tick(10, Sending::All, true, me, None, &full, &mut out).len, 0);
+    }
+
+    #[test]
+    fn fill_in_preserves_wire_flags_and_refuses_a_trace_loop() {
+        let a = AprsLive::new();
+        let mut out = [0u8; FRAME_MAX];
+        let me = b"VE3XYZ-1";
+        a.tick(9, Sending::All, true, me, None, &DIGI, &mut out);
+        let (mut f, n) = frame(b"VE3OCB-7", b"APRS", &[b"WIDE1-1", b"WIDE2-1"], b">Walking");
+        f[6] |= 0x80;
+        f[13] &= !0x20;
+        f[27] &= !0x40;
+        a.receive(&f[..n], 10, me, &DIGI);
+        let t = a.tick(10, Sending::All, true, me, None, &DIGI, &mut out);
+        assert_eq!(t.len, n);
+        assert_eq!(&out[..14], &f[..14]);
+        assert_eq!(&out[21..n], &f[21..n]);
+
+        let (f, n) = frame(b"VE3OCB-7", b"APRS", &[b"VE3XYZ-1*", b"WIDE1-1"], b">Echo");
+        a.receive(&f[..n], 50, me, &DIGI);
+        assert_eq!(a.tick(50, Sending::All, true, me, None, &DIGI, &mut out).len, 0);
+        let (f, n) = frame(b"VE3XYZ-2", b"APRS", &[b"WIDE1-1"], b">Local source");
+        a.receive(&f[..n], 60, me, &DIGI);
+        assert_eq!(a.tick(60, Sending::All, true, me, None, &DIGI, &mut out).len, 0);
     }
 
     /// APRS-10.1: with nothing allowed to send, everything waiting or asked for is dropped (a digipeat, Beacon
@@ -2649,6 +2931,18 @@ mod tests {
         assert_eq!(a.tick(170, Sending::All, true, b"VE3XYZ", Some(fix()), &cfg, &mut out).len, 0, "once per transmission");
     }
 
+    /// APRS-27 (ferrite#150): with Beacon Off, After voice TX left on sends nothing: if it's off, it's off.
+    #[test]
+    fn no_beacon_after_voice_with_beacon_off() {
+        let a = AprsLive::new();
+        let mut out = [0u8; FRAME_MAX];
+        let cfg = AprsCfg { beacon: 0, after_voice: true, telemetry: true, ..AprsCfg::DEFAULT };
+        a.after_voice();
+        for t in [100, 131, 200] {
+            assert_eq!(a.tick(t, Sending::All, true, b"VE3XYZ", Some(fix()), &cfg, &mut out).len, 0, "nothing at {t}");
+        }
+    }
+
     /// The information field of the frame `tick` wrote.
     fn sent(out: &[u8; FRAME_MAX], t: &Tick) -> std::vec::Vec<u8> {
         Frame::parse(&out[..t.len]).unwrap().info.to_vec()
@@ -2682,7 +2976,7 @@ mod tests {
         let n = position_info(&fix(), &AprsCfg { telemetry: false, ..cfg }, rd, &mut info, &mut [0; 6]).unwrap();
         assert_eq!(&info[..n], b"=4525.51N/07541.41W[Ferrite");
         // Mic-E: the same values after its comment, read back as the comment
-        let mic = AprsCfg { mic_e: 2, power: 1, ..cfg };
+        let mic = AprsCfg { mic_e: 2, position_format: crate::aprs::POS_FMT_MICE, power: 1, ..cfg };
         let mut d = [0u8; 6];
         let n = position_info(&fix(), &mic, rd, &mut info, &mut d).unwrap();
         let Ok(Packet::Position { comment, .. }) = parse::parse(&d, &info[..n]) else { panic!("{:?}", &info[..n]) };
@@ -2717,7 +3011,7 @@ mod tests {
         assert!(tail(&cfg, &fix(), &mut info).len() <= POSITION_TAIL_MAX);
         // Mic-E: the longest comment, moving, all three
         cfg.comment = [b'x'; crate::aprs::COMMENT_LEN];
-        let n = position_info(&moving, &AprsCfg { mic_e: 1, ..cfg }, rd, &mut info, &mut [0; 6]).unwrap();
+        let n = position_info(&moving, &AprsCfg { mic_e: 1, position_format: crate::aprs::POS_FMT_MICE, ..cfg }, rd, &mut info, &mut [0; 6]).unwrap();
         assert!(info[..n].ends_with(std::format!("{} 8.1V 24C 9W", "x".repeat(40)).as_bytes()));
     }
 
@@ -2871,12 +3165,12 @@ mod tests {
         assert!(info[..n].ends_with(&[b'x'; 40]) && n < INFO_MAX);
     }
 
-    /// APRS-52, APRS-52.1, APRS-52.2: with 0 5 5 7 on, the beacon and a position query's answer go out as Mic-E with that status: the
+    /// APRS-52, APRS-52.1, APRS-52.2: with 0 5 5 7 set to Mic-E, the beacon and a position query's answer go out as Mic-E with 0 5 5 8's status: the
     /// latitude in the destination in place of the tocall, our callsign, SSID and path as before, the comment and
     /// ambiguity kept; a message and a status answer keep the tocall.
     #[test]
     fn mic_e_beacons_and_answers() {
-        let mut cfg = AprsCfg { beacon: 9, mic_e: 2, ambiguity: 1, ..AprsCfg::DEFAULT }; // En route
+        let mut cfg = AprsCfg { beacon: 9, mic_e: 2, position_format: crate::aprs::POS_FMT_MICE, ambiguity: 1, ..AprsCfg::DEFAULT }; // En route
         cfg.comment[..7].copy_from_slice(b"Ferrite");
         let mut out = [0u8; FRAME_MAX];
         let check = |out: &[u8], len: usize| {
@@ -2918,7 +3212,7 @@ mod tests {
     fn mic_e_comment_protected() {
         let mut info = [0u8; INFO_MAX];
         for (c, pad) in [(&b"]Ferrite"[..], 1), (b"abc} here", 2), (b"Ferrite", 0)] {
-            let mut cfg = AprsCfg { mic_e: 1, ..AprsCfg::DEFAULT };
+            let mut cfg = AprsCfg { mic_e: 1, position_format: crate::aprs::POS_FMT_MICE, ..AprsCfg::DEFAULT };
             cfg.comment[..c.len()].copy_from_slice(c);
             let mut dest = TOCALL;
             let n = position_info(&fix(), &cfg, (0, None, 0), &mut info, &mut dest).unwrap();
@@ -2927,6 +3221,51 @@ mod tests {
             assert!(comment.bytes().eq(c.iter().copied()) && pos.altitude.is_none());
         }
     }
+
+    #[test]
+    fn position_format_compressed_and_uncompressed() {
+        let mut out = [0u8; FRAME_MAX];
+        let a = AprsLive::new();
+        a.beacon_now();
+        let mut cfg = AprsCfg { beacon: 9, position_format: 1, ..AprsCfg::DEFAULT };
+        cfg.comment[..4].copy_from_slice(b"TEST");
+        let t = a.tick(0, Sending::All, true, b"VE3XYZ-7", Some(fix()), &cfg, &mut out);
+        assert_eq!(t.what, "Beacon");
+        let g = Frame::parse(&out[..t.len]).unwrap();
+        assert_eq!(g.dest.call(), TOCALL, "compressed keeps normal tocall");
+        let Ok(uaprs::parse::Packet::Position { pos, comment, .. }) = uaprs::parse::parse(g.dest.call(), g.info) else { panic!("{:?}", g.info) };
+        assert_eq!(pos.format, uaprs::parse::Format::Compressed);
+        assert!(comment.bytes().eq(b"TEST".iter().copied()));
+
+        let a = AprsLive::new();
+        a.beacon_now();
+        let mut cfg_u = AprsCfg { beacon: 9, ..AprsCfg::DEFAULT };
+        cfg_u.comment[..4].copy_from_slice(b"TEST");
+        let t = a.tick(0, Sending::All, true, b"VE3XYZ-7", Some(fix()), &cfg_u, &mut out);
+        let g = Frame::parse(&out[..t.len]).unwrap();
+        let Ok(uaprs::parse::Packet::Position { pos, .. }) = uaprs::parse::parse(g.dest.call(), g.info) else { panic!() };
+        assert_eq!(pos.format, uaprs::parse::Format::Uncompressed);
+    }
+
+    #[test]
+    fn position_format_refuses_precision_leak() {
+        let mut out = [0u8; FRAME_MAX];
+        let a = AprsLive::new();
+        a.beacon_now();
+        let cfg = AprsCfg { beacon: 9, position_format: 1, ambiguity: 2, ..AprsCfg::DEFAULT };
+        let t = a.tick(0, Sending::All, true, b"VE3XYZ-7", Some(fix()), &cfg, &mut out);
+        assert_eq!(t.len, 0, "compressed+ambiguity must not transmit");
+    }
+
+    #[test]
+    fn position_format_drops_stale_pending_frame() {
+        // A queued position build must not leak old precision after format/ambiguity becomes incompatible.
+        let mut info = [0u8; INFO_MAX];
+        let mut dest = [0u8; 6];
+        let cfg = AprsCfg { position_format: 1, ambiguity: 2, ..AprsCfg::DEFAULT };
+        assert!(position_text(&fix(), &cfg, true, (0, None, 0), &mut info, &mut dest).is_none());
+    }
+
 
     /// APRS-33: each directed query's answer, exactly: ?APRSP and ?APRS? our position, ?APRSS a status naming the
     /// firmware, ?APRSD the stations heard direct, ?APRSH a station's count, ?APRST and ?PING? the path as heard,
@@ -2944,7 +3283,7 @@ mod tests {
         let pos = b"=4525.51N/07541.41W[";
         assert_eq!(ask(&a, b"?APRSP", &[], 100), reply(pos));
         assert_eq!(ask(&a, b"?APRS?", &[], 200), reply(pos));
-        let ver = std::format!("Ferrite {}", ferrite_core::VERSION);
+        let ver = std::format!("Lodestone {}", ferrite_core::LODESTONE_VERSION);
         assert_eq!(ask(&a, b"?APRSS", &[], 300), reply(std::format!(">{ver}").as_bytes()));
         assert_eq!(ask(&a, b"?APRSD", &[], 400), reply(b":VE3KPW-9 :Directs= VE3KPW-9 VE3OCB-7"));
         assert_eq!(ask(&a, b"?APRSH VE3OCB-7", &[], 500), reply(b":VE3KPW-9 :VE3OCB-7 heard 1x, last 8 min ago"));
@@ -2965,6 +3304,74 @@ mod tests {
         // Plain text starting with ? is a message.
         let (f, n) = frame(b"VE3KPW-9", b"APDR16", &[], b":VE3XYZ-7 :?? where are you");
         assert!(a.receive(&f[..n], 1300, b"VE3XYZ-7", &cfg).inbound.is_some());
+    }
+
+    /// M2 (fix round 1): in Auto with a fixed position, the four sending paths wait while the receiver is
+    /// powered and send the fixed position once it is off: the timed beacon, Beacon now, a query's answer and
+    /// the general (ARISS) answer. RED: the unpowered paths send nothing too.
+    #[test]
+    fn auto_beacon_paths_wait_powered_send_unpowered() {
+        use crate::gpsdata::{auto_step, FIXED_AGE};
+        // The fix the beacon paths get in Auto with a fixed position: nothing while the receiver is powered,
+        // the fixed position standing in once it is off.
+        fn beacon_fix(powered: bool) -> Option<crate::data::Fix> {
+            let mut app = crate::App::new(crate::tests::set(), crate::tests::alert());
+            app.set.gps = crate::settings::GPS_AUTO;
+            app.set.aprs_fixed = false;
+            app.set.fixed_on = true;
+            app.set.fixed = crate::data::Pos { lat: 454_252_000, lon: -756_901_000 };
+            app.set.clock_gps = powered;
+            let s = crate::sample::Sample::new();
+            s.fix.set(None); // no fix received: the receiver searches (powered) or is off
+            auto_step(&mut app, &s, false, if powered { 0 } else { 61_000 });
+            let standin = Some(crate::data::Fix { age_s: FIXED_AGE, ..fix() });
+            let f = app.beacon_fix(standin);
+            assert_eq!(f.is_some(), !powered, "powered={powered}: the fix decision");
+            f
+        }
+        let mut out = [0u8; FRAME_MAX];
+        let me = b"VE3XYZ-7";
+        // The timed beacon (every minute).
+        let cfg = AprsCfg { beacon: 2, ..AprsCfg::DEFAULT };
+        let a = AprsLive::new();
+        let t = a.tick(120, Sending::All, true, me, beacon_fix(true), &cfg, &mut out);
+        assert_eq!((t.what, t.len), ("Beacon: waiting for a fix", 0), "powered: waits");
+        let a = AprsLive::new();
+        let t = a.tick(120, Sending::All, true, me, beacon_fix(false), &cfg, &mut out);
+        assert_eq!(t.what, "Beacon", "unpowered: the fixed position goes out");
+        assert!(t.len > 0);
+        // Beacon now.
+        let a = AprsLive::new();
+        a.beacon_now();
+        let t = a.tick(120, Sending::All, true, me, beacon_fix(true), &cfg, &mut out);
+        assert_eq!((t.what, t.len), ("Beacon: no position", 0), "powered: refused at once");
+        let a = AprsLive::new();
+        a.beacon_now();
+        let t = a.tick(120, Sending::All, true, me, beacon_fix(false), &cfg, &mut out);
+        assert_eq!(t.what, "Beacon", "unpowered: sent");
+        // A directed query's answer (?APRSP).
+        let mut ask = |a: &AprsLive, fix: Option<crate::data::Fix>| {
+            let (f, n) = frame(b"VE3KPW-9", b"APDR16", &[], b":VE3XYZ-7 :?APRSP");
+            a.receive(&f[..n], 100, me, &cfg);
+            a.tick(101, Sending::All, true, me, fix, &cfg, &mut out)
+        };
+        let a = AprsLive::new();
+        let t = ask(&a, beacon_fix(true));
+        assert_eq!(t.len, 0, "powered: no answer without a fix");
+        let a = AprsLive::new();
+        let t = ask(&a, beacon_fix(false));
+        assert_eq!(t.what, "Query reply", "unpowered: answered from the fixed position");
+        // A general query's answer (?APRS?, the ARISS path too).
+        let mut general = |a: &AprsLive, fix: Option<crate::data::Fix>| {
+            let (f, n) = frame(b"VE3OCB", b"APRS", &[b"WIDE1-1", b"WIDE2-1"], b"?APRS?");
+            a.receive(&f[..n], 100, me, &cfg);
+            // By answer, not by length: the first automatic beacon goes out in the same window.
+            (101..400u32).map(|s| a.tick(s, Sending::All, true, me, fix, &cfg, &mut out)).find(|t| t.what == "Query reply")
+        };
+        let a = AprsLive::new();
+        assert!(general(&a, beacon_fix(true)).is_none(), "powered: no answer without a fix");
+        let a = AprsLive::new();
+        assert!(general(&a, beacon_fix(false)).is_some(), "unpowered: answered");
     }
 
     /// APRS-33 with APRS-9: answers are automatic transmissions, 30 s apart; one waits at a time (a second query
@@ -3148,11 +3555,43 @@ mod tests {
     }
 
     #[test]
+    fn restore_fills_to_heard_max_and_stops() {
+        let live = AprsLive::new();
+        for i in 0..=HEARD_MAX {
+            let call = std::format!("VE3{i:03}");
+            let station = Station {
+                call: Buf::from(call.as_bytes()),
+                sym: Sym::Home,
+                pos: None,
+                ago_s: AGO_UNKNOWN,
+                via: Buf::new(),
+                course: None,
+                alt_m: None,
+                times: i + 1,
+                comment: Buf::new(),
+                msg: Buf::new(),
+                msg_min: None,
+                msg_to: Default::default(),
+                fx25: None,
+                device: None,
+            };
+            live.restore(&station, u32::from(i), 50);
+        }
+        assert_eq!(live.stations(), HEARD_MAX);
+        for i in 0..HEARD_MAX {
+            let station = live.station(i).unwrap();
+            assert_eq!(station.call.as_bytes(), std::format!("VE3{i:03}").as_bytes());
+            assert_eq!(station.times, i + 1);
+            assert_eq!(live.row_of(i), Some((u32::from(i), DET_ALL)));
+        }
+    }
+
+    #[test]
     fn size() {
         let n = core::mem::size_of::<AprsLive>();
         std::println!("AprsLive: {n} B, heard entry {} B, out {} B", core::mem::size_of::<Option<Heard>>(), core::mem::size_of::<Option<Out>>());
         std::println!("Traffic: {} B (APRS-59)", core::mem::size_of::<Traffic>());
-        // 50 stations (decision 246) and Traffic's ring (decision 463: 6,824 B before it, 7,872 B on the host with it)
+        // Leave room for Traffic and the shared digipeater state while retaining the host budget.
         assert!(n <= 8_000, "{n}");
     }
 
@@ -3205,5 +3644,104 @@ mod tests {
         assert!(miss_logged(&m));
         // no address field to read: noise, not logged
         assert!(!miss_logged(&Miss { len: 21, addresses: false, fx25: false, head }));
+    }
+
+    /// The ARISS one-shot: plain uncompressed AX.25 through the shared builders, only ARISS in the path,
+    /// whatever the terrestrial format and path settings say, and exactly one packet per confirmation.
+    #[test]
+    fn ariss_position_frame_plain_ax25() {
+        let mut cfg = AprsCfg { beacon: 9, mic_e: 2, ambiguity: 1, ..AprsCfg::DEFAULT };
+        cfg.comment[..7].copy_from_slice(b"Ferrite");
+        let a = AprsLive::new();
+        let mut out = [0u8; FRAME_MAX];
+        // Nothing owed: an Ariss tick sends nothing and schedules nothing.
+        let t = a.tick(0, Sending::Ariss, true, b"VE3XYZ-7", Some(fix()), &cfg, &mut out);
+        assert_eq!(t.len, 0);
+        a.ariss_now();
+        let t = a.tick(1, Sending::Ariss, true, b"VE3XYZ-7", Some(fix()), &cfg, &mut out);
+        assert_eq!(t.what, "ARISS position");
+        assert!(Sending::Ariss.may_send(t.what) && !Sending::Ariss.may_send("Beacon"));
+        assert!(!Sending::All.may_send(t.what), "a waiting ISS frame cannot leave on terrestrial APRS");
+        let g = Frame::parse(&out[..t.len]).unwrap();
+        assert_eq!(g.dest.call(), &TOCALL[..]); // plain form keeps the tocall, never a Mic-E latitude dest
+        let digis: std::vec::Vec<_> = g.digis().iter().map(|d| std::vec::Vec::from(d.call())).collect();
+        assert_eq!(digis, [b"ARISS".to_vec()]);
+        let Ok(uaprs::parse::Packet::Position { pos, mic_e, comment, .. }) = uaprs::parse::parse(g.dest.call(), g.info) else { panic!("{:?}", g.info) };
+        assert!(mic_e.is_none());
+        assert_eq!(pos.ambiguity, 1); // the operator's privacy setting is preserved
+        assert!(comment.bytes().eq(b"Ferrite".iter().copied()));
+        // Consumed: a second tick sends nothing without a fresh confirmation.
+        let t = a.tick(2, Sending::Ariss, true, b"VE3XYZ-7", Some(fix()), &cfg, &mut out);
+        assert_eq!(t.len, 0);
+        // No position: refused with a reason, and the request is spent, not retried.
+        a.ariss_now();
+        let t = a.tick(3, Sending::Ariss, true, b"VE3XYZ-7", None, &cfg, &mut out);
+        assert_eq!((t.len, t.what), (0, "ARISS: no position"));
+        let t = a.tick(4, Sending::Ariss, true, b"VE3XYZ-7", Some(fix()), &cfg, &mut out);
+        assert_eq!(t.len, 0);
+        // FX.25 stays off for this frame whatever 0 5 9 5 says.
+        assert_eq!(AprsCfg { fx25: 16, ..cfg }.fx25_for("ARISS position"), 0);
+    }
+
+    /// While the profile holds C, a heard packet earns no ack, no query reply and no digipeat, and a
+    /// terrestrial beacon latch does not survive into or out of the profile.
+    #[test]
+    fn ariss_rx_no_ack_retry_or_digi() {
+        let cfg = AprsCfg { beacon: 9, digi: crate::aprs::DIGI_ON, ..AprsCfg::DEFAULT };
+        let a = AprsLive::new();
+        let mut out = [0u8; FRAME_MAX];
+        a.tick(0, Sending::Ariss, true, b"VE3XYZ-7", Some(fix()), &cfg, &mut out);
+        // A message to us (would owe an ack), a position query, and a WIDE1-1 frame (a fill-in digi candidate).
+        let (f, n) = frame(b"VE3KPW-9", b"APDR16", &[b"WIDE1-1"], b":VE3XYZ-7 :hello{12");
+        a.receive(&f[..n], 10, b"VE3XYZ-7", &cfg);
+        let (f, n) = frame(b"VE3KPW-9", b"APDR16", &[b"WIDE1-1"], b":VE3XYZ-7 :?APRSP");
+        a.receive(&f[..n], 11, b"VE3XYZ-7", &cfg);
+        let (f, n) = frame(b"VE3KPW-9", b"APDR16", &[b"WIDE1-1"], b"!4525.36N/07541.46W>");
+        a.receive(&f[..n], 12, b"VE3XYZ-7", &cfg);
+        a.beacon_now();
+        for s in 13..40 {
+            let t = a.tick(s, Sending::Ariss, true, b"VE3XYZ-7", Some(fix()), &cfg, &mut out);
+            assert_eq!(t.len, 0, "tick {s} sent {}", t.what);
+        }
+        // Stations were still heard while listening.
+        assert!(a.station(0).is_some());
+    }
+
+    #[test]
+    fn ariss_rx_cannot_queue_terrestrial_replies() {
+        let cfg = reply_cfg(b"");
+        for info in [&b":VE3XYZ-7 :?APRSP"[..], &b"?APRS?"[..], &b":VE3XYZ-7 :hello{12"[..]] {
+            let a = AprsLive::new();
+            let mut out = [0; FRAME_MAX];
+            let me = b"VE3XYZ-7";
+            a.tick(0, Sending::Ariss, true, me, Some(fix()), &cfg, &mut out);
+            let (f, n) = frame(b"VE3KPW-9", b"APDR16", &[], info);
+            a.receive(&f[..n], 10, me, &cfg);
+            assert!(a.station(0).is_some());
+            assert!(a.reply_due.get().is_none());
+            assert!(a.query.get().is_none());
+            assert!(a.general.get().is_none());
+            a.tick(11, Sending::Ariss, true, me, Some(fix()), &cfg, &mut out);
+            let t = a.tick(12, Sending::All, true, me, Some(fix()), &cfg, &mut out);
+            assert_eq!(t.len, 0, "ARISS RX queued {}", t.what);
+            assert!(a.reply_now(30).is_none(), "ARISS RX queued an auto-reply");
+        }
+    }
+
+    /// A confirmed request never outlives the profile: any non-Ariss tick drops it, so it cannot key a
+    /// later profile or the terrestrial channel.
+    #[test]
+    fn ariss_stale_profile_request_dropped() {
+        let cfg = AprsCfg { beacon: 9, ..AprsCfg::DEFAULT };
+        let a = AprsLive::new();
+        let mut out = [0u8; FRAME_MAX];
+        a.ariss_now();
+        a.tick(0, Sending::Nothing, true, b"VE3XYZ-7", Some(fix()), &cfg, &mut out);
+        let t = a.tick(1, Sending::Ariss, true, b"VE3XYZ-7", Some(fix()), &cfg, &mut out);
+        assert_eq!(t.len, 0);
+        a.ariss_now();
+        a.tick(2, Sending::All, true, b"VE3XYZ-7", Some(fix()), &cfg, &mut out);
+        let t = a.tick(3, Sending::Ariss, true, b"VE3XYZ-7", Some(fix()), &cfg, &mut out);
+        assert_eq!(t.len, 0);
     }
 }

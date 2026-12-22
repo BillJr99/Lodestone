@@ -123,6 +123,11 @@ impl AprsSim {
         self.now_s.get()
     }
 
+    /// M3: the schedule readout's inputs: the last automatic beacon and the task's clock (seconds).
+    pub fn beacon_inputs(&self) -> (Option<LastBeacon>, u32) {
+        (self.beacon_last.get(), self.now_s.get())
+    }
+
     fn push(&self, l: Live) {
         for i in (1..LIVE).rev() {
             self.live[i].set(self.live[i - 1].get());
@@ -192,6 +197,9 @@ impl AprsSim {
         self.beacon_now.set(true);
     }
 
+    /// The ARISS one-shot: the simulator keys nothing, so the request is accepted and spent.
+    pub fn ariss_now(&self) {}
+
     /// A beacon asked for and not yet sent (tests).
     #[cfg(test)]
     pub fn beacon_asked(&self) -> bool {
@@ -255,8 +263,9 @@ impl AprsSim {
     /// for distance and smart beacons (APRS-24).
     pub fn tick(&self, now_s: u32, on: bool, relay_ok: bool, known: &dyn Fn(&[u8]) -> bool, fix: Option<Fix>) -> AprsNews {
         self.now_s.set(now_s);
-        self.traffic.set_now(now_s);
-        let mut news = AprsNews::default();
+        // A row's age may have crossed what its text shows (APRS-59.6): that alone is a change the store reports.
+        let aged = self.traffic.set_now(now_s);
+        let mut news = AprsNews { changed: aged, ..AprsNews::default() };
         // APRS-53.1: the last beacon heard back through the iGate
         if self.echo_s.get().is_some_and(|t| now_s >= t) {
             self.echo_s.set(None);
@@ -264,7 +273,7 @@ impl AprsSim {
         }
         if !on {
             self.on_since.set(None);
-            news.changed = self.waiting.replace(false);
+            news.changed |= self.waiting.replace(false);
             return news;
         }
         let since = *self.on_since.get().get_or_insert(now_s);
@@ -363,4 +372,20 @@ fn sample_sent() -> SentLog {
         }
     }
     l
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// APRS-59.6: an age crossing what its row shows is a change the store reports even with APRS off, so the
+    /// Traffic page redraws while it is only being read.
+    #[test]
+    fn age_crossing_counts_with_aprs_off() {
+        let a = AprsSim::new();
+        a.traffic.set_now(4_000);
+        a.traffic.push(crate::aprs_traffic::Kind::Message, true, b"VE3KPW-9", b"VA7FER-9", b"ack 12");
+        a.tick(4_240, false, false, &|_| false, None); // 4 min
+        assert!(a.tick(4_300, false, false, &|_| false, None).changed, "4 min to 5 min");
+    }
 }

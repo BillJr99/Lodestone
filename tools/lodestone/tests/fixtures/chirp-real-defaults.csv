@@ -1,0 +1,20 @@
+Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq,cToneFreq,DtcsCode,DtcsPolarity,RxDtcsCode,CrossMode,Mode,TStep,Skip,Power,Comment,URCALL,RPT1CALL,RPT2CALL,DVCODE
+1,Default Fill,146.520000,,0.000000,,88.5,88.5,023,NN,023,Tone->Tone,FM,5.00,,50W,Tone blank wins,,,,$
+2,RX Only,146.940000,off,0.000000,,88.5,88.5,023,NN,023,Tone->Tone,FM,5.00,,50W,TX inhibited in CHIRP,,,,$
+3,Two Meter Rptr,146.880000,-,0.600000,TSQL,,88.5,023,NN,023,Tone->Tone,FM,5.00,,50W,TSQL both ways,,,,$
+4,Cross R Tone,146.610000,-,0.600000,Cross,88.5,100.0,023,NN,023,->Tone,FM,5.00,,50W,RX CTCSS only,,,,$
+5,Cross R DCS,146.640000,-,0.600000,Cross,88.5,88.5,023,NN,047,->DTCS,FM,5.00,,50W,RX DCS only,,,,$
+6,Cross T DCS,146.670000,-,0.600000,Cross,88.5,88.5,054,NN,023,DTCS->,FM,5.00,,50W,TX DCS only,,,,$
+7,Cross T Tone,146.700000,-,0.600000,Cross,110.9,88.5,023,NN,023,Tone->,FM,5.00,,50W,TX CTCSS only,,,,$
+8,Cross D2T,146.730000,-,0.600000,Cross,88.5,123.0,067,NR,023,DTCS->Tone,FM,5.00,,50W,Both sides,,,,$
+9,DCS Same,446.000000,,0.000000,DTCS,,88.5,067,NR,023,DTCS->DTCS,FM,5.00,,50W,RxDtcsCode ignored,,,,$
+10,Priority,146.760000,,0.000000,,88.5,88.5,023,NN,023,Tone->Tone,FM,5.00,P,50W,Priority scan,,,,$
+11,Short DCS,446.025000,,0.000000,DTCS,,88.5,23,NN,023,DTCS->DTCS,FM,5.00,,50W,Lost leading zero,,,,$
+12,Ünïcode名,446.050000,,0.000000,,88.5,88.5,023,NN,023,Tone->Tone,FM,5.00,,50W,Name gets altered,,,,$
+13,Six Meter Rptr,53.130000,-,1.000000,,88.5,88.5,023,NN,023,Tone->Tone,FM,5.00,,50W,HF must be simplex,,,,$
+14,23cm Repeater,1282.000000,-,8.000000,,88.5,88.5,023,NN,023,Tone->Tone,FM,5.00,,50W,TX above 1000 MHz,,,,$
+15,LF FM,7.200000,,0.000000,,88.5,88.5,023,NN,023,Tone->Tone,FM,5.00,,50W,FM under 18 MHz,,,,$
+16,Sixty Meter,5.330500,,0.000000,,88.5,88.5,023,NN,023,Tone->Tone,FM,5.00,,50W,No 60 m FM band,,,,$
+17,CW Sub Band,144.050000,,0.000000,,88.5,88.5,023,NN,023,Tone->Tone,FM,5.00,,50W,CW only sub-band,,,,$
+18,TSQL R,446.075000,,0.000000,TSQL-R,,88.5,023,NN,023,Tone->Tone,FM,5.00,,50W,Unknown tone word,,,,$
+19,Plus Zero,446.100000,+,0.000000,,88.5,88.5,023,NN,023,Tone->Tone,FM,5.00,,50W,Duplex plus no offset,,,,$

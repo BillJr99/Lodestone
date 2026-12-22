@@ -18,3 +18,4 @@ First prototype.
   smart beaconing safe with any settings; SSID masked when written.
 - Smaller: `Frame::emit_tnc2` without `core::fmt`; hex without `from_str_radix`; `nmea` and `ultimeter` features.
 - KISS TNC support: `kiss::Params` (host settings, flags for uafsk) and `kiss::Access` (p-persistence).
+- Connected mode (`conn`): digipeater paths (up to two, reversed for replies, H bits honored), link reset on a bad N(R), FRMR, unexpected UA or SABM while connected (`Event::Reset { lost }`), `t1_ms`, and shared frame vectors in `tests/vectors/conn.txt`.

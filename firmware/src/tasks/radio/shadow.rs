@@ -15,14 +15,14 @@ const KEPT: [u8; 1] = [reg::AF_OUT];
 pub(super) struct Shadow([Option<u16>; KEPT.len()]);
 
 /// Bench builds: the bus's reads and writes, and the writes skipped, since boot (the cable log's `bk bus` line).
-#[cfg(feature = "bench")]
+#[cfg(feature = "bench-core")]
 pub static COUNTS: [core::sync::atomic::AtomicU32; 3] = [const { core::sync::atomic::AtomicU32::new(0) }; 3];
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "bench-core")]
 fn count(i: usize) {
     COUNTS[i].fetch_add(1, core::sync::atomic::Ordering::Relaxed);
 }
-#[cfg(not(feature = "bench"))]
+#[cfg(not(feature = "bench-core"))]
 fn count(_: usize) {}
 
 /// A chip's bus through its shadow.

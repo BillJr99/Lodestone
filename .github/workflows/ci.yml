@@ -1,8 +1,10 @@
+# Manual only: this private repo spends no hosted Actions minutes. The landing gate runs on the
+# maintainer's build host (tools/lodestone/gate.sh full) and covers every step below.
 name: ci
-# Paused: CI moves to the local Forgejo (Oct 22, 2026). The digital modes are in digimodes/ now, so no token is
-# needed. To run it here again, restore the triggers:
-#   on: [push, pull_request]
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -11,6 +13,9 @@ jobs:
       # rust-toolchain.toml picks the pinned nightly and its components.
       - run: rustup show active-toolchain || rustup toolchain install
       - run: cargo test
+      - run: cargo test -p ferrite-app
+      - run: cargo test -p ferrite-app --no-default-features
+      - run: cargo test -p ferrite-core
       # The bench commands (decision 151): the host crates with and without the `bench` feature.
       - run: cargo test --features ferrite-app/bench,ferrite-radio/bench,ferrite-sim/bench
       - run: cargo test -p uradio-bus -p bk4829 -p si4732 -p st7789 -p w25q -p keypad -p nmea --all-features  # the drivers with their tx and mock features
@@ -18,11 +23,10 @@ jobs:
       - run: cargo clippy --all-targets --features ferrite-app/bench,ferrite-radio/bench,ferrite-sim/bench -- -D warnings
       - run: cargo fw-clippy -- -D warnings
       - run: cargo fw-clippy --features tx -- -D warnings
-      - run: cargo fw-clippy --features tx-dry -- -D warnings  # tx + bench + dry
+      - run: cargo fw-clippy --features tx-bench -- -D warnings
       - run: cargo fw-clippy --features bench -- -D warnings
-      - run: cargo fw-bringup  # the first image on a new radio (bench commands in); not in the per-change checks
+      - run: cargo fw-bringup  # the first image on a new radio, with bench commands
       - run: cargo fw --features tx  # a user build: no bench commands
-      - run: cargo fw --features tx-dry  # the first transmit build on a radio: PA drive held at 0, bench commands in
       - run: cargo fw  # last, so the size below is the receive-only image's
       - name: Size, and no core::fmt in the image
         run: |
@@ -30,3 +34,54 @@ jobs:
           ELF=target/thumbv7em-none-eabihf/release/ferrite
           $BIN/llvm-size $ELF | tee -a $GITHUB_STEP_SUMMARY
           ! $BIN/llvm-nm $ELF | grep -q 'core..fmt'
+  companion-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      # The Android SDK, Gradle and its cache, and Robolectric's android-all jars, so a cold run
+      # does not pay the downloads again (maven central has answered 429 for the jars).
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/lodestone-companion
+            ~/.m2/repository
+          # Hash the build and dependency definitions only: a Companion source edit must not
+          # bust the SDK, Gradle and Robolectric jars. restore-keys falls back to the last
+          # cache for this runner when the key changes.
+          key: companion-tests-${{ runner.os }}-${{ hashFiles('companion/**/*.gradle.kts', 'companion/gradle/**', '.github/workflows/ci.yml') }}
+          restore-keys: |
+            companion-tests-${{ runner.os }}-
+      - name: Install the Android SDK
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq unzip curl
+          export ANDROID_HOME="$HOME/.cache/lodestone-companion/sdk"
+          # A warm cache already holds the command-line tools: never mv over them (it nests
+          # or fails with "Directory not empty").
+          if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            mkdir -p "$ANDROID_HOME/cmdline-tools"
+            curl -fsSL -o /tmp/clt.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q /tmp/clt.zip -d /tmp/clt
+            mv /tmp/clt/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
+          fi
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" "platform-tools" >/dev/null
+      # Google's Maven Central mirror answers when the canonical repo.maven.apache.org returns
+      # 429 (Robolectric's android-all jars). The init script rewrites it in the repositories
+      # Gradle and Robolectric see; see tools/ci/companion-mirror.gradle.
+      - name: Run the Companion app unit tests
+        run: |
+          # companion-inner.sh sets GRADLE_USER_HOME to the cached Gradle home, so Gradle
+          # picks up the mirror init script installed into its init.d.
+          init="$HOME/.cache/lodestone-companion/gradle/init.d"
+          mkdir -p "$init"
+          cp "$COMPANION_INIT_SCRIPT" "$init/mirror.gradle"
+          tools/lodestone/companion-inner.sh test
+        env:
+          # Robolectric fetches its android-all jars from here; the mirror answers when the
+          # canonical Maven Central host returns 429.
+          ROBOLECTRIC_REPO: https://maven-central.storage-download.googleapis.com/maven2
+          COMPANION_INIT_SCRIPT: tools/ci/companion-mirror.gradle

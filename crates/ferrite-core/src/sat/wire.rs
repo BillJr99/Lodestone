@@ -19,7 +19,9 @@
 //! | 48-51 | eccentricity, 1e-7 |
 //! | 52-55 | mean motion, 1e-8 revolution a day |
 //! | 56-59 | B* as f32 bits |
-//! | 60-71 | 0 (room for more elements) |
+//! | 60-63 | phone pass rise, Unix UTC seconds (bytes 60-71 all zero for no pass) |
+//! | 64-67 | duration and peak offset, u16 seconds each |
+//! | 68-71 | peak elevation in degrees, rise and set azimuths in 2° units, tag 1 |
 //! | 72 + 16 k | transponder k: uplink u32 (10 Hz, 0 receive only), downlink u32 (10 Hz), access tone u16 (0.1 Hz, 0 none), arming tone u16 (0.1 Hz, 0 none), kind u8 (0 voice, 1 APRS, 2 beacon), 3 bytes 0 |
 
 use super::data::Prefs;
@@ -51,6 +53,13 @@ pub fn encode(s: &Sat) -> [u8; REC_LEN] {
     b[28..30].copy_from_slice(&e.epoch_ms.to_le_bytes());
     for (k, v) in [e.incl, e.raan, e.argp, e.ma, e.ecc, e.n, e.bstar.0].into_iter().enumerate() {
         b[32 + 4 * k..36 + 4 * k].copy_from_slice(&v.to_le_bytes());
+    }
+    let p = s.phone_pass;
+    if p.dur != 0 {
+        b[60..64].copy_from_slice(&p.aos.to_le_bytes());
+        b[64..66].copy_from_slice(&p.dur.to_le_bytes());
+        b[66..68].copy_from_slice(&p.tmax.to_le_bytes());
+        b[68..72].copy_from_slice(&[p.max_el, p.aos_az, p.los_az, 1]);
     }
     for (k, t) in s.tps[..s.ntp.min(TPS as u8) as usize].iter().enumerate() {
         let o = 72 + 16 * k;
@@ -106,7 +115,21 @@ pub fn decode(b: &[u8]) -> Result<Sat, &'static str> {
             return Err("tones: 254.1 Hz at most");
         }
     }
-    Ok(Sat { id: u32_at(b, 4), name, status, el, tps, ntp, flags: b[1] & (Sat::HD | Sat::UHF_ONLY) })
+    let phone_pass = if b[60..72] == [0; 12] {
+        super::pass::Pass::default()
+    } else {
+        let p = super::pass::Pass {
+            aos: u32_at(b, 60), dur: u16_at(b, 64), tmax: u16_at(b, 66),
+            max_el: b[68], aos_az: b[69], los_az: b[70], sat: 0,
+        };
+        if b[71] != 1 || p.aos == 0 || p.dur == 0 || p.tmax > p.dur || p.max_el > 90 || p.aos_az >= 180 || p.los_az >= 180
+            || p.aos.checked_add(u32::from(p.dur) + super::track::STEP_S).is_none()
+        {
+            return Err("invalid phone pass");
+        }
+        p
+    };
+    Ok(Sat { id: u32_at(b, 4), name, status, el, phone_pass, tps, ntp, flags: b[1] & (Sat::HD | Sat::UHF_ONLY) })
 }
 
 /// `what::SAT_INFO` (SAT-18, SAT-21): the declination at the radio (0.1°, east positive), the time the satellite
@@ -154,6 +177,7 @@ pub fn prefs_decode(b: &[u8; 6]) -> Prefs {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "sat-predict")]
     fn so50() -> Sat {
         let mut name = [0u8; 16];
         name[..5].copy_from_slice(b"SO-50");
@@ -164,10 +188,11 @@ mod tests {
         .unwrap();
         let mut tps = [Transponder::default(); TPS];
         tps[0] = Transponder { up: 14_585_000, down: 43_679_500, tone: 670, arm: 744, kind: Kind::Voice };
-        Sat { id: 27_607, name, status: Status::Active, el, tps, ntp: 1, flags: Sat::UHF_ONLY }
+        Sat { id: 27_607, name, status: Status::Active, el, tps, ntp: 1, flags: Sat::UHF_ONLY, phone_pass: Default::default() }
     }
 
     /// SAT-2, LINK-63: a satellite goes through its record unchanged.
+    #[cfg(feature = "sat-predict")]
     #[test]
     fn a_record_round_trips() {
         let s = so50();
@@ -179,6 +204,7 @@ mod tests {
     }
 
     /// SAT-13: a transponder outside 2 m and 70 cm is refused; so is a malformed record.
+    #[cfg(feature = "sat-predict")]
     #[test]
     fn refuses_what_isnt_a_satellite() {
         let mut s = so50();

@@ -1,6 +1,6 @@
 //! The settings that showed a value but did nothing until decision 243: menu timeout, pause time, the lock's
 //! modes (chosen at the lock since decision 304), busy lockout default, S-meter, channel display, scan direction and return, and the APRS symbol, TX delay and
-//! TX level.
+//! Deviation.
 
 use super::*;
 use crate::screens::groups::change;
@@ -248,7 +248,7 @@ fn scan_stop_retunes_the_start() {
     }
 }
 
-/// APRS-47, APRS-48, APRS-49: the symbol, TX delay and TX level step and reset in the menu, and the levels are
+/// APRS-47, APRS-48, APRS-49: the symbol, TX delay and Deviation step and reset in the menu, and the levels are
 /// the calibrated 3.0 kHz one's neighbours.
 #[test]
 fn aprs_symbol_delay_and_level() {
@@ -273,12 +273,12 @@ fn aprs_symbol_delay_and_level() {
 
 /// SQL-9.3: SIDE1 is the monitor key on every screen that doesn't give it a job of its own (it worked on home
 /// only: Satellites, the menus and the rest ignored it). A tap latches it, a hold opens it while held, and the
-/// screens with their own SIDE1 (the squelch screen, the key test) keep theirs.
+/// screens with their own SIDE1 (the squelch screen) keep theirs.
 #[test]
 fn side1_monitors_on_every_screen() {
     use crate::screens::nav::Dest;
     let mon = |c: &[RadioCmd]| c.iter().find_map(|c| if let RadioCmd::Monitor { slot, on } = c { Some((*slot, *on)) } else { None });
-    for dest in [Dest::Satellites, Dest::Scan, Dest::About] {
+    for dest in [Dest::Satellites, Dest::Scan, Dest::Zones] {
         let mut t = T::new();
         t.open(dest);
         t.cmds();
@@ -300,8 +300,8 @@ fn side1_monitors_on_every_screen() {
     t.tap(Key::Side(1));
     assert_eq!(mon(&t.cmds()), Some((0, true)), "the menu");
     assert!(matches!(t.app.screen(), Screen::Quick(_)), "the menu stays open");
-    // The key test keeps SIDE1 as a key under test, the scope listens with it; the counter has no audio
-    for dest in [Dest::KeyTest, Dest::Counter, Dest::BandScope] {
+    // The scope listens with SIDE1; the counter has no audio
+    for dest in [Dest::Counter, Dest::BandScope] {
         let mut t = T::new();
         t.open(dest);
         t.cmds();

@@ -10,27 +10,35 @@
 #[cfg(test)]
 extern crate std;
 
-pub mod acars;
-pub mod acarsrx;
 pub mod acc;
-pub mod airlines;
+pub mod inplace;
 pub mod audio;
 pub mod battery;
+pub mod cat;
 pub mod chipid;
 pub mod clocktree;
 pub mod cmdq;
+pub mod cw;
+pub mod cw_input;
+pub mod cw_tx;
+pub mod cw_tx_render;
+pub mod mcw;
+pub mod ringcfg;
 pub mod screenpwm;
 pub mod sha256;
 pub mod ssb;
+pub mod strtab;
 pub mod stuck;
 pub mod dcs;
 pub mod decoders;
 pub mod dtmfrx;
 #[cfg(feature = "bench")]
 pub mod fskbench;
+pub mod foxhunt;
 pub mod freq;
 pub mod gps;
 pub mod gpspower;
+pub mod hangmark;
 pub mod keys;
 pub mod layout;
 pub mod lease;
@@ -46,7 +54,6 @@ pub mod memmap;
 pub mod msg;
 pub mod name;
 pub mod part;
-pub mod pagerrx;
 pub mod path;
 pub mod rawaudio;
 pub mod rxmeter;
@@ -56,6 +63,7 @@ pub mod reader;
 pub mod restore;
 pub mod rxaudio;
 pub mod rxlevel;
+pub mod rxroute;
 pub mod rxsleep;
 pub mod same;
 pub mod same_rx;
@@ -82,6 +90,8 @@ pub mod txsuite;
 #[cfg(feature = "bench")]
 pub mod txtest;
 pub mod uid;
+pub mod voicebridge;
+pub mod voiceframe;
 pub mod vox;
 pub mod watch;
 pub mod xb;
@@ -89,11 +99,18 @@ pub mod xb;
 /// Shown on the boot screen and in the link's hello.
 pub const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 
+/// Lodestone's version (LODESTONE_VERSION at the repository root, build.rs): the boot screen, the APRS status
+/// and the version replies. [`VERSION`] stays Ferrite's, the base this build comes from (the link's hello).
+pub const LODESTONE_VERSION: &str = concat!("v", env!("LODESTONE_VERSION"));
+
+/// The product's name on the radio (TRADEMARKS.md: a changed build has its own name).
+pub const PRODUCT: &str = "Lodestone";
+
 /// The build (SELF-5): the git commit, short, "+" when built from uncommitted changes (build.rs).
 pub const BUILD: &str = env!("FERRITE_BUILD");
 
 /// SELF-5.1 (decision 466): built by FerriteFW's release workflow, the only build that sets `FERRITE_OFFICIAL=1`
-/// (build.rs). Everything else (a local build, a bench build, a fork's) says "Unofficial" on About, in `ui radio`
+/// (build.rs). Everything else (a local build, a bench build, a fork's) says "Unofficial" on the boot screen, in `ui radio`
 /// and in the link's build byte ([`link::build::UNOFFICIAL`]). A marker, not a lock: the names policy
 /// (TRADEMARKS.md) is what keeps a modified build from passing as Ferrite.
 pub const OFFICIAL: bool = cfg!(ferrite_official);

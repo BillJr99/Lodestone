@@ -1,0 +1,3 @@
+location,name,frequency,duplex,offset,tone,rtonefreq,ctonefreq,dtcscode,dtcspolarity,rxdtcscode,crossmode,mode,tstep,skip,power,comment
+1,Lower Case,145.23000,-,0.60000,TSQL,,74.2,,NN,,Tone->Tone,FM,5.0,,,Lowercase header
+2,tiny name,446.00000,,,,,127.3,,,,,FM,5.0,,,No D-STAR columns here

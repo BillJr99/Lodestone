@@ -184,3 +184,42 @@ fn pin_entry_readback() {
     assert!(!l.contains("135"), "never the digits: {l}");
     drawn(&mut r, "New PIN");
 }
+
+/// M8 slice 4: the simulator's voice line, beside the readback and not in it. Scripted squelch and a scripted
+/// phone key drive the host-only voice bridge, and the line shows its state and counts. Nothing is transmitted,
+/// and the firmware has no voice caller.
+fn vline(r: &Radio) -> String {
+    r.sim.voice_line()
+}
+
+#[test]
+fn voice_readback_follows_scripted_squelch_and_phone_key() {
+    let mut r = Radio::new();
+    let l = vline(&r);
+    assert_eq!(field(&l, "state"), "idle", "{l}");
+    assert_eq!(field(&l, "keyed"), "0", "{l}");
+    r.sim.voice_squelch(true);
+    assert_eq!(field(&vline(&r), "state"), "radio-to-phone");
+    r.sim.voice_phone_key(true);
+    let l = vline(&r);
+    assert_eq!((field(&l, "state").as_str(), field(&l, "keyed").as_str()), ("phone-to-radio", "1"), "{l}");
+    r.sim.voice_phone_key(false);
+    assert_eq!(field(&vline(&r), "state"), "idle");
+    r.sim.voice_wedge();
+    let l = vline(&r);
+    assert_eq!((field(&l, "state").as_str(), field(&l, "keyed").as_str()), ("fault", "0"), "{l}");
+    r.sim.voice_squelch(true);
+    assert_eq!(field(&vline(&r), "state"), "fault", "a fault stays until cleared");
+    r.sim.voice_clear();
+    assert_eq!(field(&vline(&r), "state"), "idle");
+}
+
+/// The key time limit unkeys on the injected clock.
+#[test]
+fn voice_readback_unkeys_at_the_key_limit() {
+    let mut r = Radio::new();
+    r.sim.voice_phone_key(true);
+    r.sim.voice_advance(60_000);
+    let l = vline(&r);
+    assert_eq!((field(&l, "state").as_str(), field(&l, "keyed").as_str()), ("idle", "0"), "{l}");
+}

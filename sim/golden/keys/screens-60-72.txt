@@ -1,250 +1,5 @@
-## 60 D21 Writing
+## 60 D3 Settings list
 MENU       -> =
-BACK       -> Home | VoxScreen(true) | toast "Write cancelled" ""
-UP         -> =
-DOWN       -> =
-LEFT       -> =
-RIGHT      -> =
-ABC        -> =
-V/M        -> =
-STAR       -> =
-HASH       -> =
-0          -> =
-1          -> =
-2          -> =
-3          -> =
-4          -> =
-5          -> =
-6          -> =
-7          -> =
-8          -> =
-9          -> =
-SIDE1      -> =
-SIDE2      -> =
-hold MENU  -> =
-hold BACK  -> Home | VoxScreen(true) | toast "Write cancelled" ""
-hold UP    -> =
-hold DOWN  -> =
-hold LEFT  -> =
-hold RIGHT -> =
-hold ABC   -> =
-hold V/M   -> =
-hold STAR  -> =
-hold HASH  -> =
-hold 0     -> =
-hold 1     -> =
-hold 2     -> =
-hold 3     -> =
-hold 4     -> =
-hold 5     -> =
-hold 6     -> =
-hold 7     -> =
-hold 8     -> =
-hold 9     -> =
-hold SIDE1 -> =
-hold SIDE2 -> =
-PTT        -> =
-knob +1    -> =
-knob -1    -> =
-
-## 61 D22 Power off
-MENU       -> =
-BACK       -> =
-UP         -> =
-DOWN       -> =
-LEFT       -> =
-RIGHT      -> =
-ABC        -> =
-V/M        -> =
-STAR       -> =
-HASH       -> =
-0          -> =
-1          -> =
-2          -> =
-3          -> =
-4          -> =
-5          -> =
-6          -> =
-7          -> =
-8          -> =
-9          -> =
-SIDE1      -> =
-SIDE2      -> =
-hold MENU  -> =
-hold BACK  -> =
-hold UP    -> =
-hold DOWN  -> =
-hold LEFT  -> =
-hold RIGHT -> =
-hold ABC   -> =
-hold V/M   -> =
-hold STAR  -> =
-hold HASH  -> =
-hold 0     -> =
-hold 1     -> =
-hold 2     -> =
-hold 3     -> =
-hold 4     -> =
-hold 5     -> =
-hold 6     -> =
-hold 7     -> =
-hold 8     -> =
-hold 9     -> =
-hold SIDE1 -> =
-hold SIDE2 -> =
-PTT        -> =
-knob +1    -> =
-knob -1    -> =
-
-## 62 D23 Empty battery
-MENU       -> =
-BACK       -> =
-UP         -> =
-DOWN       -> =
-LEFT       -> =
-RIGHT      -> =
-ABC        -> =
-V/M        -> =
-STAR       -> =
-HASH       -> =
-0          -> =
-1          -> =
-2          -> =
-3          -> =
-4          -> =
-5          -> =
-6          -> =
-7          -> =
-8          -> =
-9          -> =
-SIDE1      -> =
-SIDE2      -> =
-hold MENU  -> =
-hold BACK  -> =
-hold UP    -> =
-hold DOWN  -> =
-hold LEFT  -> =
-hold RIGHT -> =
-hold ABC   -> =
-hold V/M   -> =
-hold STAR  -> =
-hold HASH  -> =
-hold 0     -> =
-hold 1     -> =
-hold 2     -> =
-hold 3     -> =
-hold 4     -> =
-hold 5     -> =
-hold 6     -> =
-hold 7     -> =
-hold 8     -> =
-hold 9     -> =
-hold SIDE1 -> =
-hold SIDE2 -> =
-PTT        -> =
-knob +1    -> =
-knob -1    -> =
-
-## 63 D24 Mailbox
-MENU       -> =
-BACK       -> Home | VoxScreen(true)
-UP         -> =
-DOWN       -> =
-LEFT       -> =
-RIGHT      -> =
-ABC        -> =
-V/M        -> =
-STAR       -> =
-HASH       -> =
-0          -> =
-1          -> =
-2          -> =
-3          -> =
-4          -> =
-5          -> =
-6          -> =
-7          -> =
-8          -> =
-9          -> =
-SIDE1      -> = | Monitor { slot: 0, on: true } | toast "Monitor" "on: tap SIDE1 again"
-SIDE2      -> =
-hold MENU  -> = | toast "No options here" ""
-hold BACK  -> Home | VoxScreen(true)
-hold UP    -> =
-hold DOWN  -> =
-hold LEFT  -> =
-hold RIGHT -> =
-hold ABC   -> =
-hold V/M   -> =
-hold STAR  -> =
-hold HASH  -> = | popup "Keypad locked" "* all · 0 all but PTT"
-hold 0     -> =
-hold 1     -> =
-hold 2     -> =
-hold 3     -> =
-hold 4     -> =
-hold 5     -> =
-hold 6     -> =
-hold 7     -> =
-hold 8     -> =
-hold 9     -> =
-hold SIDE1 -> = | Monitor { slot: 0, on: true }; Monitor { slot: 0, on: false }
-hold SIDE2 -> =
-PTT        -> Home | TxPlan { tx: 14592000, region: 1, extend: false, confirmed: false }; Transmit { slot: 0, on: true }; Transmit { slot: 0, on: false }; PauseWatch(30); VoxScreen(true)
-knob +1    -> =
-knob -1    -> =
-
-## 64 D3 Settings group
-MENU       -> = | Watch(0)
-BACK       -> Home | VoxScreen(true)
-UP         -> =
-DOWN       -> =
-LEFT       -> = | Watch(3)
-RIGHT      -> = | Watch(0)
-ABC        -> =
-V/M        -> =
-STAR       -> =
-HASH       -> = | Watch(3)
-0          -> = | toast "No item" "with that number"
-1          -> =
-2          -> =
-3          -> =
-4          -> Range presets
-5          -> Skip list
-6          -> =
-7          -> = | toast "No item" "with that number"
-8          -> = | toast "No item" "with that number"
-9          -> = | toast "No item" "with that number"
-SIDE1      -> = | Monitor { slot: 0, on: true } | toast "Monitor" "on: tap SIDE1 again"
-SIDE2      -> =
-hold MENU  -> = | toast "No options here" ""
-hold BACK  -> Home | VoxScreen(true)
-hold UP    -> =
-hold DOWN  -> =
-hold LEFT  -> = | Watch(3); Watch(0); Watch(7); Watch(3); Watch(0)
-hold RIGHT -> = | Watch(0); Watch(3); Watch(7); Watch(0); Watch(3)
-hold ABC   -> =
-hold V/M   -> =
-hold STAR  -> =
-hold HASH  -> = | popup "Keypad locked" "* all · 0 all but PTT"
-hold 0     -> =
-hold 1     -> =
-hold 2     -> =
-hold 3     -> =
-hold 4     -> =
-hold 5     -> =
-hold 6     -> =
-hold 7     -> =
-hold 8     -> =
-hold 9     -> =
-hold SIDE1 -> = | Monitor { slot: 0, on: true }; Monitor { slot: 0, on: false }
-hold SIDE2 -> =
-PTT        -> Home | TxPlan { tx: 14592000, region: 1, extend: false, confirmed: false }; Transmit { slot: 0, on: true }; Transmit { slot: 0, on: false }; PauseWatch(30); VoxScreen(true)
-knob +1    -> = | Watch(0)
-knob -1    -> = | Watch(3)
-
-## 65 D3 Settings list
-MENU       -> Event log
 BACK       -> Home | VoxScreen(true)
 UP         -> =
 DOWN       -> =
@@ -255,11 +10,11 @@ V/M        -> =
 STAR       -> =
 HASH       -> =
 0          -> = | toast "No item" "with that number"
-1          -> Event log
-2          -> =
-3          -> Frequency entry
-4          -> Text entry
-5          -> =
+1          -> =
+2          -> Location codes
+3          -> = | toast "No item" "with that number"
+4          -> = | toast "No item" "with that number"
+5          -> = | toast "No item" "with that number"
 6          -> = | toast "No item" "with that number"
 7          -> = | toast "No item" "with that number"
 8          -> = | toast "No item" "with that number"
@@ -292,7 +47,7 @@ PTT        -> Home | TxPlan { tx: 14592000, region: 1, extend: false, confirmed:
 knob +1    -> =
 knob -1    -> =
 
-## 66 A5 Value editor
+## 61 A5 Value editor
 MENU       -> Home | VoxScreen(true)
 BACK       -> Home | VoxScreen(true)
 UP         -> =
@@ -341,7 +96,7 @@ PTT        -> Home | TxPlan { tx: 14592000, region: 1, extend: false, confirmed:
 knob +1    -> = | SlotParam { slot: 0, param: Power, value: 1 }
 knob -1    -> = | SlotParam { slot: 0, param: Power, value: 2 }
 
-## 67 D25 Finish the update
+## 62 D25 Finish the update
 MENU       -> =
 BACK       -> Home | VoxScreen(true)
 UP         -> =
@@ -390,23 +145,23 @@ PTT        -> Home | TxPlan { tx: 14592000, region: 1, extend: false, confirmed:
 knob +1    -> =
 knob -1    -> =
 
-## 68 B22 Satellites
-MENU       -> = | SatRx(43779379); SatUp(14599207); SatTone { tone: 670, hd: false, power: 0 }
+## 63 B22 Satellites
+MENU       -> =
 BACK       -> Home | SatRx(0); VoxScreen(true)
 UP         -> =
 DOWN       -> =
-LEFT       -> =
-RIGHT      -> =
+LEFT       -> = | SatRx(43780959); SatUp(14598677); SatTone { tone: 670, hd: false, power: 0 }
+RIGHT      -> = | SatRx(43780979); SatUp(14598677); SatTone { tone: 670, hd: false, power: 0 }
 ABC        -> =
 V/M        -> =
-STAR       -> =
+STAR       -> = | SatRx(43780969); SatUp(14598677); SatTone { tone: 670, hd: true, power: 0 }
 HASH       -> =
 0          -> =
 1          -> =
-2          -> =
-3          -> =
-4          -> =
-5          -> =
+2          -> = | SatRx(14580323); SatUp(14448680); SatTone { tone: 0, hd: false, power: 0 }
+3          -> = | SatRx(14580323); SatUp(14519679); SatTone { tone: 0, hd: false, power: 0 }
+4          -> = | SatRx(14582823); SatUp(14582177); SatTone { tone: 0, hd: false, power: 0 }
+5          -> = | SatRx(43783469); SatUp(43781531); SatTone { tone: 0, hd: false, power: 0 }
 6          -> =
 7          -> =
 8          -> =
@@ -417,15 +172,15 @@ hold MENU  -> =
 hold BACK  -> Home | SatRx(0); VoxScreen(true)
 hold UP    -> =
 hold DOWN  -> =
-hold LEFT  -> =
-hold RIGHT -> =
+hold LEFT  -> = | SatRx(43780959); SatUp(14598677); SatTone { tone: 670, hd: false, power: 0 }; SatRx(43780949); SatUp(14598677); SatTone { tone: 670, hd: false, power: 0 }; SatRx(43780939); SatUp(14598677); SatTone { tone: 670, hd: false, power: 0 }; SatRx(43780929); SatUp(14598677); SatTone { tone: 670, hd: false, power: 0 }; SatRx(43780919); SatUp(14598677); SatTone { tone: 670, hd: false, power: 0 }
+hold RIGHT -> = | SatRx(43780979); SatUp(14598677); SatTone { tone: 670, hd: false, power: 0 }; SatRx(43780989); SatUp(14598677); SatTone { tone: 670, hd: false, power: 0 }; SatRx(43780999); SatUp(14598677); SatTone { tone: 670, hd: false, power: 0 }; SatRx(43781009); SatUp(14598677); SatTone { tone: 670, hd: false, power: 0 }; SatRx(43781019); SatUp(14598677); SatTone { tone: 670, hd: false, power: 0 }
 hold ABC   -> =
 hold V/M   -> =
 hold STAR  -> =
 hold HASH  -> = | popup "Keypad locked" "* all · 0 all but PTT"
 hold 0     -> =
 hold 1     -> =
-hold 2     -> =
+hold 2     -> = | SatRx(43780969); SatUp(14598677); SatTone { tone: 670, hd: false, power: 1 } | popup "Uplink power" "Mid"
 hold 3     -> =
 hold 4     -> =
 hold 5     -> =
@@ -435,11 +190,11 @@ hold 8     -> =
 hold 9     -> =
 hold SIDE1 -> = | Monitor { slot: 0, on: true }; Monitor { slot: 0, on: false }
 hold SIDE2 -> =
-PTT        -> Home | SatRx(0); TxPlan { tx: 14592000, region: 1, extend: false, confirmed: false }; Transmit { slot: 0, on: true }; Transmit { slot: 0, on: false }; PauseWatch(30); VoxScreen(true)
-knob +1    -> =
-knob -1    -> =
+PTT        -> = | SatRx(43780969); SatUp(14598677); SatTone { tone: 670, hd: false, power: 0 }; TxPlan { tx: 14598677, region: 1, extend: false, confirmed: false }; Transmit { slot: 4, on: true }; Transmit { slot: 4, on: false }; PauseWatch(30)
+knob +1    -> = | SatRx(43780979); SatUp(14598677); SatTone { tone: 670, hd: false, power: 0 }
+knob -1    -> = | SatRx(43780959); SatUp(14598677); SatTone { tone: 670, hd: false, power: 0 }
 
-## 69 A16b Auto reply
+## 64 A16b Auto reply
 MENU       -> =
 BACK       -> Home | VoxScreen(true)
 UP         -> =
@@ -488,7 +243,7 @@ PTT        -> Home | TxPlan { tx: 14592000, region: 1, extend: false, confirmed:
 knob +1    -> =
 knob -1    -> =
 
-## 70 B25 SSTV
+## 65 B25 SSTV
 MENU       -> =
 BACK       -> Home | Watch(7); VoxScreen(true)
 UP         -> =
@@ -537,13 +292,13 @@ PTT        -> Home | TxPlan { tx: 14592000, region: 1, extend: false, confirmed:
 knob +1    -> =
 knob -1    -> =
 
-## 71 B26 ACARS
-MENU       -> ACARS message
-BACK       -> Home | AcarsRx(0); VoxScreen(true)
+## 66 C3b APRS traffic
+MENU       -> APRS station
+BACK       -> Home | VoxScreen(true)
 UP         -> =
 DOWN       -> =
-LEFT       -> = | AcarsRx(13690000)
-RIGHT      -> = | AcarsRx(13172500)
+LEFT       -> =
+RIGHT      -> =
 ABC        -> =
 V/M        -> =
 STAR       -> =
@@ -561,11 +316,11 @@ HASH       -> =
 SIDE1      -> = | Monitor { slot: 0, on: true } | toast "Monitor" "on: tap SIDE1 again"
 SIDE2      -> =
 hold MENU  -> = | toast "No options here" ""
-hold BACK  -> Home | AcarsRx(0); VoxScreen(true)
+hold BACK  -> Home | VoxScreen(true)
 hold UP    -> =
 hold DOWN  -> =
-hold LEFT  -> = | AcarsRx(13690000); AcarsRx(13145000); AcarsRx(13045000); AcarsRx(12912500); AcarsRx(13002500)
-hold RIGHT -> = | AcarsRx(13172500); AcarsRx(13002500); AcarsRx(12912500); AcarsRx(13045000); AcarsRx(13145000)
+hold LEFT  -> =
+hold RIGHT -> =
 hold ABC   -> =
 hold V/M   -> =
 hold STAR  -> =
@@ -582,12 +337,257 @@ hold 8     -> =
 hold 9     -> =
 hold SIDE1 -> = | Monitor { slot: 0, on: true }; Monitor { slot: 0, on: false }
 hold SIDE2 -> =
-PTT        -> Home | AcarsRx(0); TxPlan { tx: 14592000, region: 1, extend: false, confirmed: false }; Transmit { slot: 0, on: true }; Transmit { slot: 0, on: false }; PauseWatch(30); VoxScreen(true)
+PTT        -> Home | TxPlan { tx: 14592000, region: 1, extend: false, confirmed: false }; Transmit { slot: 0, on: true }; Transmit { slot: 0, on: false }; PauseWatch(30); VoxScreen(true)
 knob +1    -> =
 knob -1    -> =
 
-## 72 C3b APRS traffic
-MENU       -> APRS station
+## 67 C3c ARISS
+MENU       -> = | Scan { slot: 2, on: false }; Watch(7); Awake(4); AprsSlot(4); TuneSlot { slot: 2, freq: 14582500 }; SlotParam { slot: 2, param: Mode, value: 0 }; SlotParam { slot: 2, param: Bandwidth, value: 0 }; SlotParam { slot: 2, param: Squelch, value: 4 }; SlotParam { slot: 2, param: RxTone, value: 0 }; SlotParam { slot: 2, param: TxTone, value: 0 }; SlotParam { slot: 2, param: Offset, value: 0 }; SlotParam { slot: 2, param: Power, value: 0 }; SlotParam { slot: 2, param: BusyLock, value: 1 }; SlotParam { slot: 2, param: Reverse, value: 0 }; SlotParam { slot: 2, param: Split, value: 0 }; SlotParam { slot: 2, param: EndTone, value: 0 }; SlotParam { slot: 2, param: Tail, value: 0 }; SlotParam { slot: 2, param: RxOnly, value: 0 } | toast "Slot C held by" "ARISS"
+BACK       -> Home | VoxScreen(true)
+UP         -> =
+DOWN       -> =
+LEFT       -> =
+RIGHT      -> =
+ABC        -> =
+V/M        -> =
+STAR       -> =
+HASH       -> =
+0          -> =
+1          -> =
+2          -> =
+3          -> =
+4          -> =
+5          -> =
+6          -> =
+7          -> =
+8          -> =
+9          -> =
+SIDE1      -> = | Monitor { slot: 0, on: true } | toast "Monitor" "on: tap SIDE1 again"
+SIDE2      -> =
+hold MENU  -> = | toast "No options here" ""
+hold BACK  -> Home | VoxScreen(true)
+hold UP    -> =
+hold DOWN  -> =
+hold LEFT  -> =
+hold RIGHT -> =
+hold ABC   -> =
+hold V/M   -> =
+hold STAR  -> =
+hold HASH  -> = | popup "Keypad locked" "* all · 0 all but PTT"
+hold 0     -> =
+hold 1     -> =
+hold 2     -> =
+hold 3     -> =
+hold 4     -> =
+hold 5     -> =
+hold 6     -> =
+hold 7     -> =
+hold 8     -> =
+hold 9     -> =
+hold SIDE1 -> = | Monitor { slot: 0, on: true }; Monitor { slot: 0, on: false }
+hold SIDE2 -> =
+PTT        -> Home | TxPlan { tx: 14592000, region: 1, extend: false, confirmed: false }; Transmit { slot: 0, on: true }; Transmit { slot: 0, on: false }; PauseWatch(30); VoxScreen(true)
+knob +1    -> =
+knob -1    -> =
+
+## 68 B28 CW practice
+MENU       -> =
+BACK       -> Home | VoxScreen(true)
+UP         -> =
+DOWN       -> =
+LEFT       -> =
+RIGHT      -> =
+ABC        -> =
+V/M        -> =
+STAR       -> =
+HASH       -> Text entry
+0          -> =
+1          -> =
+2          -> =
+3          -> =
+4          -> =
+5          -> =
+6          -> =
+7          -> =
+8          -> =
+9          -> =
+SIDE1      -> =
+SIDE2      -> =
+hold MENU  -> =
+hold BACK  -> Home | VoxScreen(true)
+hold UP    -> =
+hold DOWN  -> =
+hold LEFT  -> =
+hold RIGHT -> =
+hold ABC   -> =
+hold V/M   -> =
+hold STAR  -> =
+hold HASH  -> = | popup "Keypad locked" "* all · 0 all but PTT"
+hold 0     -> =
+hold 1     -> =
+hold 2     -> =
+hold 3     -> =
+hold 4     -> =
+hold 5     -> =
+hold 6     -> =
+hold 7     -> =
+hold 8     -> =
+hold 9     -> =
+hold SIDE1 -> =
+hold SIDE2 -> =
+PTT        -> =
+knob +1    -> =
+knob -1    -> =
+
+## 69 B29 B Tracking
+MENU       -> =
+BACK       -> Home | VoxScreen(true)
+UP         -> =
+DOWN       -> =
+LEFT       -> =
+RIGHT      -> =
+ABC        -> =
+V/M        -> =
+STAR       -> =
+HASH       -> =
+0          -> =
+1          -> B Spectrum | ScopeCfg { bars: 60, dwell: 100, strip: false }; Sweep { centre: 44347500, step: 2500, on: true }
+2          -> Scan | ScanSet { slot: 1, len: 5 }; ScanPrio { slot: 1, k: 0, pos: 1 }; ScanResume { slot: 1, code: 5 }; ScanChans { slot: 1, from: 1, prio_s: 2 }; ScanEntryLook { slot: 1, pos: 1, mode: 130, rx_tone: 0 }; ScanEntry { slot: 1, pos: 1, rx: 44347500 }; ScanEntryLook { slot: 1, pos: 2, mode: 130, rx_tone: 0 }; ScanEntry { slot: 1, pos: 2, rx: 44420000 }; ScanEntryLook { slot: 1, pos: 3, mode: 130, rx_tone: 0 }; ScanEntry { slot: 1, pos: 3, rx: 14715000 }; ScanEntryLook { slot: 1, pos: 4, mode: 130, rx_tone: 0 }; ScanEntry { slot: 1, pos: 4, rx: 14529000 }; ScanEntryLook { slot: 1, pos: 0, mode: 130, rx_tone: 0 }; ScanEntry { slot: 1, pos: 0, rx: 14694000 }
+3          -> =
+4          -> =
+5          -> Band heatmap
+6          -> =
+7          -> =
+8          -> =
+9          -> =
+SIDE1      -> = | Monitor { slot: 0, on: true } | toast "Monitor" "on: tap SIDE1 again"
+SIDE2      -> =
+hold MENU  -> = | toast "No options here" ""
+hold BACK  -> Home | VoxScreen(true)
+hold UP    -> =
+hold DOWN  -> =
+hold LEFT  -> =
+hold RIGHT -> =
+hold ABC   -> =
+hold V/M   -> =
+hold STAR  -> =
+hold HASH  -> = | popup "Keypad locked" "* all · 0 all but PTT"
+hold 0     -> =
+hold 1     -> =
+hold 2     -> =
+hold 3     -> =
+hold 4     -> =
+hold 5     -> =
+hold 6     -> =
+hold 7     -> =
+hold 8     -> =
+hold 9     -> =
+hold SIDE1 -> = | Monitor { slot: 0, on: true }; Monitor { slot: 0, on: false }
+hold SIDE2 -> =
+PTT        -> Home | TxPlan { tx: 14592000, region: 1, extend: false, confirmed: false }; Transmit { slot: 0, on: true }; Transmit { slot: 0, on: false }; PauseWatch(30); VoxScreen(true)
+knob +1    -> =
+knob -1    -> =
+
+## 70 C3d APRS car radar
+MENU       -> =
+BACK       -> Home | VoxScreen(true)
+UP         -> =
+DOWN       -> =
+LEFT       -> =
+RIGHT      -> =
+ABC        -> =
+V/M        -> =
+STAR       -> =
+HASH       -> =
+0          -> =
+1          -> =
+2          -> =
+3          -> =
+4          -> =
+5          -> =
+6          -> =
+7          -> =
+8          -> =
+9          -> =
+SIDE1      -> = | Monitor { slot: 0, on: true } | toast "Monitor" "on: tap SIDE1 again"
+SIDE2      -> =
+hold MENU  -> Options
+hold BACK  -> Home | VoxScreen(true)
+hold UP    -> =
+hold DOWN  -> =
+hold LEFT  -> =
+hold RIGHT -> =
+hold ABC   -> =
+hold V/M   -> =
+hold STAR  -> =
+hold HASH  -> = | popup "Keypad locked" "* all · 0 all but PTT"
+hold 0     -> =
+hold 1     -> =
+hold 2     -> =
+hold 3     -> =
+hold 4     -> =
+hold 5     -> =
+hold 6     -> =
+hold 7     -> =
+hold 8     -> =
+hold 9     -> =
+hold SIDE1 -> = | Monitor { slot: 0, on: true }; Monitor { slot: 0, on: false }
+hold SIDE2 -> =
+PTT        -> Home | TxPlan { tx: 14592000, region: 1, extend: false, confirmed: false }; Transmit { slot: 0, on: true }; Transmit { slot: 0, on: false }; PauseWatch(30); VoxScreen(true)
+knob +1    -> =
+knob -1    -> =
+
+## 71 C3e APRS schedule
+MENU       -> =
+BACK       -> Home | VoxScreen(true)
+UP         -> =
+DOWN       -> =
+LEFT       -> =
+RIGHT      -> =
+ABC        -> =
+V/M        -> =
+STAR       -> =
+HASH       -> =
+0          -> =
+1          -> =
+2          -> =
+3          -> =
+4          -> =
+5          -> =
+6          -> =
+7          -> =
+8          -> =
+9          -> =
+SIDE1      -> = | Monitor { slot: 0, on: true } | toast "Monitor" "on: tap SIDE1 again"
+SIDE2      -> =
+hold MENU  -> = | toast "No options here" ""
+hold BACK  -> Home | VoxScreen(true)
+hold UP    -> =
+hold DOWN  -> =
+hold LEFT  -> =
+hold RIGHT -> =
+hold ABC   -> =
+hold V/M   -> =
+hold STAR  -> =
+hold HASH  -> = | popup "Keypad locked" "* all · 0 all but PTT"
+hold 0     -> =
+hold 1     -> =
+hold 2     -> =
+hold 3     -> =
+hold 4     -> =
+hold 5     -> =
+hold 6     -> =
+hold 7     -> =
+hold 8     -> =
+hold 9     -> =
+hold SIDE1 -> = | Monitor { slot: 0, on: true }; Monitor { slot: 0, on: false }
+hold SIDE2 -> =
+PTT        -> Home | TxPlan { tx: 14592000, region: 1, extend: false, confirmed: false }; Transmit { slot: 0, on: true }; Transmit { slot: 0, on: false }; PauseWatch(30); VoxScreen(true)
+knob +1    -> =
+knob -1    -> =
+
+## 72 B10a Band heatmap
+MENU       -> =
 BACK       -> Home | VoxScreen(true)
 UP         -> =
 DOWN       -> =

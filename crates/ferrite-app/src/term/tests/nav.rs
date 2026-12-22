@@ -37,7 +37,7 @@ fn escape_sequences() {
     assert_eq!(r.term.page(), Page::Main);
     // Ctrl-L redraws everything
     r.send(b"\x0c");
-    assert!(r.vt.has("Ferrite terminal"));
+    assert!(r.vt.has("Lodestone terminal"));
     // bytes that are no key are ignored
     r.send(&[0x01, 0x80]);
     assert_eq!(r.term.page(), Page::Main);
@@ -236,8 +236,8 @@ fn settings_rows_answer() {
     // a greyed row says why (WX-3: SAME outside the US and Canada)
     r.app.go_home();
     r.app.set.region = 5;
-    if groups::greyed(&r.app, &[4, 5, 1]).is_some() {
-        r.term.set_settings(4, 5, 0);
+    if groups::greyed(&r.app, &[4, 4, 1]).is_some() {
+        r.term.set_settings(4, 4, 0);
         r.settings_change(1);
         assert_eq!(r.term.note.as_bytes(), b"US/CA only");
     }
@@ -455,8 +455,8 @@ fn colour_warning_on_the_bar() {
 /// The cable port setting's names, for the radio's menu too (0 9 2 3).
 #[test]
 fn cable_port_names() {
-    assert_eq!(port_name(0), CABLE_PORTS[0]);
-    assert_eq!(port_name(CABLE_PORTS.len() as u8), CABLE_PORTS[0], "wraps");
+    assert_eq!(port_name(0), CABLE_PORTS.at(0));
+    assert_eq!(port_name(CABLE_PORTS.len() as u8), CABLE_PORTS.at(0), "wraps");
 }
 
 /// INBOX-6.1: an age the radio doesn't know is "earlier"; seconds, minutes and hours otherwise.

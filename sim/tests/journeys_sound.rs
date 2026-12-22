@@ -1,4 +1,4 @@
-//! Journeys for decision 96: key beeps and alert tones reaching the radio, the build on About. The harness is
+//! Journeys for decision 96: key beeps and alert tones reaching the radio, the build on the readback. The harness is
 //! `common`; a rule counts as covered when its ID is in a test's doc comment.
 
 mod common;
@@ -31,12 +31,17 @@ fn alert_sounds_until_ok() {
     assert_eq!(r.sim.radio().beeps, at, "OK silenced it");
 }
 
-/// About shows the version and the build (SELF-5; the tests' build reads 0000000); SELF-5.1: the row is labelled
-/// "Unofficial build" on anything but an official release's image (the tests are never one unless FERRITE_OFFICIAL=1).
+/// The terminal's `ui radio` readback carries the version and the build (SELF-5; the tests' build reads
+/// 0000000); SELF-5.1: an unofficial image reports official=0 (the tests are never one unless FERRITE_OFFICIAL=1).
 #[test]
-fn about_shows_version_and_build() {
+fn readback_shows_version_and_build() {
     let mut r = Radio::new();
-    r.run("menu 0 9 8; wait 300ms; expect screen \"About\"");
-    r.expect_text(ferrite_core::VERSION).expect_text("0000000");
-    r.expect_text(if ferrite_core::OFFICIAL { "Version" } else { "Unofficial build" });
+    r.sim.term_feed(b"\r:ui radio\r");
+    r.wait(600);
+    let taken = r.sim.term_take();
+    let out = String::from_utf8_lossy(&taken);
+    assert!(out.contains("firmware version="), "{out}");
+    assert!(out.contains(ferrite_core::VERSION), "{out}");
+    assert!(out.contains(" build=0000000"), "{out}");
+    assert!(out.contains(&std::format!("official={}", ferrite_core::OFFICIAL as u8)), "{out}");
 }

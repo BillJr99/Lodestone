@@ -5,7 +5,7 @@ use super::*;
 use crate::screens::coming::Coming;
 
 fn coming(t: &mut T, dest: Dest) {
-    t.open(Dest::Status);
+    t.open(Dest::Group(1));
     t.app.screen = Screen::Coming(Coming { dest });
     t.draw();
 }
@@ -43,7 +43,7 @@ fn transmit_placeholder() {
     assert!(matches!(t.screen(), Screen::Coming(_)), "the press does nothing here");
     t.ptt(false);
     assert_eq!(t.screen(), Screen::Home);
-    coming(&mut t, Dest::EventLog);
+    coming(&mut t, Dest::Counter);
     t.reads("hints \"BACK\" \"Back\"");
     t.hides("Digits follow");
     t.tap(Key::Digit(3)); // no menu path: nothing

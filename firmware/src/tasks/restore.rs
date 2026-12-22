@@ -5,12 +5,11 @@
 //! `FINISH` resets into the bootloader for the stock `.BTF`. Turning the radio off is the only other way out.
 
 use crate::board::{LED_ACTIVE_HIGH, LED_GREEN};
-use crate::chan::{TERM_IN, TERM_OUT};
+use crate::chan::{term_out_locked, TERM_IN, TERM_OUT};
 use crate::store::{self, Store};
 use embassy_time::Timer;
 use ferrite_core::link::{self as wire, msg, Status, MAX_PAYLOAD, MAX_WIRE};
 use ferrite_app::lights::{xfer_flash, XFER_LINGER_MS};
-use ferrite_core::VERSION;
 use ferrite_store::restore::{serve, start, After};
 use ferrite_ui::boot::{self, BootInfo};
 use ferrite_ui::panel::Panel;
@@ -22,7 +21,7 @@ fn now_ms() -> u32 {
 fn screen(lcd: &mut impl Panel, note: &[u8]) {
     // The line holds about 24 characters in its font ("Back to stock: keep the cable in" was cut, Nov 16, 2026):
     // the cable goes in the status line below.
-    let b = BootInfo { version: VERSION, callsign: None, line: Some(b"Back to stock"), owner: None, checks: &[], note: Some(note) };
+    let b = BootInfo { version: ferrite_core::LODESTONE_VERSION, callsign: None, line: Some(b"Back to stock"), owner: None, checks: &[], note: Some(note) };
     boot::draw(lcd, &b);
 }
 
@@ -33,9 +32,12 @@ async fn send(ty: u8, seq: u8, ans: &[u8]) {
     while (TERM_OUT.room() as usize) < k {
         Timer::after_millis(1).await;
     }
-    for &c in &w[..k] {
-        TERM_OUT.put(c);
-    }
+    // Decision 290: the DSP task still sends receive audio if the PC was listening; never inside an answer.
+    term_out_locked(|| {
+        for &c in &w[..k] {
+            TERM_OUT.put(c);
+        }
+    });
     crate::hal::uart::tx_ring(crate::report::UART_CPS, &TERM_OUT); // decision 290: the interrupt sends it
 }
 

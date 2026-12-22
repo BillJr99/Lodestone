@@ -11,10 +11,10 @@
 //! 64–1300 MHz on both BK4829s without moving the relay (TSRCH-10); # holds the reading while it keeps listening
 //! (TSRCH-11).
 
-use super::activity::{mmss, Hit, HITS};
+use super::activity::{mmss, Hit, Mode, HITS};
 use super::scan::ago;
 use super::shared::*;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
 use crate::slot::tone_text;
@@ -95,16 +95,25 @@ fn hit_rows(app: &mut App, lcd: &mut impl Panel, y: i32, region: usize, what: im
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ToneSearch {
     pub slot: u8,
+    capture_freq: Freq10,
     /// The RX tone is set and the screen asks about TX (TSRCH-4).
     pub ask_tx: bool,
 }
 
 /// MENU 0 3 5 (TSRCH-1): search on the active slot.
 pub fn open_tone(app: &mut App) -> Screen {
-    let slot = app.active; // MODE-2: the reconciler starts the search on it
+    tone_slot(app, app.active, 0)
+}
+
+pub(crate) fn open_tracking_tone(app: &mut App) -> Screen {
+    let slot = crate::tracking::B;
+    tone_slot(app, slot, app.slot(slot).freq())
+}
+
+fn tone_slot(app: &mut App, slot: u8, capture_freq: Freq10) -> Screen {
     app.radio.t0 = app.now;
     app.radio.clear_hits();
-    Screen::ToneSearch(ToneSearch { slot, ask_tx: false })
+    Screen::ToneSearch(ToneSearch { slot, capture_freq, ask_tx: false })
 }
 
 fn found(live: &LiveAll) -> u16 {
@@ -118,7 +127,26 @@ impl ToneSearch {
     /// The tone the screen shows as found (0: searching): the search's, or while asking about TX the one set
     /// (the UI readback reads it too, LINK-19).
     pub(crate) fn shown(self, app: &App, live: &LiveAll) -> u16 {
-        if self.ask_tx { app.radio.hits[0].what as u16 } else { found(live) }
+        if self.capture_freq != 0 {
+            self.capture_tone(app)
+        } else if self.ask_tx {
+            app.radio.hits[0].what as u16
+        } else {
+            found(live)
+        }
+    }
+
+    fn capture_ready(self, app: &App) -> bool {
+        self.capture_freq != 0
+            && self.slot == crate::tracking::B
+            && app.radio.mode == Mode::Tone
+            && app.rx_only(self.slot)
+            && !app.slot(self.slot).on_channel()
+            && app.slot(self.slot).freq() == self.capture_freq
+    }
+
+    fn capture_tone(self, app: &App) -> u16 {
+        if self.capture_ready(app) { app.radio.hits[0].what as u16 } else { 0 }
     }
 }
 
@@ -144,6 +172,21 @@ impl View for ToneSearch {
     }
 
     fn key(self, app: &mut App, e: KeyEvent, _: &impl ChannelStore) {
+        if self.capture_freq != 0 {
+            let t = self.capture_tone(app);
+            match (e.key, e.press) {
+                (Key::Menu, Press::Short) if t != 0 => {
+                    let f = app.slot(self.slot).freq();
+                    app.tracking.set_tone_for_freq(f, t);
+                    set_tone(app, self.slot, t, false);
+                    app.back();
+                    app.show_toast(b"RX tone captured", b"Slot B", false);
+                }
+                (Key::Exit, Press::Short) => app.back(),
+                _ => {}
+            }
+            return;
+        }
         let t = app.radio.hits[0].what as u16;
         match (e.key, e.press, self.ask_tx) {
             (Key::Menu, Press::Short, false) if t != 0 => {
@@ -170,7 +213,17 @@ impl View for ToneSearch {
     }
 
     fn tick(self, app: &mut App, live: &LiveAll) {
-        let t = found(live);
+        let t = if self.capture_freq != 0 {
+            match live.mode {
+                ModeLive::Probe { freq, tone, .. } if freq == self.capture_freq && self.capture_ready(app) && tone != 0 => tone,
+                _ => {
+                    app.radio.clear_hits();
+                    return;
+                }
+            }
+        } else {
+            self.shown(app, live)
+        };
         if t != 0 && !self.ask_tx {
             let rssi = live.slots[self.slot as usize].rssi;
             app.radio.push_hit(Hit::new(t as u32, app.now, rssi), false);
@@ -221,7 +274,7 @@ impl View for ToneSearch {
             lcd.fill(0, 184, 240, 1, LINE);
         }
         // Last hits only once two different tones were heard: one would repeat the result above.
-        if app.radio.hits[1].what != 0 {
+        if self.capture_freq == 0 && app.radio.hits[1].what != 0 {
             hit_rows(app, lcd, 190, 6, |h, b| {
                 let mut t = Buf::<16>::new();
                 tone_text(h.what as u16, &mut t);
@@ -233,18 +286,25 @@ impl View for ToneSearch {
         }
     }
 
-    fn hints(self, app: &App) -> Hints {
+    fn hints(self, app: &App) -> HintList {
+        if self.capture_freq != 0 {
+            return if self.capture_tone(app) != 0 {
+                crate::hints!("OK" "Capture RX", "BACK" "Cancel").list()
+            } else {
+                crate::hints!("BACK" "Cancel").list()
+            };
+        }
         let ch = app.slot(self.slot).on_channel();
         if self.ask_tx && ch {
-            Hints::new(&[("OK", "TX too"), ("#", "Save"), ("BACK", "RX only")])
+            crate::hints!("OK" "TX too", "#" "Save", "BACK" "RX only").list()
         } else if self.ask_tx {
-            Hints::new(&[("OK", "TX too"), ("BACK", "RX only")])
+            crate::hints!("OK" "TX too", "BACK" "RX only").list()
         } else if app.radio.hits[0].what != 0 && ch {
-            Hints::new(&[("OK", "Apply"), ("#", "Save"), ("BACK", "Cancel")])
+            crate::hints!("OK" "Apply", "#" "Save", "BACK" "Cancel").list()
         } else if app.radio.hits[0].what != 0 {
-            Hints::new(&[("OK", "Apply"), ("BACK", "Cancel")])
+            crate::hints!("OK" "Apply", "BACK" "Cancel").list()
         } else {
-            Hints::new(&[("BACK", "Cancel")])
+            crate::hints!("BACK" "Cancel").list()
         }
     }
 }
@@ -385,7 +445,7 @@ impl View for Counter {
         hit_rows(app, lcd, 170, 5, |h, b| b.set(w::freq3(h.what).as_bytes()));
     }
 
-    fn hints(self, _: &App) -> Hints {
-        Hints::new(&[("OK", "To VFO"), ("#", if self.hold { "Release" } else { "Hold" }), ("BACK", "Back")])
+    fn hints(self, _: &App) -> HintList {
+        HintList::new(&[("OK", "To VFO"), ("#", if self.hold { "Release" } else { "Hold" }), ("BACK", "Back")])
     }
 }

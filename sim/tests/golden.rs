@@ -33,7 +33,7 @@ fn bless() -> bool {
     std::env::var_os("FERRITE_BLESS").is_some_and(|v| v != "0")
 }
 
-/// A name for a file: "D6 Status page" -> "d6-status-page".
+/// A name for a file: "C1 GPS position" -> "c1-gps-position".
 fn slug(s: &str) -> String {
     let mut out = String::new();
     for c in s.chars() {
@@ -161,16 +161,19 @@ fn no_text_is_cut_off() {
     assert!(all.is_empty(), "{} texts cut off:\n{}", all.len(), all.join("\n"));
 }
 
-/// HELP-1 to HELP-5, SELF-9: About's pages, ▶ by ▶ from About: System, the manual's QR code and the key card pages.
+/// HELP-1 to HELP-5, SELF-9: Help's pages, ▶ by ▶ from the shortcuts page (# on home): System, the manual's QR
+/// code and the key card pages.
 #[test]
 fn help_pages_match_their_goldens() {
-    let about = jump_names().position(|n| n.ends_with("About")).expect("About in the jump list");
+    // `#` on home opens Help(Digits), which sits at index 4 of info::CYCLE.
+    let pages = [("system", 3), ("manual", 4), ("home-keys", 5), ("side-keys", 6), ("shortcuts", 0), ("menu-numbers", 1)];
     let mut failures = Vec::new();
-    for (i, name) in ["system", "manual", "home-keys", "side-keys", "shortcuts", "menu-numbers"].iter().enumerate() {
+    for (name, presses) in pages {
         let mut r = Radio::new();
-        r.sim.jump(about);
+        r.home();
+        r.press(ferrite_core::keys::Key::Hash);
         r.wait(200);
-        for _ in 0..=i {
+        for _ in 0..presses {
             r.press(ferrite_core::keys::Key::Right);
         }
         r.wait(1000);
@@ -284,8 +287,7 @@ fn shots_are_deterministic() {
 }
 
 /// CHAN-27 to CHAN-30: the zones page with location (B active on Repeaters: its chip, the places in the preview),
-/// on the Nearby row (its preview), and with the GPS off and no fixed position (the plain list, no places); CHAN-34.1,
-/// CHAN-34.4: on Local (its nearest four), home with B on Local, and Local without a position.
+/// on the Nearby row (its preview), and with the GPS off and no fixed position (the plain list, no places).
 #[test]
 fn zones_page_matches_its_goldens() {
     use ferrite_core::keys::Key;
@@ -297,17 +299,10 @@ fn zones_page_matches_its_goldens() {
     failures.extend(check("zones-located", &r.sim.screen_rgb()));
     r.press(Key::Up).press(Key::Up).wait(1000);
     failures.extend(check("zones-nearby", &r.sim.screen_rgb()));
-    // CHAN-34: Local, the last row (▲ from Nearby), and home with B on it (OK)
-    r.press(Key::Up).wait(1000);
-    failures.extend(check("zones-local", &r.sim.screen_rgb()));
-    r.press(Key::Menu).wait(1000);
-    failures.extend(check("home-on-local", &r.sim.screen_rgb()));
     r.sim.app_mut().settings_mut().gps = ferrite_app::settings::GPS_OFF; // no fix, no fixed position: no location anywhere
     r.home();
     r.menu("0 2 3").press(Key::Down).wait(1000);
     failures.extend(check("zones-no-fix", &r.sim.screen_rgb()));
-    r.press(Key::Up).press(Key::Up).wait(1000);
-    failures.extend(check("zones-local-no-position", &r.sim.screen_rgb()));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -373,51 +368,37 @@ fn wfm_mode_and_refusal_match_their_goldens() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// DEC-20.1: C's pager card, small (A active) and large (C active), after the fake system's first page; DEC-21's
-/// hint bar says "OK Pages".
+
 #[test]
-fn pager_card_matches_its_goldens() {
-    use ferrite_core::keys::Key;
-    let mut r = Radio::new();
-    r.run("menu 0 4 2 2; press OK; home");
-    r.wait(26_000);
-    let mut failures: Vec<String> = check("pager-card-small", &r.sim.screen_rgb()).into_iter().collect();
-    while r.sim.app().active() != 2 {
-        r.press(Key::Slot).wait(300);
-    }
-    r.wait(4000); // the page's toast gone
-    failures.extend(check("pager-card-large", &r.sim.screen_rgb()));
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+fn digipeater_menu_matches_its_golden() {
+    let mut radio = Radio::new();
+    radio.menu("0 5 7");
+    radio.expect_text("Digipeat").expect_text("Max path hops").expect_text("Viscous");
+    radio.wait(1000);
+    let screenshot = radio.sim.screen_rgb();
+    assert_eq!(check("aprs-digipeater", &screenshot), None);
 }
 
-/// ACARS-4, ACARS-5, ACARS-7: the ACARS list with slot B's strip (#), and one message's page: the two-block message
-/// from Air Canada (its airline from the fixture table), then the uplink, and the one with a bad CRC.
+/// HF-12.2 (ferrite#437): USB/LSB/CW step choices render as 10 Hz, 100 Hz, 500 Hz, and 1 kHz,
+/// and the 500 Hz SSB screen matches its golden.
 #[test]
-fn acars_matches_its_goldens() {
+fn hf_ssb_step_matches_its_golden() {
     use ferrite_core::keys::Key;
-    let at = jump_names().position(|n| n.ends_with("ACARS")).expect("ACARS in the jump list");
-    let mut failures = Vec::new();
     let mut r = Radio::new();
-    r.sim.jump(at);
-    r.wait(200);
-    r.press(Key::Hash);
-    r.wait(1000);
-    failures.extend(check("acars-strip", &r.sim.screen_rgb()));
-    r.press(Key::Hash);
-    for _ in 0..7 {
-        r.press(Key::Down);
-    }
-    r.press(Key::Menu);
-    r.wait(1000);
-    failures.extend(check("acars-message", &r.sim.screen_rgb()));
-    r.press(Key::Left);
-    r.press(Key::Left);
-    r.wait(1000);
-    failures.extend(check("acars-uplink", &r.sim.screen_rgb()));
-    for _ in 0..3 {
-        r.press(Key::Left);
-    }
-    r.wait(1000);
-    failures.extend(check("acars-crc-bad", &r.sim.screen_rgb()));
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    r.sim.device_mut().selftest.ssb_patch = true;
+    r.menu("0 3 3").wait(3000);
+    r.expect_screen("HF mode");
+    r.type_("7074").press(Key::Menu).wait(300);
+    r.press(Key::Side(2)).press(Key::Digit(3)).press(Key::Menu).wait(200); // USB (starts on 100 Hz)
+    r.expect_text("USB").expect_text("100 Hz");
+    r.press(Key::Right).wait(100);
+    r.expect_text("10 Hz");
+    r.press(Key::Left).wait(100);
+    r.expect_text("100 Hz");
+    r.press(Key::Left).wait(100);
+    r.expect_text("500 Hz");
+    let shot_500 = r.sim.screen_rgb();
+    r.press(Key::Left).wait(100);
+    r.expect_text("1 kHz");
+    assert_eq!(check("hf-ssb-500hz", &shot_500), None);
 }

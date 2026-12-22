@@ -93,6 +93,8 @@ SECTIONS
     *(.text.*12ferrite_core3sat4look4gmst*);
     *(.text.*12ferrite_core3sat5fmath*);
     *(.text.*12ferrite_core3sat4pass*);
+    /* LTO can share this APRS guard with callers on the DSP interrupt path. */
+    *(.text.*11ferrite_app*aprs_voice_gate*);
     . = ALIGN(4);
     __efast_ui = .;
   } > FLASH
@@ -110,8 +112,6 @@ SECTIONS
     /* Not the merged pools of 4, 8, 16 and 32-byte constants (`.rodata.cst*`, one input section each): hot code reads
      * them (the encoder, the safe state, the DSC framer), and after LTO small named statics land in them too. They
      * stay fast, short UI strings of those sizes with them (about 4 KB in the tx build, Oct 13, 2026). */
-    /* ACARS's sample traffic (ACARS-8): the bench terminal's `acars feed` only. */
-    *(.rodata.*5acars6sample6FRAMES*);
     /* The UI's match jump tables (the code that reads them is slow anyway). */
     *(.rodata..Lswitch.table.*11ferrite_app*);
     *(.rodata..Lswitch.table.*10ferrite_ui*);
@@ -152,6 +152,8 @@ SECTIONS
     /* Helpers only the UI task uses: the SSB patch check's SHA-256, `str` search (entry::commit) and UTF-8
      * checks, the frequency formatter. */
     *(.text.*12ferrite_core6sha256*);
+    /* String tables read by item number (strtab::nth): screens and the terminal. */
+    *(.text.*12ferrite_core6strtab*);
     /* The SPI parts (decision 335): checked once at power-on, read when a screen or the terminal draws; and the SSB
      * patch streamed by the Radio task, once per switch to a sideband (HF-19). */
     *(.text.*12ferrite_core4part*);
@@ -160,9 +162,6 @@ SECTIONS
     *(.text.*4core3str8converts9from_utf8*);
     *(.text.*12ferrite_core4freq6format*);
     *(.text.*12ferrite_core4freq8put_uint*);
-    /* ACARS (chapter 27b): a few frames a minute parsed and joined, the airline table searched when a screen draws. */
-    *(.text.*12ferrite_core5acars*);
-    *(.text.*12ferrite_core8airlines*);
     /* Live View's compact form and deltas (LINK-47): the link sessions', in the UI task. */
     *(.text.*12ferrite_core8liveview*);
     *(.text.*4chip10heard_tone*);

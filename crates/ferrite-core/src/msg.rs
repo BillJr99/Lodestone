@@ -32,6 +32,11 @@ pub enum RadioCmd {
     Shutdown,
     /// Receive on a frequency in one slot (0 = A, 1 = B, 2 = C).
     TuneSlot { slot: u8, freq: Freq10 },
+    /// An owned Nearby memory; tune and provenance arrive together.
+    TuneManaged { slot: u8, freq: Freq10 },
+    /// The Radio owner validates a managed record's low-power PA setting and grants an exclusive lease.
+    NearbyCheck { freq: Freq10, token: u16 },
+    NearbyRelease(u16),
     /// One of a slot's settings (the UI sends it whenever the user changes it).
     SlotParam { slot: u8, param: Param, value: i32 },
     /// The active slot: heard first, owns the band relay (WATCH-3, WATCH-10).
@@ -84,6 +89,9 @@ pub enum RadioCmd {
     /// after the UI's checks, at `power` (0 low, 1 mid, 2 high: 0 5 6 3, default low), with no end tone or CW ID
     /// after it (TONE-11). The DSP task plays the frame once it is keyed. Preceded by [`RadioCmd::TxPlan`].
     TransmitData { slot: u8, power: u8, on: bool },
+    /// A one-shot native slot-C digipeat lease, after its checked TxPlan.
+    DigiKey { id: u16, power: u8, requested_ms: u32 },
+    DigiUnkey(u16),
     /// Sent just before each [`RadioCmd::Transmit`] key-up: the frequency the UI checked (offset, split and
     /// reverse applied), the region (an index into `txplan::Region::ALL`) and Extend TX, for the Radio task's own
     /// checks (TX-17). Apart from `Transmit` so a command stays 8 bytes. `confirmed`: a person's second PTT on the
@@ -106,6 +114,10 @@ pub enum RadioCmd {
     /// The answer to [`LiveAll::want`]: the receive frequency of the channel at the slot's position `pos` (0: not a
     /// stop: a Skip-flagged or HF channel, or none there now).
     ScanEntry { slot: u8, pos: u16, rx: Freq10 },
+    /// SCAN-28: how the channel at `pos` receives, just before its [`RadioCmd::ScanEntry`] (a stop only): `mode`
+    /// as [`Param::Mode`] with bit 7 its bandwidth (narrow), `rx_tone` as [`Param::RxTone`]. The scan tunes each
+    /// stop with them and puts the slot's own back when it ends. Alex Harvey's upstream SCAN-28.
+    ScanEntryLook { slot: u8, pos: u16, mode: u8, rx_tone: u16 },
     /// Its transmit frequency when it has a shift or split, after its [`RadioCmd::ScanEntry`] (SCAN-22, only while
     /// 0 1 6 3 is on).
     ScanEntryTx { slot: u8, pos: u16, tx: Freq10 },
@@ -144,12 +156,10 @@ pub enum RadioCmd {
     /// MODE-3: the UI still wants the exclusive mode running (sent at least every [`crate::lease::RENEW_MS`]
     /// while one runs); without it for [`crate::lease::WINDOW_MS`] the Radio task stops the mode itself.
     Lease,
-    /// SAME weather alerts on or off (0 4 5 1 and the region, WX-3): the BK4829's SAME receiver runs on the chip of
+    /// SAME weather alerts on or off (0 4 4 1 and the region, WX-3): the BK4829's SAME receiver runs on the chip of
     /// any slot tuned to a weather channel (DEC-19).
     Same(bool),
-    /// POCSAG on slot C through its chip's own FSK modem at this speed, 1200 or 2400 (0: off; DEC-20, DEC-23).
-    Pager(u16),
-    /// DEC-6: the BK4829's DTMF detector on (0 4 3).
+    /// DEC-6: the BK4829's DTMF detector on (0 4 2).
     DtmfRx(bool),
     /// HF mode: enter on a frequency and mode (as [`Param::Mode`]), retune, or leave (HF-3, HF-4). Entering
     /// powers the SI4732 up with the SSB patch and pauses watch, scan, decoders, jobs and beacons; leaving undoes
@@ -200,10 +210,6 @@ pub enum RadioCmd {
     /// Satellite mode: the uplink's CTCSS tone in 0.1 Hz (the arming tone while it plays, SAT-10), half duplex
     /// (the downlink muted while keyed, SAT-11), and the uplink's power for the next key-up (TX-9 levels, SAT-22).
     SatTone { tone: u16, hd: bool, power: u8 },
-    /// ACARS (ACARS-11): the VHF chip receives this frequency in AM for the decoder while the ACARS screen is open,
-    /// the other chip asleep; watch, scans and the other decoders paused. Again with another frequency retunes; 0
-    /// leaves, and everything resumes.
-    AcarsRx(Freq10),
 }
 
 /// [`RadioCmd::SatRx`]: satellite mode on with nothing tuned (no pass open yet).
@@ -308,12 +314,9 @@ pub enum DspCmd {
     /// open and for [`SQ_TAIL_MS`] after, so the core rests at 24 MHz between packets.
     Squelch(bool),
     /// SSTV-1: the SSTV screen is open: the decoder slot is SSTV's, the capture runs (the other decoders wait).
-    Sstv(bool),
+    Sstv(crate::sstv::Lease),
     /// SSTV-2.5: start a mode by hand (its VIS code), or stop the picture being received (0).
-    SstvForce(u8),
-    /// ACARS-11: the ACARS screen is open and the Radio task tuned for it: the decoder slot is the ACARS
-    /// receiver's, the capture runs (the other decoders wait).
-    Acars(bool),
+    SstvForce { vis: u8, generation: u8 },
 }
 
 /// PWR-26.9: how long the AFSK capture runs on after the APRS slot's squelch closes (the frame's last flags).
@@ -428,8 +431,9 @@ pub struct LiveAll {
     pub chips: u8,
     /// Transmit: keyed, or the Radio task's refusal.
     pub tx: TxLive,
-    /// WATCH-16.2: watched slots the watch leaves out now (a key-up, a relay cancel): the APRS card says "paused".
-    pub dropped: u8,
+    /// Watch status bits. Use the accessors so slot flags and broadcast state do not overwrite each other.
+    #[doc(hidden)]
+    pub watch_flags: u8,
     /// SQL-19.4: the APRS slot's squelch counts since power-on (both chips).
     pub aprs_sq: crate::aprssq::Counts,
     /// The one exclusive mode running, if any: scope, tone search, counter, FM broadcast, HF, crossband.
@@ -437,9 +441,8 @@ pub struct LiveAll {
     /// MODE-3: counts the exclusive modes the Radio task stopped itself because the UI's lease ran out; the UI
     /// takes a change as "nothing runs" and starts again whatever it still wants.
     pub lease_drops: u8,
-    /// BCR-24: the broadcast plays on the speaker now (no amateur slot heard). Apart from [`ModeLive::Fm`], which
-    /// home's strip replaces with its bars while it sweeps beside a broadcast (MODE-5).
-    pub bcast_heard: bool,
+    /// SAFE-22.1: wrapping count of relay switches the guard refused since power-on.
+    pub relay_held: u8,
     /// A channel scan needs what is at a position of a slot's list ([`crate::scan::want`]): 1 + slot × 4096 +
     /// position, 0 for none (so the default is none); the UI answers with [`RadioCmd::ScanEntry`]. Read it with
     /// [`LiveAll::wanted`].
@@ -895,21 +898,22 @@ pub enum ModeLive {
     /// amateur slot heard, BCR-24).
     Fm { freq: u16, ps: [u8; 8], rt: [u8; 64], rssi: u8, snr: u8, stereo: bool, pty: u8, heard: bool },
     /// HF mode: frequency, signal (dBm), SNR on the SI4732, which receiver, the SSB patch load (0-100, 255 =
-    /// loaded or none).
+    /// loaded or none, [`HF_SSB_FAILED`]).
     Hf { freq: Freq10, rssi: i16, snr: u8, si4732: bool, loading: u8 },
     /// Crossband repeater.
     Xb(XbLive),
     /// Satellite mode: the downlink's level (dBm) and squelch.
     Sat { rssi: i16, open: bool },
-    /// ACARS (ACARS-11): the frequency the VHF chip listens on (0: none can: no VHF chip, or keyed), its level (dBm)
-    /// and squelch.
-    Acars { freq: Freq10, rssi: i16, open: bool },
 }
+
+/// [`ModeLive::Hf`]'s `loading` when a sideband did not start (HF-19): the patch did not go in, or the SI4732 did
+/// not answer. The next tune tries the whole load again.
+pub const HF_SSB_FAILED: u8 = 253;
 
 /// The SI4732's receive settings from the UI (BCR-32, HF-35; decision 292), packed to keep [`RadioCmd`] small.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SiOpts {
-    /// FM broadcast's AGC (0 2 6 2): 0 automatic, 1-10 a fixed gain, 1 the most.
+    /// FM broadcast's AGC (0 2 5 2): 0 automatic, 1-10 a fixed gain, 1 the most.
     pub fm_agc: u8,
     /// HF mode's AGC (the same scale) on the SI4732's AM.
     pub am_agc: u8,
@@ -989,19 +993,45 @@ impl Default for XbLive {
 }
 
 impl LiveAll {
+    const BCAST_HEARD: u8 = 1 << 7;
+    const DROPPED_SLOTS: u8 = (1 << SLOTS) - 1;
+
+    /// WATCH-16.2: slots the watch leaves out temporarily, such as while keyed.
+    pub fn dropped(&self) -> u8 {
+        self.watch_flags & Self::DROPPED_SLOTS
+    }
+
+    pub fn set_dropped(&mut self, slots: u8) {
+        self.watch_flags = (self.watch_flags & !Self::DROPPED_SLOTS) | (slots & Self::DROPPED_SLOTS);
+    }
+
+    /// BCR-24: broadcast FM is playing on the speaker.
+    pub fn bcast_heard(&self) -> bool {
+        self.watch_flags & Self::BCAST_HEARD != 0
+    }
+
+    pub fn set_bcast_heard(&mut self, heard: bool) {
+        self.watch_flags = (self.watch_flags & !Self::BCAST_HEARD) | (u8::from(heard) * Self::BCAST_HEARD);
+    }
+
     /// PWR-26.15: only the signal levels or the receiver's power-save sleep (read by the cable log alone) moved since
     /// `old`, with no squelch open, no scan, nothing keyed and no exclusive mode: nothing the UI acts on at once (the
     /// levels are drawn on its next pass).
     pub fn levels_only(&self, old: &LiveAll) -> bool {
-        if self.tx.keyed || !matches!(self.mode, ModeLive::Off) || self.slots.iter().any(|s| s.squelch_open || s.scanning) {
+        let Self { slots, rx_asleep: _, chips, tx, watch_flags, aprs_sq, mode, lease_drops, relay_held, want } = self;
+        if tx.keyed || !matches!((mode, &old.mode), (ModeLive::Off, ModeLive::Off)) {
             return false;
         }
-        let mut a = *self;
-        a.rx_asleep = old.rx_asleep;
-        for (s, o) in a.slots.iter_mut().zip(&old.slots) {
-            s.rssi = o.rssi;
-        }
-        a == *old
+        *chips == old.chips
+            && *tx == old.tx
+            && *watch_flags == old.watch_flags
+            && *aprs_sq == old.aprs_sq
+            && *lease_drops == old.lease_drops
+            && *relay_held == old.relay_held
+            && *want == old.want
+            && slots.iter().zip(&old.slots).all(|(s, o)| {
+                !s.squelch_open && !s.scanning && SlotLive { rssi: o.rssi, ..*s } == *o
+            })
     }
 
     /// SQL-21: the slots an exclusive mode doesn't read (those not in `read`) show as not read: squelch closed, no
@@ -1040,7 +1070,7 @@ pub enum GpsState {
     Fix,
 }
 
-/// Radio-wide state the status bar and Status page show, gathered from the GPS, Link and power code.
+/// Radio-wide state the status bar shows, gathered from the GPS, Link and power code.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Device {
     /// Minutes since midnight, or None with no time source (`--:--`).
@@ -1048,7 +1078,7 @@ pub struct Device {
     pub utc: bool,
     pub gps: GpsState,
     pub sats: u8,
-    /// What the GPS power manager has the module doing (GPS-26): the Status page and the terminal show it.
+    /// What the GPS power manager has the module doing (GPS-26): the terminal shows it.
     pub gps_phase: crate::gpspower::GpsPhase,
     /// A Bluetooth device is connected.
     pub bt: bool,
@@ -1064,6 +1094,9 @@ pub struct Device {
     pub stack_free: u32,
     /// SELF-9.2: the statics' bytes (fixed at build time), 0 unknown (the simulators).
     pub ram_statics: u32,
+    /// DEC-7.2: the longest gap between the chip decoders' turns (SAME, DTMF) in the last 10 s, ms, while SAME has a
+    /// chip (0: none in that window). Over about 245 ms the BK4829's 8-word FIFO overflowed and words were lost.
+    pub decoder_gap_ms: u32,
     /// SELF-9.1: the share of the last 10 s the MCU was awake, %; None until the first 10 s.
     pub cpu_pct: Option<u8>,
     /// SELF-9.3: over the same 10 s, the share awake at 24 MHz and at the build's speed (None when it spent under
@@ -1079,21 +1112,28 @@ pub struct Device {
     /// squelch opening to the capture running, ms (PWR-26.9.1); then the AFSK captures started and the times the
     /// demodulator heard 1200-baud data, the capture halves lost, the longest wait for and work on a half, and the
     /// longest run of the Radio and input executors above it while capturing, us, and their runs over 1.5 ms; the last
-    /// capture's squelch lag, tick period and first data, ms (APRS-56.4): the readback's `decode` line.
-    pub decode: [u32; 18],
+    /// capture's squelch lag, tick period and first data, ms (APRS-56.4); last, in every build, the captures found
+    /// dead and started again (APRS-56.7): the readback's `decode` line.
+    pub decode: [u32; 19],
     /// SAFE-8.2 (decision 364): what this start follows: 0 an ordinary start, 1 a hang (the watchdog), else the
     /// fault's address (the high bit set when unknown); and the restarts in a row. The readback's `restart` line.
     pub restart: [u32; 2],
-    /// A speaker mic is in the side connector (SND-12, [`crate::acc`]): the Status page shows it.
+    /// A speaker mic is in the side connector (SND-12, [`crate::acc`]): the status bar shows it.
     pub spkmic: bool,
     /// This build can transmit (`--features tx`).
     pub tx_built: bool,
+    /// The Radio owner's Nearby result. Low 16 bits are the token; bit 16 grants its lease.
+    pub nearby_lease: u32,
     /// The bench commands are in (the `bench` feature, TERM-38; LINK-35's bit 7).
     pub bench: bool,
     pub selftest: SelfTest,
     pub link: LinkLive,
     /// PWR-26.6: the MCU clock, for System and the readback.
     pub mcu: McuClock,
+    /// Audio DMA stop timeouts and recoveries since boot, plus whether the arbiter is currently wedged.
+    pub audio_dma_fails: u16,
+    pub audio_dma_recovered: u16,
+    pub audio_dma_wedged: bool,
 }
 
 /// PWR-26.6: the MCU clock now and the governor's counters since power on.
@@ -1107,6 +1147,8 @@ pub struct McuClock {
     pub held_us: u32,
     /// Why it runs at the build's speed now (`clocktree::why` bits; 0 at rest).
     pub why: u16,
+    /// SAFE-8.5: a switch given up (0 none; else the hang mark's UI step where it stopped): the clock stays as it is.
+    pub stuck: u8,
 }
 
 /// Calibration status from the CAL checks (chapter 35).
@@ -1144,7 +1186,7 @@ pub enum CalFault {
     Unchecked,
 }
 
-/// What the self-test found, for About (SELF-5) and the Status page.
+/// What the self-test found, shown on the System page (SELF-5).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SelfTest {
     /// DEBUG_IDCODE, 0 until read.
@@ -1185,6 +1227,8 @@ pub struct LinkLive {
     pub baud_100: u16,
     /// A write session: percent done (LINK-9).
     pub write_pct: Option<u8>,
+    /// Active FT-817 CAT inactivity countdown in whole seconds (0 when CAT is off).
+    pub cat_rem_s: u16,
 }
 
 /// The latest GPS fix, published by the GPS task (the firmware's `POSITION` watch) for the UI and the APRS task
@@ -1410,5 +1454,14 @@ mod live_tests {
         let mut o = l;
         o.want = 1;
         assert!(!o.levels_only(&old));
+    }
+
+    #[test]
+    fn route_record_does_not_wake() {
+        let old = LiveAll::default();
+        let mut l = old;
+        l.slots[0].rssi = -95;
+        l.rx_asleep = true;
+        assert!(l.levels_only(&old));
     }
 }

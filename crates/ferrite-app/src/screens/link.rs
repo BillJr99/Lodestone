@@ -5,7 +5,7 @@
 
 use super::shared::*;
 use super::table::{Ctx, Table, Val};
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
 use crate::App;
@@ -34,7 +34,7 @@ pub enum LinkAnswer {
     Cancelled,
 }
 
-const ROWS: [(&str, Val<()>); 4] = [
+const ROWS: [(&str, Val<()>); 5] = [
     ("Bluetooth", |Ctx { app: a, dev: d, .. }, b| {
         if d.bt {
             b.set(b"Connected");
@@ -66,9 +66,26 @@ const ROWS: [(&str, Val<()>); 4] = [
         b.set(if a.pin_required() { b"PIN".as_slice() } else { b"Open" });
         TEXT
     }),
+    ("CAT", |Ctx { app: a, dev: d, .. }, b| {
+        b.clear();
+        match a.cat_port() {
+            crate::cat::CatPort::Off => {
+                b.set(b"Off");
+                SUB
+            }
+            crate::cat::CatPort::Cable => {
+                let _ = uwrite!(b, "Cable, {}s", d.link.cat_rem_s);
+                BLUE
+            }
+            crate::cat::CatPort::Bt => {
+                let _ = uwrite!(b, "BT, {}s", d.link.cat_rem_s);
+                BLUE
+            }
+        }
+    }),
 ];
 
-pub(crate) const STATUS: Table<()> = Table { rows: &ROWS, go: &[], y: 22, h: 20, style: w::KV_STATUS };
+pub(crate) const STATUS: Table<()> = Table { rows: &ROWS, y: 22, h: 20, style: w::KV_STATUS };
 
 impl Link {
     pub fn new(page: LinkPage) -> Self {
@@ -119,7 +136,7 @@ impl View for Link {
         let dev = cx.dev;
         match self.page {
             LinkPage::Status => {
-                app.table(lcd, &STATUS, cx.live, dev, &(), None);
+                app.table(lcd, &STATUS, dev, &(), None);
                 app.help_txt(lcd, 160, 48, txt!("The web app connects by cable or Bluetooth."), b"");
             }
             LinkPage::Progress => {
@@ -135,10 +152,10 @@ impl View for Link {
         }
     }
 
-    fn hints(self, _: &App) -> Hints {
+    fn hints(self, _: &App) -> HintList {
         match self.page {
-            LinkPage::Progress => Hints::new(&[("BACK", "Cancel")]),
-            LinkPage::Status => Hints::new(&[("BACK", "Back")]),
+            LinkPage::Progress => crate::hints!("BACK" "Cancel").list(),
+            LinkPage::Status => crate::hints!("BACK" "Back").list(),
         }
     }
 }

@@ -20,8 +20,8 @@ pub fn rx_ok(f: Freq10) -> bool {
 /// A zone's (or channel's) name: 16 bytes at most (CHAN-5).
 pub type Name = ferrite_ui::text::Buf<16>;
 
-/// A zone's number: 2 bytes (decision 333). Stored zones are 0 to [`MAX_ZONES`] - 1; [`NO_ZONE`] and Local
-/// ([`crate::local::LOCAL`]) sit at the top, out of their way.
+/// A zone's number: 2 bytes (decision 333). Stored zones are 0 to [`MAX_ZONES`] - 1; [`NO_ZONE`] sits at the
+/// top, out of their way.
 pub type ZoneId = u16;
 /// This zone number means "no zone" (CHAN-6).
 pub const NO_ZONE: ZoneId = 0xFFFF;
@@ -56,6 +56,8 @@ pub const TAILS: [&str; 3] = ["Global", "Off", "On"];
 pub const FLAG_SKIP: u8 = 1;
 pub const FLAG_APRS: u8 = 2;
 pub const FLAG_RX_ONLY: u8 = 4;
+/// Explicit provenance set by an offline repeater import.
+pub const FLAG_IMPORTED: u8 = 8;
 /// Left out of the channel lists unless "show hidden" is on (their options); still reachable by number and
 /// scanned (decision 63).
 pub const FLAG_HIDDEN: u8 = 0x40;
@@ -174,6 +176,24 @@ pub trait ChannelStore {
     fn queue_write(&self, _w: ChanWrite) -> bool {
         false
     }
+    fn nearby_ownership(&self) -> crate::nearby::NearbyOwnership {
+        crate::nearby::NearbyOwnership::Free
+    }
+    fn nearby_protects(&self, index: u16) -> bool {
+        self.nearby_ownership().protects(index)
+    }
+    fn nearby_applying(&self) -> bool { false }
+    fn nearby_applied_ok(&self) -> bool { false }
+    fn nearby_factory_reset(&self) -> bool { false }
+    fn nearby_raw(&self, _index: u16) -> Option<[u8; ferrite_core::link::nearby::RAW_LEN]> {
+        None
+    }
+    fn nearby_apply(&self, _generation: u32, _index: u16,
+        _expected: [u8; ferrite_core::link::nearby::RAW_LEN], _replacement: crate::nearby::NearbyRecord) -> bool
+    {
+        false
+    }
+
     /// How many zones exist (zone numbers 0..zones()).
     fn zones(&self) -> ZoneId;
     /// A zone's name, None if it doesn't exist. By value: the firmware's store reads it from SPI flash.
@@ -182,7 +202,6 @@ pub trait ChannelStore {
     fn zone_label(&self, zone: ZoneId, none: &[u8], missing: &[u8]) -> Name {
         match self.zone_name(zone) {
             _ if zone == NO_ZONE => Name::from(none),
-            _ if zone == crate::local::LOCAL => Name::from(b"Local".as_slice()), // CHAN-34
             Some(n) => n,
             None => Name::from(missing),
         }
@@ -258,8 +277,8 @@ pub trait ChannelStore {
         None
     }
 
-    /// A number that changes whenever a channel may have (CHAN-34: Local is worked out again when it does). The
-    /// default is [`Data::version`]; the firmware's store gives its own records' count alone, so a GPS fix or a
+    /// A number that changes whenever a channel may have (a running channel scan asks again). The default is
+    /// [`Data::version`]; the firmware's store gives its own records' count alone, so a GPS fix or a
     /// heard station doesn't count.
     fn chan_version(&self) -> u32 {
         self.data().version()

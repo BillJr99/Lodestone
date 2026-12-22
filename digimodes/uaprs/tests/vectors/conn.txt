@@ -1,0 +1,123 @@
+# Connected-mode AX.25 vectors shared by the Rust session (digimodes/uaprs/tests/conn_vectors.rs) and, later, the Kotlin one.
+# Written with an independent encoder from AX.25 v2.2 (3.12 address field, 4.2 control field); the Rust test checks both
+# directions: every `frame` line must parse to its meaning and re-encode to its bytes, and every scenario must replay.
+#
+# frame NAME HEX | MEANING        MEANING = KIND cmd|rsp pf=0|1 SRC>DEST [via D1[*],D2[*]] [info=HEX]; * is the H bit
+# KIND is SABM UA DISC DM FRMR UI, RR n, RNR n, REJ n, or I ns nr. Frames carry no FCS.
+#
+# scenario NAME ours=CALL theirs=CALL [via=D1,D2]   starts a session; the steps run in order:
+#   connect MS | disconnect MS | send MS HEX | tick MS | rx MS HEX   drive the session
+#   tx HEX     the next poll() is a frame to put on the wire with exactly these bytes
+#   ev TEXT    the next poll() is this event: connected | reset lost=true|false | disconnected <reason> | data HEX
+#   idle       the next poll() is nothing
+
+frame sabm-direct 966282848640e49c6086829898633f | SABM cmd pf=1 N0CALL-1>K1ABC-2
+frame ua-direct 9c608682989862966282848640e573 | UA rsp pf=1 K1ABC-2>N0CALL-1
+frame disc-direct 966282848640e49c60868298986353 | DISC cmd pf=1 N0CALL-1>K1ABC-2
+frame dm-direct 9c608682989862966282848640e51f | DM rsp pf=1 K1ABC-2>N0CALL-1
+frame frmr-direct 9c608682989862966282848640e587 | FRMR rsp pf=0 K1ABC-2>N0CALL-1
+frame rr5-final 9c608682989862966282848640e5b1 | RR 5 rsp pf=1 K1ABC-2>N0CALL-1
+frame rnr5 9c608682989862966282848640e5a5 | RNR 5 rsp pf=0 K1ABC-2>N0CALL-1
+frame rej5 9c608682989862966282848640e5a9 | REJ 5 rsp pf=0 K1ABC-2>N0CALL-1
+frame rr3-poll 9c6086829898e29662828486406571 | RR 3 cmd pf=1 K1ABC-2>N0CALL-1
+frame i-3-5 966282848640e49c608682989863a6f06869 | I 3 5 cmd pf=0 N0CALL-1>K1ABC-2 info=6869
+frame sabm-via1 966282848640e49c608682989862ae92888a6240633f | SABM cmd pf=1 N0CALL-1>K1ABC-2 via WIDE1-1
+frame sabm-via1-repeated 966282848640e49c608682989862ae92888a6240e33f | SABM cmd pf=1 N0CALL-1>K1ABC-2 via WIDE1-1*
+frame sabm-via2 966282848640e49c608682989862ae92888a624062ae92888a6440633f | SABM cmd pf=1 N0CALL-1>K1ABC-2 via WIDE1-1,WIDE2-1
+frame ua-via2-reversed 9c608682989862966282848640e4ae92888a644062ae92888a62406373 | UA rsp pf=1 K1ABC-2>N0CALL-1 via WIDE2-1,WIDE1-1
+frame ua-via2-reversed-repeated 9c608682989862966282848640e4ae92888a6440e2ae92888a6240e373 | UA rsp pf=1 K1ABC-2>N0CALL-1 via WIDE2-1*,WIDE1-1*
+frame i-via2 966282848640e49c608682989862ae92888a624062ae92888a64406300f06869 | I 0 0 cmd pf=0 N0CALL-1>K1ABC-2 via WIDE1-1,WIDE2-1 info=6869
+
+# 3.12.4 and 3.12.5: dial through two repeaters. The answer comes back along the reversed route; until every H bit is set
+# the frame is still on its way to the repeaters, and is ignored.
+scenario dial-through-two-digipeaters ours=N0CALL-1 theirs=K1ABC-2 via=WIDE1-1,WIDE2-1
+connect 0
+tx 966282848640e49c608682989862ae92888a624062ae92888a6440633f
+rx 0 9c608682989862966282848640e4ae92888a644062ae92888a62406373
+idle
+rx 0 9c608682989862966282848640e4ae92888a6440e2ae92888a6240e373
+ev connected
+send 1 6869
+tx 966282848640e49c608682989862ae92888a624062ae92888a64406300f06869
+rx 1 9c608682989862966282848640e4ae92888a6440e2ae92888a6240e321
+idle
+
+# 3.12.5: a peer that dials us through repeaters is answered along the reversed route.
+scenario peer-dials-through-two-digipeaters ours=N0CALL-1 theirs=K1ABC-2
+rx 0 9c6086829898e296628284864064ae92888a624062ae92888a6440633f
+idle
+rx 0 9c6086829898e296628284864064ae92888a6240e2ae92888a6440e33f
+tx 966282848640649c6086829898e2ae92888a644062ae92888a62406373
+ev connected
+
+# 6.3.3 and 6.5: a SABM received while connected resets the link; the answer is UA and the link stays up at N(S) 0.
+scenario peer-sabm-while-connected ours=N0CALL-1 theirs=K1ABC-2
+rx 0 9c6086829898e2966282848640653f
+tx 966282848640649c6086829898e373
+ev connected
+send 1 616263
+tx 966282848640e49c60868298986300f0616263
+rx 2 9c6086829898e2966282848640653f
+tx 966282848640649c6086829898e373
+ev reset lost=true
+send 3 78
+tx 966282848640e49c60868298986300f078
+
+# 6.4.11 and SDL error J: an N(R) for frames never sent is a sequence error; reset with a SABM and keep the link.
+scenario bad-nr-resets-the-link ours=N0CALL-1 theirs=K1ABC-2
+rx 0 9c6086829898e2966282848640653f
+tx 966282848640649c6086829898e373
+ev connected
+send 1 616263
+tx 966282848640e49c60868298986300f0616263
+rx 2 9c608682989862966282848640e5a1
+tx 966282848640e49c6086829898633f
+idle
+rx 3 9c608682989862966282848640e573
+ev reset lost=true
+send 4 7a
+tx 966282848640e49c60868298986300f07a
+
+# 6.5: a FRMR from an older peer starts a reset; with nothing outstanding nothing is lost.
+scenario frmr-resets-the-link ours=N0CALL-1 theirs=K1ABC-2
+rx 0 9c6086829898e2966282848640653f
+tx 966282848640649c6086829898e373
+ev connected
+rx 1 9c608682989862966282848640e587
+tx 966282848640e49c6086829898633f
+rx 2 9c608682989862966282848640e573
+ev reset lost=false
+
+# 6.5: an unexpected UA starts a reset.
+scenario unexpected-ua-resets-the-link ours=N0CALL-1 theirs=K1ABC-2
+rx 0 9c6086829898e2966282848640653f
+tx 966282848640649c6086829898e373
+ev connected
+rx 1 9c608682989862966282848640e573
+tx 966282848640e49c6086829898633f
+rx 2 9c608682989862966282848640e573
+ev reset lost=false
+
+# 6.5: the SABM is retried every T1 (3,000 ms direct); after N2 = 6 retries the link ends.
+scenario reset-without-answer-times-out ours=N0CALL-1 theirs=K1ABC-2
+rx 0 9c6086829898e2966282848640653f
+tx 966282848640649c6086829898e373
+ev connected
+rx 1 9c608682989862966282848640e5a1
+tx 966282848640e49c6086829898633f
+tick 3001
+tx 966282848640e49c6086829898633f
+tick 6001
+tx 966282848640e49c6086829898633f
+tick 9001
+tx 966282848640e49c6086829898633f
+tick 12001
+tx 966282848640e49c6086829898633f
+tick 15001
+tx 966282848640e49c6086829898633f
+tick 18001
+tx 966282848640e49c6086829898633f
+tick 21001
+ev disconnected timeout
+idle
+

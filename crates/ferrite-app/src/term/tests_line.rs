@@ -70,7 +70,7 @@ impl Rig {
 fn command_line_only() {
     let mut r = Rig::new();
     let s = r.send(b"\r");
-    assert!(s.contains("terminal: type a command") && s.ends_with("> "), "{s:?}");
+    assert!(s.contains("Lodestone terminal") && s.contains("type a command") && s.ends_with("> "), "{s:?}");
     assert!(!s.contains("\x1b[2J"), "no full-screen page");
     let s = r.send(b"set 0 7 1 Daylight\r");
     assert!(s.contains("  0 7 1 Theme: Daylight\r\n"), "{s:?}");
@@ -81,8 +81,23 @@ fn command_line_only() {
     let s = r.send(b"ch 1x\x7f2\r");
     assert!(s.contains("ch 12 \""), "Backspace edits the line: {s:?}");
     let s = r.send(b"\x03");
-    assert!(s.contains("Ferrite terminal closed"), "{s:?}");
+    assert!(s.contains("Lodestone terminal closed"), "{s:?}");
     assert!(!r.term.on());
+}
+
+/// The rig disables pages even when the default host build includes VT100 templates.
+/// Run the same help checks when the templates are compiled out.
+#[cfg(feature = "line-cmds")]
+#[test]
+fn help_lists_plain_commands_without_vt100() {
+    let mut r = Rig::new();
+    r.send(b"\r");
+    let s = r.send(b"help\r");
+    assert!(s.contains("Commands: type : then one of these"), "{s:?}");
+    assert!(s.contains("dump"), "help keeps dump: {s:?}");
+    assert!(s.contains("load"), "help keeps load: {s:?}");
+    assert!(s.contains("gps"), "help keeps gps: {s:?}");
+    assert!(!s.contains("\u{1b}[2J"), "no full-screen page without vt100: {s:?}");
 }
 
 /// TERM-12, SAT-3, TERM-35 (coverage of the command line's edges): `sat` with nothing held, `sat del` and its usage,
@@ -107,12 +122,22 @@ fn command_line_edges() {
     // 100001) parses and goes to the store (the RAM sample has none: busy, paste again)
     let s = r.send(b"sat add\r");
     assert!(s.contains("Paste satellites"), "{s:?}");
-    let s = r.send(b"foo,bar,baz\r");
-    assert!(s.contains("not OMM CSV"), "{s:?}");
-    let s = r.send(b"ALPHA TEST\r1 A0001U 02058C   26304.82911449  .00000904  00000+0  12403-3 0  9994\r2 A0001  64.5527  66.1378 0068979 237.1936 122.2515 14.83296838284726\r");
-    assert!(s.contains("busy: paste it again") && !s.contains("catalogue number"), "{s:?}");
-    let s = r.send(b"end\r");
-    assert!(s.contains("Done: 4 lines read, 0 applied, 2 refused."), "{s:?}");
+    #[cfg(feature = "sat-predict")]
+    {
+        let s = r.send(b"foo,bar,baz\r");
+        assert!(s.contains("not OMM CSV"), "{s:?}");
+        let s = r.send(b"ALPHA TEST\r1 A0001U 02058C   26304.82911449  .00000904  00000+0  12403-3 0  9994\r2 A0001  64.5527  66.1378 0068979 237.1936 122.2515 14.83296838284726\r");
+        assert!(s.contains("busy: paste it again") && !s.contains("catalogue number"), "{s:?}");
+        let s = r.send(b"end\r");
+        assert!(s.contains("Done: 4 lines read, 0 applied, 2 refused."), "{s:?}");
+    }
+    #[cfg(not(feature = "sat-predict"))]
+    {
+        let s = r.send(b"foo,bar,baz\r");
+        assert!(s.contains("satellite paste requires sat-predict feature"), "{s:?}");
+        let s = r.send(b"end\r");
+        assert!(s.contains("Done: 1 lines read, 0 applied, 1 refused."), "{s:?}");
+    }
     // TERM-12: get lists the settings away from their defaults, and says when there are none
     let s = r.send(b"get\r");
     assert!(s.contains("All settings are at their defaults."), "{s:?}");

@@ -5,8 +5,8 @@ from .core import test
 
 # Screens to walk for the hint bar and the status bar's name (keys from home).
 WALK = ["MENU", "MENU 0", "MENU 0 1", "MENU 0 7", "MENU 0 7 5", "MENU 0 9 1", "MENU 0 0", "MENU 0 9 8",
-        "MENU 0 9 8 RIGHT", "MENU 0 9 8 RIGHT RIGHT", "MENU 0 9 8 RIGHT RIGHT RIGHT", "MENU 0 9 1 3", "1 4",
-        "SLOT:long", "MENU 0 2 6", "MENU 0 3 4", "MENU 0 6 6 MENU", "MENU 4 MENU", "MENU MENU", "9:long",
+        "MENU 0 9 8 RIGHT", "MENU 0 9 8 RIGHT RIGHT", "MENU 0 9 8 RIGHT RIGHT RIGHT", "MENU 0 9 1 2", "1 4",
+        "SLOT:long", "MENU 0 2 5", "MENU 0 3 4", "MENU 0 6 6 MENU", "MENU 4 MENU", "MENU MENU", "9:long",
         "1:long", "SIDE2:long", "VM:long"]
 
 
@@ -162,9 +162,9 @@ def digit_shortcuts_on_a_channel(t):
 
 @test("KEY-21", "HOME-8", pages=("Home", "Shortcut"))
 def shortcut_list_runs_a_row(t):
-    """MENU 0 9 1 3: the shortcut list; a digit picks a row and OK runs it from home with its popup."""
-    u = t.keys("MENU 0 9 1 3")
-    t.eq(u.id, "Shortcut", "MENU 0 9 1 3")
+    """MENU 0 9 1 2: the shortcut list; a digit picks a row and OK runs it from home with its popup."""
+    u = t.keys("MENU 0 9 1 2")
+    t.eq(u.id, "Shortcut", "MENU 0 9 1 2")
     p0 = t.slot("A")
     u = t.keys("4 MENU")
     t.eq(u.id, "Home", "OK runs it from home")

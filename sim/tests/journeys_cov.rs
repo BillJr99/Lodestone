@@ -265,18 +265,16 @@ fn radio_refusal_shows_the_refused_screen() {
     r.expect_text("Can't transmit");
 }
 
-/// A speaker mic plugged into the side connector shows on the Status page, and taken out again (SND-12.6).
+/// A speaker mic plugged into the side connector shows the status bar's SPK mark, and taken out again (SND-12.6).
 #[test]
-fn speaker_mic_on_status_page() {
+fn speaker_mic_marks_the_status_bar() {
     let mut r = Radio::new();
-    r.run("hold MENU; press 0; expect screen \"Status\"");
-    for _ in 0..12 {
-        r.press(Key::Down);
-    }
-    r.expect_text("Speaker mic").expect_text("None");
-    r.run("event spkmic; wait 300ms; expect text \"Connected\"");
+    r.home();
+    r.expect_no_text("SPK");
+    r.run("event spkmic; wait 300ms; expect text \"SPK\"");
     assert!(r.sim.device().spkmic);
-    r.run("event spkmic; wait 300ms; expect text \"None\"");
+    r.run("event spkmic; wait 300ms");
+    r.expect_no_text("SPK");
 }
 
 /// The terminal's `gps`: the last GGA sentence as the module sent it, its age, and fields 9 and 11 (TERM-30).

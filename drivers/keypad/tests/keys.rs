@@ -186,3 +186,39 @@ fn long_press_without_repeat() {
     }
     assert_eq!(ev, vec![Event::Press(0), Event::Long(0)]);
 }
+
+#[test]
+fn cw_queue_saturation_reports_every_drop_and_keeps_the_debounced_mask() {
+    let mut keys = Keys::new(2, 0, 0);
+    let mut queue = Vec::new();
+    let mut sample = |keys: &mut Keys, raw| {
+        keys.tick_queued(raw, |edge| {
+            if queue.len() == 1 {
+                return false;
+            }
+            queue.push(edge);
+            true
+        })
+    };
+    assert_eq!(sample(&mut keys, 3), 0);
+    assert_eq!(sample(&mut keys, 3), 1);
+    assert_eq!(keys.down(), 3);
+    assert_eq!(sample(&mut keys, 0), 0);
+    assert_eq!(sample(&mut keys, 0), 2);
+    assert_eq!(keys.down(), 0);
+    assert_eq!(sample(&mut keys, 0), 0);
+    assert_eq!(queue, [Event::Press(0)]);
+}
+
+#[test]
+fn cw_physical_pairs_and_ground_row_masking() {
+    let b: B = Rc::new(RefCell::new(Board { direct: vec![true, true], ..Default::default() }));
+    let mut matrix = matrix(&b);
+    let mut delay = MockDelay::default();
+    assert_eq!(matrix.scan(&mut delay), 3);
+    b.borrow_mut().direct.fill(false);
+    b.borrow_mut().down = vec![(3, 2), (3, 3)];
+    assert_eq!(matrix.scan(&mut delay), 1 << 4 | 1 << 5);
+    b.borrow_mut().down = vec![(4, 3), (1, 3)];
+    assert_eq!(matrix.scan(&mut delay), 1 << 13, "star masks hash in the grounded column");
+}

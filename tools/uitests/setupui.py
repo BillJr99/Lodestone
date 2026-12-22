@@ -60,7 +60,7 @@ def setup_again_ok_through(t):
         if s["page"] == s["of"]:
             break
         u = t.keys("MENU")
-    t.eq(pages, ["Welcome to Ferrite", "Your callsign", "Region", "Owner card", "Time", "Look", "Battery Save",
+    t.eq(pages, ["Welcome to Lodestone", "Your callsign", "Region", "Owner card", "Time", "Look", "Battery Save",
                  "All set"], "the eight pages")
     rows = {r["name"]: r["value"] for r in u.rows}
     t.eq(list(rows), ["Callsign", "Region", "Extend TX", "Time zone", "Home", "Battery Save", "Channels"],
@@ -81,7 +81,7 @@ def about_rows(t):
     u = t.keys("MENU 0 9 8")
     a = {r["name"]: r["value"] for r in u.rows}
     t.home()
-    u = t.keys("MENU 0 9 9 2 MENU")
+    u = t.keys("MENU 0 9 8 2 MENU")
     a.update({"cal " + r["name"]: r["value"] for r in u.rows})
     t.home()
     u = t.keys("MENU 0 9 6 MENU")

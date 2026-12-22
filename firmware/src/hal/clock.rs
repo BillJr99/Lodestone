@@ -48,6 +48,12 @@ static CARRY_PS: AtomicU32 = AtomicU32::new(0);
 /// The last switch's time with interrupts held off, microseconds, and how many switches so far (the cable log).
 pub static LAST_SWITCH_US: AtomicU32 = AtomicU32::new(0);
 pub static SWITCHES: AtomicU32 = AtomicU32::new(0);
+/// SAFE-8.5: a switch was given up (0 never; else the hang mark's step, `hangmark::ui::CLOCK` or a `CLOCK_STEP`):
+/// the clock stays at the speed it has until the next start.
+pub static STUCK: AtomicU32 = AtomicU32::new(0);
+/// SAFE-8.5 (#559): switches put off because a UART didn't finish sending in its time (`uart::flush`): the clock
+/// stayed as it was and the governor tries again on a later pass (not [`STUCK`]).
+pub static FLUSH_TIMEOUTS: AtomicU32 = AtomicU32::new(0);
 /// PWR-26.6: the longest a switch has held interrupts off since power on, microseconds.
 pub static MAX_SWITCH_US: AtomicU32 = AtomicU32::new(0);
 /// PWR-26.4: tasks waiting for the build's speed before they start audio ([`for_audio`]); the UI task's governor
@@ -93,8 +99,21 @@ const PLL_CLEAR: u32 = 0x1FC0_FFFF;
 const APB_MASK: u32 = 7 << 11 | 7 << 8;
 /// The PLL lock wait's bound in polls (only reached if the PLL never locks: then the fault path).
 const PLL_POLLS: u32 = 0x10_0000;
+/// SAFE-8.5: the SYSCLK source waits' bound in polls (a switch shows in SCLKSTS within a few cycles; this is
+/// milliseconds even at 8 MHz, well inside the watchdog's time). A bring-up image keeps stock's unbounded wait.
+#[cfg(not(feature = "bringup"))]
+const SCLK_POLLS: u32 = 0x4_0000;
 
-/// One step of a switch to `to` ([`switch_steps`] gives the order; the core tests it).
+/// SAFE-8.5: polls `done` up to [`SCLK_POLLS`] times; false if it never came.
+#[cfg(not(feature = "bringup"))]
+#[inline(never)]
+fn wait_for(done: impl Fn() -> bool) -> bool {
+    (0..SCLK_POLLS).any(|_| done())
+}
+
+/// One step of a switch to `to` ([`switch_steps`] gives the order; the core tests it). A bring-up image: stock's
+/// unbounded SYSCLK source waits, no give-up.
+#[cfg(feature = "bringup")]
 fn step(s: Step, to: Tree) {
     match s {
         Step::SysclkHext => {
@@ -125,6 +144,47 @@ fn step(s: Step, to: Tree) {
         }
         Step::AutoStepOff => modify(CRM_MISC2, AUTO_STEP, 0),
     }
+}
+
+/// SAFE-8.5: [`step`] with the SYSCLK source waits bounded, so a switch can be given up. False only when SYSCLK
+/// never moved to the crystal.
+#[cfg(not(feature = "bringup"))]
+fn step(s: Step, to: Tree) -> bool {
+    match s {
+        Step::SysclkHext => {
+            modify(CRM_CFG, CRM_CFG_SCLKSEL_MASK, 1);
+            // SAFE-8.5: the one wait a switch can back out of (the PLL still runs): `switch` puts it back
+            return wait_for(|| rd(CRM_CFG) & CRM_CFG_SCLKSTS_MASK == 1 << 2);
+        }
+        Step::ApbUndivided => modify(CRM_CFG, APB_MASK, 0),
+        Step::PllOff => modify(CRM_CTRL, CRM_CTRL_PLLEN, 0),
+        Step::ApbDividers => modify(CRM_CFG, APB_MASK, to.apb_cfg()),
+        Step::PllConfig => wr(CRM_CFG, rd(CRM_CFG) & PLL_CLEAR | to.pll_cfg()),
+        Step::PllOnWait => {
+            modify(CRM_CTRL, 0, CRM_CTRL_PLLEN);
+            let mut n = 0u32;
+            while rd(CRM_CTRL) & CRM_CTRL_PLLSTBL == 0 {
+                // Decision 362: the lock takes most of a switch's 660 us, interrupts off: the ports' bytes taken
+                // as they come (a UART holds one).
+                super::uart::poll_rx();
+                n += 1;
+                if n == PLL_POLLS {
+                    panic!("PLL did not lock");
+                }
+            }
+        }
+        Step::AutoStepOn => modify(CRM_MISC2, 0, AUTO_STEP),
+        Step::SysclkPll => {
+            modify(CRM_CFG, CRM_CFG_SCLKSEL_MASK, 2);
+            // SAFE-8.5: the PLL is locked and the old tree gone: nothing to go back to, so a fault (named) rather
+            // than the watchdog
+            if !wait_for(|| rd(CRM_CFG) & CRM_CFG_SCLKSTS_MASK == 2 << 2) {
+                panic!("SYSCLK did not move to the PLL");
+            }
+        }
+        Step::AutoStepOff => modify(CRM_MISC2, AUTO_STEP, 0),
+    }
+    true
 }
 
 /// The app is entered by a jump from the bootloader, not a reset, so the clock tree is whatever the bootloader
@@ -185,13 +245,15 @@ pub fn set_low(low: bool) -> bool {
     set_tree(if low { LOW } else { NORMAL })
 }
 
-/// [`set_low`]'s switch to any of the three trees ([`LOW`], [`NORMAL`], [`TOP`]); the same rules.
+/// [`set_low`]'s switch to any of the three trees ([`LOW`], [`NORMAL`], [`TOP`]); the same rules. A bring-up image
+/// keeps stock's unbounded wait for a safe tick (SAFE-8.5's give-up is left out to keep the image inside flash).
+#[cfg(feature = "bringup")]
 pub fn set_tree(to: Tree) -> bool {
     let from = tree();
     if to == from {
         return false;
     }
-    super::uart::flush_all();
+    let _ = super::uart::flush_all(); // bring-up: the same bounded flush, result unused
     loop {
         let seen = super::time_driver::wait_safe_tick(); // interrupts on
         if cortex_m::interrupt::free(|_| switch(seen, from, to)) {
@@ -202,8 +264,62 @@ pub fn set_tree(to: Tree) -> bool {
     true
 }
 
+/// SAFE-8.5: [`set_low`]'s switch, with a given-up switch remembered ([`STUCK`]) and the hang mark naming the
+/// switch's part while it runs.
+#[cfg(not(feature = "bringup"))]
+pub fn set_tree(to: Tree) -> bool {
+    let from = tree();
+    if to == from {
+        return false;
+    }
+    if STUCK.load(Relaxed) != 0 {
+        return false; // SAFE-8.5: one given up: no more until the next start
+    }
+    // SAFE-8.4/8.5: the hang mark names the switch's part while it runs, then the caller's step again
+    let was = crate::restart::step_mark();
+    let done = (|| {
+        // SAFE-8.5 (#559): the ports' last bytes out, bounded; one that doesn't finish puts the switch off
+        crate::restart::mark(ferrite_core::hangmark::STEP, ferrite_core::hangmark::ui::CLOCK_FLUSH);
+        if !super::uart::flush_all() {
+            return Some(Switch::Busy);
+        }
+        for _ in 0..SAFE_TICK_TRIES {
+            crate::restart::mark(ferrite_core::hangmark::STEP, ferrite_core::hangmark::ui::CLOCK);
+            let seen = super::time_driver::wait_safe_tick()?; // interrupts on
+            match cortex_m::interrupt::free(|_| switch(seen, from, to)) {
+                Switch::Again => {}
+                s => return Some(s),
+            }
+        }
+        None
+    })();
+    crate::restart::mark(ferrite_core::hangmark::STEP, was);
+    match done {
+        Some(Switch::Done) => {
+            SWITCHES.fetch_add(1, Relaxed);
+            true
+        }
+        Some(Switch::Stuck) => false, // backed out at the crystal (STUCK set)
+        Some(Switch::Busy) => {
+            FLUSH_TIMEOUTS.fetch_add(1, Relaxed); // SAFE-8.5 (#559): put off, tried again later
+            false
+        }
+        Some(Switch::Again) => false, // not returned (the loop goes round)
+        None => {
+            STUCK.store(ferrite_core::hangmark::ui::CLOCK as u32, Relaxed);
+            false
+        }
+    }
+}
+
+/// SAFE-8.5: how many safe ticks a switch waits for before it's given up (an interrupt between the tick and the
+/// switch costs one; a few in a row is already rare).
+#[cfg(not(feature = "bringup"))]
+const SAFE_TICK_TRIES: u32 = 50;
+
 /// [`set_low`]'s work, interrupts off. False (nothing done) when TMR3 has already moved past `seen`, the tick
 /// waited for (an interrupt came between): the caller waits for the next one.
+#[cfg(feature = "bringup")]
 fn switch(seen: u16, from: Tree, to: Tree) -> bool {
     let c0 = super::time::cycles();
     let Some(cnt) = super::time_driver::freeze(seen) else {
@@ -211,7 +327,7 @@ fn switch(seen: u16, from: Tree, to: Tree) -> bool {
     };
     // A task in an interrupt may have written to a port since `set_low`'s flush (the cable log): at most a byte
     // or two still going out, the bytes coming in taken meanwhile (decision 362).
-    super::uart::flush_all_rx();
+    let _ = super::uart::flush_all_rx(); // bring-up: bounded, result unused
     // The cycle counter runs at the old speed until SYSCLK is the crystal, at 8 MHz until it is the PLL again,
     // then at the new speed: each part counted at its own rate.
     let (mut c1, mut c2) = (c0, c0);
@@ -238,6 +354,83 @@ fn switch(seen: u16, from: Tree, to: Tree) -> bool {
     LAST_SWITCH_US.store(us, Relaxed);
     MAX_SWITCH_US.fetch_max(us, Relaxed);
     true
+}
+
+/// What [`switch`] did.
+#[cfg(not(feature = "bringup"))]
+enum Switch {
+    /// Switched to the new tree.
+    Done,
+    /// Nothing done: TMR3 had already moved past the tick waited for (an interrupt came between).
+    Again,
+    /// SAFE-8.5 (#559): nothing done: a UART didn't finish sending in its time; the old tree kept, TMR3 moved on.
+    Busy,
+    /// SAFE-8.5: SYSCLK never moved to the crystal: put back on the PLL, the old tree kept, [`STUCK`] set.
+    Stuck,
+}
+
+/// The time driver started again on the old tree `from` after a switch backed out: TMR3 (frozen at `cnt` at cycle
+/// `c0`) moved on by the ticks the core ran meanwhile, all at the old speed.
+#[cfg(not(feature = "bringup"))]
+fn resume(c0: u32, cnt: u16, from: Tree) {
+    let mut e = Elapsed { carry_ps: CARRY_PS.load(Relaxed) as u64 };
+    let ticks = e.ticks(super::time::cycles().wrapping_sub(c0), from.sysclk(), 0, 0, from.sysclk());
+    CARRY_PS.store(e.carry_ps as u32, Relaxed);
+    super::time_driver::thaw(cnt, ticks, from);
+}
+
+/// SAFE-8.5: [`set_low`]'s work, interrupts off ([`Switch`] says what came of it; the caller waits for the next tick
+/// after [`Switch::Again`]). [`Switch::Stuck`] when SYSCLK never moved to the crystal: put back on the PLL, the old
+/// tree kept, [`STUCK`] set.
+#[cfg(not(feature = "bringup"))]
+fn switch(seen: u16, from: Tree, to: Tree) -> Switch {
+    let c0 = super::time::cycles();
+    let Some(cnt) = super::time_driver::freeze(seen) else {
+        return Switch::Again;
+    };
+    // A task in an interrupt may have written to a port since `set_low`'s flush (the cable log): at most a byte
+    // or two still going out, the bytes coming in taken meanwhile (decision 362). SAFE-8.5 (#559): bounded; a port
+    // that doesn't finish puts the switch off before anything changed.
+    crate::restart::mark(ferrite_core::hangmark::STEP, ferrite_core::hangmark::ui::CLOCK_FLUSH);
+    if !super::uart::flush_all_rx() {
+        resume(c0, cnt, from);
+        return Switch::Busy;
+    }
+    // The cycle counter runs at the old speed until SYSCLK is the crystal, at 8 MHz until it is the PLL again,
+    // then at the new speed: each part counted at its own rate.
+    let (mut c1, mut c2) = (c0, c0);
+    for s in switch_steps() {
+        crate::restart::mark(ferrite_core::hangmark::STEP, ferrite_core::hangmark::ui::CLOCK_STEP + s as u8);
+        if !step(s, to) {
+            // only SysclkHext, the first register step after AutoStepOn: nothing else changed yet
+            modify(CRM_CFG, CRM_CFG_SCLKSEL_MASK, 2);
+            let _ = wait_for(|| rd(CRM_CFG) & CRM_CFG_SCLKSTS_MASK == 2 << 2);
+            modify(CRM_MISC2, AUTO_STEP, 0);
+            resume(c0, cnt, from);
+            STUCK.store((ferrite_core::hangmark::ui::CLOCK_STEP + s as u8) as u32, Relaxed);
+            return Switch::Stuck;
+        }
+        match s {
+            Step::SysclkHext => c1 = super::time::cycles(),
+            // Decision 362: the ports at their rates from the crystal until the PLL is back.
+            Step::ApbUndivided => super::uart::retime(ferrite_core::clocktree::CRYSTAL),
+            Step::SysclkPll => c2 = super::time::cycles(),
+            _ => {}
+        }
+    }
+    MULT_NOW.store(to.mult, Relaxed);
+    retime(to);
+    let c3 = super::time::cycles();
+    let mut e = Elapsed { carry_ps: CARRY_PS.load(Relaxed) as u64 };
+    let ticks = e.ticks(c1.wrapping_sub(c0), from.sysclk(), c2.wrapping_sub(c1), c3.wrapping_sub(c2), to.sysclk());
+    CARRY_PS.store(e.carry_ps as u32, Relaxed);
+    super::time_driver::thaw(cnt, ticks, to);
+    let us = c1.wrapping_sub(c0) / from.mhz()
+        + c2.wrapping_sub(c1) / (ferrite_core::clocktree::HEXT_HZ / 1_000_000)
+        + super::time::cycles().wrapping_sub(c2) / to.mhz();
+    LAST_SWITCH_US.store(us, Relaxed);
+    MAX_SWITCH_US.fetch_max(us, Relaxed);
+    Switch::Done
 }
 
 /// PWR-26.4: before a task starts the audio capture or playback: at 24 MHz, ask the UI task's governor for the
@@ -279,6 +472,6 @@ fn retime(t: Tree) {
     super::audio::retime(t);
     super::tone::retime();
     super::backlight::retime(t);
-    #[cfg(all(feature = "tx", feature = "bench"))]
+    #[cfg(all(feature = "tx", feature = "bench-core"))]
     super::edge::retime(t);
 }

@@ -1,9 +1,11 @@
-//! SAME location codes (A13; manual chapter 23, WX-10; MENU 0 4 5 2): up to 8 six-digit codes, FIPS in the
-//! US and CLC in Canada. A warning shows when any of its areas is in the list; with none, every warning shows.
+//! SAME location codes (A13; manual chapter 23, WX-10; MENU 0 4 4 2): up to 8 six-digit codes, FIPS in the
+//! US and CLC in Canada. A warning shows when one of its areas matches a code in the list; with none,
+//! every warning shows. A warning for part of a stored county, for its whole state, or for the whole
+//! country (000000) also shows. A stored whole-state code (county 000) takes every county in that state.
 //! OK edits the selected place (digits type, OK keeps six digits, BACK deletes one, then cancels); * clears
 //! it. US and Canada only: elsewhere the screen says so (and the menu item is hidden, WX-3).
 
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
 use crate::settings::SAME_CODES;
@@ -129,16 +131,16 @@ impl View for SameCodes {
         let help = if used == 0 {
             txt!("None set: every warning shows. Six digits each.")
         } else {
-            txt!("A warning shows when one of its areas is here.")
+            txt!("A warning shows if one of its areas matches a code here.")
         };
-        app.help_txt(lcd, 300 - 38, 34, help, b"MENU 0 4 5 2");
+        app.help_txt(lcd, 300 - 38, 34, help, b"MENU 0 4 4 2");
     }
 
-    fn hints(self, _: &App) -> Hints {
+    fn hints(self, _: &App) -> HintList {
         if self.edit {
-            Hints::new(&[("0-9", "Type"), ("OK", "Keep"), ("BACK", "Delete")])
+            crate::hints!("0-9" "Type", "OK" "Keep", "BACK" "Delete").list()
         } else {
-            Hints::new(&[("OK", "Edit"), ("*", "Clear"), ("BACK", "Back")])
+            crate::hints!("OK" "Edit", "*" "Clear", "BACK" "Back").list()
         }
     }
 }

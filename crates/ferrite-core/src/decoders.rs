@@ -3,8 +3,8 @@
 //! (uwspr), about 12.75 KB each, join when their audio path is in (milestone 6); the budget below already holds
 //! them.
 
-use udsc::Receiver as Dsc;
-use uafsk::Demodulator as Afsk;
+type Dsc = udsc::Receiver;
+type Afsk = uafsk::Demodulator;
 
 /// Audio rate the DSP task feeds the decoders.
 pub const RATE_HZ: u32 = 24_000;
@@ -12,25 +12,44 @@ pub const RATE_HZ: u32 = 24_000;
 /// RAM the slot may take: FT8's or WSPR's footprint.
 pub const BUDGET: usize = 13 * 1024;
 
-#[allow(clippy::large_enum_variant)] // the slot is as large as its largest decoder by design
-pub enum Decoder {
-    Off,
-    /// APRS and other 1200-baud AFSK packet (uaprs parses the frames).
-    Afsk(Afsk),
-    /// Marine DSC, channel 70.
-    Dsc(Dsc),
-    /// SSTV pictures (chapter 27a), while the SSTV screen is open.
-    Sstv(usstv::Decoder),
-    /// ACARS (ACARS-11), while the ACARS screen is open and the radio tuned for it.
-    Acars(crate::acarsrx::Demod),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+enum BaseKind {
+    Off = 0,
+    Afsk = 1,
+    Dsc = 2,
+    Sstv = 3,
 }
 
-/// A screen that takes the slot while it's open, the other decoders waiting (SSTV-1, ACARS-11).
+#[repr(C)]
+union BasePayload {
+    empty: (),
+    afsk: core::mem::ManuallyDrop<core::mem::MaybeUninit<Afsk>>,
+    dsc: core::mem::ManuallyDrop<core::mem::MaybeUninit<Dsc>>,
+    sstv: core::mem::ManuallyDrop<core::mem::MaybeUninit<usstv::Decoder>>,
+}
+
+/// Decoders that share storage inside `BUDGET` via in-place initialization
+/// so mode transitions never stage a multi-kilobyte decoder temporary on the stack.
+#[repr(C)]
+pub struct BaseDecoder {
+    kind: BaseKind,
+    payload: BasePayload,
+}
+
+#[allow(clippy::large_enum_variant)] // the slot is as large as its largest decoder by design
+#[repr(u8)]
+pub enum Decoder {
+    Off = 0,
+    /// Standard decoders (AFSK, DSC, SSTV).
+    Base(BaseDecoder),
+}
+
+/// A screen that takes the slot while it's open, the other decoders waiting (SSTV-1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Claim {
     None,
     Sstv,
-    Acars,
 }
 
 /// What a decoder found, handed to the event bus.
@@ -46,14 +65,12 @@ pub enum Found<'a> {
     SstvStart(u8),
     SstvLine(u16, &'a [u16; usstv::mode::WIDTH]),
     SstvEnd(bool),
-    /// ACARS-11: a frame's bytes after SOH, up to its CRC.
-    Acars(&'a [u8]),
 }
 
 /// The SSTV decoder's lines, to the slot's caller.
-struct SstvOut<'f, F: FnMut(Found)>(&'f mut F);
+struct SstvOut<'f, F: FnMut(Found) + ?Sized>(&'f mut F);
 
-impl<F: FnMut(Found)> usstv::Sink for SstvOut<'_, F> {
+impl<F: FnMut(Found) + ?Sized> usstv::Sink for SstvOut<'_, F> {
     fn start(&mut self, mode: &'static usstv::Mode) {
         (self.0)(Found::SstvStart(mode.vis));
     }
@@ -65,50 +82,102 @@ impl<F: FnMut(Found)> usstv::Sink for SstvOut<'_, F> {
     }
 }
 
-impl Decoder {
-    pub fn afsk() -> Self {
-        Decoder::Afsk(Afsk::new(uafsk::fsk::Config::new(RATE_HZ)))
+impl BaseDecoder {
+    pub const fn off() -> Self {
+        Self { kind: BaseKind::Off, payload: BasePayload { empty: () } }
     }
 
+    /// Reset a [`BaseDecoder`] slot to `Off` directly in place (zero stack temporary).
+    ///
+    /// # Safety
+    /// `dst` must point to valid, aligned writable storage for `Self`.
+    pub unsafe fn init_off_in_place(dst: *mut Self) {
+        core::ptr::addr_of_mut!((*dst).kind).write(BaseKind::Off);
+    }
+
+    pub fn afsk() -> Self {
+        let mut s = Self::off();
+        s.init_afsk();
+        s
+    }
 
     pub fn dsc() -> Self {
-        Decoder::Dsc(Dsc::new(uafsk::fsk::Config::new(RATE_HZ)))
+        let mut s = Self::off();
+        s.init_dsc();
+        s
     }
 
     pub fn sstv() -> Self {
-        Decoder::Sstv(usstv::Decoder::new(RATE_HZ))
+        let mut s = Self::off();
+        s.init_sstv();
+        s
+    }
+
+    #[inline(never)]
+    fn init_afsk(&mut self) {
+        self.kind = BaseKind::Off;
+        // SAFETY: `self.payload.afsk` is valid writable storage for `Afsk` (`NeedsDrop == false`).
+        unsafe {
+            <Afsk>::init_in_place(
+                core::ptr::addr_of_mut!(self.payload.afsk).cast::<Afsk>(),
+                uafsk::fsk::Config::new(RATE_HZ),
+            );
+        }
+        self.kind = BaseKind::Afsk;
+    }
+
+    #[inline(never)]
+    fn init_dsc(&mut self) {
+        self.kind = BaseKind::Off;
+        // SAFETY: `self.payload.dsc` is valid writable storage for `Dsc` (`NeedsDrop == false`).
+        unsafe {
+            <Dsc>::init_in_place(
+                core::ptr::addr_of_mut!(self.payload.dsc).cast::<Dsc>(),
+                uafsk::fsk::Config::new(RATE_HZ),
+            );
+        }
+        self.kind = BaseKind::Dsc;
+    }
+
+    #[inline(never)]
+    fn init_sstv(&mut self) {
+        self.kind = BaseKind::Off;
+        // SAFETY: `self.payload.sstv` is valid writable storage for `usstv::Decoder` (`NeedsDrop == false`).
+        unsafe {
+            usstv::Decoder::init_in_place(
+                core::ptr::addr_of_mut!(self.payload.sstv).cast::<usstv::Decoder>(),
+                RATE_HZ,
+            );
+        }
+        self.kind = BaseKind::Sstv;
     }
 
     /// Which screen has the slot now.
     pub fn claim(&self) -> Claim {
-        match self {
-            Decoder::Sstv(_) => Claim::Sstv,
-            Decoder::Acars(_) => Claim::Acars,
-            _ => Claim::None,
+        match self.kind {
+            BaseKind::Sstv => Claim::Sstv,
+            BaseKind::Off | BaseKind::Afsk | BaseKind::Dsc => Claim::None,
         }
     }
 
-    /// Puts a new decoder in the slot: SSTV's or ACARS's while its screen has it (SSTV-1, ACARS-11), else `kind`. In a frame of its own:
-    /// a decoder is built by value, as large as the slot, and built inline in the DSP task's poll it made that frame
-    /// 12.9 KB on every poll, on top of what the DSP's interrupt preempts. Black faulted receiving SSTV (the stack ran
-    /// into the statics, Nov 17, 2026); here the temporary (9.6 KB for SSTV's) is on the stack only while the slot
-    /// changes, not on every block of audio.
+    /// Switch among decoders (`Off`, `Afsk`, `Dsc`, `Sstv`) directly in place.
     #[inline(never)]
     pub fn set(&mut self, claim: Claim, kind: crate::msg::DecoderKind) {
         use crate::msg::DecoderKind;
-        *self = Decoder::Off; // the old one dropped first (nothing of it is kept)
+        self.kind = BaseKind::Off;
         match (claim, kind) {
-            (Claim::Sstv, _) => *self = Decoder::sstv(),
-            (Claim::Acars, _) => *self = Decoder::Acars(crate::acarsrx::Demod::new(RATE_HZ)),
+            (Claim::Sstv, _) => self.init_sstv(),
+            (Claim::None, DecoderKind::Afsk) => self.init_afsk(),
+            (Claim::None, DecoderKind::Dsc) => self.init_dsc(),
             (Claim::None, DecoderKind::Off) => {}
-            (Claim::None, DecoderKind::Afsk) => *self = Decoder::afsk(),
-            (Claim::None, DecoderKind::Dsc) => *self = Decoder::dsc(),
         }
     }
 
     /// SSTV-2.5: a mode started by hand (its VIS code; 0 stops the picture being received).
     pub fn sstv_force(&mut self, vis: u8, mut found: impl FnMut(Found)) {
-        if let Decoder::Sstv(d) = self {
+        if self.kind == BaseKind::Sstv {
+            // SAFETY: `self.kind == BaseKind::Sstv` guarantees `payload.sstv` is initialized.
+            let d = unsafe { (*self.payload.sstv).assume_init_mut() };
             let mut out = SstvOut(&mut found);
             match usstv::Mode::by_vis(vis) {
                 Some(m) => d.force(m, &mut out),
@@ -119,119 +188,143 @@ impl Decoder {
 
     /// The AFSK demodulator's carrier detect: 1200-baud data heard now (APRS-56.4); false for the others.
     pub fn busy(&self) -> bool {
-        matches!(self, Decoder::Afsk(d) if d.busy())
+        if self.kind == BaseKind::Afsk {
+            // SAFETY: `self.kind == BaseKind::Afsk` guarantees `payload.afsk` is initialized.
+            unsafe { (*self.payload.afsk).assume_init_ref() }.busy()
+        } else {
+            false
+        }
+    }
+
+    #[inline(never)]
+    fn push_afsk(&mut self, block: &[i16], found: &mut dyn FnMut(Found)) {
+        // SAFETY: caller verified `self.kind == BaseKind::Afsk`.
+        let d = unsafe { (*self.payload.afsk).assume_init_mut() };
+        block.iter().for_each(|&x| d.push(x, |f| found(Found::Frame(f))));
+        // The demodulator's one block buffer: handed over (the DSP task copies it into APRS_RX's slot,
+        // which a plain frame's size already sets), then freed for the next tag.
+        if let Some(b) = d.pending_fx25() {
+            found(Found::Fx25(b));
+            d.release_fx25();
+        }
+        if let Some(m) = d.take_miss() {
+            found(Found::Miss(&m)); // a miss's window (32 bits) is longer than a block: one at most
+        }
+    }
+
+    #[inline(never)]
+    fn push_dsc(&mut self, block: &[i16], found: &mut dyn FnMut(Found)) {
+        // SAFETY: caller verified `self.kind == BaseKind::Dsc`.
+        let d = unsafe { (*self.payload.dsc).assume_init_mut() };
+        block.iter().for_each(|&x| d.push(x, |c| found(Found::Call(c))));
+    }
+
+    #[inline(never)]
+    fn push_sstv(&mut self, block: &[i16], found: &mut dyn FnMut(Found)) {
+        // SAFETY: caller verified `self.kind == BaseKind::Sstv`.
+        let d = unsafe { (*self.payload.sstv).assume_init_mut() };
+        d.feed(block, &mut SstvOut(found));
     }
 
     /// One block of audio.
     pub fn push(&mut self, block: &[i16], mut found: impl FnMut(Found)) {
+        match self.kind {
+            BaseKind::Off => {}
+            BaseKind::Afsk => self.push_afsk(block, &mut found),
+            BaseKind::Dsc => self.push_dsc(block, &mut found),
+            BaseKind::Sstv => self.push_sstv(block, &mut found),
+        }
+    }
+
+    /// Push one block with per-decoder callbacks so static call-graph analysis does not union
+    /// unrelated emission paths across mutually exclusive decoders.
+    pub fn push_split(
+        &mut self,
+        block: &[i16],
+        on_afsk: &mut dyn FnMut(Found),
+        on_dsc: &mut dyn FnMut(Found),
+        on_sstv: &mut dyn FnMut(Found),
+    ) {
+        match self.kind {
+            BaseKind::Off => {}
+            BaseKind::Afsk => self.push_afsk(block, on_afsk),
+            BaseKind::Dsc => self.push_dsc(block, on_dsc),
+            BaseKind::Sstv => self.push_sstv(block, on_sstv),
+        }
+    }
+}
+
+impl Decoder {
+    pub fn afsk() -> Self {
+        Decoder::Base(BaseDecoder::afsk())
+    }
+
+    pub fn dsc() -> Self {
+        Decoder::Base(BaseDecoder::dsc())
+    }
+
+    pub fn sstv() -> Self {
+        Decoder::Base(BaseDecoder::sstv())
+    }
+
+    /// Which screen has the slot now.
+    pub fn claim(&self) -> Claim {
         match self {
-            Decoder::Off => {}
-            Decoder::Afsk(d) => {
-                block.iter().for_each(|&x| d.push(x, |f| found(Found::Frame(f))));
-                // The demodulator's one block buffer: handed over (the DSP task copies it into APRS_RX's slot,
-                // which a plain frame's size already sets), then freed for the next tag.
-                if let Some(b) = d.pending_fx25() {
-                    found(Found::Fx25(b));
-                    d.release_fx25();
-                }
-                if let Some(m) = d.take_miss() {
-                    found(Found::Miss(&m)); // a miss's window (32 bits) is longer than a block: one at most
+            Decoder::Off => Claim::None,
+            Decoder::Base(b) => b.claim(),
+        }
+    }
+
+    /// Puts a new decoder in the slot: SSTV's while its screen has it (SSTV-1), else `kind`. In a frame of its own:
+    /// a decoder is built by value, as large as the slot, and built inline in the DSP task's poll it made that frame
+    /// 12.9 KB on every poll, on top of what the DSP's interrupt preempts. Black faulted receiving SSTV (the stack ran
+    /// into the statics, Nov 17, 2026); here the temporary (9.6 KB for SSTV's) is on the stack only while the slot
+    /// changes, not on every block of audio.
+    #[inline(never)]
+    pub fn set(&mut self, claim: Claim, kind: crate::msg::DecoderKind) {
+        use crate::msg::DecoderKind;
+        *self = Decoder::Off; // the old one dropped first (nothing of it is kept)
+        match (claim, kind) {
+            (Claim::None, DecoderKind::Off) => {}
+            _ => {
+                *self = Decoder::Base(BaseDecoder::off());
+                if let Decoder::Base(b) = self {
+                    b.set(claim, kind);
                 }
             }
-            Decoder::Dsc(d) => block.iter().for_each(|&x| d.push(x, |c| found(Found::Call(c)))),
-            Decoder::Sstv(d) => d.feed(block, &mut SstvOut(&mut found)),
-            Decoder::Acars(d) => d.feed(block, |f| found(Found::Acars(f))),
+        }
+    }
+
+    /// SSTV-2.5: a mode started by hand (its VIS code; 0 stops the picture being received).
+    pub fn sstv_force(&mut self, vis: u8, found: impl FnMut(Found)) {
+        if let Decoder::Base(b) = self {
+            b.sstv_force(vis, found);
+        }
+    }
+
+    /// The AFSK demodulator's carrier detect: 1200-baud data heard now (APRS-56.4); false for the others.
+    pub fn busy(&self) -> bool {
+        matches!(self, Decoder::Base(b) if b.busy())
+    }
+
+    /// One block of audio.
+    pub fn push(&mut self, block: &[i16], found: impl FnMut(Found)) {
+        match self {
+            Decoder::Off => {}
+            Decoder::Base(b) => b.push(block, found),
         }
     }
 }
 
 const _: () = assert!(core::mem::size_of::<Decoder>() <= BUDGET);
-
-/// A pager message's characters kept: the event log's text field holds 64.
-pub const PAGE_TEXT: usize = 64;
-/// The largest capcode: POCSAG addresses are 21 bits.
-pub const CAPCODE_MAX: u32 = (1 << 21) - 1;
-
-/// A decoded page, small enough to cross from the DSP task to the UI task (DEC-4, DEC-7): 72 bytes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Page {
-    /// The 21-bit address (capcode).
-    pub capcode: u32,
-    pub baud: u16,
-    /// Function bits, 0-3.
-    pub function: u8,
-    /// Read as numeric characters (else 7-bit text).
-    pub numeric: bool,
-    pub len: u8,
-    pub text: [u8; PAGE_TEXT],
-}
-
-impl Page {
-    /// A message's text, read the way it most likely is: function 0 as numeric digits (the usual convention),
-    /// others as 7-bit characters when nine in ten of them are printable (control characters and the padding
-    /// senders end with dropped), else as digits after all (systems differ: upocsag's `Message`). A tone-only
-    /// page has no text.
-    pub fn from(m: &upocsag::Message) -> Page {
-        let mut p = Page { capcode: m.address, baud: m.baud, function: m.function, numeric: false, len: 0, text: [0; PAGE_TEXT] };
-        let (mut n, mut ok) = (0usize, 0usize);
-        for c in m.alpha() {
-            n += 1;
-            ok += (0x20..0x7F).contains(&c) as usize;
-        }
-        let mut put = |c: u8| {
-            if (p.len as usize) < PAGE_TEXT {
-                p.text[p.len as usize] = c;
-                p.len += 1;
-            }
-        };
-        if m.function != 0 && n > 0 && ok * 10 >= n * 9 {
-            m.alpha().filter(|c| (0x20..0x7F).contains(c)).for_each(&mut put);
-        } else {
-            p.numeric = true;
-            m.numeric().for_each(&mut put);
-        }
-        while p.len > 0 && p.text[p.len as usize - 1] == b' ' {
-            p.len -= 1; // numeric pages end padded with spaces
-        }
-        p
-    }
-
-    pub fn text(&self) -> &[u8] {
-        &self.text[..self.len as usize]
-    }
-}
+const _: () = assert!(!core::mem::needs_drop::<BaseDecoder>());
+const _: () = assert!(
+    core::mem::size_of::<BaseDecoder>() + core::mem::size_of::<[[u16; crate::sstv::WIDTH]; 4]>() <= BUDGET
+);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A page through the codec and back, as both kinds.
-    #[test]
-    fn page_text() {
-        extern crate std;
-        use std::vec::Vec;
-        for (function, content, want, numeric) in [
-            (3, upocsag::encode::Content::Alpha(b"STN 4 RESPOND HWY 417"), &b"STN 4 RESPOND HWY 417"[..], false),
-            (0, upocsag::encode::Content::Numeric(b"5551234"), &b"5551234"[..], true),
-        ] {
-            let mut words = Vec::new();
-            upocsag::encode::encode(1_234_567, function, content, |w| words.push(w));
-            let mut d: upocsag::decode::Decoder = upocsag::decode::Decoder::new();
-            d.baud = 1200;
-            let mut got = None;
-            for w in words {
-                if w == upocsag::SYNC {
-                    d.sync(); // a batch starts
-                } else {
-                    d.word(w, |m| got = Some(Page::from(m)));
-                }
-            }
-            d.end(|m| got = got.or(Some(Page::from(m))));
-            let p = got.expect("decoded");
-            assert_eq!((p.capcode, p.function, p.baud, p.numeric), (1_234_567, function, 1200, numeric));
-            assert_eq!(p.text(), want);
-        }
-    }
 
     #[test]
     fn slot_size() {
@@ -248,29 +341,5 @@ mod tests {
             d.push(&[0; 2400], |_| hits += 1);
         }
         assert_eq!(hits, 0);
-    }
-
-    /// DEC-4: a text page longer than the event log's field keeps its first [`PAGE_TEXT`] characters.
-    #[test]
-    fn long_page_cut_to_the_field() {
-        extern crate std;
-        use std::vec::Vec;
-        let text: Vec<u8> = (0..90u8).map(|i| b'A' + i % 26).collect();
-        let mut words = Vec::new();
-        upocsag::encode::encode(42, 3, upocsag::encode::Content::Alpha(&text), |w| words.push(w));
-        let mut d: upocsag::decode::Decoder = upocsag::decode::Decoder::new();
-        d.baud = 1200;
-        let mut got = None;
-        for w in words {
-            if w == upocsag::SYNC {
-                d.sync();
-            } else {
-                d.word(w, |m| got = Some(Page::from(m)));
-            }
-        }
-        d.end(|m| got = got.or(Some(Page::from(m))));
-        let p = got.expect("decoded");
-        assert!(!p.numeric);
-        assert_eq!(p.text(), &text[..PAGE_TEXT]);
     }
 }

@@ -11,7 +11,7 @@ use super::forms::field_box;
 use super::nav::Dest;
 use super::shared::*;
 use super::text::TextFor;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::{Channel, ChannelStore, FLAG_APRS, FLAG_RX_ONLY, MAX_CHANNELS};
 use crate::chfield::{ChField, Ctx, Op};
 use crate::keys::{KeyEvent, Press};
@@ -295,13 +295,13 @@ impl View for ChEdit {
         other_slots(app, lcd, cx.live);
     }
 
-    fn hints(self, app: &App) -> Hints {
+    fn hints(self, app: &App) -> HintList {
         if app.undo.is_some() {
-            Hints::new(&[("Knob", "Change"), ("*", "Undo"), ("BACK", "Done")])
+            crate::hints!("Knob" "Change", "*" "Undo", "BACK" "Done").list()
         } else if matches!(self.cell, NAME | FREQ) {
-            Hints::new(&[(ARROWS_4, "Pick"), ("OK", "Type"), ("BACK", "Done")])
+            crate::hints!(ARROWS "Pick", "OK" "Type", "BACK" "Done").list()
         } else {
-            Hints::new(&[(ARROWS_4, "Pick"), ("Knob", "Change"), ("BACK", "Done")])
+            crate::hints!(ARROWS "Pick", "Knob" "Change", "BACK" "Done").list()
         }
     }
 }

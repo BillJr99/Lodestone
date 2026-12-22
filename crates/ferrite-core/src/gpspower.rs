@@ -253,7 +253,7 @@ impl GpsManager {
         ignored
     }
 
-    /// What it is doing, for the Status page and the terminal.
+    /// What it is doing, for the terminal.
     #[inline(never)] // in .slow_text (memory.x)
     pub fn phase(&self, now: u32) -> GpsPhase {
         match self.module {
@@ -276,7 +276,7 @@ impl GpsManager {
     }
 }
 
-/// What the managed module is doing (GPS-26), for the Status page and the terminal's "Radio now".
+/// What the managed module is doing (GPS-26), for the terminal's "Radio now".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GpsPhase {
     #[default]

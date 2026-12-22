@@ -1,0 +1,274 @@
+# Bench tests still to run on a radio
+
+> [!CAUTION]
+> UNTESTED: Lodestone has never been tested on a real radio. Do not use it on a real radio. If you do, it is at your own risk: there is no warranty, and the author accepts no liability for damage, injury, license violations or legal trouble. Transmit only with a license for the band.
+
+Checks that host tests cannot make. The Companion app's More, Bench tests screen comes preloaded with every pending check and a **Run bench tests** button. The button evaluates only the safe local diagnostics (A01 to A10) from data already in the app: report redaction and shape, the link handshake, the build word, battery, GPS, radio info counts, slot state, no transmit in progress, and the app version. It sends no command and keys nothing; a fact it cannot see is marked UNKNOWN, distinct from FAIL. Manual marks are never overwritten. The 18 radio checks (B01 to B18) carry a Pass, Fail or Skip mark, the remaining repository items (B19 to B27) preload the same way with an extra UNKNOWN on B24, and each manual card has a Start button that times the case. The summary counts Pass, Fail, Skip, Unknown and Unrun with total and elapsed time.
+
+**Share report** sends a plain-text report with the firmware, build, app version, test IDs, timings and safe measurements. The locally recorded telemetry rides along under switches you set: board revision and JEDEC ID stay out until you turn them on, every shared field is scrubbed like the evidence, and the radio UID is local-only so it never leaves the phone. The B26 Bluetooth throughput line carries only the whole byte count, the duration in milliseconds and the computed B/s; a missing or invalid field reads unknown, and the dump contents are never recorded. Marks, timings and the hand-typed telemetry belong to the connected radio: switching radios starts clean, while the same radio keeps them across rotation and leaving or reopening Bench in the same app session. Sharing consent is asked again on every visit, so a retained value still stays local until you turn its switch on after reopening. Evidence and every shared field are scrubbed of secrets, callsigns, absolute paths, URLs, e-mail addresses, MAC addresses, hyphenated UUIDs, bare host names and IPv4 addresses. No raw log leaves the phone.
+
+The radio itself only answers `bench` (the same lines as `ui radio`) so the report names the firmware that was tested. The radio has no Bench tests menu: the checks are in the app, which leaves the radio's flash for the radio.
+
+Companion lists cable recovery checks R01 through R11. Record the result of each check you perform. Leave the rest unrun.
+
+The radio itself shows no untested warning. The README, the Companion and the install script carry it, so a radio with Lodestone on it gives no sign beyond "unofficial build" on its boot screen.
+
+Checks B12 to B18, B20 and B21 key the transmitter. Do them by hand into a 50 ohm dummy load with power set low; no agent and no app keys the radio for you.
+
+| ID | Check | Keys TX |
+|---|---|---|
+| B01 | Boot, themes, clock and LCD timing | no |
+| B02 | 10-minute GPS overrun watch | no |
+| B03 | Long cable and Bluetooth dumps (`help`, `ui radio`, `dump`) | no |
+| B04 | Receive diagnostics, peak hold, B Tracking | no |
+| B05 | Modulation pickers, HF patch, CW practice | no |
+| B06 | SSTV watch and forced capture profile | no |
+| B07 | Retired: RAD950 receive left the radio (mark Skip) | no |
+| B08 | Retired: radiosonde receive left the radio (mark Skip) | no |
+| B09 | Satellite Doppler tracking | no |
+| B10 | APRS receive, Car Radar, schedule, SAME | no |
+| B11 | Keypad, K1 speaker-mic, Link RAM | no |
+| B12 | PA unkey, DAC source, TX quieting | yes |
+| B13 | TX interlocks, cancel, Dry TX, lockouts | yes |
+| B14 | Shared audio DMA, TX and receive cycling (see AUDIO-DMA-BENCH.md) | yes |
+| B15 | SSTV PD120 send and mid-send cancel | yes |
+| B16 | APRS beacon send and ARISS hold | yes |
+| B17 | KISS TNC and connected-mode AX.25 | yes |
+| B18 | Digipeater RF-off within 8 seconds | yes |
+| B19 | M3 threads: every stored message shows | no |
+| B20 | Shared register changes hold interrupts off | yes |
+| B21 | DAC control changes hold interrupts off | yes |
+| B22 | CHIRP import keeps receive-only channels | no |
+| B23 | Contact log fill and ADIF share | no |
+| B24 | RAD950 timing calibration on hardware | no |
+| B25 | K1 Live View keypad and remote key | no |
+| B26 | Bluetooth ordinary data throughput (record bytes and ms) | no |
+| B27 | HF band outlook against WWV | no |
+
+B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. Each stays open until it is run on a radio or a handset.
+
+The steps and pass criteria for each are in `companion/app/src/main/java/dev/lodestone/companion/data/BenchChecks.kt`.
+
+## HF band outlook against WWV
+
+Verifies B27. It sends no radio command and keys nothing: open the More, HF outlook screen, tap Refresh, and compare the rough low, mid and high band estimates with what you hear on a quiet band. The rule under test is the one the screen states: K 5 or higher makes every band Poor, K 3 to 4 caps every band at Fair, and otherwise the flux picks the bands (high about 120, mid about 100, low Good below about 150).
+
+1. In Companion, More, HF outlook, note the flux, A and K values.
+2. Tap Refresh and confirm the numbers update.
+3. Compare the low, mid and high estimates with band conditions.
+4. Pass: the estimates match within their rough tolerance, including after a failed refresh that keeps the last good numbers.
+
+## Bluetooth ordinary data throughput
+
+Verifies B26. It does not key the transmitter and it sends no radio command: it only times an ordinary Bluetooth data readback and records two numbers. Never record or share the dump contents.
+
+1. Over Bluetooth, run an ordinary data readback (a large `ui radio` or `dump`) and note the whole byte count it reports.
+2. Note the duration in milliseconds the readback took.
+3. In Companion, Bench tests, enter the whole byte count and the duration in milliseconds under Bluetooth throughput (B26).
+4. Pass: the report shows the byte count, the duration and the computed B/s; a missing or invalid field reads unknown, and no dump contents appear.
+
+## Cable recovery checks
+
+Use [the stock recovery guide](BACKUP.md) and a spare radio. The following checks stay manual.
+
+- R01 Factory loader starts over USB without the application.
+- R02 Save a full backup from the same radio.
+- R03 Verify stock provenance and calibration.
+- R04 Reopen and verify the saved bundle after reconnecting.
+- R05 Check available phone storage.
+- R06 Verify the wired restore plan without writing.
+- R07 Restore the matching stock image on a spare radio.
+- R08 Enter the loader after an application failure.
+- R09 Retry an interrupted application transfer on a spare radio.
+- R10 Compare settings and calibration after restore.
+- R11 Check the shared report for private data.
+
+The sections below are further checks, one per change. Each one needs the radio in hand and says so when it keys the transmitter.
+
+## Saved microphone gain after restart
+
+Manual check for VOX-15.3. Use the low-power dummy load setup above. Only the operator may key the radio.
+
+1. Record the original Mic gain setting. Set it to 10 and measure the deviation with a fixed audio input on the bench.
+2. Save the setting and restart. Before opening the settings menu, repeat the measurement with the same input. The deviation should match the reading before restart within measurement repeatability.
+3. Repeat for 11 and 12. Compare with 9 to make sure the setup distinguishes the levels. If it cannot, record the result as inconclusive.
+4. Restore the original setting.
+
+## A failed SSB patch load is made again
+
+Verifies `lode-ssb-patch-retry` (Ferrite `f39addb9` and `3b3a3295`). What the radio transmits has not changed, and no step keys the transmitter. Watch the lines of the cable log that start with `hf`.
+
+1. Enter HF mode in USB on 7.200 MHz with the SSB patch stored. The log shows `hf ssb patch ms` and then `hf si ssb ok`, and speech is clear.
+2. Change to LSB, CW and back to USB. No new `hf ssb patch ms` line appears: the patch is kept.
+3. Change to AM and back to USB. A new `hf ssb patch ms` line appears before `hf si ssb ok`.
+4. Tune from USB on 14.200 MHz to AM on 28.400 MHz, then back to USB. A new `hf ssb patch ms` line appears again.
+5. Leave HF mode and enter it in USB 5 times. Every entry has its own `hf ssb patch ms` line.
+6. Only on an opened bench radio: hold the SI4732's reset line low while you enter HF mode in USB. The screen says "SSB failed. Tune to try again." within about 2 seconds, and the keys still work. Let the reset line go and turn the knob one step. The bar runs, `hf si ssb ok` follows, and the message is gone.
+7. With USB playing on the SI4732, pull its reset line low and let it go while it is in use, then turn the knob across 28 kHz twice. The whole load runs the second time and sound returns. Until the follow-up fix the screen kept saying "SSB failed. Tune to try again."
+
+Pass: every step as written. A silent second tune in step 7 is a fail. If step 6 is not possible, mark it Skip: the load that fails part way is tested on a model of the chip only.
+
+## M3 threads: every stored message shows
+
+Verifies `lode-m3-threads` (grouped APRS thread list and open thread). It does not key the transmitter.
+
+1. Fill the message store with more than 12 messages from one callsign-SSID (the simulator's `Messages` fixture or a long chat) and leave only the oldest unread.
+2. Open Messages. The thread row shows the full count and a new mark; the list header counts one new message.
+3. Open the thread. Every message is listed oldest first, the header says "N messages, 1 new", and the unread dot is on the last row.
+4. Repeat with more than 12 different callsigns: each one has a row.
+5. Pass: the counts in steps 2 and 3 agree, nothing is missing, and scrolling a store of several hundred messages stays smooth.
+
+## APRS-31: the beacon waits for a GPS fix
+
+Verifies `lodestone/lode-ferrite-0916-s4` (upstream `704547fb`, APRS-31 decision 581). It keys the transmitter: dummy load, power set low.
+
+1. Set the position source to GPS and turn GPS on with no fix yet (indoors, antenna covered), and wait for a beacon slot.
+2. No beacon goes out carrying the fixed position as if it were a fix.
+3. Turn GPS off: the next beacon carries the fixed position.
+4. With a fixed position set and GPS in Auto: while the receiver is off, beacons carry the fixed position; open the GPS screen so the module powers up with still no fix, and the next slot sends nothing.
+5. Pass: step 2 sends nothing position-like, steps 3 and 4 send the fixed position only while the receiver is off.
+
+## PIN-11: nothing sent while the power-on PIN is up
+
+Verifies `lodestone/lode-ferrite-0916-s4` (upstream `8753a568`, ferrite#604). It keys the transmitter: dummy load, power set low.
+
+1. Set a power-on PIN, APRS beacons on, and power the radio on: the PIN ask shows, the speaker is silent.
+2. Key PTT: nothing keys. Wait for a beacon slot: no beacon goes out, not even a listening check.
+3. Enter the right PIN: the speaker comes back, and the next beacon slot sends.
+4. Pass: silent and nothing sent in steps 1 and 2, normal audio and beacons in step 3.
+
+## SAT-10.1: PTT on a pass page keys the uplink
+
+Verifies `lodestone/lode-ferrite-0916-s4` (upstream `d3d0f943`). It keys the transmitter: dummy load, power set low.
+
+1. With C the active APRS slot, open a satellite pass page during a pass.
+2. Press PTT: the uplink keys (the transmit screen shows the uplink frequency), no Send Message screen opens.
+3. Release PTT: the uplink unkeys at once.
+4. Pass: keyed only while held in step 2, released in step 3, never a message screen.
+
+## HF-23.2: PTT in HF mode with C active
+
+Verifies `lodestone/lode-ferrite-0916-s4` (upstream HF-23.2). It keys the transmitter: dummy load, power set low.
+
+1. With C the active APRS slot, open HF mode.
+2. Press PTT: the HF frequency keys, no Send Message screen opens.
+3. Lock the keypad and press PTT: the locked toast shows, nothing keys.
+4. Pass: HF keyed in step 2, nothing keyed in step 3.
+
+## A key-up that waited is dropped when it is over
+
+Verifies `lode-late-keyup`. The radio used to key for a moment, up to about 3 seconds late, when PTT was tapped while the SSB patch was loading. Every step keys the transmitter or tries to: a person keys by hand, into a 50 ohm dummy load, at Low power, with a wattmeter in line.
+
+1. Set slot A to a channel you may transmit on. Enter HF mode in USB on 28.400 MHz. While the bar is filling, press EXIT to go home, press PTT for half a second and let go. The wattmeter stays at 0 W, and the cable log shows `tx dropped, already let go, slot 0`. Repeat 10 times.
+2. Do step 1 again, but keep PTT held. The radio keys when the load ends, and drops to 0 W when you let go. Repeat 5 times.
+3. Do step 1 again, but tap PTT twice and then hold it. The radio keys once, for the held press only.
+4. With nothing loading, key slot A by PTT 20 times, some as quick taps of about a quarter of a second. Every press keys, and power drops to 0 W at each release.
+5. Turn VOX on and speak 10 short phrases at home. Each one keys, and releases after the tail. Turn VOX off.
+6. Send 10 APRS beacons, and have a second radio, also at Low power and into its own dummy load, send 5 APRS messages to this one. A second receiver or a TNC decodes every beacon and every acknowledgement.
+7. Dial a DTMF sequence 5 times. Each goes out whole. If your build allows remote keying, key and unkey 10 times from the computer. Each one keys and releases.
+8. Send one SSTV picture. It decodes cleanly on a second receiver.
+9. On the satellite screen, key the uplink by PTT 5 times. Each press keys and releases.
+
+Pass: every step as written. A carrier with PTT up in step 1, or a missing key-up in steps 2 to 9, is a fail; note the step and save the cable log.
+
+## Shared register changes hold interrupts off
+
+Verifies `lode-ferrite-0916-s2` (Ferrite's APRS fix `3a4a74b3`). ADC1's control register and the peripheral clock enables are now changed with interrupts off for one read and one write. Nothing should look, sound or transmit differently. Steps 1 to 3 do not key the transmitter. Steps 4 to 8 do: a person keys by hand, into a 50 ohm dummy load, at Low power unless a step says otherwise.
+
+Receive:
+
+1. Set the MCU clock to Dynamic (MENU 0 9 8 4); on Fixed the run hardly tests this change. Set slot C to 144.390 with APRS decoding on, GPS on and set to switch off around received signals, key beeps on and VOX off. Leave it on a busy channel, or a signal generator sending a packet every 30 seconds, for at least 8 hours. Press keys now and then so beeps fall near packets.
+2. Read `ui radio` at the start, every hour and at the end. On the `decode` line, `frames` keeps rising as packets come in; on a bench build `captures` rises each time the squelch opens. Packets are still decoded in the last hour, with no restart.
+3. In the same run the battery level and the MCU temperature in the `ui radio` readback stay believable (no drop to 0), and the GPS gets its fix back after each time it was switched off.
+
+Transmit, into the dummy load:
+
+4. Switch the radio off and on, then key slot A by PTT once each at Low, Mid and High, on VHF and on UHF. Power on the wattmeter comes up at once each time and matches the same radio on the release before this one. At release it drops to 0 W with no tail.
+5. Send 20 APRS beacons, at least 10 of them started within a second of a packet being received. A second receiver or a TNC decodes all 20. None of them is a silent carrier.
+6. Right after each of 5 beacons, let the generator send a packet. The radio decodes it.
+7. Send one SSTV picture and cancel a second one halfway. The first decodes cleanly on a second receiver, and RF stops at once on the cancel.
+8. Turn VOX on and speak 10 short phrases. Each one keys the transmitter, and it releases after the tail. Turn VOX off.
+
+On a `tx-bench` build only, with Dry TX turned off by hand and the dummy load connected:
+
+9. Arm `txtest afsk-bk` and key by PTT 5 times. The tone changes are steady and the cable log shows no more `txtest afsk-bk missed` changes than the release before this one.
+
+Pass: every step as written. A missing key beep, a silent carrier, no power at a key-up, or decoding that stops until a restart is a fail; note the step and save the `ui radio` output.
+
+## Receive goes on through sounds, a broadcast start and a dead capture
+
+Verifies `lode-ferrite-0916-s3` (Ferrite `92ea0e65`, `01324eee`, `418e11f1` and `9e2b7b7f`). What the radio transmits has not changed. Steps 1 to 7 do not key the transmitter. Step 8 does: a person keys by hand, into a 50 ohm dummy load, at Low power.
+
+`ui radio` on the cable terminal shows two new numbers. `decoder_gap`, on the `mcu` line, is the longest time in milliseconds between two reads of the weather alert receiver in the last 10 seconds, or 0 when it is not listening. `capture_restarts`, on the `decode` line, appears only after the radio has found its receive audio stopped and started it again.
+
+1. Put slot A on a NOAA weather channel with Weather alerts on and key beeps on, and nothing else watched. Wait 20 seconds and read `ui radio`. `decoder_gap` is more than 0 and less than 80.
+2. Press MENU and EXIT about once a second for 25 seconds and read it again. `decoder_gap` is still less than 80. The release before this one waited through each beep, about 100 ms.
+3. Feed the radio a recorded SAME warning from a signal generator through a cable, never over the air. Leave the alert screen beeping, then send a second warning with a different event code. The second warning is shown too. Repeat 10 times, with the second warning at a different moment each time.
+4. Turn on DTMF decoding on slot A, on a channel that is not a weather channel. Let the generator send a string of 16 digits, each 100 ms long, while you play a message sound. Every digit is shown.
+5. With slot A on the weather channel, send the warning again and turn the FM broadcast on within half a second of its start. The alert is raised and the broadcast plays.
+6. Enter HF mode in USB with the SSB patch stored. The bar fills smoothly, and `ui` sent during the load answers before it ends. Note how long the load takes: Ferrite measured about 3.3 seconds. Sound is normal afterwards. Then leave HF and enter it again 5 times.
+7. Leave the radio for at least 8 hours on a busy APRS channel. Packets still decode at the end. If `capture_restarts` shows up, note its value and what the radio was doing: the radio recovered from a fault that should not happen any more. A number that keeps rising is a fail.
+
+Transmit, into the dummy load:
+
+8. Set slot A to a channel you may transmit on, then enter HF mode in USB on 28.400 MHz. While the bar is filling, press EXIT to go home, press PTT for one second and let go. Do it again from AM: in HF mode on AM, change to USB, change to FM while the bar is filling, then press PTT for one second and let go. Each time the load ends first, and the wattmeter stays at 0 W. After the load, USB refuses PTT, as before. At home, and in HF mode on FM, PTT keys and releases as usual.
+
+Pass: every step as written. The simulator cannot check any of this, because the decoders, the capture and the broadcast receiver run only on the radio.
+
+## DAC control changes hold interrupts off
+
+Verifies `lode-dac-ctrl-shared`. The DAC's control register holds the PA drive (channel 2) and the transmit audio and beeps (channel 1). Each change to it is now made with interrupts off for one read and one write. Nothing should look, sound or transmit differently. Steps 1 and 2 do not key the transmitter. Steps 3 to 8 do: a person keys by hand, into a 50 ohm dummy load, at Low power unless a step says otherwise. Set the MCU clock to Dynamic (MENU 0 9 8 4) for all steps.
+
+Beeps:
+
+1. Switch the radio off and on, and do not transmit. Turn key beeps on and press 20 keys. Every beep sounds, at the same pitch and volume as on the release before this one, and the speaker is silent between them.
+2. Play a message sound from its menu page 5 times. Every note sounds.
+
+Transmit, into the dummy load, with a second receiver listening:
+
+3. Switch the radio off and on, then key slot A by PTT once each at Low, Mid and High, on VHF and on UHF. The first key-up after power on gives full power at once. Each reading on the wattmeter matches the same radio on the release before this one, and drops to 0 W at release with no tail.
+4. Press 20 keys again, now that the radio has transmitted. Every beep still sounds. The wattmeter stays at 0 W throughout.
+5. Send 20 APRS beacons. Press keys right before and right after each one, so that beeps fall close to the key-up and the release. A second receiver or a TNC decodes all 20. None is a silent carrier, and power is steady through each one.
+6. After each of 5 beacons, wait for the release and press a key. The beep sounds clean, with no packet noise in it.
+7. Send one SSTV picture and cancel a second one halfway. The first decodes cleanly, and RF stops at once on the cancel. Press a key right after the cancel: the beep sounds.
+8. Key by PTT straight after a beacon ends, 5 times, and speak. The voice is clean on the second receiver, with no tone or hum under it.
+
+Pass: every step as written. A missing beep, a silent carrier, low or no power at a key-up, power left after a release, or a tone under the voice is a fail; note the step and save the `ui radio` output.
+
+## Restore answers while the PC listens
+
+Verifies `lode-restore-term-out-lock`. It does not key the transmitter, and it erases and writes nothing: it only asks for checksums. Use a `tx-bench` build, because only a bench build sends audio all the time. Have a verified backup of this radio first.
+
+1. Connect the cable, switch the radio on, and close every other program that uses the cable.
+2. From the repository folder run `python3 tools/restorelisten.py PORT`. The radio shows "Back to stock".
+3. Wait for the result line. It takes a few minutes.
+4. Switch the radio off and on. It starts as usual, with its channels and settings as before.
+
+Pass: the last line is `PASS`, which means 20000 good answers, 0 lost or wrong, and more than 1000 audio frames in between. With fewer audio frames the run proves nothing, and the tool says `NO RESULT`. It stops early with `FAIL` if the radio does not answer START, or 10 requests in a row. On the release before this one a few answers may be lost. If none are lost there, the fault may still have been present, because it needs a very short moment.
+## A beep cannot stop a playback, and a cut playback cannot hang
+
+Verifies `lode-tone-playback-owner`. A tone and a playback share DAC1 and TMR6. A tone now refuses while a playback owns them, and a playback that gets no half for 50 ms stops; a packet playback stops when the carrier goes. Steps 1 and 2 do not key the transmitter; steps 3 to 5 do, into a 50 ohm dummy load at Low power unless a step says otherwise.
+
+1. Switch the radio off and on. Turn key beeps on, press 20 keys with no transmit. Every beep sounds, at the same pitch and volume as on the release before this one, and the speaker is silent between them.
+2. Send an APRS beacon and press a key while it plays. No beep sounds (beeps are skipped while keyed, by design). The beacon goes out intact and decodes on a second receiver.
+3. Send 20 APRS beacons, pressing keys around each one. All 20 decode; none is a silent carrier; `ui radio` decode keeps rising.
+4. Send one SSTV picture. Cancel a second halfway with BACK. RF stops within about a third of a second, not 140 s; once RF has stopped, a beep sounds; the first picture decodes on a second receiver.
+5. After step 4, receive APRS for a few minutes. Decoding continues with no restart, and later sends are not silent carriers.
+
+Pass: every step as written. A missing beep, a silent carrier, decoding that stops until a restart, or an SSTV cancel that holds RF is a fail; note the step and save the `ui radio` output.
+
+## SCAN-28: a channel scan receives as each stop does
+
+Verifies the port of Alex Harvey's upstream SCAN-28: while a channel list scans, each stop is tuned with its own mode,
+bandwidth and receive tone, and the slot's own settings come back when the scan ends. It does not key the transmitter.
+
+1. On a slot set to FM narrow with no tone, start a channel list that contains an AM channel (for example 88.5 MHz, AM,
+   tone 88.5) and one FM channel.
+2. Watch the card while it walks. On the AM stop the mode chip reads AM and the tone chip reads 88.5; on the FM stop they
+   read the FM channel's own values, not the slot's.
+3. Stop the scan with Stop. The card returns to the slot's own FM narrow, no tone, and the receiver shows that.
+4. End it on a hit with Resume "Stop" instead. The slot moves onto the hit's channel (its number and name show, not
+   the start channel's) and keeps that channel's mode, bandwidth and tone; a key-up then plans transmit from that
+   channel. A scan that ends with nothing left puts the slot's own back.
+5. Pass: every stop reads as its own channel, a normal end restores the slot's own, an end on a hit leaves the slot on
+   that channel with that channel's settings and transmit plan, and nothing keys.

@@ -7,7 +7,7 @@ impl Radio {
     /// engines retune on the next tick).
     pub(super) async fn scope(&mut self, centre: Freq10, step: u16, on: bool) {
         self.tuned = [None; 2];
-        self.bcast_audio(now_ms() as u32, false); // the speaker off, or the broadcast's alone (MODE-5)
+        self.bcast_audio(now_ms() as u32, false, None); // the speaker off, or the broadcast's alone (MODE-5)
         if !on {
             for n in 0..2u8 {
                 if self.has(n) {
@@ -68,7 +68,7 @@ impl Radio {
         if freq != 0 {
             self.select_rx(freq, Cause::Auto).await;
         } else {
-            speaker(false);
+            self.speaker(false, Why::Off);
             self.scope_point();
         }
     }
@@ -114,6 +114,7 @@ impl Radio {
             let open = st.squelch_open || held;
             let mut heard = open;
             if let Some(s) = sc.home {
+                self.route.sample(s, self.tuned[chip as usize], self.slots[s as usize].rx_freq());
                 // MODE-5: the strip held on its slot's frequency: that slot's tone and quick mute (HOME-15) decide
                 // the audio, its card shows it; HOLD_CLOSED closed polls and the sweep goes on where it was.
                 let i = s as usize % SLOTS;
@@ -131,7 +132,7 @@ impl Radio {
                 l.carrier = st.squelch_open; // SQL-13.1: the chip's own decision
             }
             self.chip(chip).af_out(if heard { AfOut::Normal } else { AfOut::Mute });
-            self.bcast_audio(now, heard); // BCR-24: a call heard mutes the broadcast, which returns 2 s after
+            self.bcast_audio(now, heard, sc.home.filter(|_| heard)); // BCR-24: a call heard mutes the broadcast, which returns 2 s after
             if let ModeLive::Scope { listen, open: o, .. } = &mut self.live.mode {
                 (*listen, *o) = (sc.listen, open);
             }
@@ -142,7 +143,7 @@ impl Radio {
             }
             return;
         }
-        self.bcast_audio(now, false); // the broadcast's 2 s return after a hold (BCR-24)
+        self.bcast_audio(now, false, None); // the broadcast's 2 s return after a hold (BCR-24)
         if self.sweep_hold.held(now) {
             self.scope = Some(sc);
             return; // SCOPE-14: the UI first

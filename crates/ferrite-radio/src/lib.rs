@@ -31,3 +31,7 @@ pub use run::{run, Hw, Pin};
 mod mock;
 #[cfg(test)]
 mod tests;
+
+/// Disconnected host adapter. It has no driver, GPIO, transport, or embedded implementation.
+#[cfg(all(feature = "tx", not(target_os = "none")))]
+pub mod cw_record;

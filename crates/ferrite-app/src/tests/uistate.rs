@@ -225,7 +225,7 @@ fn setup_pages_read_back() {
         heads.push(find(&v, "setup page=").to_owned());
         t.tap(Key::Menu);
     }
-    assert_eq!(heads[0], r#"setup page=1 of=8 head="Welcome to Ferrite""#);
+    assert_eq!(heads[0], r#"setup page=1 of=8 head="Welcome to Lodestone""#);
     assert_eq!(heads[1], r#"setup page=2 of=8 head="Your callsign""#);
     assert_eq!(heads[7], r#"setup page=8 of=8 head="All set""#);
     assert_eq!(id(t.app.screen()), "Home", "OK on the last page starts the radio");
@@ -285,13 +285,13 @@ fn more_recent_settings() {
 fn options_rows_help_and_ask() {
     use crate::screens::opts::{Of, Options};
     let mut t = T::new();
-    t.app.screen = crate::Screen::Options(Options { of: Of::Log, row: 1, confirm: false });
+    t.app.screen = crate::Screen::Options(Options { of: Of::Messages, row: 1, confirm: false });
     let v = ui(&t);
     assert_eq!(v[0].split(' ').nth(1), Some("Options"));
     assert!(v.iter().any(|l| l.starts_with("row 2 ") && l.ends_with(" sel")), "{v:#?}");
     assert!(v.iter().any(|l| l == r#"row 0 "Full menu" ">""#), "{v:#?}");
     assert!(v.iter().any(|l| l.starts_with("help ")), "{v:#?}");
-    t.app.screen = crate::Screen::Options(Options { of: Of::Log, row: 1, confirm: true });
+    t.app.screen = crate::Screen::Options(Options { of: Of::Messages, row: 1, confirm: true });
     let v = ui(&t);
     let a = find(&v, "ask ");
     assert!(a.contains("?\" text="), "{a}");
@@ -497,4 +497,183 @@ fn value_editor_says_why_greyed() {
     t.open(Dest::Value(crate::slot::Item::Step));
     let v = find(&ui(&t), "value ").to_owned();
     assert!(v.ends_with(" grey=\"VFO only\""), "{v}");
+}
+
+/// ferrite#464: the readback helpers (`kns`, `kw`, `sq`) write the exact wire format Live View and tests parse.
+#[test]
+fn readback_enum_words_and_helpers() {
+    use crate::screens::activity::Mode;
+    use ferrite_core::msg::{CalFault, CalState};
+
+    let mut l = Line::new();
+    uistate::kns(&mut l, "a b c", &[1, 20, 300]);
+    assert_eq!(l.as_bytes(), b" a=1 b=20 c=300");
+
+    l.clear();
+    uistate::sq(&mut l, b"Home");
+    assert_eq!(l.as_bytes(), b" \"Home\"");
+
+    for (m, want) in [
+        (Mode::Off, "off"),
+        (Mode::Scope, "scope"),
+        (Mode::Strip, "strip"),
+        (Mode::Tone, "tone"),
+        (Mode::Counter, "counter"),
+        (Mode::Fm, "fm"),
+        (Mode::Hf, "hf"),
+        (Mode::Xb, "xb"),
+        (Mode::Sat, "sat"),
+    ] {
+        l.clear();
+        uistate::kw(&mut l, " mode=", "off scope strip tone counter fm hf xb sat", m as usize);
+        assert_eq!(std::str::from_utf8(l.as_bytes()).unwrap(), std::format!(" mode={want}"));
+    }
+
+    for (g, want) in [(GpsState::Off, "off"), (GpsState::Searching, "searching"), (GpsState::Fix, "fix")] {
+        l.clear();
+        uistate::kw(&mut l, " gps=", "off searching fix", g as usize);
+        assert_eq!(std::str::from_utf8(l.as_bytes()).unwrap(), std::format!(" gps={want}"));
+    }
+
+    for (c, want) in [
+        (CalState::Unknown, "unknown"),
+        (CalState::Ok, "ok"),
+        (CalState::Blank, "blank"),
+        (CalState::Invalid, "invalid"),
+        (CalState::CrcMismatch, "crc_mismatch"),
+    ] {
+        l.clear();
+        uistate::kw(&mut l, "cal state=", "unknown ok blank invalid crc_mismatch", c as usize);
+        assert_eq!(std::str::from_utf8(l.as_bytes()).unwrap(), std::format!("cal state={want}"));
+    }
+
+    for (f, want) in [
+        (CalFault::None, "none"),
+        (CalFault::PaCurve, "pa_curve"),
+        (CalFault::LevelOrder, "level_order"),
+        (CalFault::Windows, "windows"),
+        (CalFault::Trim, "trim"),
+        (CalFault::ToneGain, "tone_gain"),
+        (CalFault::Unchecked, "unchecked"),
+    ] {
+        l.clear();
+        uistate::kw(&mut l, " fault=", "none pa_curve level_order windows trim tone_gain unchecked", f as usize);
+        assert_eq!(std::str::from_utf8(l.as_bytes()).unwrap(), std::format!(" fault={want}"));
+    }
+}
+
+/// LINK-19, LINK-19.6: the readback's lines with every counter set are pinned byte for byte (Console's Live View and
+/// the UI tests parse them; written by shared helpers, so a change there must not move a byte).
+#[test]
+fn readback_lines_pinned() {
+    let t = T::new();
+    let mut dev = Device { battery_mv: 7900, battery_pct: 81, battery_low: true, stack_free: 1234, ram_statics: 5678, mcu_temp: Some(-3), sats: 7, bt: true, spkmic: true, tx_built: true, ..Device::default() };
+    dev.audio = [1, 2, 3, 4, 5, 6];
+    dev.decode = core::array::from_fn(|i| i as u32 * 3 + 1);
+    dev.restart = [0x0800_1235, 2];
+    dev.mcu = ferrite_core::msg::McuClock { mhz: 120, switches: 9, held_us: 33, why: 5, stuck: 0 };
+    dev.selftest.idcode = 0x700;
+    dev.selftest.cal_at = [1, 2, 3];
+    dev.selftest.battery_trim = -4;
+    dev.selftest.chips = 3;
+    dev.selftest.si_rev = *b"A1\x00zz";
+    let mut all = ui_dev(&t, &dev);
+    let s = store();
+    let mut l = Line::new();
+    let mut i = 0;
+    while uistate::radio_line(&t.app, &s, &dev, i, &mut l) {
+        all.push(String::from_utf8_lossy(l.as_bytes()).into_owned());
+        i += 1;
+    }
+    let all = all
+        .join("\n")
+        .replace(&std::format!(" build={}", ferrite_core::build()), " build=BUILD")
+        .replace(ferrite_core::VERSION, "VER");
+    assert_eq!(all, PINNED);
+}
+
+/// APRS-56.7: a user build, which has none of the bench's stages, still says a capture was found dead and started again.
+#[test]
+fn capture_restarts_shown_in_every_build() {
+    let t = T::new();
+    let mut dev = Device::default();
+    dev.decode[0] = 3;
+    let line = |dev: &Device| ui_dev(&t, dev).into_iter().find(|l| l.starts_with("decode")).unwrap();
+    assert_eq!(line(&dev), "decode frames=3 missed=0 noise=0 fx25_failed=0 dropped=0");
+    *dev.decode.last_mut().unwrap() = 2;
+    assert_eq!(line(&dev), "decode frames=3 missed=0 noise=0 fx25_failed=0 dropped=0 capture_restarts=2");
+}
+
+const PINNED: &str = r#"screen Home "Home" title=""
+state frame=0 ago=0 dark=0 locked=0 active=A keyed=- remote=0 mode=off fm=0 leave=0 theme=0
+audio made=1 dropped=2 waits=3 clips=4 peak=5 gain=6
+decode frames=1 missed=4 noise=7 fx25_failed=10 dropped=13 capture_restarts=55 capture_ms=16 capture_max=19 captures=22 heard=25 late=28 wake_max_us=31 work_max_us=34 radio_max_us=37 input_max_us=40 long_runs=43 sq_lag_ms=46 tick_ms=49 first_data_ms=52
+audio_dma dma_fails=0 dma_recovered=0 dma_wedged=0
+restart after=fault pc=0x8001235 in_a_row=2
+bar lock=0 scan=0 watch=2 inbox=0 alert=0 gps=off bt_on=0 bt=1 battery=81 low=1 cutoff=0 dry=0 lpm=0 vox=0 rmt=1 spk=1 mcu=120 switches=9 held_us=33 why=5 clock=- utc=0 call=""
+card A active=1 head="VFO · VHF" state="idle" freq=146.52000 name="" mode="FM" tone="" shift="" power="No TX" s="+60" meter=20 rx=0 scan=0 kind=slot
+card B active=0 head="VFO · UHF" state="idle" freq=443.47500 name="" mode="FM" tone="" shift="" power="No TX" s="+60" meter=20 rx=0 scan=0 kind=slot
+card C active=0 head="VFO · Airband" state="off" freq=118.95000 name="" mode="AM" tone="" shift="" power="No TX" s="+60" meter=20 rx=0 scan=0 kind=slot
+hints "Hold ABC" "Edit" "OK" "Quick" "<>" "Band"
+firmware version=VER build=BUILD official=0 tx=1 bench=0 dry=0 region=0
+mcu idcode=0x700 ok=0 uid="00000000000000000000" mhz=120 temp=-3 stack_free=1234 ram_statics=5678 decoder_gap=0
+flash id=0x0 mb=0 store=unknown layout=3 found=3
+cal state=unknown fault=none at=1,2,3 battery_trim=-4
+chips bk4829=0x3 si4732=0 si_rev="A1.zz" ssb_patch=0
+data channels=4 zones=3 presets=0 lists_gen=3795608245
+power mv=7900 pct=81 low=1 cutoff=0 spkmic=1
+gps state=off sats=7 clock=0 bt_on=0 bt=1
+restart after=fault pc=0x8001235 in_a_row=2"#;
+
+/// LINK-19, LINK-19.6: the last of each enum's words, as written from one string of names.
+#[test]
+fn readback_enum_words() {
+    use ferrite_core::msg::{CalFault, CalState};
+    let mut t = T::new();
+    let mut dev = Device { gps: GpsState::Fix, ..Device::default() };
+    dev.selftest.cal = CalState::CrcMismatch;
+    dev.selftest.cal_fault = CalFault::Unchecked;
+    let s = store();
+    let mut l = Line::new();
+    let mut radio = String::new();
+    let mut i = 0;
+    while uistate::radio_line(&t.app, &s, &dev, i, &mut l) {
+        radio.push_str(&String::from_utf8_lossy(l.as_bytes()));
+        radio.push('\n');
+        i += 1;
+    }
+    assert!(radio.contains("cal state=crc_mismatch fault=unchecked at="), "{radio}");
+    assert!(radio.contains("gps state=fix sats="), "{radio}");
+    assert!(find(&ui_dev(&t, &dev), "bar").contains(" gps=fix "));
+    t.app.radio.mode = crate::screens::activity::Mode::Sat;
+    status_line(&t.app, &t.live, &mut l);
+    assert!(String::from_utf8_lossy(l.as_bytes()).contains(" mode=sat "), "{:?}", l.as_bytes());
+}
+
+/// SBAR-7, GPS-6, GPS-1: the bar's GPS mark follows 0 6 1 on the first frame after it changes, not the GPS task's
+/// next report (about once a second; on black the readback kept `gps=searching` 1.7 to 2 s after Off): Off is no
+/// icon at once, On is searching at once (then fix once the task reports one); Auto shows what the task reports,
+/// as the module may be off (GPS-1.5).
+#[test]
+fn gps_icon_follows_the_setting_at_once() {
+    use crate::settings::{GPS_AUTO, GPS_OFF, GPS_ON};
+    let mut t = T::new();
+    let gps = |t: &T, g: GpsState| {
+        let v = ui_dev(t, &Device { gps: g, ..Default::default() });
+        let bar = v.iter().find(|l| l.starts_with("bar ")).unwrap_or_else(|| panic!("no bar in {v:#?}"));
+        let w = bar.split(" gps=").nth(1).and_then(|s| s.split(' ').next()).unwrap_or("?").to_owned();
+        (w, t.app.gps_shown(&Device { gps: g, ..Default::default() }))
+    };
+    t.app.settings_mut().gps = GPS_ON;
+    assert_eq!(gps(&t, GpsState::Fix), ("fix".to_owned(), GpsState::Fix), "On, a fix reported");
+    t.app.settings_mut().gps = GPS_OFF;
+    assert_eq!(gps(&t, GpsState::Fix).0, "off", "Off: no icon, before the task's report (it still says fix)");
+    assert_eq!(gps(&t, GpsState::Searching).0, "off");
+    t.app.settings_mut().gps = GPS_ON;
+    assert_eq!(gps(&t, GpsState::Off).0, "searching", "On: searching at once, the task still saying off");
+    assert_eq!(gps(&t, GpsState::Fix).0, "fix", "then the fix the task reports");
+    t.app.settings_mut().gps = GPS_AUTO;
+    for g in [GpsState::Off, GpsState::Searching, GpsState::Fix] {
+        assert_eq!(gps(&t, g).1, g, "Auto: as the task reports");
+    }
 }

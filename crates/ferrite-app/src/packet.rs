@@ -1,0 +1,406 @@
+//! Host-only packet engine (M5 slice 2, PLAN.md section 3.1): owns a `uaprs` connected-mode
+//! [`Session`], a fixed scrollback ring and a line builder, so the APRS task can later move bytes
+//! only (heard frame in, engine frame out). No heap beyond fixed caps; no TX path of its own.
+
+use uaprs::ax25::Address;
+use uaprs::conn::Session;
+
+/// Wire scratch for one serialized frame (2 addresses + 2 digis + control/PID + 64 B info).
+const WIRE_MAX: usize = 128;
+/// Scrollback: one byte ring, oldest bytes overwritten when full. Fixed, never grows.
+pub const SCROLL_BYTES: usize = 1024;
+/// Line builder cap: one typed line at a time.
+pub const LINE_MAX: usize = 128;
+
+/// What the engine last heard or did, for the future screen/adapter to poll.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EngineState {
+    Disconnected,
+    Dialing,
+    Connected,
+    Releasing,
+}
+
+/// A uaprs Session plus the text buffers the Packet screen will show.
+pub struct Engine {
+    session: Session,
+    scroll: [u8; SCROLL_BYTES],
+    scroll_len: usize,
+    scroll_head: usize,
+    line: [u8; LINE_MAX],
+    line_len: usize,
+    now_ms: u32,
+    outbound: [u8; WIRE_MAX],
+    outbound_len: usize,
+    connected: bool,
+}
+
+/// Append bytes to the scrollback ring, overwriting the oldest when full.
+fn push_scroll(scroll: &mut [u8; SCROLL_BYTES], len: &mut usize, head: &mut usize, data: &[u8]) {
+    for &b in data {
+        scroll[*head] = b;
+        *head = (*head + 1) % SCROLL_BYTES;
+        if *len < SCROLL_BYTES {
+            *len += 1;
+        }
+    }
+}
+
+/// Drain pending Session events into the ring and outbound buffer. Returns
+/// the next frame length written into `outbound`, or None. A frame that does
+/// not fit `outbound` is dropped and draining continues (M1).
+fn drain(
+    session: &mut Session,
+    scroll: &mut [u8; SCROLL_BYTES],
+    scroll_len: &mut usize,
+    scroll_head: &mut usize,
+    connected: &mut bool,
+    outbound: &mut [u8],
+) -> Option<usize> {
+    loop {
+        match session.poll() {
+            Some(uaprs::conn::Event::SendBytes(f)) => match f.write(outbound) {
+                Some(len) => return Some(len),
+                None => continue,
+            },
+            Some(uaprs::conn::Event::Data(data)) => {
+                push_scroll(scroll, scroll_len, scroll_head, data);
+            }
+            Some(uaprs::conn::Event::Connected) => {
+                *connected = true;
+            }
+            Some(uaprs::conn::Event::Reset { .. }) => {
+                *connected = true;
+            }
+            Some(uaprs::conn::Event::Disconnected(_)) => {
+                *connected = false;
+            }
+            None => return None,
+        }
+    }
+}
+
+impl Engine {
+    pub fn new(ours: Address, theirs: Address) -> Self {
+        Self {
+            session: Session::new(ours, theirs),
+            scroll: [0; SCROLL_BYTES],
+            scroll_len: 0,
+            scroll_head: 0,
+            line: [0; LINE_MAX],
+            line_len: 0,
+            now_ms: 0,
+            outbound: [0; WIRE_MAX],
+            outbound_len: 0,
+            connected: false,
+        }
+    }
+
+    pub fn state(&self) -> EngineState {
+        match self.session.state() {
+            uaprs::conn::State::Disconnected => EngineState::Disconnected,
+            uaprs::conn::State::AwaitingConnection => EngineState::Dialing,
+            uaprs::conn::State::Connected => EngineState::Connected,
+            uaprs::conn::State::AwaitingRelease => EngineState::Releasing,
+        }
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.connected
+    }
+
+    /// Start connecting (SABM on the next poll). No-op unless disconnected.
+    pub fn connect(&mut self, now_ms: u32) {
+        self.now_ms = now_ms;
+        self.session.connect(now_ms);
+    }
+
+    /// Queue one line for sending. Returns false when disconnected, busy, or too long.
+    /// On success the line builder is cleared, so further typing starts a fresh line.
+    pub fn send_line(&mut self, bytes: &[u8]) -> bool {
+        if bytes.len() > LINE_MAX {
+            return false;
+        }
+        match self.session.send(bytes, self.now_ms) {
+            Ok(()) => {
+                self.line_len = 0;
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Feed one heard frame (without FCS) into the session.
+    pub fn on_heard(&mut self, frame: &[u8], now_ms: u32) {
+        self.now_ms = now_ms;
+        self.session.feed(frame, now_ms);
+    }
+
+    /// Drive timers and serialise the next outbound frame, if any.
+    /// A frame that does not fit the wire buffer is dropped and draining
+    /// continues with the next event.
+    pub fn poll(&mut self, now_ms: u32) -> Option<usize> {
+        self.now_ms = now_ms;
+        self.session.tick(now_ms);
+        // A frame that was not written this turn must not be handed out: clear the length before
+        // draining, so a `None` leaves `outbound()` empty rather than the previous frame.
+        self.outbound_len = 0;
+        let len = drain(
+            &mut self.session,
+            &mut self.scroll,
+            &mut self.scroll_len,
+            &mut self.scroll_head,
+            &mut self.connected,
+            &mut self.outbound,
+        )?;
+        self.outbound_len = len;
+        Some(len)
+    }
+
+    pub fn outbound(&self) -> &[u8] {
+        &self.outbound[..self.outbound_len]
+    }
+
+    /// The line being built (typing appends here; a successful send clears it).
+    pub fn line(&self) -> &[u8] {
+        &self.line[..self.line_len]
+    }
+
+    /// Append typed bytes to the line builder (capped at LINE_MAX).
+    pub fn type_bytes(&mut self, bytes: &[u8]) {
+        let room = LINE_MAX - self.line_len;
+        let take = bytes.len().min(room);
+        self.line[self.line_len..self.line_len + take].copy_from_slice(&bytes[..take]);
+        self.line_len += take;
+    }
+
+    pub fn clear_line(&mut self) {
+        self.line_len = 0;
+    }
+
+    pub fn scroll_len(&self) -> usize {
+        self.scroll_len
+    }
+
+    /// Copy scrollback bytes oldest-to-newest into `out`; returns bytes copied.
+    pub fn scrollback(&self, out: &mut [u8]) -> usize {
+        let n = self.scroll_len.min(out.len());
+        let start = (self.scroll_head + SCROLL_BYTES - self.scroll_len) % SCROLL_BYTES;
+        for i in 0..n {
+            out[i] = self.scroll[(start + i) % SCROLL_BYTES];
+        }
+        n
+    }
+
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::vec::Vec;
+    use uaprs::conn::Event;
+
+    fn addr(t: &[u8]) -> Address {
+        Address::from_text(t).unwrap()
+    }
+
+    fn pair() -> (Engine, Session) {
+        let a = addr(b"N0CALL-1");
+        let b = addr(b"K1ABC-2");
+        (Engine::new(a, b), Session::new(b, a))
+    }
+
+    /// Move frames both ways once. Peer Data events are appended to `got`.
+    fn drive_step(eng: &mut Engine, peer: &mut Session, now: u32, got: &mut Vec<u8>) -> bool {
+        let mut moved = false;
+        if let Some(len) = eng.poll(now) {
+            let buf = eng.outbound().to_vec();
+            peer.feed(&buf[..len], now);
+            moved = true;
+        }
+        while let Some(ev) = peer.poll() {
+            match ev {
+                Event::SendBytes(f) => {
+                    let mut buf = [0u8; WIRE_MAX];
+                    let n = f.write(&mut buf).unwrap();
+                    eng.on_heard(&buf[..n], now);
+                    moved = true;
+                }
+                Event::Data(d) => got.extend_from_slice(d),
+                Event::Connected | Event::Reset { .. } | Event::Disconnected(_) => {}
+            }
+        }
+        moved
+    }
+
+    fn drive(eng: &mut Engine, peer: &mut Session, now: &mut u32, got: &mut Vec<u8>, rounds: usize) {
+        for _ in 0..rounds {
+            *now += 10;
+            if !drive_step(eng, peer, *now, got) {
+                break;
+            }
+        }
+    }
+
+
+    #[test]
+    fn engine_connects_to_loopback_peer() {
+        let (mut eng, mut peer) = pair();
+        let mut now = 1000u32;
+        eng.connect(now);
+        let mut sink: Vec<u8> = Vec::new();
+        drive(&mut eng, &mut peer, &mut now, &mut sink, 20);
+        assert_eq!(eng.state(), EngineState::Connected);
+        assert!(eng.is_connected());
+        assert_eq!(peer.state(), uaprs::conn::State::Connected);
+    }
+
+    #[test]
+    fn engine_sends_line_and_gets_ack() {
+        let (mut eng, mut peer) = pair();
+        let mut now = 1000u32;
+        eng.connect(now);
+        let mut got: Vec<u8> = Vec::new();
+        drive(&mut eng, &mut peer, &mut now, &mut got, 20);
+        assert!(eng.send_line(b"hello bbs"));
+        for _ in 0..30 {
+            now += 10;
+            drive_step(&mut eng, &mut peer, now, &mut got);
+        }
+        assert_eq!(got, b"hello bbs");
+        // Peer ack reached us: engine still connected, builder cleared by the send.
+        assert_eq!(eng.state(), EngineState::Connected);
+        assert_eq!(eng.line(), b"");
+    }
+
+    #[test]
+    fn scrollback_wraps_at_cap() {
+        let (mut eng, _peer) = pair();
+        let chunk = [b'x'; 300];
+        for _ in 0..5 {
+            push_scroll(&mut eng.scroll, &mut eng.scroll_len, &mut eng.scroll_head, &chunk);
+        }
+        assert_eq!(eng.scroll_len(), SCROLL_BYTES);
+        let mut out = [0u8; SCROLL_BYTES + 16];
+        let n = eng.scrollback(&mut out);
+        assert_eq!(n, SCROLL_BYTES);
+        assert!(out[..n].iter().all(|&b| b == b'x'));
+        // One more byte wraps the head; length stays capped.
+        push_scroll(&mut eng.scroll, &mut eng.scroll_len, &mut eng.scroll_head, b"y");
+        assert_eq!(eng.scroll_len(), SCROLL_BYTES);
+        let n = eng.scrollback(&mut out);
+        assert_eq!(n, SCROLL_BYTES);
+        assert_eq!(out[n - 1], b'y');
+    }
+    #[test]
+    fn engine_receives_peer_line_into_scrollback() {
+        let (mut eng, mut peer) = pair();
+        let mut now = 1000u32;
+        eng.connect(now);
+        let mut sink: Vec<u8> = Vec::new();
+        drive(&mut eng, &mut peer, &mut now, &mut sink, 20);
+        assert_eq!(peer.state(), uaprs::conn::State::Connected);
+        assert!(peer.send(b"from peer", now).is_ok());
+        for _ in 0..30 {
+            now += 10;
+            drive_step(&mut eng, &mut peer, now, &mut sink);
+        }
+        let mut out = [0u8; 64];
+        let n = eng.scrollback(&mut out);
+        assert_eq!(&out[..n], b"from peer");
+    }
+
+    #[test]
+    fn send_then_type_starts_a_fresh_line() {
+        let (mut eng, mut peer) = pair();
+        let mut now = 1000u32;
+        eng.connect(now);
+        let mut sink: Vec<u8> = Vec::new();
+        drive(&mut eng, &mut peer, &mut now, &mut sink, 20);
+        assert!(eng.send_line(b"first"));
+        eng.type_bytes(b"second");
+        assert_eq!(eng.line(), b"second");
+    }
+
+    #[test]
+    fn oversize_outbound_frame_does_not_stop_event_drain() {
+        // M1 regression. Feed the engine two in-sequence I frames with no
+        // drain between them: the first sets local_busy (rx holds "one",
+        // ack_pending set); the second arrives while busy, matches the
+        // `_ if self.local_busy` branch, and queues an RNR control. The
+        // Session now holds [RNR control, Data]. Draining into a 4-byte
+        // buffer fails the RNR write; the old `f.write(...)?` returned
+        // from poll at once and abandoned the Data behind it. The fixed
+        // drain drops the failed write and keeps going.
+        let (mut eng, mut peer) = pair();
+        let mut now = 1000u32;
+        eng.connect(now);
+        let mut sink: Vec<u8> = Vec::new();
+        drive(&mut eng, &mut peer, &mut now, &mut sink, 20);
+        assert_eq!(eng.state(), EngineState::Connected);
+        let mut buf = [0u8; WIRE_MAX];
+        assert!(peer.send(b"one", now).is_ok());
+        let one = match peer.poll() {
+            Some(Event::SendBytes(f)) => {
+                let n = f.write(&mut buf).unwrap();
+                buf[..n].to_vec()
+            }
+            other => panic!("expected peer I frame, got {other:?}"),
+        };
+        eng.on_heard(&one, now);
+        // Second frame: craft it directly on the peer session after
+        // acking is impossible without a drain, so drive the peer's own
+        // retransmit path is not available. Instead feed a hand-built
+        // in-sequence I frame (ns=1) from the peer address. It arrives
+        // while the engine is busy, so the engine queues RNR.
+        let mut f2 = uaprs::conn::RawFrame::new(
+            addr(b"N0CALL-1"),
+            addr(b"K1ABC-2"),
+            uaprs::conn::Ctrl::I { ns: 1, nr: 0 },
+            uaprs::conn::CommandResponse::Command,
+        );
+        f2.info = b"two";
+        let n2 = f2.write(&mut buf).unwrap();
+        eng.on_heard(&buf[..n2], now);
+        let mut tiny = [0u8; 4];
+        let first = drain(
+            &mut eng.session,
+            &mut eng.scroll,
+            &mut eng.scroll_len,
+            &mut eng.scroll_head,
+            &mut eng.connected,
+            &mut tiny,
+        );
+        assert!(first.is_none());
+        let mut out = [0u8; 64];
+        let n = eng.scrollback(&mut out);
+        assert_eq!(&out[..n], b"one", "Data behind a failed frame write was abandoned");
+    }
+
+    /// The outbound frame is empty whenever `poll` reports nothing: a stale `outbound_len` would hand the caller
+    /// a frame that was never built this turn.
+    #[test]
+    fn poll_with_no_frame_leaves_outbound_empty() {
+        let (mut eng, mut peer) = pair();
+        let mut now = 1000u32;
+        eng.connect(now);
+        let mut sink: Vec<u8> = Vec::new();
+        drive(&mut eng, &mut peer, &mut now, &mut sink, 20);
+        assert_eq!(eng.state(), EngineState::Connected);
+        assert!(eng.send_line(b"hello"));
+        // One frame out; the wire holds it.
+        assert_eq!(eng.poll(now).map(|n| n > 0), Some(true));
+        assert!(!eng.outbound().is_empty(), "the frame is on the wire");
+        // Drain the peer's events, then poll with nothing to send: the buffer must be empty.
+        for _ in 0..40 {
+            now += 10;
+            let _ = eng.poll(now);
+            let _ = peer.poll();
+        }
+        assert!(eng.poll(now).is_none() || eng.outbound().is_empty());
+        // And directly: with the session idle, poll reports none and the wire is empty.
+        while eng.poll(now).is_some() { now += 10; }
+        assert!(eng.outbound().is_empty(), "stale outbound_len after a None poll");
+    }
+
+}

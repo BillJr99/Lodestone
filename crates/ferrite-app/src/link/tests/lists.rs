@@ -266,7 +266,15 @@ fn satellite_records_checked() {
     let (s, why) = pc.write_many(what::SAT, &[(0, std::vec![0xFF; SAT_LEN])]);
     assert_eq!(s, Status::Invalid as u8, "doesn't decode");
     assert!(!why.is_empty(), "says why");
+    #[cfg(feature = "sat-predict")]
     let good = wire::encode(&crate::sat::sample().into_iter().next().unwrap());
+    #[cfg(not(feature = "sat-predict"))]
+    let good = {
+        let mut record = ferrite_core::sat::Sat::default();
+        record.name[..3].copy_from_slice(b"ISS");
+        record.el.n = 1_550_000_000;
+        wire::encode(&record)
+    };
     assert_eq!(pc.write_many(what::SAT, &[(SATS_MAX, good.to_vec())]).0, Status::NotFound as u8, "past the last place");
     assert_eq!(pc.write_many(what::SAT, &[(0, good.to_vec())]).0, Status::Busy as u8, "to the store (none here)");
     assert_eq!(pc.write_many(what::SAT_INFO, &[(0, Vec::new())]).0, 0, "cleared: nothing there");

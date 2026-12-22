@@ -3,7 +3,11 @@
 //! up to [`MAX`] entries sorted by rise time. It runs in slices ([`Plan::step`] does at most a given number of
 //! propagations), so the UI task predicts between frames and never waits on it.
 
-use super::look::{Observer, Tracker};
+#[cfg(feature = "sat-predict")]
+use super::look::Observer;
+#[cfg(feature = "sat-predict")]
+use super::look::Tracker;
+#[cfg(feature = "sat-predict")]
 use super::SatSource;
 
 /// Passes kept (SAT-6).
@@ -39,6 +43,7 @@ impl Pass {
 }
 
 /// The scan of one satellite in progress: its first look ahead (`probe`, to its first rise only) or the whole span.
+#[cfg(feature = "sat-predict")]
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Scan {
     tr: Tracker,
@@ -56,11 +61,14 @@ struct Scan {
 
 /// A satellite's passes held back until it is done (SAT-6: each satellite's passes join the list together, so the
 /// list changes once a satellite); a low orbit has at most about 8 over a day.
+#[cfg(feature = "sat-predict")]
 const FRESH: usize = 16;
 /// No rise within the span.
+#[cfg(feature = "sat-predict")]
 const NONE: u32 = u32::MAX;
 
 /// The predicted passes and the prediction in progress (about 1.3 KB).
+#[cfg(feature = "sat-predict")]
 pub struct Plan {
     pub passes: [Pass; MAX],
     pub n: u8,
@@ -94,14 +102,17 @@ pub struct Plan {
     pub work: u32,
 }
 
+#[cfg(feature = "sat-predict")]
 impl Default for Plan {
     fn default() -> Self {
         Plan::new()
     }
 }
 
+#[cfg(feature = "sat-predict")]
 const NO_PASS: Pass = Pass { aos: 0, dur: 0, tmax: 0, sat: 0, max_el: 0, aos_az: 0, los_az: 0 };
 
+#[cfg(feature = "sat-predict")]
 impl Plan {
     pub const fn new() -> Plan {
         Plan {
@@ -313,6 +324,7 @@ impl Plan {
 /// SAT-6's adaptive step: 30 s from 15° below the horizon up; below that 10 s more per degree, to 3 minutes at
 /// 30° below. A low satellite climbs from -15° to the horizon in well over 3 minutes (the 14-day test checks that
 /// no pass is lost against the plain 30 s step).
+#[cfg(feature = "sat-predict")]
 pub fn step_for(el: f32) -> u32 {
     if el >= -15.0 {
         STEP_S
@@ -321,12 +333,14 @@ pub fn step_for(el: f32) -> u32 {
     }
 }
 
+#[cfg(feature = "sat-predict")]
 fn el_at(tr: &Tracker, t: u32) -> f32 {
     tr.look(t).map_or(-90.0, |l| l.el)
 }
 
 /// The second the elevation crosses 0 between `lo` (below if `rising`) and `hi`: bisection to 1 s. The time
 /// returned is the first second above the horizon for a rise, the first below for a set; and the propagations.
+#[cfg(feature = "sat-predict")]
 fn edge(tr: &Tracker, mut lo: u32, mut hi: u32, rising: bool) -> (u32, u32) {
     let mut n = 0;
     while hi - lo > 1 {
@@ -343,6 +357,7 @@ fn edge(tr: &Tracker, mut lo: u32, mut hi: u32, rising: bool) -> (u32, u32) {
 
 /// The highest point within a coarse step of the best coarse sample `t` (and inside the pass): bisection on the
 /// sign of the slope, to 1 s. Its time and elevation, and the propagations.
+#[cfg(feature = "sat-predict")]
 fn top(tr: &Tracker, t: u32, aos: u32, los: u32) -> (u32, f32, u32) {
     let (mut lo, mut hi) = (t.saturating_sub(STEP_S).max(aos), (t + STEP_S).min(los));
     let mut n = 0;
@@ -358,7 +373,7 @@ fn top(tr: &Tracker, t: u32, aos: u32, los: u32) -> (u32, f32, u32) {
     (lo, el_at(tr, lo), n + 1)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "sat-predict"))]
 mod tests {
     use super::*;
 

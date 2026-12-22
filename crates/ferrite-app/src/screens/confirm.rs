@@ -8,7 +8,7 @@ use crate::text::Txt;
 use super::forms::para;
 use super::nav::Dest;
 use super::shared::*;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::{ChanWrite, ChannelStore, ZoneId};
 use crate::data::Op;
 use crate::keys::{KeyEvent, Press};
@@ -37,12 +37,29 @@ pub enum Ask {
     ToneTx(u16),
     /// Hold 9 on a channel (KEY-23): the active slot's channel to its VFO (VFO-23).
     CopyToVfo,
-    /// CAL-20: OK on About while the calibration reads "Changed": use the sector as it is now.
+    /// CAL-20: OK on the calibration page while the calibration reads "Changed": use the sector as it is now.
     AcceptCal,
     /// SCAN-17.1: # on the skip list clears it all (one at a time is OK there).
     ClearSkips,
     /// HF-28.1: # on HF mode's recent list clears it all.
     ClearRecent,
+    FullDigi(u8),
+    ResetNearbyPending,
+}
+
+impl crate::screens::shared::MixIn for Ask {
+    #[inline(never)]
+    fn mix(&self, m: crate::screens::shared::Mix) -> crate::screens::shared::Mix {
+        let m = m.n(crate::screens::shared::variant(self));
+        match *self {
+            Ask::Reset { armed } => m.n(armed as u32),
+            Ask::DeleteChannel(n) | Ask::DeleteZone(n) | Ask::ToneTx(n) => m.n(n as u32),
+            Ask::DeletePreset(n) => m.n(n as u32),
+            Ask::FullDigi(n) => m.n(n as u32),
+            Ask::CopyToVfo | Ask::AcceptCal | Ask::ClearSkips | Ask::ClearRecent => m,
+            Ask::ResetNearbyPending => m,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -81,7 +98,7 @@ pub(crate) fn words(ask: Ask) -> (&'static str, Option<Txt>, Txt, &'static str) 
         Ask::ToneTx(_) => ("Set the TX tone too?", None, txt!("The RX tone is already set. BACK leaves TX as it is."), "Set"),
         Ask::AcceptCal => (
             "Use the calibration as it is?",
-            Some(txt!("Ferrite's record of it. It changed since Ferrite first read it: another firmware may have written it.")),
+            Some(txt!("the firmware's record of it. It changed since Lodestone first read it: another firmware may have written it.")),
             txt!("The calibration, read only. Each value is checked first: it is used only if all of them pass."),
             "Use it",
         ),
@@ -90,6 +107,18 @@ pub(crate) fn words(ask: Ask) -> (&'static str, Option<Txt>, Txt, &'static str) 
             Some(txt!("The VFO's frequency and settings: the channel's take their place.")),
             txt!("The channel, untouched: V/M goes back to it."),
             "Copy",
+        ),
+        Ask::ResetNearbyPending => (
+            "Resetting the radio",
+            Some(txt!("Waiting for storage to verify the reset.")),
+            txt!("Calibration, the SSB patch, the bootloader."),
+            "Wait",
+        ),
+        Ask::FullDigi(_) => (
+            "Full digipeat?",
+            Some(txt!("Repeats eligible packets on this frequency and puts your callsign in their path.")),
+            txt!("The channel is shared. After power-on the wait for airtime credit is 160 s."),
+            "Arm",
         ),
     }
 }
@@ -100,25 +129,26 @@ impl View for Confirm {
     }
 
     fn timeout(self) -> Option<u32> {
-        (!self.boot).then_some(MENU_TIMEOUT_MS)
+        (!self.boot && self.ask != Ask::ResetNearbyPending).then_some(MENU_TIMEOUT_MS)
     }
 
     fn modal(self) -> bool {
-        self.boot
+        self.boot || self.ask == Ask::ResetNearbyPending
     }
 
     fn ptt(self, app: &mut App, down: bool) {
         // At power on PTT waits, as it does for the PIN (PIN-1).
-        if down && !self.boot {
+        if down && !self.modal() {
             super::nav::transmit(app);
         }
     }
 
     fn key(self, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
+        if self.ask == Ask::ResetNearbyPending { return; }
         match (e.key, e.press) {
             (Key::Menu, Press::Short) => match self.ask {
                 Ask::Reset { armed: false } => app.screen = Screen::Confirm(Confirm { ask: Ask::Reset { armed: true }, ..self }),
-                Ask::Reset { armed: true } => {}
+                Ask::Reset { armed: true } | Ask::ResetNearbyPending => {}
                 Ask::DeleteChannel(num) => {
                     app.delete_channel(num, store); // slots to VFO, no longer home (CHAN-18)
                     let mut l = Buf::<32>::new();
@@ -179,12 +209,17 @@ impl View for Confirm {
                     app.back();
                     super::home::copy_to_vfo(app);
                 }
-                // CAL-20: the store checks the sector and records it; About shows the outcome (Valid or Invalid).
+                // CAL-20: the store checks the sector and records it; the calibration page shows the outcome
+                // (Valid or Invalid).
                 Ask::AcceptCal => {
                     app.back();
                     if store.data().request(Op::AcceptCal) {
                         app.show_toast(b"Calibration", b"checking", false);
                     }
+                }
+                Ask::FullDigi(bits) => {
+                    app.confirm_digi_policy(bits);
+                    app.back();
                 }
             },
             (Key::Exit, Press::Short) if matches!(self.ask, Ask::ToneTx(_)) => {
@@ -207,6 +242,7 @@ impl View for Confirm {
     /// The armed reset counts # held from its key down, not from the long press.
     fn raw(self, app: &mut App, key: Option<Key>, _: Option<u8>, down: bool) {
         if self.ask == (Ask::Reset { armed: true }) && key == Some(Key::Hash) {
+            if app.remote_in { return; }
             app.screen = Screen::Confirm(Confirm { since: if down { app.now.max(1) } else { 0 }, ..self });
         }
     }
@@ -259,9 +295,9 @@ impl View for Confirm {
                 tone_text(t, &mut b);
                 what.set(b.as_bytes());
             }
-            Ask::Reset { .. } | Ask::AcceptCal | Ask::ClearSkips | Ask::ClearRecent => {}
+            Ask::Reset { .. } | Ask::AcceptCal | Ask::ClearSkips | Ask::ClearRecent | Ask::FullDigi(_) | Ask::ResetNearbyPending => {}
         }
-        if app.dirty(R_TOP, Mix::new().any(&self.ask).h(&what).h(&title).get()) {
+        if app.dirty(R_TOP, Mix::new().h(&self.ask).h(&what).h(&title).get()) {
             lcd.fill(0, 21, 240, 279, BG);
             let col = if matches!(self.ask, Ask::ToneTx(_) | Ask::CopyToVfo) { TEXT } else { AMBER };
             w::field(lcd, 12, 216, 36, 54, 50, title.as_bytes(), &w::st(&UI_12B, col, BG, Align::Left));
@@ -281,32 +317,59 @@ impl View for Confirm {
         }
     }
 
-    fn hints(self, app: &App) -> Hints {
+    fn hints(self, app: &App) -> HintList {
         if matches!(self.ask, Ask::ToneTx(_)) {
             return if app.slot(app.active).on_channel() {
-                Hints::new(&[("OK", "TX too"), ("#", "Save"), ("BACK", "RX only")])
+                crate::hints!("OK" "TX too", "#" "Save", "BACK" "RX only").list()
             } else {
-                Hints::new(&[("OK", "TX too"), ("BACK", "RX only")])
+                crate::hints!("OK" "TX too", "BACK" "RX only").list()
             };
         }
         match words(self.ask).3 {
-            "Reset" if self.ask == (Ask::Reset { armed: true }) => Hints::new(&[("Hold #", "Reset"), ("BACK", "Cancel")]),
-            "Reset" => Hints::new(&[("OK", "Next"), ("BACK", "Cancel")]),
-            "Set" => Hints::new(&[("OK", "Set"), ("BACK", "Cancel")]),
-            "Copy" => Hints::new(&[("OK", "Copy"), ("BACK", "Cancel")]),
-            _ => Hints::new(&[("OK", "Delete"), ("BACK", "Cancel")]),
+            "Reset" if self.ask == (Ask::Reset { armed: true }) => crate::hints!("Hold #" "Reset", "BACK" "Cancel").list(),
+            "Reset" => crate::hints!("OK" "Next", "BACK" "Cancel").list(),
+            "Set" => crate::hints!("OK" "Set", "BACK" "Cancel").list(),
+            "Copy" => crate::hints!("OK" "Copy", "BACK" "Cancel").list(),
+            "Wait" => super::Hints::NONE.list(),
+            _ => crate::hints!("OK" "Delete", "BACK" "Cancel").list(),
         }
     }
 }
 
 /// The reset (BOOT-14): every setting and the PIN, the slots to VFO, and everything the stores keep
 /// ([`Op::Wipe`]); calibration and the SSB patch are never touched. Setup runs again, as on a new radio.
-pub(crate) fn reset_all(app: &mut App, store: &impl ChannelStore) {
-    reset_settings(app);
-    app.set.setup_done = false;
+pub(crate) fn reset_all(app: &mut App, store: &impl ChannelStore, hardware_keyed: bool) {
+    if store.nearby_ownership() != crate::nearby::NearbyOwnership::Free {
+        if hardware_keyed || app.radio.keyed.is_some() || !store.nearby_factory_reset() {
+            app.show_toast(b"Nearby protected", b"Reset refused", false);
+            return;
+        }
+        if let Screen::Confirm(confirm) = &mut app.screen {
+            (confirm.ask, confirm.since) = (Ask::ResetNearbyPending, 0);
+        }
+        return;
+    }
     if !store.data().request(Op::Wipe) {
         app.write(ChanWrite::EraseAll); // a store without a data owner yet: its channels at least
     }
+    finish_reset(app);
+}
+
+pub(crate) fn progress_nearby_reset(app: &mut App, store: &impl ChannelStore) {
+    if !matches!(app.screen, Screen::Confirm(Confirm { ask: Ask::ResetNearbyPending, .. })) || store.data().busy() {
+        return;
+    }
+    if store.nearby_ownership() == crate::nearby::NearbyOwnership::Free {
+        finish_reset(app);
+    } else {
+        app.back();
+        app.show_toast(b"Nearby", b"Reset blocked", false);
+    }
+}
+
+fn finish_reset(app: &mut App) {
+    reset_settings(app);
+    app.set.setup_done = false;
     for s in app.slots.iter_mut() {
         (s.ch, s.vfo_mode, s.zone, s.pos) = (None, true, 0, 0);
     }

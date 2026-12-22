@@ -13,6 +13,7 @@ fn menu() -> u8 {
 #[test]
 fn remote_key_refusals() {
     let mut t = T::new();
+    t.app.set.remote_keys = true;
     let s = store();
     let now = t.t;
     assert_eq!(t.app.remote_press(99, Press::Short, BY_CABLE, now, &s), Err(KeyRefusal::Invalid("no such key: stock key codes 0-21")));
@@ -37,6 +38,7 @@ fn remote_key_refusals() {
 #[test]
 fn long_press_holds_off_keys_and_knob() {
     let mut t = T::new();
+    t.app.set.remote_keys = true;
     let s = store();
     let now = t.t;
     assert_eq!(t.app.remote_knob(0, now, &s), Err(KeyRefusal::Invalid("knob: 1 to 20 steps either way")));
@@ -58,6 +60,7 @@ fn long_press_holds_off_keys_and_knob() {
 #[test]
 fn remote_ptt_refusals() {
     let mut t = T::new();
+    t.app.set.remote_keys = true;
     let s = store();
     let now = t.t;
     assert_eq!(t.app.remote_key(2, BY_CABLE, now, &s), Err("that slot isn't active: the active slot or B"));

@@ -3,9 +3,8 @@
 //! event, the areas, issue and expiry with minutes left, the originator, and the slot and frequency it was
 //! heard on (WX-5). The decoders raise it with [`App::raise_alert`].
 
-use super::nav::Dest;
 use super::shared::*;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
 use crate::settings::Text;
@@ -83,12 +82,9 @@ impl View for Alert {
 
     fn key(self, app: &mut App, e: KeyEvent, _: &impl ChannelStore) {
         match (e.key, e.press) {
-            // WX-7: OK silences; MENU (one key with OK: held) opens the event log, as OK does once silenced.
+            // WX-7: OK silences; MENU (one key with OK: held) goes home, as OK does once silenced.
             (Key::Menu, Press::Short) if !self.silenced => app.screen = Screen::Alert(Alert { silenced: true }),
-            (Key::Menu, Press::Short | Press::Long) => {
-                app.go_home();
-                app.open(Dest::EventLog);
-            }
+            (Key::Menu, Press::Short | Press::Long) => app.go_home(),
             (Key::Exit, Press::Short) => app.back(), // KEY-5: back one level, to the screen it came over
             _ => {}
         }
@@ -102,7 +98,9 @@ impl View for Alert {
             lcd.frame_r(4, 24, 232, 272, 3, c);
             lcd.frame_r(5, 25, 230, 270, 2, c);
         }
-        if app.dirty(R_TOP, Mix::new().h(&a.kind).h(&a.event).h(&a.areas).get()) {
+        // The top block clears the whole box, so a change to it redraws the rows and the help line too.
+        let top = Mix::new().h(&a.kind).h(&a.event).h(&a.areas).get();
+        if app.dirty(R_TOP, top) {
             lcd.fill_r(6, 26, 228, 268, 2, ALERT_BG);
             w::warn_icon(lcd, 16, 34, RED, ALERT_BG);
             lcd.text4(34, 45, KINDS[a.kind as usize % 3].as_bytes(), &UI_12B, RED, ALERT_BG);
@@ -130,23 +128,23 @@ impl View for Alert {
         }
         for (i, (label, v)) in ["Issued", "Until", "From", "Heard"].iter().zip(&rows).enumerate() {
             let y = 122 + 16 * i as i32;
-            if app.dirty(R_ROW + i, Mix::new().h(&v).get()) {
+            if app.dirty(R_ROW + i, Mix::new().h(&v).h(&top).get()) {
                 w::field(lcd, 15, 52, y, y + 16, y + 12, label.as_bytes(), const { &w::st(&UI_12, SUB, ALERT_BG, Align::Left) });
                 w::field(lcd, 70, 160, y, y + 16, y + 12, v.as_bytes(), const { &w::st(&UI_12, TEXT, ALERT_BG, Align::Left) });
             }
         }
-        if app.dirty(R_HELP, Mix::new().h(&self.silenced).get()) {
+        if app.dirty(R_HELP, Mix::new().h(&self.silenced).h(&top).get()) {
             let (c, t): (u16, &[u8]) = if self.silenced { (SUB, "Tone off \u{b7} in the event log".as_bytes()) } else { (rgb565(0xF2, 0x8B, 0x8E), b"Tone sounding") };
             w::bell(lcd, 16, 272, c, ALERT_BG, self.silenced);
             w::field(lcd, 32, 196, 268, 286, 282, t, &w::st(&UI_12, c, ALERT_BG, Align::Left));
         }
     }
 
-    fn hints(self, _: &App) -> Hints {
+    fn hints(self, _: &App) -> HintList {
         if self.silenced {
-            Hints::new(&[("OK", "Log"), ("BACK", "Back")])
+            crate::hints!("OK" "Log", "BACK" "Back").list()
         } else {
-            Hints::new(&[("OK", "Silence"), ("BACK", "Back")]) // silenced, OK opens the log
+            crate::hints!("OK" "Silence", "BACK" "Back").list() // silenced, OK opens the log
         }
     }
 }

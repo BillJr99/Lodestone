@@ -2,8 +2,8 @@
 //! scan list is and answers for what is at each position; the Radio task's engine walks the positions
 //! ([`ferrite_core::scan::ChanList`]).
 //!
-//! The list (decision 333) is the slot's zone's channels in number order (Local's nearest first, CHAN-34), then
-//! those of the zones added with digits, each in turn: the store's member list of the slot's zone answers a
+//! The list (decision 333) is the slot's zone's channels in number order, then those of the zones added with
+//! digits, each in turn: the store's member list of the slot's zone answers a
 //! position at once, another zone is paged through flash from where the last position was found, so walking the
 //! list costs a record read a stop. The Radio task holds no channel numbers at all, only the list's length and
 //! the priority positions (the zone's priority 1 and 2: their place in the list, or after it when they are
@@ -38,7 +38,7 @@ fn zones(app: &App, slot: u8) -> impl Iterator<Item = ZoneId> + '_ {
 
 /// How many positions the slot's scan list has.
 pub fn len(app: &App, slot: u8, store: &impl ChannelStore) -> u16 {
-    zones(app, slot).map(|z| app.zlen(store, z) as u32).sum::<u32>().min(POS_MAX as u32) as u16
+    zones(app, slot).map(|z| store.zone_len(z) as u32).sum::<u32>().min(POS_MAX as u32) as u16
 }
 
 /// The channel at position `pos` of the slot's scan list: a list position, or a zone priority channel's after it
@@ -46,9 +46,9 @@ pub fn len(app: &App, slot: u8, store: &impl ChannelStore) -> u16 {
 pub fn at(app: &App, slot: u8, pos: u16, store: &impl ChannelStore) -> Option<Channel> {
     let mut p = pos;
     for z in zones(app, slot) {
-        let n = app.zlen(store, z);
+        let n = store.zone_len(z);
         if p < n {
-            return app.zat(store, z, p);
+            return store.zone_at(z, p);
         }
         p -= n;
     }
@@ -58,7 +58,7 @@ pub fn at(app: &App, slot: u8, pos: u16, store: &impl ChannelStore) -> Option<Ch
 
 fn zone_cfg(app: &App, slot: u8, store: &impl ChannelStore) -> crate::data::ZoneCfg {
     match app.slot(slot).zone {
-        NO_ZONE | crate::local::LOCAL => Default::default(),
+        NO_ZONE => Default::default(),
         z => store.data().zone_cfg(z),
     }
 }
@@ -81,8 +81,8 @@ fn priorities(app: &App, slot: u8, len: u16, store: &impl ChannelStore) -> [u16;
     let mut flagged = [u16::MAX; PRIO_MAX];
     let mut f = 0;
     for z in zones(app, slot) {
-        for i in 0..app.zlen(store, z) {
-            if let Some(c) = app.zat(store, z, i) {
+        for i in 0..store.zone_len(z) {
+            if let Some(c) = store.zone_at(z, i) {
                 if let Some(j) = pri.iter().position(|&x| x == Some(c.num)) {
                     zone_pos[j] = Some(p);
                 } else if c.flags & FLAG_PRIORITY != 0 && stop(&c) && f < PRIO_MAX {
@@ -145,8 +145,9 @@ pub fn feed(app: &mut App, store: &impl ChannelStore) {
 }
 
 /// The Radio task asks what is at a position of a slot's list ([`LiveAll::want`]): answered once per new ask with
-/// the channel's receive frequency, or 0 when it is no stop; its transmit frequency too while scan inputs are on
-/// (SCAN-22). A zone priority channel is answered whatever its Skip flag (SCAN-12).
+/// the channel's receive frequency, or 0 when it is no stop, a stop's mode, bandwidth and receive tone first
+/// (SCAN-28); its transmit frequency too while scan inputs are on (SCAN-22). A zone priority channel is answered
+/// whatever its Skip flag (SCAN-12).
 pub fn answer(app: &mut App, live: &LiveAll, store: &impl ChannelStore) {
     if live.want == app.radio.want_seen {
         return;
@@ -154,7 +155,15 @@ pub fn answer(app: &mut App, live: &LiveAll, store: &impl ChannelStore) {
     app.radio.want_seen = live.want;
     let Some((slot, pos)) = live.wanted() else { return };
     let n = len(app, slot, store);
-    let c = at(app, slot, pos, store).filter(|c| if pos < n { stop(c) } else { !c.is_hf() && crate::chan::rx_ok(c.rx) });
+    let c = at(app, slot, pos, store).filter(|c| {
+        c.flags & crate::nearby::FLAG_MANAGED == 0
+            && if pos < n { stop(c) } else { !c.is_hf() && crate::chan::rx_ok(c.rx) }
+    });
+    // SCAN-28: how it receives, just before its frequency (the stop is tuned as that arrives)
+    if let Some(c) = c {
+        let mode = ferrite_core::scan::Look::byte(c.cfg.mode, c.cfg.narrow);
+        app.out.push(RadioCmd::ScanEntryLook { slot, pos, mode, rx_tone: c.cfg.rx_tone });
+    }
     app.out.push(RadioCmd::ScanEntry { slot, pos, rx: c.map_or(0, |c| c.rx) });
     if let Some(c) = c.filter(|_| app.set.scan_tx) {
         let tx = c.cfg.tx_of(c.rx);
@@ -228,16 +237,22 @@ mod tests {
         assert_eq!(walk(&app, 0, &store), [own, more].concat());
     }
 
-    /// CHAN-34.2: a slot on Local scans Local's members, nearest first as the list is.
+    /// SCAN-28 RED: a stop's answer carries how its channel receives (mode byte with bit 7 narrow, and its
+    /// receive tone) just before its frequency.
     #[test]
-    fn local_scans_its_members() {
+    fn a_stops_answer_carries_how_it_receives() {
         let store = Sample::new();
         let mut app = app();
-        crate::local::tick(&mut app, &store);
-        app.set_channel(0, crate::local::LOCAL, 0, &store);
-        let want: std::vec::Vec<u16> = (0..app.local().len()).filter_map(|i| app.local().num(i)).collect();
-        assert!(!want.is_empty());
-        assert_eq!(walk(&app, 0, &store), want);
+        app.set_channel(1, 1, 0, &store);
+        while app.pop_cmd().is_some() {}
+        let c = at(&app, 1, 0, &store).unwrap();
+        let mut live = LiveAll::default();
+        live.set_want(Some((1, 0)));
+        answer(&mut app, &live, &store);
+        let got = core::iter::from_fn(|| app.pop_cmd()).collect::<std::vec::Vec<_>>();
+        assert!(got.iter().any(|cmd| matches!(cmd, RadioCmd::ScanEntryLook { slot: 1, pos: 0, .. })), "{got:?}");
+        let look = got.iter().find_map(|cmd| match cmd { RadioCmd::ScanEntryLook { mode, rx_tone, .. } => Some((*mode, *rx_tone)), _ => None }).unwrap();
+        assert_eq!(look, (ferrite_core::scan::Look::byte(c.cfg.mode, c.cfg.narrow), c.cfg.rx_tone));
     }
 
     /// SCAN-25: each ask is answered once, with the receive frequency at that position, or 0 for a position that
@@ -254,7 +269,13 @@ mod tests {
         answer(&mut app, &live, &store);
         answer(&mut app, &live, &store);
         let rx = if stop(&c) { c.rx } else { 0 };
-        assert_eq!(core::iter::from_fn(|| app.pop_cmd()).collect::<std::vec::Vec<_>>(), [RadioCmd::ScanEntry { slot: 1, pos: 0, rx }], "once per ask");
+        // SCAN-28: a stop's look comes first; a position that is no stop gets no look at all
+        let mut want = std::vec::Vec::new();
+        if stop(&c) {
+            want.push(RadioCmd::ScanEntryLook { slot: 1, pos: 0, mode: ferrite_core::scan::Look::byte(c.cfg.mode, c.cfg.narrow), rx_tone: c.cfg.rx_tone });
+        }
+        want.push(RadioCmd::ScanEntry { slot: 1, pos: 0, rx });
+        assert_eq!(core::iter::from_fn(|| app.pop_cmd()).collect::<std::vec::Vec<_>>(), want, "once per ask");
         live.set_want(Some((1, 999)));
         answer(&mut app, &live, &store);
         assert_eq!(app.pop_cmd(), Some(RadioCmd::ScanEntry { slot: 1, pos: 999, rx: 0 }), "nothing there: 0");

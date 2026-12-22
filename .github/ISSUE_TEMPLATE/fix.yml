@@ -1,16 +1,16 @@
 name: Proposed fix
-description: You found the cause of a problem and have a fix to suggest (from you or an AI assistant). We build it in.
+description: You found the cause of a Lodestone problem and have a fix to suggest (from you or an AI assistant).
 labels: [proposed fix]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for sending it back. An issue with a sample fix is the fastest way in: we build it in with the project's context and credit you. No pull request needed.
+        Thanks for sending it. Lodestone is an unofficial build of Ferrite. Send Lodestone fixes here, not to FerriteFW/ferrite.
   - type: input
     id: version
     attributes:
       label: Version
-      description: The version line from About (MENU 0 9 8), as it reads, for example "v0.9.7 1a2b3c4", and whether it says "Unofficial build".
+      description: The version line from the radio's About screen, and the phone app's version if the app is involved.
     validations:
       required: true
   - type: textarea

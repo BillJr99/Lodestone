@@ -1,26 +1,16 @@
 name: Bug report
-description: Something on the radio doesn't work as the user guide says.
+description: Something in Lodestone (the firmware or the phone app) doesn't work as the README says.
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting. We fix bugs in official releases: a bug seen only on an unofficial build (your own, or someone else's changed one) is closed unless it also happens on an official release.
+        Thanks for reporting. Lodestone is an unofficial build of Ferrite. Report Lodestone issues here, not to FerriteFW/ferrite; the Ferrite project does not support Lodestone.
   - type: input
     id: version
     attributes:
       label: Version
-      description: The version line from About (MENU 0 9 8), as it reads, for example "v0.9.7 1a2b3c4".
-    validations:
-      required: true
-  - type: dropdown
-    id: official
-    attributes:
-      label: Official or unofficial
-      description: About's top row says "Version" on an official release and "Unofficial build" on any other.
-      options:
-        - Version (an official release)
-        - Unofficial build
+      description: The version line from the radio's About screen, and the phone app's version if the app is involved.
     validations:
       required: true
   - type: textarea
@@ -34,4 +24,4 @@ body:
     id: more
     attributes:
       label: Anything else
-      description: Photos of the screen, Console's debug info (About › Save debug info), how often it happens.
+      description: Photos of the screen, the app's diagnostics report, how often it happens. Leave out private traffic, locations and radio backups.

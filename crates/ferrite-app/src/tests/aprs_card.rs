@@ -399,15 +399,15 @@ fn kiss_suspends_the_radios_own_aprs() {
 }
 
 /// APRS-17.7, APRS-17.3, MENU-25 (decision 257): one APRS list in one order from the APRS slot and from the heard
-/// list (1 Messages, 2 Heard, 3 Sent (APRS-53), 4 Beacon now, 5 Event log, 6 Clear the heard list, 7 APRS settings,
-/// 8 Traffic (APRS-59, at the end so the others keep their numbers); decision 375 took out Beacon on/off);
+/// list (1 Messages, 2 Heard, 3 Sent (APRS-53), 4 Beacon now, 5 Clear the heard list, 6 APRS settings,
+/// 7 Traffic (APRS-59, at the end so the others keep their numbers); decision 375 took out Beacon on/off);
 /// OK 1 on C reads the messages; hold MENU on C opens the same list on the same row as OK; a digit on a row that
 /// does something only moves to it.
 #[test]
 fn one_aprs_list_from_c_and_heard() {
     use crate::screens::opts::{rows, Of};
     let names: Vec<&str> = rows(Of::AprsCard).iter().map(|r| r.0).collect();
-    assert_eq!(names, ["Messages", "Heard", "Sent", "Beacon now", "Event log", "Clear the heard list", "APRS settings", "Traffic"]);
+    assert_eq!(names, ["Messages", "Heard", "Sent", "Beacon now", "Clear the heard list", "APRS settings", "Traffic", "ARISS", "Car"]);
     assert!(core::ptr::eq(rows(Of::AprsCard), rows(Of::Heard)), "one list");
     let mut a = A::new();
     a.app.set_aprs_mode(true);
@@ -506,10 +506,10 @@ fn aprs_paused_shows_on_the_card() {
     let mut a = A::new();
     a.app.set_aprs_mode(true);
     a.tick();
-    a.live.dropped = 1 << APRS_SLOT;
+    a.live.set_dropped(1 << APRS_SLOT);
     a.tick();
     assert!(a.card_line().contains("state=\"paused\""), "{}", a.card_line());
-    a.live.dropped = 0;
+    a.live.set_dropped(0);
     a.tick();
     assert!(!a.card_line().contains("state=\"paused\""));
 }
@@ -552,7 +552,7 @@ fn sent_page_lists_our_beacons() {
     assert!(!matches!(a.app.screen(), Screen::AprsSent(_)), "BACK leaves it");
 }
 
-/// APRS-59, APRS-59.6, APRS-59.8: the APRS list's 8 opens Traffic: every packet heard lately, newest first, ten to a page, a row
+/// APRS-59, APRS-59.6, APRS-59.8: the APRS list's 7 opens Traffic: every packet heard lately, newest first, ten to a page, a row
 /// each: the sender (a message's `SRC > DEST`) and its age, then what it was (a message's text, `ack 12`, a
 /// position with its station's distance and bearing, repeats as `x3`); the readback says it as the screen does.
 /// APRS-59.7: OK on a row opens its station; BACK twice comes back to Traffic.
@@ -563,8 +563,8 @@ fn traffic_page_lists_every_packet() {
     a.tick();
     a.c_active();
     a.press(Key::Menu, 100);
-    a.press(Key::Digit(8), 100);
-    assert!(matches!(a.app.screen(), Screen::AprsTraffic(_)), "8: Traffic, not {}", a.app.screen().name());
+    a.press(Key::Digit(7), 100);
+    assert!(matches!(a.app.screen(), Screen::AprsTraffic(_)), "7: Traffic, not {}", a.app.screen().name());
     let rows = |a: &A| {
         let dev = Device::default();
         let mut l = crate::term::cmd::Line::new();
@@ -638,22 +638,167 @@ fn hold_abc_on_the_aprs_slot_opens_its_quick_page() {
     assert_eq!(a.app.active(), APRS_SLOT, "the slot stays");
 }
 
-/// DEC-20.1, DEC-20.2: Pager mode's card: "Pager", the pages since power-on, the newest page's capcode, the capcode
-/// filter at the bottom, no power; the readback says `holder=pager` and `pages=`.
+/// APRS-3.2, DISP-24 (Discord report, Dec 9, 2026): the heard list opened empty, stations then heard one by one.
+/// The first ones clear "No stations heard yet" (it stayed under them); at the list's top the stations heard
+/// show above the one picked (they went above a half-empty page); and what the screen shows, drawn a change at a
+/// time, is what it draws from scratch.
 #[test]
-fn aprs_card_pager() {
+fn heard_list_shows_stations_heard_while_open() {
+    use crate::screens::aprs::Aprs;
+    use crate::screens::lists::Cursor;
     let mut a = A::new();
-    a.app.set_pager(true);
+    a.app.set_aprs_mode(true);
     a.tick();
-    let k = a.app.aprs_card(&a.s).expect("Pager holds C");
-    assert_eq!((k.holder, k.right.as_bytes(), k.line.as_bytes()), (Holder::Pager, &b"No pages yet"[..], &b"Listening for pages"[..]));
-    let mut p = ferrite_core::decoders::Page { capcode: 1_234_570, baud: 512, function: 0, numeric: true, len: 7, text: [0; ferrite_core::decoders::PAGE_TEXT] };
-    p.text[..7].copy_from_slice(b"5551234");
-    a.app.pager_hit(&p, &ferrite_core::msg::LiveAll::default());
-    let k = a.app.aprs_card_as(&a.s, false).unwrap();
-    assert_eq!(k.right.as_bytes(), b"1 page");
-    assert!(k.line.as_bytes().starts_with(b"1234570 \xc2\xb7 "), "{:?}", core::str::from_utf8(k.line.as_bytes()));
-    assert_eq!((k.bottom.as_bytes(), k.power), (&b"Every capcode"[..], ""));
-    let l = a.card_line();
-    assert!(l.contains("holder=pager") && l.contains("pages=1"), "{l}");
+    a.s.request(crate::data::Op::ClearHeard);
+    assert_eq!(a.s.stations(), 0);
+    a.app.open_screen(Screen::Aprs(Aprs { cur: Cursor::default(), station: false }));
+    let mut fb = FrameBuffer::new();
+    a.app.render(&mut fb, &a.live, &Device::default(), &a.s);
+    let same_as_fresh = |a: &mut A, fb: &FrameBuffer, what: &str| {
+        let mut fresh = FrameBuffer::new();
+        a.app.drawn.screen = None;
+        a.app.drawn.sbar = None;
+        a.app.render(&mut fresh, &a.live, &Device::default(), &a.s);
+        let diff = (0..fb.px.len()).filter(|&i| fb.px[i] != fresh.px[i]).count();
+        assert_eq!(diff, 0, "{what}: as drawn from scratch");
+    };
+    let mut now = 10;
+    let picked = |a: &A| match a.app.screen() {
+        Screen::Aprs(s) => (s.cur, a.s.station(s.cur.sel).map(|s| s.call)),
+        _ => panic!("{}", a.app.screen().name()),
+    };
+    let mut first = None;
+    for want in 1..=4u16 {
+        while a.s.stations() < want {
+            a.s.aprs_tick(now, true, true);
+            now += 1;
+            assert!(now < 5000);
+        }
+        a.app.render(&mut fb, &a.live, &Device::default(), &a.s);
+        let (cur, call) = picked(&a);
+        first = first.or(call);
+        assert_eq!(call, first, "{want} heard: the selection stays on the station picked");
+        assert_eq!(cur.top, 0, "{want} heard: the page stays at the top, every station on it");
+        same_as_fresh(&mut a, &fb, &format!("{want} heard"));
+        a.app.render(&mut fb, &a.live, &Device::default(), &a.s);
+    }
+    // the list empty again: the note comes back
+    a.s.request(crate::data::Op::ClearHeard);
+    a.app.render(&mut fb, &a.live, &Device::default(), &a.s);
+    same_as_fresh(&mut a, &fb, "cleared");
+}
+
+/// APRS-3.2: at the top the page stays there; scrolled down, the row picked keeps its place (APRS-3.1); the page
+/// never passes a full one.
+#[test]
+fn heard_to_keeps_the_row_below_the_top() {
+    use crate::screens::lists::Cursor;
+    // at the top: stays at the top while the station picked is on the page
+    assert_eq!(Cursor { sel: 0, top: 0 }.heard_to(1, 20, 8), Cursor { sel: 1, top: 0 });
+    assert_eq!(Cursor { sel: 7, top: 0 }.heard_to(8, 20, 8), Cursor { sel: 8, top: 1 });
+    // further down: the row kept (APRS-3.1, ferrite#316)
+    assert_eq!(Cursor { sel: 10, top: 5 }.heard_to(11, 20, 8), Cursor { sel: 11, top: 6 });
+    // never past a full page
+    assert_eq!(Cursor { sel: 3, top: 3 }.heard_to(4, 6, 8), Cursor { sel: 4, top: 0 });
+}
+
+/// Opening a station from Traffic must not overwrite the callsign tracked by an APRS Heard screen
+/// earlier on the BACK stack: returning to Heard keeps its original station selected.
+#[test]
+fn aprs_heard_back_stack_preserves_station_call() {
+    use crate::screens::aprs::Aprs;
+    use crate::screens::lists::Cursor;
+    use crate::screens::nav::Dest;
+    let mut a = A::new();
+    a.app.set_aprs_mode(true);
+    a.tick();
+    assert!(a.s.stations() >= 2, "sample data must have at least two heard stations");
+    let call_a = a.s.station(0).unwrap().call;
+    let call_b = a.s.station(1).unwrap().call;
+    assert_ne!(call_a, call_b);
+
+    // Open Heard on station A (index 0) and render so Heard records station A's callsign.
+    a.app.open_screen(Screen::Aprs(Aprs { cur: Cursor::default(), station: false }));
+    let mut fb = FrameBuffer::new();
+    a.app.render(&mut fb, &a.live, &Device::default(), &a.s);
+    assert_eq!(a.app.aprs_call, call_a);
+
+    // Open Traffic over Heard, then open station B's detail page.
+    a.app.open(Dest::AprsTraffic);
+    Aprs::open_station(&mut a.app, 1, call_b.as_bytes());
+    a.app.render(&mut fb, &a.live, &Device::default(), &a.s);
+    assert_eq!(a.app.aprs_call, call_b);
+
+    // Leave B's detail -> Heard (Exit 1) -> Traffic (Exit 2, per traffic_page_lists_every_packet)
+    // -> original Heard screen (Exit 3).
+    a.press(Key::Exit, 40);
+    assert!(matches!(a.app.screen(), Screen::Aprs(s) if !s.station));
+    a.press(Key::Exit, 40);
+    assert!(matches!(a.app.screen(), Screen::AprsTraffic(_)));
+    a.press(Key::Exit, 40);
+    assert!(matches!(a.app.screen(), Screen::Aprs(s) if !s.station));
+
+    // Re-rendering Heard must keep station A selected (not jump to station B).
+    a.app.render(&mut fb, &a.live, &Device::default(), &a.s);
+    match a.app.screen() {
+        Screen::Aprs(s) => {
+            assert_eq!(s.cur.sel, 0, "Heard selection must stay on station A");
+            assert_eq!(a.app.aprs_call, call_a, "Heard tracked callsign must stay station A");
+        }
+        other => panic!("expected Heard screen, got {}", other.name()),
+    }
+}
+
+/// A station picked by the knob stays picked across a screen opened over Heard (the call saved on the BACK stack is
+/// the one on screen when the next screen opened), and going home leaves no call behind on App or on the stack.
+// Guards BACK's restore of the APRS station call and home's clear of it; mutation-checked (each removed in turn, the test fails).
+#[test]
+fn aprs_back_restores_the_station_picked_and_home_clears_it() {
+    use crate::screens::aprs::Aprs;
+    use crate::screens::lists::Cursor;
+    use crate::screens::nav::Dest;
+    let mut a = A::new();
+    a.app.set_aprs_mode(true);
+    a.tick();
+    assert!(a.s.stations() >= 2);
+    let call_b = a.s.station(1).unwrap().call;
+    a.app.open_screen(Screen::Aprs(Aprs { cur: Cursor::default(), station: false }));
+    let mut fb = FrameBuffer::new();
+    a.app.render(&mut fb, &a.live, &Device::default(), &a.s);
+    a.press(Key::Down, 40);
+    a.app.render(&mut fb, &a.live, &Device::default(), &a.s);
+    assert_eq!(a.app.aprs_call, call_b);
+    // open_screen clears the call, so only BACK's restore can bring B back.
+    a.app.open_screen(Screen::AprsTraffic(crate::screens::aprs::Traffic { cur: Cursor::default() }));
+    assert!(a.app.aprs_call.is_empty());
+    a.press(Key::Exit, 40);
+    // Before any repaint, which would find the call again from the row picked.
+    assert_eq!(a.app.aprs_call, call_b);
+    a.app.render(&mut fb, &a.live, &Device::default(), &a.s);
+    match a.app.screen() {
+        Screen::Aprs(s) => assert_eq!(s.cur.sel, 1, "the station picked stays picked"),
+        other => panic!("expected Heard, got {}", other.name()),
+    }
+    assert_eq!(a.app.aprs_call, call_b);
+    // Home: the call and every saved copy are gone, so no BACK can bring one back.
+    a.app.open(Dest::AprsTraffic);
+    a.app.go_home();
+    assert!(a.app.aprs_call.is_empty());
+    assert!(a.app.back_aprs_call.iter().all(|c| c == &[0u8; 10]));
+}
+
+/// Opening a station inline from Heard via OK keeps Exit returning to Heard rather than popping
+/// the screen beneath Heard.
+#[test]
+fn aprs_heard_inline_station_exit_returns_to_heard() {
+    use crate::screens::aprs::Aprs;
+    use crate::screens::lists::Cursor;
+    let mut a = A::new();
+    a.app.set_aprs_mode(true);
+    a.tick();
+    a.app.open_screen(Screen::Aprs(Aprs { cur: Cursor::default(), station: false }));
+    a.press(Key::Menu, 40);
+    assert!(matches!(a.app.screen(), Screen::Aprs(s) if s.station));
+    a.press(Key::Exit, 40);
+    assert!(matches!(a.app.screen(), Screen::Aprs(s) if !s.station));
 }

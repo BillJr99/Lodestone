@@ -26,12 +26,20 @@ pub const ARM_MS: u32 = 2_000;
 /// SAT-8: the uplink is retuned this often while keyed (seconds): every 5 s until the bench shows the BK4829
 /// retunes cleanly while keyed, then every second.
 pub const TX_RETUNE_S: u32 = 5;
-/// SAT-8.2: the downlink is retuned only once Doppler has moved it this far from what the chip has (10 Hz units: 1
-/// kHz). Each retune needs the BK4829's receive off and on (a frequency write alone doesn't move it: black, Nov 21,
-/// 2026), a click with monitor on or a signal open (ferrite#79); at 10 Hz a step it retuned nearly every second.
-/// 1 kHz off is nothing to FM's filter; at a pass's fastest Doppler (about 150 Hz a second on 70 cm) that is a
-/// retune every 6 s or so, and before the rise much less.
-pub const DOWN_STEP: Freq10 = 100;
+/// SAT-8.2: light retunes avoid an RX power-down, but still recalibrate the VCO. Use a wider
+/// step and a minimum dwell while the squelch is open. All frequencies are in 10 Hz units.
+const CLOSED_STEP: Freq10 = 25;
+const OPEN_STEPS: [Freq10; 4] = [100, 50, 25, 250];
+const RX_DWELL: u8 = 2;
+const RX_DWELL_SHIFT: u8 = 5;
+const RX_DWELL_MASK: u8 = 3 << RX_DWELL_SHIFT;
+const AUTO_TRACK: u8 = 1;
+const AUTO_ACTIVE: u8 = 1;
+const RX_KEYED: u8 = 0b10;
+const AUTO_SUPPRESSED: u8 = 0b1000;
+const RX_OPEN: u8 = 0b1_0000;
+const AUTO_PRE_S: u32 = 15;
+const AUTO_POST_S: u32 = 15;
 /// The uplink's power names and meter bars on the keyed page, by TX-9 level (0 Low, the default, 1 Mid, 2 High:
 /// the satellite's choice, SAT-22).
 pub const POWER_NAMES: [&str; 3] = ["LOW", "MID", "HIGH"];
@@ -52,6 +60,8 @@ pub struct SatUi {
     pub lead: u8,
     pub alarm_lead: u8,
     pub fired: bool,
+    /// Auto-track ownership, suppression, live keying/squelch and RX dwell.
+    flags: u8,
     /// When the alarm's toast went up (App clock, 0 none): OK on it opens the pass page.
     pub toast_at: u32,
     /// The pass the pass page shows.
@@ -71,7 +81,7 @@ pub struct SatUi {
 
 impl SatUi {
     pub const fn new() -> SatUi {
-        SatUi { utc: None, by_gps: false, here: None, lead: LEAD_START, alarm_lead: 0, fired: false, toast_at: 0, cur: None, armed: 0, arm_until: 0, sent: (0, 0, 0, false, 0), sent_s: 0, awake_until: 0 }
+        SatUi { utc: None, by_gps: false, here: None, lead: LEAD_START, alarm_lead: 0, fired: false, flags: 0, toast_at: 0, cur: None, armed: 0, arm_until: 0, sent: (0, 0, 0, false, 0), sent_s: 0, awake_until: 0 }
     }
 }
 
@@ -99,8 +109,13 @@ impl App {
     }
 
     /// UTC seconds now.
-    pub(crate) fn sat_now(&self) -> Option<u32> {
+    pub fn sat_now(&self) -> Option<u32> {
         self.sat.utc.map(|(u, at)| u.wrapping_add(self.now.wrapping_sub(at) / 1000))
+    }
+
+    /// True while the current running clock came from GPS rather than hand entry.
+    pub fn clock_by_gps(&self) -> bool {
+        self.sat.by_gps
     }
 
     pub(crate) fn sat_data(&self) -> &dyn SatData {
@@ -123,6 +138,36 @@ impl App {
     /// SAT-22: the pass list's minimum elevation, whole degrees.
     pub(crate) fn min_el(&self) -> u8 {
         crate::settings::SAT_MIN_EL[self.set.sat_min_el as usize % crate::settings::SAT_MIN_EL.len()]
+    }
+
+    pub(crate) fn sat_auto_enabled(&self) -> bool {
+        self.set.sat_doppler & AUTO_TRACK != 0
+    }
+
+    pub(crate) fn sat_auto_suppressed(&self) -> bool {
+        self.sat.flags & AUTO_SUPPRESSED != 0
+    }
+
+    pub(crate) fn sat_toggle_auto(&mut self) {
+        self.set.sat_doppler ^= AUTO_TRACK;
+    }
+
+    pub(crate) fn sat_rx_step_index(&self) -> usize {
+        (self.set.sat_doppler >> 1 & 3) as usize
+    }
+
+    pub(crate) fn sat_cycle_rx_step(&mut self) {
+        self.set.sat_doppler = (self.set.sat_doppler & !6) | (self.set.sat_doppler.wrapping_add(2) & 6);
+    }
+
+    pub(crate) fn sat_auto_active(&self) -> bool {
+        self.sat.flags & AUTO_ACTIVE != 0
+    }
+
+    pub(crate) fn sat_auto_cancel(&mut self) {
+        if self.sat_auto_active() {
+            self.sat.flags = (self.sat.flags & !AUTO_ACTIVE) | AUTO_SUPPRESSED;
+        }
     }
 
     /// SAT-6: more of the prediction under way, in chunks while `more()` says there is time (the radio's UI task
@@ -148,7 +193,7 @@ impl App {
 
     /// Every tick: predicting while the screen is open (SAT-6), the alarm (SAT-12), the radio's retunes (SAT-8).
     #[inline(never)]
-    pub(crate) fn sat_tick(&mut self) {
+    pub(crate) fn sat_tick(&mut self, rx_open: bool, hw_keyed: bool) {
         let now = self.sat_now();
         let obs = self.sat.here.map(|(a, o, h)| Observer::new(a, o, h));
         let open = self.sat_open();
@@ -158,13 +203,59 @@ impl App {
             d.tick(now, obs, open, BUDGET);
         }
         let Some(now) = now else { return };
+        self.sat.flags = (self.sat.flags & !(RX_OPEN | RX_KEYED))
+            | if rx_open { RX_OPEN } else { 0 } | if hw_keyed { RX_KEYED } else { 0 };
         self.alarm_tick(now);
-        if open && self.radio.mode == crate::screens::activity::Mode::Sat {
-            self.sat_retune(now, false);
+        self.sat_auto_tick(now, open, hw_keyed);
+        if open && !matches!(self.screen, crate::Screen::Home) && self.radio.mode == crate::screens::activity::Mode::Sat {
+            if self.sat_cur().is_some() {
+                self.sat_retune(now, false);
+            } else {
+                self.sat_idle(); // no pass open: nothing tuned (decision 503)
+            }
         }
         if self.sat.toast_at != 0 && self.now.wrapping_sub(self.sat.toast_at) >= TOAST_MS {
             self.sat.toast_at = 0;
         }
+    }
+
+    /// The alarm only takes the idle Home screen. Once owned, keep that pass until its return,
+    /// unless the operator leaves the pass. Returning never cuts an active transmission.
+    #[inline(never)]
+    fn sat_auto_tick(&mut self, now: u32, open: bool, hw_keyed: bool) {
+        use crate::{Screen, screens::{activity::Mode, sat::SatScr}};
+        let keyed = hw_keyed || self.radio.keyed.is_some() || self.radio.data_keyed;
+        if self.sat_auto_active() {
+            if !open {
+                self.sat_auto_cancel();
+            } else if let Screen::Sat(s) = self.screen {
+                // Apply the latest prediction before deciding whether its set time has passed.
+                self.sat_follow(s);
+                if !keyed && (!self.sat_auto_enabled() || self.sat.cur.is_none_or(|p| now >= p.los().saturating_add(AUTO_POST_S))) {
+                    self.sat_auto_cancel();
+                    self.home_screen();
+                    let slots: [&[u8]; 3] = [b"Slot A", b"Slot B", b"Slot C"];
+                    self.show_toast(b"Pass ended", slots[self.active as usize], false);
+                }
+            }
+            return;
+        }
+        if !self.sat_auto_enabled() || self.sat_auto_suppressed() || open || keyed
+            || self.low_power() || self.scan_mask != 0 || self.rx_mask & (1 << self.active) != 0
+            || self.watched_rx() || self.sstv.watch_claimed()
+            || !matches!(self.radio.mode, Mode::Off | Mode::Strip) || self.radio.fm_on
+            || !matches!(self.screen, Screen::Home) || self.qmenu.is_some()
+        {
+            return;
+        }
+        let Some(p) = self.sat_data().alarm() else { return };
+        if now < p.aos.saturating_sub(AUTO_PRE_S) || now >= p.los() {
+            return;
+        }
+        self.sat.flags |= AUTO_ACTIVE;
+        self.sat.cur = Some(p);
+        self.screen = Screen::Sat(SatScr::pass_of(&p));
+        self.show_toast(b"Auto-track", b"Satellite pass", false);
     }
 
     /// SAT-12: the alarm's toast at its lead time, with the alert tone when Alert tones (0 7 5 3) is on.
@@ -229,6 +320,7 @@ impl App {
     pub(crate) fn sat_set_alarm(&mut self, p: Pass, lead: u8) {
         let lead = lead.min(LEADS.len() as u8 - 1);
         self.sat.lead = lead;
+        self.sat.flags &= !AUTO_SUPPRESSED;
         let mins = LEADS[lead as usize];
         let on = mins != 0;
         (self.sat.alarm_lead, self.sat.fired) = (mins, false);
@@ -258,15 +350,23 @@ impl App {
         if !force && now == self.sat.sent_s && tone == self.sat.sent.2 {
             return;
         }
-        let l = self.sat_data().look(p.sat, now).unwrap_or_default();
+        let l = self.sat_data().look(p.sat, now.clamp(p.aos, p.los())).unwrap_or_default();
         let (down, up) = corrected(&t, &l, &pr);
         let was = self.sat.sent;
+        let elapsed = now.saturating_sub(self.sat.sent_s).min(RX_DWELL as u32) as u8;
+        let mut dwell = ((self.sat.flags & RX_DWELL_MASK) >> RX_DWELL_SHIFT).saturating_sub(elapsed);
         self.sat.sent_s = now;
-        // SAT-8.2: only past DOWN_STEP of drift (a key, or the first tune from SAT_IDLE, always)
-        let down = if force || was.0 == ferrite_core::msg::SAT_IDLE || down.abs_diff(was.0) >= DOWN_STEP { down } else { was.0 };
+        let open = self.sat.flags & RX_OPEN != 0;
+        let step = if open { OPEN_STEPS[self.sat_rx_step_index()] } else { CLOSED_STEP };
+        // Keep the original 1 kHz floor for automatic downlink retunes while transmitting.
+        let step = if keyed || self.radio.data_keyed || self.sat.flags & RX_KEYED != 0 { step.max(100) } else { step };
+        let due = (!open || dwell == 0) && down.abs_diff(was.0) >= step;
+        let down = if force || was.0 == ferrite_core::msg::SAT_IDLE || due { down } else { was.0 };
         if down != was.0 || force {
             self.out.push(RadioCmd::SatRx(down));
+            dwell = RX_DWELL;
         }
+        self.sat.flags = (self.sat.flags & !RX_DWELL_MASK) | (dwell << RX_DWELL_SHIFT);
         let up_due = !keyed || force || now.is_multiple_of(TX_RETUNE_S);
         let up = if up_due { up } else { was.1 };
         if up != was.1 || force {
@@ -279,11 +379,23 @@ impl App {
     }
 
     /// The mode's start and stop (MODE-2): both chips taken with the downlink tuned, or given back (SAT-1).
+    /// Decision 503: the downlink only with a pass open that is still there; otherwise (no pass, a satellite since
+    /// deleted) both chips taken with nothing tuned. Sending nothing, as a pass left from an earlier visit whose
+    /// satellite had gone did, left the Radio task on home with SAT-25's monitor latched on the active slot: its
+    /// route and the amp open on the noise (black, Nov 29, 2026).
     pub(crate) fn sat_start(&mut self) {
         self.sat.sent = (ferrite_core::msg::SAT_IDLE, 0, 0, false, 0);
         match self.sat_now() {
-            Some(now) if self.sat.cur.is_some() => self.sat_retune(now, true),
+            Some(now) if self.sat_cur().is_some() => self.sat_retune(now, true),
             _ => self.out.push(RadioCmd::SatRx(ferrite_core::msg::SAT_IDLE)),
+        }
+    }
+
+    /// No pass open: both chips kept with nothing tuned, once, unkeyed; a pass tunes its downlink at once.
+    fn sat_idle(&mut self) {
+        if self.sat.sent.0 != ferrite_core::msg::SAT_IDLE && self.radio.keyed.is_none() {
+            self.out.push(RadioCmd::SatRx(ferrite_core::msg::SAT_IDLE));
+            (self.sat.sent, self.sat.sent_s) = ((ferrite_core::msg::SAT_IDLE, 0, 0, false, 0), 0);
         }
     }
 
@@ -302,6 +414,8 @@ impl App {
         let up = self.sat.sent.1.max(t.up);
         let refusal = if self.radio.keyed.is_some() {
             Some(Refusal::InProgress)
+        } else if self.cable_ptt_refused() {
+            Some(Refusal::Cable)
         } else if !self.radio.tx_built {
             Some(Refusal::RxOnlyBuild)
         } else if self.radio.batt_cut {
@@ -332,6 +446,7 @@ impl App {
 
 /// The simulator's and bench builds' satellites: data.ferritefw.dev's fixture (CelesTrak elements of Oct 31,
 /// 2026, SatNOGS transponders; CC BY-SA 4.0), as Console would send them; SO-50's arming tone added (SAT-10).
+#[cfg(feature = "sat-predict")]
 pub fn sample() -> [Sat; 4] {
     use ferrite_core::sat::{tle, Kind, Transponder as T};
     let el = |a: &[u8], b: &[u8]| tle::parse(a, b).unwrap_or_default();
@@ -394,6 +509,13 @@ pub fn sample() -> [Sat; 4] {
             ..Default::default()
         },
     ]
+}
+
+/// Without `sat-predict` there is no TLE reader, so the sample is four blank records (the phone's list is used
+/// instead).
+#[cfg(not(feature = "sat-predict"))]
+pub fn sample() -> [Sat; 4] {
+    [Sat::default(); 4]
 }
 
 /// The simulator's satellite time when its clock isn't set (headless runs): 2026-11-01 14:00 UTC, a day after

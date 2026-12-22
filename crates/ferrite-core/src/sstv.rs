@@ -34,6 +34,23 @@ pub const fn row_addr(slot: u8, y: u16) -> u32 {
     slot_addr(slot) + PIXELS + y as u32 * ROW_LEN as u32
 }
 
+/// Fill the four-row send cache. A failed read aborts the caller's picture and never
+/// leaves partially read bytes tagged as a usable row.
+pub fn prefetch_rows(wanted: &[u16], tags: &mut [u16; 4], mut read: impl FnMut(usize, u16) -> bool) -> bool {
+    for &row in wanted {
+        if tags.contains(&row) {
+            continue;
+        }
+        let Some(slot) = tags.iter().position(|tag| !wanted.contains(tag)) else { return false };
+        tags[slot] = u16::MAX;
+        if !read(slot, row) {
+            return false;
+        }
+        tags[slot] = row;
+    }
+    true
+}
+
 /// A picture's header (SSTV-4.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Header {
@@ -209,12 +226,12 @@ fn text_at(text: &[u8], x0: i32, y0: i32, scale: i32, x: i32, y: i32) -> bool {
     glyph(text[ci as usize])[(dy / scale) as usize] >> (4 - col) & 1 != 0
 }
 
-/// The test card (SSTV-6), 320 x 256: colour bars over the top, the callsign large in white on black, "FERRITE"
+/// The test card (SSTV-6), 320 x 256: colour bars over the top, the callsign large in white on black, "LODESTONE"
 /// and a grey ramp under it. `call` is 0-padded ("NO CALL" when empty).
 /// The test card's tables: named statics, as the DSP task reads them for every sample (slowcheck).
 static BARS: [(u8, u8, u8); 8] = [(255, 255, 255), (255, 255, 0), (0, 255, 255), (0, 255, 0), (255, 0, 255), (255, 0, 0), (0, 0, 255), (0, 0, 0)];
 static NO_CALL: [u8; 7] = *b"NO CALL";
-static FERRITE: [u8; 7] = *b"FERRITE";
+static WORDMARK: [u8; 9] = *b"LODESTONE";
 
 pub fn test_card(x: usize, y: usize, call: &[u8]) -> (u8, u8, u8) {
     let (xi, yi) = (x as i32, y as i32);
@@ -230,7 +247,7 @@ pub fn test_card(x: usize, y: usize, call: &[u8]) -> (u8, u8, u8) {
             if text_at(call, (WIDTH as i32 - w) / 2, 80, scale, xi, yi) {
                 return (255, 255, 255);
             }
-            let f = &FERRITE;
+            let f = &WORDMARK;
             if text_at(f, (WIDTH as i32 - (f.len() as i32 * 18 - 3)) / 2, 160, 3, xi, yi) {
                 return (255, 140, 0);
             }
@@ -243,9 +260,111 @@ pub fn test_card(x: usize, y: usize, call: &[u8]) -> (u8, u8, u8) {
     }
 }
 
+/// One radio observation. An absent route has no slot, sample ID, or carrier.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct WatchSample(pub u32);
+
+impl WatchSample {
+    pub const ABSENT: Self = Self(15);
+    pub fn adc_slot(self) -> u8 { self.0 as u8 & 3 }
+    pub fn slot(self) -> u8 { (self.0 >> 2) as u8 & 3 }
+    pub fn epoch(self) -> u8 { (self.0 >> 4) as u8 }
+    pub fn id(self) -> u8 { (self.0 >> 12) as u8 }
+    pub fn carrier(self) -> Option<bool> {
+        match self.0 >> 20 { 1 => Some(false), 2 => Some(true), _ => None }
+    }
+    pub fn absent(self) -> Self {
+        Self(15 | (self.epoch().wrapping_add((self.adc_slot() < 3) as u8) as u32) << 4)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct RouteFacts {
+    pub active: u8,
+    pub audio: Option<u8>,
+    pub audio_chip: Option<u8>,
+    pub decode_chip: Option<u8>,
+    pub normal: bool,
+    pub monitor: bool,
+    pub exclusive: bool,
+    /// A fresh physical quiet reading on the selected receiver, with no fallback or mute requested.
+    pub rearm_only: bool,
+    pub carrier: Option<bool>,
+}
+
+/// The caller checks the sampled chip's tuned tuple against the final frequency.
+pub fn qualify_watch_sample(prev: WatchSample, changed: bool, last_id: u8, f: RouteFacts) -> WatchSample {
+    if f.active >= 3 || f.monitor || f.exclusive { return prev.absent(); }
+    if f.rearm_only && f.audio.is_none() && f.audio_chip.is_none() && f.decode_chip.is_none() && f.carrier == Some(false) {
+        // A closed squelch has no audio route. Keep this observation separate
+        // from normal audio: it may rearm an idle hunt, never retain a lease.
+        let epoch = prev.epoch().wrapping_add(u8::from(changed || prev.slot() < 3 || prev.adc_slot() != f.active));
+        let id = last_id.wrapping_add(1).max(1);
+        return WatchSample(u32::from(f.active) | (3 << 2) | (u32::from(epoch) << 4) | (u32::from(id) << 12) | (1 << 20));
+    }
+    if f.audio != Some(f.active) || f.audio_chip.is_none() || f.audio_chip != f.decode_chip
+        || !f.normal || f.carrier.is_none() {
+        return prev.absent();
+    }
+    let epoch = prev.epoch().wrapping_add(u8::from(changed)).wrapping_add(u8::from(prev.slot() != f.active));
+    let sample = last_id.wrapping_add(1).max(1);
+    let slot = u32::from(f.active);
+    WatchSample(slot | (slot << 2) | (u32::from(epoch) << 4) | (u32::from(sample) << 12)
+        | ((if f.carrier == Some(true) { 2 } else { 1 }) << 20))
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Owner { #[default] Off, Manual, Watch }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Lease { pub owner: Owner, pub generation: u8 }
+
+/// The queue shares the four rows with the arena. Tickets also detect a row
+/// overwritten by a later line in the very same picture.
+pub enum RowAccess { Place, Take }
+pub fn ring_row(tags: &mut [u8; 4], access: RowAccess, ticket: u8, tag: u8, next: u8) -> Option<usize> {
+    let index = usize::from(ticket & 3);
+    match access {
+        RowAccess::Place => tags[index] = tag,
+        RowAccess::Take if tags[index] != tag || !(1..=4).contains(&(next.wrapping_sub(ticket) & 15)) => return None,
+        RowAccess::Take => {}
+    }
+    Some(index)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn watch_rejects_unqualified_routes() {
+        let f = RouteFacts { active: 1, audio: Some(1), audio_chip: Some(0), decode_chip: Some(0),
+            normal: true, monitor: false, exclusive: false, rearm_only: false, carrier: Some(true) };
+        let first = qualify_watch_sample(WatchSample::ABSENT, false, 0, f);
+        assert_eq!((first.slot(),first.id(),first.carrier()), (1,1,Some(true)));
+        let second = qualify_watch_sample(first, false, first.id(), f);
+        assert_eq!((second.epoch(),second.id()), (first.epoch(),2));
+        for invalid in [RouteFacts { audio: Some(0), ..f }, RouteFacts { decode_chip: Some(1), ..f },
+            RouteFacts { audio_chip: None, ..f }, RouteFacts { monitor: true, ..f },
+            RouteFacts { normal: false, ..f }, RouteFacts { exclusive: true, ..f }, RouteFacts { carrier: None, ..f }] {
+            let absent = qualify_watch_sample(second, false, second.id(), invalid);
+            assert_eq!((absent.slot(),absent.id(),absent.carrier()), (3,0,None));
+            let returned = qualify_watch_sample(absent, false, second.id(), f);
+            assert_ne!(returned.epoch(), second.epoch());
+        }
+        assert_ne!(qualify_watch_sample(second, true, second.id(), f).epoch(), second.epoch());
+    }
+
+    #[test]
+    fn sstv_watch_discards_stale_generation_events() {
+        let mut tags = [0;4];
+        assert_eq!(ring_row(&mut tags, RowAccess::Place, 0, 0x10, 0), Some(0));
+        assert_eq!(ring_row(&mut tags, RowAccess::Place, 4, 0x21, 4), Some(0));
+        assert_eq!(ring_row(&mut tags, RowAccess::Take, 0, 0x10, 5), None);
+        assert_eq!(ring_row(&mut tags, RowAccess::Take, 0, 0x21, 5), None);
+        assert_eq!(ring_row(&mut tags, RowAccess::Take, 4, 0x21, 5), Some(0));
+    }
 
     #[test]
     fn sstv_4_3_header_round_trip() {
@@ -315,4 +434,27 @@ mod tests {
             assert!(crate::layout::writable(slot_addr(s), SLOT_LEN), "slot {s}");
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn pd120_read_failure_aborts() {
+    use crate::usstv::{mode::map_row, Mode};
+
+    let mode = Mode::by_vis(95).unwrap();
+    let mapped = |frame| {
+        let (y, _) = mode.source_rows(frame);
+        [0, 1, 2, 3].map(|n| map_row(y + n, mode.logical_lines(), 248))
+    };
+    let mut tags = [u16::MAX; 4];
+    assert!(prefetch_rows(&mapped(0), &mut tags, |_, _| true));
+    let wanted = mapped(101);
+    let mut requested = 0;
+    assert!(!prefetch_rows(&wanted, &mut tags, |_, row| {
+        requested += 1;
+        row != 102
+    }));
+    assert_eq!(requested, 2);
+    assert!(tags.contains(&101));
+    assert!(!tags.contains(&102), "a failed read cannot become a hit");
 }

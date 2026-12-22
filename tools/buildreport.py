@@ -52,7 +52,10 @@ def build_info(build):
     btf, bin_ = (os.path.join(ROOT, "target", stem + ext) for ext in (".btf", ".bin"))
     img = open(bin_, "rb").read()
     commit = os.environ.get("FERRITE_COMMIT") or run("git", "rev-parse", "--short", "HEAD").stdout.strip()
-    dirty = bool(run("git", "status", "--porcelain", "--", ".").stdout.strip())
+    # A source copy without .git (tools/remote.sh, a container copy) cannot say: dirty is None there (sizelog.py
+    # treats the same case as dirty and records nothing).
+    dirty = None if not os.path.exists(os.path.join(ROOT, ".git")) and os.environ.get("FERRITE_COMMIT") \
+        else bool(run("git", "status", "--porcelain", "--", ".").stdout.strip())
     version = re.search(r'^version = "([^"]+)"', open(os.path.join(ROOT, "Cargo.toml")).read(), re.M).group(1)
     # SELF-5.1: About's "Unofficial build" label is in the image unless the release workflow built it (FERRITE_OFFICIAL=1)
     official = b"Unofficial build" not in img
@@ -255,7 +258,7 @@ def page(r):
            f"<title>Ferrite {e(b['version'])} {e(b['build'])} build report</title><style>{CSS}</style><main>",
            f"<h1>Ferrite {e(b['version'])}, {e(b['build'])} build</h1>",
            f"<p class=sub>{'Official release build' if b.get('official') else 'Unofficial build'} · "
-           f"commit <code>{e(b['commit'])}</code>{' (with uncommitted changes)' if b['dirty'] else ''} · "
+           f"commit <code>{e(b['commit'])}</code>{' (source copy without .git: not checked for changes)' if b['dirty'] is None else ' (with uncommitted changes)' if b['dirty'] else ''} · "
            f"{e(b['date'])} · {e(b['rustc'])}</p>",
            "<div class=grid>",
            f"<div class=card>Image<b>{kb(b['image_bytes'])}</b>{e(b['image'])}, image CRC-32 {b['crc32']} (as mkbtf.sh's first line)</div>",

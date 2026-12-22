@@ -1,0 +1,15 @@
+# Lodestone M0 baseline image: only what Ferrite's own `just setup` cannot install itself.
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl git build-essential pkg-config python3 python3-venv \
+      binutils-arm-none-eabi libx11-dev libxkbcommon-dev libxcursor-dev libwayland-dev \
+    && apt-get clean && find /var/lib/apt/lists -mindepth 1 -delete
+# rustup only; `just setup` installs the pinned nightly from rust-toolchain.toml and cargo-nextest.
+RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none --profile minimal
+ENV PATH="/root/.cargo/bin:${PATH}"
+# Ubuntu 24.04's just is too old for Ferrite's justfile (a variadic after a default parameter); use the upstream binary.
+RUN curl -fsSL https://just.systems/install.sh | bash -s -- --tag 1.40.0 --to /usr/local/bin && just --version
+# The copied repo is owned by the host user; let root's git read it (just image stamps the git revision).
+RUN git config --global --add safe.directory /work
+WORKDIR /work

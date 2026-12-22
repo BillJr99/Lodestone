@@ -5,7 +5,7 @@ use super::*;
 use crate::screens::text::{self, TextFor};
 
 fn open(t: &mut T, to: TextFor) {
-    t.open(Dest::Status); // something to come back to
+    t.open(Dest::Group(1)); // something to come back to
     text::open(&mut t.app, to, &t.s);
     t.draw();
     assert!(matches!(t.screen(), Screen::Text(_)), "{}", t.name());
@@ -29,30 +29,6 @@ fn power_on_message() {
     t.tap(Key::Digit(4));
     t.tap(Key::Menu);
     assert_eq!(t.app.set.pon_text.as_bytes(), b"HI");
-}
-
-/// DEC-4: the pager capcode is digits only: * changes nothing, the hints have no mode; it starts as the
-/// capcode kept, and a capcode over 21 bits is refused.
-#[test]
-fn capcode_digits() {
-    let mut t = T::new();
-    t.app.set.pocsag_cap = 1234;
-    open(&mut t, TextFor::Capcode);
-    t.shows("Pager capcode");
-    t.shows("The capcode's digits. Empty keeps every capcode.");
-    assert_eq!(typed(&t), "1234");
-    t.reads("hints \"OK\" \"Keep\" \"BACK\" \"Delete\"");
-    t.tap(Key::Star);
-    t.tap(Key::Digit(5));
-    assert_eq!(typed(&t), "12345", "still digits");
-    t.tap(Key::Digit(6));
-    t.tap(Key::Digit(7));
-    t.tap(Key::Digit(8)); // the eighth: no room
-    assert_eq!(typed(&t), "1234567");
-    t.app.text = ferrite_ui::text::Buf::from(b"9999999");
-    t.tap(Key::Menu);
-    assert_eq!(t.toast(), "Capcode / up to 2097151");
-    assert_eq!(t.app.set.pocsag_cap, 1234);
 }
 
 /// GPS-23: the clock set by hand: its label and tip; a date that isn't one is refused.
@@ -109,6 +85,7 @@ fn cursor_and_full() {
     open(&mut t, TextFor::Zone(0));
     t.app.text = ferrite_ui::text::Buf::from(b"ABCDEFGHIJKLMNOP"); // 16, the most
     t.tap(Key::Hash);
+    t.tap(Key::Digit(2));
     t.tap(Key::Digit(2));
     assert_eq!(typed(&t), "ABCDEFGHIJKLMNOP");
     t.tap(Key::Left);

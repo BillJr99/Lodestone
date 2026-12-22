@@ -206,3 +206,317 @@ impl Access {
         }
     }
 }
+
+/// The longest AX.25 frame a KISS data frame may carry, without the FCS: 10 addresses, control, PID and 256
+/// bytes of information.
+pub const FRAME_MAX: usize = 328;
+/// The shortest: two addresses and a control byte.
+pub const FRAME_MIN: usize = 15;
+/// Frames the transmit queue holds. A frame is about 340 bytes of RAM, so the queue is 2.7 KB.
+pub const TX_DEPTH: usize = 8;
+/// A frame waiting to go out, with the host's TXDELAY and TXTAIL as they were when it was queued.
+#[derive(Clone, Copy)]
+pub struct TxFrame {
+    pub len: u16,
+    pub tx_delay: u8,
+    pub tx_tail: u8,
+    pub b: [u8; FRAME_MAX],
+}
+
+impl TxFrame {
+    pub fn bytes(&self) -> &[u8] {
+        &self.b[..self.len as usize]
+    }
+}
+
+/// Frames the TNC dropped since the last report, by reason.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Drops {
+    /// The queue was full when the frame arrived.
+    pub full: u16,
+    /// The channel stayed busy for the whole wait.
+    pub busy: u16,
+    /// The radio refused to key up (or never keyed).
+    pub refused: u16,
+    /// A data frame under 15 bytes.
+    pub short: u16,
+}
+
+impl Drops {
+    pub fn total(&self) -> u32 {
+        self.full as u32 + self.busy as u32 + self.refused as u32 + self.short as u32
+    }
+}
+
+/// The KISS TNC's host side: bytes in, settings, a bounded FIFO of frames to transmit, Return, and drop counts.
+/// Half duplex: a frame goes out one at a time, when the caller finds the channel clear.
+pub struct Tnc<const N: usize = TX_DEPTH> {
+    dec: Decoder,
+    pub params: Params,
+    q: [TxFrame; N],
+    head: u8,
+    len: u8,
+    /// When the frame at the head began waiting for a clear channel (its wait is counted from here, not from
+    /// when it was queued behind others).
+    head_since: u32,
+    exit: bool,
+    pending: Drops,
+    totals: Drops,
+    last_report: u32,
+}
+
+impl<const N: usize> Tnc<N> {
+    pub fn new(params: Params) -> Self {
+        const { assert!(N > 0 && N < 256) };
+        let blank = TxFrame { len: 0, tx_delay: 0, tx_tail: 0, b: [0; FRAME_MAX] };
+        Tnc { dec: Decoder::new(), params, q: [blank; N], head: 0, len: 0, head_since: 0, exit: false, pending: Drops::default(), totals: Drops::default(), last_report: 0 }
+    }
+
+    /// A byte from the host. A data frame is queued (or counted as dropped when the queue is full or it is too
+    /// short); settings update [`Params`]; Return (0xFF) is held for [`Tnc::take_exit`].
+    pub fn byte_in(&mut self, b: u8, now_ms: u32) {
+        let Some(r) = self.dec.push(b) else { return };
+        if !r.for_single_port() {
+            return;
+        }
+        match self.params.apply(&r) {
+            Command::Data(d) => {
+                if d.len() < FRAME_MIN {
+                    self.drop_one(|x| &mut x.short);
+                } else if self.len as usize == N {
+                    self.drop_one(|x| &mut x.full);
+                } else {
+                    let mut f = TxFrame { len: d.len() as u16, tx_delay: self.params.tx_delay, tx_tail: self.params.tx_tail, b: [0; FRAME_MAX] };
+                    f.b[..d.len()].copy_from_slice(d);
+                    if self.len == 0 {
+                        self.head_since = now_ms;
+                    }
+                    let at = (self.head as usize + self.len as usize) % N;
+                    self.q[at] = f;
+                    self.len += 1;
+                }
+            }
+            Command::Exit => {
+                self.exit = true;
+                self.clear();
+            }
+            _ => {}
+        }
+    }
+
+    fn drop_one(&mut self, f: impl Fn(&mut Drops) -> &mut u16) {
+        for d in [&mut self.pending, &mut self.totals] {
+            let c = f(d);
+            *c = c.saturating_add(1);
+        }
+    }
+
+    pub fn queued(&self) -> usize {
+        self.len as usize
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The frame to send next.
+    pub fn front(&self) -> Option<&TxFrame> {
+        (self.len > 0).then(|| &self.q[self.head as usize])
+    }
+
+    /// Takes the frame at the head; the next one's wait starts at `now_ms`.
+    pub fn pop(&mut self, now_ms: u32) -> Option<TxFrame> {
+        let f = *self.front()?;
+        self.head = ((self.head as usize + 1) % N) as u8;
+        self.len -= 1;
+        self.head_since = now_ms;
+        Some(f)
+    }
+
+    /// Has the head frame waited `limit_ms` for a clear channel?
+    pub fn head_expired(&self, now_ms: u32, limit_ms: u32) -> bool {
+        self.len > 0 && now_ms.wrapping_sub(self.head_since) >= limit_ms
+    }
+
+    /// The head frame waited out the channel: dropped and counted.
+    pub fn drop_busy(&mut self, now_ms: u32) {
+        if self.pop(now_ms).is_some() {
+            self.drop_one(|x| &mut x.busy);
+        }
+    }
+
+    /// A frame taken for sending was refused by the radio (or never keyed).
+    pub fn note_refused(&mut self) {
+        self.drop_one(|x| &mut x.refused);
+    }
+
+    /// Empties the queue (KISS turned off or Return received). Not counted as drops.
+    pub fn clear(&mut self) {
+        self.head = 0;
+        self.len = 0;
+    }
+
+    /// True once after a Return (0xFF) frame.
+    pub fn take_exit(&mut self) -> bool {
+        core::mem::take(&mut self.exit)
+    }
+
+    /// The drops since the last report, when there are any and `min_gap_ms` has passed since the last one, with
+    /// the totals since power-on: for one log line, however fast a host sends.
+    pub fn take_report(&mut self, now_ms: u32, min_gap_ms: u32) -> Option<(Drops, Drops)> {
+        if self.pending.total() == 0 || now_ms.wrapping_sub(self.last_report) < min_gap_ms {
+            return None;
+        }
+        self.last_report = now_ms;
+        Some((core::mem::take(&mut self.pending), self.totals))
+    }
+
+    /// Drops since power-on.
+    pub fn totals(&self) -> Drops {
+        self.totals
+    }
+}
+
+#[cfg(test)]
+mod tnc_tests {
+    use super::*;
+    extern crate std;
+
+    /// A KISS data frame for port 0 of `n` bytes, each `fill`.
+    fn data(n: usize, fill: u8) -> std::vec::Vec<u8> {
+        let mut v = std::vec::Vec::new();
+        encode(0, &std::vec![fill; n], |b| v.push(b));
+        v
+    }
+
+    fn feed(t: &mut Tnc, bytes: &[u8], now: u32) {
+        for &b in bytes {
+            t.byte_in(b, now);
+        }
+    }
+
+    fn tnc() -> Tnc {
+        Tnc::new(Params::default())
+    }
+
+    #[test]
+    fn back_to_back_frames_are_all_queued_in_order() {
+        let mut t = tnc();
+        for i in 0..TX_DEPTH as u8 {
+            feed(&mut t, &data(20 + i as usize, i + 1), 0);
+        }
+        assert_eq!(t.queued(), TX_DEPTH);
+        for i in 0..TX_DEPTH as u8 {
+            let f = t.pop(0).unwrap();
+            assert_eq!((f.len, f.b[0]), (20 + i as u16, i + 1));
+        }
+        assert!(t.pop(0).is_none());
+        assert_eq!(t.totals(), Drops::default());
+    }
+
+    #[test]
+    fn a_full_queue_is_counted_not_silent() {
+        let mut t = tnc();
+        for _ in 0..TX_DEPTH + 3 {
+            feed(&mut t, &data(20, 7), 0);
+        }
+        assert_eq!(t.queued(), TX_DEPTH);
+        assert_eq!(t.totals().full, 3);
+        let (now, tot) = t.take_report(10_000, 5_000).unwrap();
+        assert_eq!((now.full, tot.full), (3, 3));
+        assert!(t.take_report(20_000, 5_000).is_none(), "reported once");
+    }
+
+    #[test]
+    fn the_queue_wraps_around() {
+        let mut t = tnc();
+        for round in 0..3u8 {
+            for i in 0..TX_DEPTH as u8 {
+                feed(&mut t, &data(16, round * 10 + i), 0);
+            }
+            for i in 0..TX_DEPTH as u8 {
+                assert_eq!(t.pop(0).unwrap().b[0], round * 10 + i);
+            }
+        }
+    }
+
+    #[test]
+    fn reports_are_rate_limited() {
+        let mut t = tnc();
+        t.note_refused();
+        assert!(t.take_report(6_000, 5_000).is_some());
+        t.note_refused();
+        assert!(t.take_report(7_000, 5_000).is_none(), "too soon");
+        let (now, tot) = t.take_report(12_000, 5_000).unwrap();
+        assert_eq!((now.refused, tot.refused), (1, 2));
+    }
+
+    #[test]
+    fn txtail_is_kept_per_frame() {
+        let mut t = tnc();
+        feed(&mut t, &[FEND, 4, 20, FEND], 0); // TXTAIL 200 ms
+        feed(&mut t, &data(20, 1), 0);
+        feed(&mut t, &[FEND, 4, 0, FEND], 0); // TXTAIL 0
+        feed(&mut t, &data(20, 2), 0);
+        assert_eq!(t.pop(0).unwrap().tx_tail, 20);
+        assert_eq!(t.pop(0).unwrap().tx_tail, 0);
+    }
+
+    #[test]
+    fn return_leaves_kiss_and_drops_the_queue() {
+        let mut t = tnc();
+        feed(&mut t, &data(20, 1), 0);
+        assert!(!t.take_exit());
+        feed(&mut t, &[FEND, 0xFF, FEND], 0);
+        assert!(t.take_exit());
+        assert!(!t.take_exit(), "once");
+        assert!(t.is_empty());
+        assert_eq!(t.totals(), Drops::default(), "not a drop");
+    }
+
+    #[test]
+    fn return_for_another_port_nibble_is_not_return() {
+        let mut t = tnc();
+        feed(&mut t, &[FEND, 0x1F, FEND], 0); // port 1, command 15
+        assert!(!t.take_exit());
+    }
+
+    #[test]
+    fn a_head_frame_waits_from_when_it_became_head() {
+        let mut t = tnc();
+        feed(&mut t, &data(20, 1), 1_000);
+        feed(&mut t, &data(20, 2), 3_000);
+        assert!(!t.head_expired(5_999, 5_000));
+        assert!(t.head_expired(6_000, 5_000));
+        t.pop(6_000);
+        assert!(!t.head_expired(10_999, 5_000), "the second frame's wait started when it became head");
+        t.drop_busy(11_000);
+        assert_eq!(t.totals().busy, 1);
+        assert!(t.is_empty());
+        assert!(!t.head_expired(99_000, 5_000), "nothing waiting");
+    }
+
+    #[test]
+    fn short_frames_and_other_ports_are_handled() {
+        let mut t = tnc();
+        feed(&mut t, &data(14, 1), 0);
+        assert_eq!((t.queued(), t.totals().short), (0, 1));
+        let mut other = std::vec::Vec::new();
+        encode(3, &[1u8; 20], |b| other.push(b));
+        feed(&mut t, &other, 0);
+        assert_eq!(t.queued(), 0);
+        feed(&mut t, &data(FRAME_MAX, 9), 0);
+        assert_eq!(t.front().unwrap().len as usize, FRAME_MAX);
+    }
+
+    #[test]
+    fn txdelay_is_taken_when_queued() {
+        let mut t = tnc();
+        feed(&mut t, &[FEND, 1, 10, FEND], 0);
+        feed(&mut t, &data(20, 1), 0);
+        feed(&mut t, &[FEND, 1, 80, FEND], 0);
+        feed(&mut t, &data(20, 2), 0);
+        assert_eq!(t.pop(0).unwrap().tx_delay, 10);
+        assert_eq!(t.pop(0).unwrap().tx_delay, 80);
+    }
+}

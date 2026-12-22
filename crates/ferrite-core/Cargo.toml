@@ -11,13 +11,16 @@ description = "Ferrite's logic, apart from any hardware: messages between tasks,
 # The bench builds' debug commands (decision 151): the transmit test generators (`txtest`, `txsuite`), the readable
 # memory map, the raw chip, GPS and Bluetooth requests between the terminal and the tasks. Off in user builds.
 bench = []
+# Satellite mode predicts on the device (SAT-4, SAT-6): SGP4, the pass predictor and the sample satellites. Off by
+# default (Console computes the passes and tracks); the firmware forwards its `sat-predict` here.
+sat-predict = []
 
 [dependencies]
 uafsk.workspace = true
-upocsag.workspace = true
 udsc.workspace = true
 udsp.workspace = true
 usstv.workspace = true
+libm.workspace = true
 
 [dev-dependencies]
 ferrite-fuzzkit.workspace = true

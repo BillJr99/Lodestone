@@ -1,11 +1,11 @@
 //! The placeholder for every screen not built yet: its name, "coming", and where the manual describes it, so
 //! each way in ([`super::nav`]) can be tried in the simulator. Settings groups and third-level lists follow
-//! their MENU 0 paths with the digits (MENU-5), so a path like MENU 0 9 1 2 lands on the key test's
-//! placeholder. BACK returns where it was opened from.
+//! their MENU 0 paths with the digits (MENU-5), so a MENU 0 path reaches its own screen or this placeholder.
+//! BACK returns where it was opened from.
 
 use super::nav::{self, Dest};
 use super::shared::*;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
 use crate::{App, MENU_TIMEOUT_MS};
@@ -75,7 +75,7 @@ impl View for Coming {
 
     fn render(self, app: &mut App, lcd: &mut impl Panel, _: &Cx<impl ChannelStore>) {
         // One placeholder can open another (a group, then an item): the whole content area is redrawn.
-        if app.dirty(R_TOP, Mix::new().any(&self.dest).get()) {
+        if app.dirty(R_TOP, Mix::new().h(&self.dest).get()) {
             lcd.fill(0, w::SBAR_H, 240, w::HINT_Y - w::SBAR_H, BG);
             let mut h = Buf::<32>::new();
             self.dest.heading(&mut h);
@@ -93,11 +93,11 @@ impl View for Coming {
         }
     }
 
-    fn hints(self, _: &App) -> Hints {
+    fn hints(self, _: &App) -> HintList {
         match self.dest {
-            Dest::Transmit => Hints::new(&[("PTT", "Release: home")]),
-            Dest::Group(_) | Dest::Sub(..) => Hints::new(&[("1-9", "Open"), ("BACK", "Back")]),
-            _ => Hints::new(&[("BACK", "Back")]),
+            Dest::Transmit => crate::hints!("PTT" "Release: home").list(),
+            Dest::Group(_) | Dest::Sub(..) => crate::hints!("1-9" "Open", "BACK" "Back").list(),
+            _ => crate::hints!("BACK" "Back").list(),
         }
     }
 }

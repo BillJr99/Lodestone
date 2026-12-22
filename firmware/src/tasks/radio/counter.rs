@@ -23,7 +23,7 @@ impl Radio {
         let both = self.has(0) && self.has(1);
         self.counter = on.then_some(Counter { both, held: false, chip: first, since: 0, last: None, pair: Default::default() });
         self.live.mode = if on { ModeLive::Probe { freq: 0, rssi: -127, tone: 0 } } else { ModeLive::Off };
-        speaker(false);
+        self.speaker(false, Why::Off);
         log(b"counter ", on as u32);
     }
 
@@ -123,7 +123,7 @@ impl Radio {
         self.tsearch = on.then_some((slot, ferrite_core::tonesearch::Search::new()));
         let f = self.slots[slot as usize].rx_freq();
         self.live.mode = if on { ModeLive::Probe { freq: f, rssi: -127, tone: 0 } } else { ModeLive::Off };
-        speaker(false);
+        self.speaker(false, Why::Off);
         log(b"tone search ", on as u32);
     }
 

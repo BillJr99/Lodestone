@@ -12,7 +12,7 @@ fn live_fm(t: &mut T, rt: &[u8], ps: &[u8; 8], rssi: u8) {
     let mut r = [0u8; 64];
     r[..rt.len()].copy_from_slice(rt);
     t.live.mode = ModeLive::Fm { freq: 10_050, ps: *ps, rt: r, rssi, snr: 20, stereo: true, pty: 0, heard: true };
-    t.live.bcast_heard = true;
+    t.live.set_bcast_heard(true);
 }
 
 /// A on 100.5 MHz broadcast, playing.

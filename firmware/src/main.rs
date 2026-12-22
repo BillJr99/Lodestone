@@ -99,7 +99,7 @@ type Vector = unsafe extern "C" fn();
 static __INTERRUPTS: [Vector; 96] = {
     let mut v: [Vector; 96] = [stray; 96];
     v[hal::time_driver::IRQ as usize] = tmr3;
-    #[cfg(all(feature = "tx", feature = "bench"))]
+    #[cfg(all(feature = "tx", feature = "bench-core"))]
     {
         v[hal::edge::IRQ as usize] = tmr5;
     }
@@ -121,7 +121,7 @@ extern "C" fn tmr3() {
     hal::time_driver::on_interrupt()
 }
 /// TERM-33 `afsk-bk`'s bit timer (decision 134); a bench build's (TERM-38).
-#[cfg(all(feature = "tx", feature = "bench"))]
+#[cfg(all(feature = "tx", feature = "bench-core"))]
 extern "C" fn tmr5() {
     tasks::radio::afskbk::on_interrupt()
 }
@@ -164,10 +164,10 @@ fn counted(f: impl FnOnce(), max_us: &AtomicU32, mine: &AtomicU32) {
     IRQ_CYCLES.fetch_add(c, Relaxed);
     mine.fetch_add(c, Relaxed);
     // APRS-56.4 (bench builds, decision 363): only while capturing: a run then holds the DSP task off its halves
-    #[cfg(not(feature = "bench"))]
+    #[cfg(not(feature = "bench-core"))]
     let _ = max_us;
-    #[cfg(feature = "bench")]
-    if hal::audio::CAPTURING.load(Relaxed) {
+    #[cfg(feature = "bench-core")]
+    if hal::audio::capturing() {
         let us = c / hal::clock::mhz().max(1);
         max_us.fetch_max(us, Relaxed);
         if us > 1_500 && !core::ptr::eq(max_us, &DSP_RUN_MAX_US) {
@@ -229,6 +229,10 @@ fn main() -> ! {
     // Transmit (in the tx build) also needs the expected MCU; receive runs regardless.
     let _mcu_ok = hal::sys::idcode() == chipid::EXPECTED_PID;
 
+    // Initialize flash and the static FlashStore before painting the stack or enabling interrupts
+    // so boot initialization never shares stack space with interrupt tasks.
+    store::init_boot();
+
     hal::sys::paint_stack();
     hal::sys::wake_on_pending();
     hal::time_driver::init(PRIO_TIME);
@@ -266,6 +270,11 @@ fn run_thread_executor(init: impl FnOnce(Spawner)) -> ! {
         unsafe { executor.poll() };
         THREAD_CYCLES.fetch_add(hal::time::cycles().wrapping_sub(c0), Relaxed); // SELF-9.4 (interrupts in it too)
         hal::wdt::feed();
+        // SAFE-8.3 (ferrite#73): the stack reached its floor, over the statics or nearly: a fault, recorded as such,
+        // rather than running on with what it may have overwritten.
+        if hal::sys::stack_at_floor() {
+            board::fault_at(Some(restart::STACK));
+        }
         if !settled && embassy_time::Instant::now().as_millis() >= restart::SETTLED_MS {
             restart::settled();
             settled = true;

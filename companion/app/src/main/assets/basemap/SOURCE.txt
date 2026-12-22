@@ -1,0 +1,23 @@
+Natural Earth public domain basemap for the Lodestone Companion station map. Scale 1:110m. No attribution is required. Lodestone credits Natural Earth anyway.
+
+Terms of use: https://www.naturalearthdata.com/about/terms-of-use/
+
+These vectors are public domain. The Companion app draws them offline. It does not fetch tiles.
+
+Layers, each one a version-2 LSBM binary:
+
+- land.bin: Natural Earth 1:110m physical version 5.1.0, ne_110m_land.geojson
+  https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_110m_land.geojson
+- coast.bin: Natural Earth 1:110m physical version 5.1.0, ne_110m_coastline.geojson
+  https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_110m_coastline.geojson
+- borders.bin: Natural Earth 1:110m cultural version 5.1.1, ne_110m_admin_0_boundary_lines_land.geojson
+  https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_110m_admin_0_boundary_lines_land.geojson
+
+The official naturalearthdata.com ZIP endpoints returned a WordPress error page when these files were collected on 2026-12-01. naciscdn.org served the archives. This tree pins the tagged GeoJSON mirror. Whether the mirror bytes equal the official archives is UNVERIFIED.
+
+Input SHA-256: 9e0729ee253ca7d7a5c4ae9395fb1902264c5377c52e224d13dd85010e2835d9 ne_110m_land.geojson
+Input SHA-256: 851f581ff5ffb844deed8ae1a9ce22e3c4bb3d74fa342cadb5d8e39b41ae7c3c ne_110m_coastline.geojson
+Input SHA-256: d42479fd79552cca4eec7f85fcdca717a790d29ff06be7676f1af0568c6d3f7c ne_110m_admin_0_boundary_lines_land.geojson
+Binary SHA-256: d282624f62bf4d8c626c2345a8834d074f484a8016077e9473f9613439dee11b land.bin
+Binary SHA-256: 3ab1f9a2957d3c82eb10709da00ee26261912b64e100f43bd2ce8b290bdd3e1d coast.bin
+Binary SHA-256: 1333a361739daea33624927ba8697906fb5efe1291e5652f285eb70eb5ae1829 borders.bin

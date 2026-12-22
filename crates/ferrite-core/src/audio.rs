@@ -9,6 +9,7 @@
 //!   (PC12 high, as stock: `analysis/audio_path.md`); [`to_dac`] maps a signed sample onto the DAC's range.
 
 use crate::decoders::RATE_HZ;
+use core::sync::atomic::{AtomicU8, AtomicU16, Ordering::{AcqRel, Acquire, Relaxed}};
 /// The modem, for the firmware's DSP task (it plays [`uafsk::Modulator`]'s samples).
 pub use uafsk;
 
@@ -36,6 +37,197 @@ pub const BLOCK_IN: usize = 384;
 pub const BLOCK_OUT: usize = BLOCK_IN / DECIM;
 /// Each half of the DAC's DMA buffer: 2.7 ms at 48 kHz.
 pub const BLOCK_DAC: usize = 128;
+
+/// A playback that gets no DAC half for this long stops. A half is 2.7 ms; 50 ms is about eighteen halves.
+pub const DAC_HALF_WAIT_MS: u64 = 50;
+/// RF_STATE's keyed bit.
+pub const RF_KEYED: u8 = 1;
+/// Whether the carrier is gone and a playback must stop.
+pub fn carrier_gone(rf_state: u8) -> bool {
+    rf_state & RF_KEYED == 0
+}
+
+/// A BACK/carrier-loss stop watch: unkey after `limit_ms` even if the DSP never answers.
+#[derive(Clone, Copy, Debug)]
+pub struct StopWatch {
+    stop_at_ms: u32,
+    limit_ms: u32,
+}
+
+impl StopWatch {
+    pub fn new(limit_ms: u32) -> Self {
+        Self { stop_at_ms: 0, limit_ms }
+    }
+    pub fn ask(&mut self, now_ms: u32) {
+        if self.stop_at_ms == 0 {
+            self.stop_at_ms = now_ms;
+        }
+    }
+    pub fn unkey(&self, now_ms: u32) -> bool {
+        self.stop_at_ms != 0 && now_ms.wrapping_sub(self.stop_at_ms) > self.limit_ms
+    }
+    pub fn reset(&mut self) {
+        self.stop_at_ms = 0;
+    }
+}
+
+/// Outcome of stopping an active audio DMA channel with a bounded wait and safe channel-reset recovery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DmaStopOutcome {
+    /// Channel read back `EN == 0` within the initial wait budget.
+    Clean,
+    /// Initial stop wait timed out; channel-only safe reset cleared `EN == 0` and released safely.
+    Recovered,
+    /// Both the initial stop wait and post-reset wait saw `EN != 0`; caller must keep ownership locked.
+    Wedged,
+}
+
+/// Disables an audio DMA channel with a bounded real-time wait, falling back to a single channel-only
+/// safe reset if `EN` does not clear in time.
+pub fn stop_dma_with_recovery<FDisable, FRead, FReset, FNow>(
+    timeout_ticks: u32,
+    reset_timeout_ticks: u32,
+    mut disable: FDisable,
+    mut is_stopped: FRead,
+    mut safe_reset: FReset,
+    mut now: FNow,
+) -> DmaStopOutcome
+where
+    FDisable: FnMut(),
+    FRead: FnMut() -> bool,
+    FReset: FnMut(),
+    FNow: FnMut() -> u32,
+{
+    disable();
+    let start = now();
+    loop {
+        if is_stopped() {
+            return DmaStopOutcome::Clean;
+        }
+        if now().wrapping_sub(start) >= timeout_ticks {
+            break;
+        }
+    }
+    safe_reset();
+    let reset_start = now();
+    loop {
+        if is_stopped() {
+            return DmaStopOutcome::Recovered;
+        }
+        if now().wrapping_sub(reset_start) >= reset_timeout_ticks {
+            break;
+        }
+    }
+    DmaStopOutcome::Wedged
+}
+
+/// Exclusive state machine for the shared audio DMA buffer. An active capture or
+/// playback owner cannot yield to another user until its DMA channel stop is confirmed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum DmaOwner {
+    Idle = 0,
+    Capture = 1,
+    Prefill = 2,
+    Playback = 3,
+}
+
+impl DmaOwner {
+    pub const fn permits(self, next: Self, stopped: bool) -> bool {
+        use DmaOwner::*;
+        match (self, next) {
+            (Idle, Capture | Prefill) | (Prefill, Playback | Idle) => true,
+            (Capture | Playback, Idle) => stopped,
+            _ => false,
+        }
+    }
+}
+
+/// Lock-free single-byte arbiter enforcing non-overlapping RX and TX DMA ownership.
+pub struct DmaArbiter {
+    owner: AtomicU8,
+}
+
+impl Default for DmaArbiter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DmaArbiter {
+    pub const fn new() -> Self {
+        Self { owner: AtomicU8::new(DmaOwner::Idle as u8) }
+    }
+
+    pub fn owner(&self) -> DmaOwner {
+        match self.owner.load(Acquire) {
+            1 => DmaOwner::Capture,
+            2 => DmaOwner::Prefill,
+            3 => DmaOwner::Playback,
+            _ => DmaOwner::Idle,
+        }
+    }
+
+    pub fn owns(&self, expected: DmaOwner) -> bool {
+        self.owner.load(Acquire) == expected as u8
+    }
+
+    /// Whether a playback currently owns the shared DAC1 DMA.
+    pub fn playback_busy(&self) -> bool {
+        self.owns(DmaOwner::Playback)
+    }
+
+    pub fn transition(&self, from: DmaOwner, to: DmaOwner, stopped: bool) -> bool {
+        from.permits(to, stopped) && self.owner.compare_exchange(from as u8, to as u8, AcqRel, Acquire).is_ok()
+    }
+
+    pub fn capture_begin(&self) -> bool {
+        self.transition(DmaOwner::Idle, DmaOwner::Capture, false)
+    }
+
+    pub fn capture_end(&self, stopped: bool) -> bool {
+        self.transition(DmaOwner::Capture, DmaOwner::Idle, stopped)
+    }
+
+    pub fn reserve_playback(&self) -> bool {
+        self.transition(DmaOwner::Idle, DmaOwner::Prefill, false)
+    }
+
+    pub fn start_playback(&self) -> bool {
+        self.transition(DmaOwner::Prefill, DmaOwner::Playback, false)
+    }
+
+    pub fn end_playback(&self, stopped: bool) -> bool {
+        if self.owns(DmaOwner::Playback) {
+            self.transition(DmaOwner::Playback, DmaOwner::Idle, stopped)
+        } else {
+            self.transition(DmaOwner::Prefill, DmaOwner::Idle, false)
+        }
+    }
+
+    /// Force-releases a stalled `Capture` or `Playback` lease back to `Idle` only after a safe
+    /// channel reset confirmed `EN == 0`.
+    pub fn force_release(&self, from: DmaOwner, reset_confirmed: bool) -> bool {
+        matches!(from, DmaOwner::Capture | DmaOwner::Playback)
+            && self.transition(from, DmaOwner::Idle, reset_confirmed)
+    }
+
+    /// Verifies `Capture` ownership before stopping capture hardware.
+    /// If unowned, increments `unowned_stops` (saturating) and returns `false`.
+    pub fn check_capture_stop_owner(&self, unowned_stops: &AtomicU16) -> bool {
+        if self.owns(DmaOwner::Capture) {
+            return true;
+        }
+        loop {
+            let cur = unowned_stops.load(Relaxed);
+            let next = cur.saturating_add(1);
+            if next == cur || unowned_stops.compare_exchange_weak(cur, next, Relaxed, Relaxed).is_ok() {
+                break;
+            }
+        }
+        false
+    }
+}
 
 const N_TAPS: usize = 31;
 /// The low-pass ahead of the 2:1 step (4:1 until decision 240, the same taps): 31 taps (Kaiser-windowed sinc, beta 6, 5 kHz), Q15, summing to 1. Flat
@@ -134,9 +326,25 @@ pub fn afsk_tx(txdelay_ms: u16) -> uafsk::TxConfig {
 
 /// [`afsk_tx`] at one of [`AFSK_AMPS`]' levels (APRS-49: 0 Low, 1 Mid, 2 High).
 pub fn afsk_tx_at(txdelay_ms: u16, level: u8) -> uafsk::TxConfig {
+    afsk_tx_tail(txdelay_ms, level, 0)
+}
+
+/// KISS's TXTAIL (command 4, 10 ms units) as HDLC flags (1.5 per unit at 1200 Bd), kept between [`TAIL_FLAGS_MIN`]
+/// and [`TAIL_FLAGS_MAX`]: a host asking for 0 gets the safe minimum, one asking for a very long tail a bounded one.
+pub fn tail_flags(txtail_10ms: u8) -> u16 {
+    (txtail_10ms as u16 * 3).div_ceil(2).clamp(TAIL_FLAGS_MIN, TAIL_FLAGS_MAX)
+}
+
+/// The fewest flags after a frame (what every frame had before TXTAIL was honoured) and the most (about 267 ms).
+pub const TAIL_FLAGS_MIN: u16 = 3;
+pub const TAIL_FLAGS_MAX: u16 = 40;
+
+/// [`afsk_tx_at`] with KISS's TXTAIL (command 4, 10 ms units): the flags after the frame, kept between 3 (what
+/// every frame had before TXTAIL was honoured, and what 0 gives) and 40 (about 267 ms).
+pub fn afsk_tx_tail(txdelay_ms: u16, level: u8, txtail_10ms: u8) -> uafsk::TxConfig {
     // A flag is 8 bits at 1200 Bd: 6.67 ms.
     let flags = (txdelay_ms as u32 * 3).div_ceil(20) as u16;
-    uafsk::TxConfig { rate_hz: DAC_HZ, preamble: flags.max(1), postamble: 3, amp: AFSK_AMPS[level.min(2) as usize] }
+    uafsk::TxConfig { rate_hz: DAC_HZ, preamble: flags.max(1), postamble: tail_flags(txtail_10ms), amp: AFSK_AMPS[level.min(2) as usize] }
 }
 
 /// The bits of one transmission (before NRZI): plain AX.25, or FX.25 (APRS-45) when asked for and the frame fits
@@ -281,5 +489,208 @@ mod tests {
         }
         assert!(!x.is_empty());
         assert_eq!(x, y);
+    }
+
+    #[test]
+    fn dma_owner_transition_matrix_is_strictly_exclusive() {
+        use DmaOwner::*;
+        let states = [Idle, Capture, Prefill, Playback];
+        for from in states {
+            for to in states {
+                for stopped in [false, true] {
+                    let expected = matches!(
+                        (from, to, stopped),
+                        (Idle, Capture | Prefill, _) | (Prefill, Playback | Idle, _) | (Capture | Playback, Idle, true)
+                    );
+                    assert_eq!(from.permits(to, stopped), expected, "{from:?} -> {to:?} (stopped={stopped})");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dma_arbiter_enforces_exclusive_rx_tx_and_fail_safe_stop() {
+        let a = DmaArbiter::new();
+        assert_eq!(core::mem::size_of::<DmaArbiter>(), 1);
+        assert_eq!(a.owner(), DmaOwner::Idle);
+
+        // Capture excludes second capture and playback until stop is confirmed.
+        assert!(a.capture_begin());
+        assert!(!a.capture_begin());
+        assert!(!a.reserve_playback());
+        assert!(!a.start_playback());
+        assert!(!a.capture_end(false));
+        assert_eq!(a.owner(), DmaOwner::Capture);
+        assert!(a.capture_end(true));
+        assert_eq!(a.owner(), DmaOwner::Idle);
+
+        // Prefill excludes capture and can cancel cleanly without stopping DMA.
+        assert!(a.reserve_playback());
+        assert!(!a.capture_begin());
+        assert!(!a.reserve_playback());
+        assert!(a.end_playback(false));
+        assert_eq!(a.owner(), DmaOwner::Idle);
+
+        // Playback excludes capture and a second playback until stop readback succeeds.
+        assert!(a.reserve_playback());
+        assert!(a.start_playback());
+        assert!(!a.capture_begin());
+        assert!(!a.reserve_playback());
+        assert!(!a.end_playback(false));
+        assert_eq!(a.owner(), DmaOwner::Playback);
+        assert!(a.end_playback(true));
+        assert_eq!(a.owner(), DmaOwner::Idle);
+        assert!(a.capture_begin());
+    }
+
+    #[test]
+    fn stop_dma_recovery_handles_clean_wraparound_recovered_and_wedged() {
+        // 1. Clean stop on delayed poll across u32::MAX cycle-counter wraparound:
+        //    start is pre-wrap, at least one unsuccessful stopped() poll runs after the wrap,
+        //    and the channel stops cleanly without triggering reset.
+        let sample_ticks = [u32::MAX - 5, u32::MAX - 1, 4, 14];
+        let tick_idx = core::cell::Cell::new(0usize);
+        let last_tick = core::cell::Cell::new(u32::MAX);
+        let mut polls = 0u32;
+        let mut post_wrap_unsuccessful_polls = 0u32;
+        let mut resets = 0u32;
+        let outcome = stop_dma_with_recovery(
+            100,
+            100,
+            || {},
+            || {
+                polls += 1;
+                let stopped = polls >= 4;
+                if !stopped && last_tick.get() < 100 {
+                    post_wrap_unsuccessful_polls += 1;
+                }
+                stopped
+            },
+            || resets += 1,
+            || {
+                let i = tick_idx.get();
+                let t = sample_ticks[i.min(sample_ticks.len() - 1)];
+                tick_idx.set(i + 1);
+                last_tick.set(t);
+                t
+            },
+        );
+        assert_eq!(outcome, DmaStopOutcome::Clean);
+        assert_eq!(resets, 0);
+        assert_eq!(polls, 4);
+        assert_eq!(post_wrap_unsuccessful_polls, 1);
+        assert_eq!(tick_idx.get(), 4);
+
+        // 2. Initial timeout triggers channel-only reset; readback clears -> Recovered + force_release unlocks.
+        let a = DmaArbiter::new();
+        assert!(a.capture_begin());
+        assert!(!a.capture_end(false));
+        let mut clock = 10_000u32;
+        let reset_done = core::cell::Cell::new(false);
+        let rec = stop_dma_with_recovery(
+            50,
+            50,
+            || {},
+            || reset_done.get(),
+            || reset_done.set(true),
+            || {
+                clock = clock.wrapping_add(25);
+                clock
+            },
+        );
+        assert_eq!(rec, DmaStopOutcome::Recovered);
+        assert!(reset_done.get());
+        assert!(!a.force_release(DmaOwner::Capture, false));
+        assert!(a.force_release(DmaOwner::Capture, true));
+        assert_eq!(a.owner(), DmaOwner::Idle);
+        assert!(a.reserve_playback());
+        assert!(a.start_playback());
+
+        // 3. Both phases time out -> Wedged; arbiter refuses force_release so buffers never overlap.
+        let mut t2 = 0u32;
+        let wedged = stop_dma_with_recovery(
+            40,
+            40,
+            || {},
+            || false,
+            || {},
+            || {
+                t2 = t2.wrapping_add(15);
+                t2
+            },
+        );
+        assert_eq!(wedged, DmaStopOutcome::Wedged);
+        assert!(!a.force_release(DmaOwner::Playback, false));
+        assert_eq!(a.owner(), DmaOwner::Playback);
+        assert!(!a.capture_begin());
+    }
+
+    #[test]
+    fn playback_busy_is_true_only_while_playback_owns_the_dma() {
+        let a = DmaArbiter::new();
+        assert!(!a.playback_busy());
+        assert!(a.reserve_playback());
+        assert!(!a.playback_busy());
+        assert!(a.start_playback());
+        assert!(a.playback_busy());
+        assert!(a.end_playback(true));
+        assert!(!a.playback_busy());
+    }
+
+    #[test]
+    fn dac_half_timeout_leaves_margin_over_one_half() {
+        let half_ms = BLOCK_DAC as u64 * 1000 / DAC_HZ as u64;
+        assert_eq!(DAC_HALF_WAIT_MS, 50);
+        assert!(DAC_HALF_WAIT_MS >= half_ms * 10);
+    }
+
+    #[test]
+    fn carrier_gone_reads_only_the_keyed_bit() {
+        assert!(carrier_gone(0));
+        assert!(!carrier_gone(RF_KEYED));
+        assert!(carrier_gone(2));
+        assert!(!carrier_gone(RF_KEYED | 2));
+    }
+
+    #[test]
+    fn sstv_stop_watch_unkeys_after_its_limit_and_resets() {
+        let mut w = StopWatch::new(250);
+        assert!(!w.unkey(1000));
+        w.ask(1000);
+        assert!(!w.unkey(1250));
+        assert!(w.unkey(1251));
+        w.reset();
+        assert!(!w.unkey(9999));
+    }
+
+    #[test]
+    fn capture_stop_without_ownership_is_counted_and_refused() {
+        let a = DmaArbiter::new();
+        let unowned = AtomicU16::new(0);
+
+        assert!(!a.check_capture_stop_owner(&unowned));
+        assert_eq!(unowned.load(Relaxed), 1);
+        assert_eq!(a.owner(), DmaOwner::Idle);
+
+        assert!(a.reserve_playback());
+        assert!(!a.check_capture_stop_owner(&unowned));
+        assert_eq!(unowned.load(Relaxed), 2);
+        assert_eq!(a.owner(), DmaOwner::Prefill);
+
+        assert!(a.start_playback());
+        assert!(!a.check_capture_stop_owner(&unowned));
+        assert_eq!(unowned.load(Relaxed), 3);
+        assert_eq!(a.owner(), DmaOwner::Playback);
+
+        assert!(a.end_playback(true));
+        assert!(a.capture_begin());
+        assert!(a.check_capture_stop_owner(&unowned));
+        assert_eq!(unowned.load(Relaxed), 3);
+        assert_eq!(a.owner(), DmaOwner::Capture);
+
+        assert!(a.capture_end(true));
+        unowned.store(u16::MAX, Relaxed);
+        assert!(!a.check_capture_stop_owner(&unowned));
+        assert_eq!(unowned.load(Relaxed), u16::MAX);
     }
 }

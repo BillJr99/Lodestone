@@ -316,6 +316,52 @@ fn found_quick_rows_after_fm_retune() {
     found(&[Jump(quick), Wait(300), Event(ferrite_sim::simcore::Event::FmStation)]);
 }
 
+/// Seed 1001 once the Channel browser joined the jump list: its picker rows carry the active slot's chip, and an
+/// FM station moved the slot out of its zone; the picker kept the chip (DISP-31).
+#[test]
+fn found_browse_picker_chip_after_fm_retune() {
+    let browse = jump_names().position(|n| n == "C8 Channel browser").expect("C8 Channel browser");
+    found(&[Tap(Key::Slot), Jump(browse), Wait(300), Event(ferrite_sim::simcore::Event::FmStation)]);
+}
+
+/// Seed 4 once the M3 and M13 screens joined the jump list: HF mode's SSB-patch box was still up when the
+/// keypad lock's popup came over it; HF leaves its strip and box alone under a popup, so a fresh repaint differs
+/// until the popup goes (DISP-31).
+#[test]
+fn found_hf_patch_box_under_lock_popup() {
+    let hf = jump_names().position(|n| n == "B12 HF mode").expect("B12 HF mode");
+    found(&[Jump(hf), Hold(Key::Hash)]);
+}
+
+/// Seed 1 once the ARISS screen joined the jump list: an alert arriving while the Alert page is up redrew its
+/// top block over the whole box but not the help line under it (DISP-31).
+#[test]
+fn found_alert_help_line_after_second_alert() {
+    let alert = jump_names().position(|n| n == "B17 Alert").expect("B17 Alert");
+    found(&[Jump(alert), Event(ferrite_sim::simcore::Event::Alert)]);
+}
+
+/// The station page replaces a scrolling heard list (DISP-31, seed 2001).
+#[test]
+fn found_scroll_cue_on_aprs_station() {
+    let heard = jump_names().position(|n| n == "C3 APRS heard").unwrap();
+    found(&[
+        Event(ferrite_sim::simcore::Event::PowerSwitch), Tap(Key::Digit(4)), Knob(-1), Tap(Key::Digit(9)),
+        Tap(Key::Side(1)), Tap(Key::Digit(4)), Knob(-1), Event(ferrite_sim::simcore::Event::PowerSwitch),
+        Jump(heard), Tap(Key::Menu),
+    ]);
+}
+
+/// The editor replaces a scrolling zone list (DISP-31, seed 3001).
+#[test]
+fn found_scroll_cue_on_zone_editor() {
+    let zones = jump_names().position(|n| n == "C11 Zones").unwrap();
+    found(&[
+        Event(ferrite_sim::simcore::Event::PowerSwitch), Wait(1500), Event(ferrite_sim::simcore::Event::PowerSwitch),
+        Knob(1), Wait(1500), Tap(Key::Digit(7)), Jump(zones), Tap(Key::Slot),
+    ]);
+}
+
 #[test]
 fn found_transmit_header_after_fm_retune() {
     use ferrite_sim::simcore::Event as E;
@@ -340,3 +386,4 @@ fn found_home_card_mark_after_crossband() {
         Tap(Key::Down), Knob(-1), Carriers(0b101), Wait(1500), Wait(300), Wait(100), Hold(Key::Exit), Wait(4000),
     ]);
 }
+

@@ -185,7 +185,7 @@ fn hf_options() {
 fn alerts_take_the_screen_messages_toast() {
     let mut r = Radio::new();
     r.event(Event::Message).expect_screen("Home");
-    r.run("menu 0 0").event(Event::Alert);
+    r.run("menu 0 3 1").event(Event::Alert);
     r.expect_screen("Alert");
 }
 
@@ -208,7 +208,7 @@ fn kiss_off_by_default() {
     assert_eq!(r.sim.app().settings().kiss_port, 0);
 }
 
-/// Bluetooth: the status-bar icon shows only while a device is connected, and Status shows the state (LINK-17).
+/// Bluetooth: the status-bar icon shows only while a device is connected (LINK-17, SBAR-8).
 #[test]
 fn bluetooth_state() {
     let mut r = Radio::new();
@@ -217,9 +217,7 @@ fn bluetooth_state() {
     r.sim.bt_feed(b"\r");
     r.wait(500);
     assert!(r.sim.device().bt, "connected once the device talks");
-    r.run("menu 0 0; expect text \"Bluetooth\"");
-    let t = r.text();
-    assert!(t.contains("Connected") || t.contains("On"), "Status shows the state:\n{t}");
+    assert!(r.sim.readback().contains(" bt_on=1 bt=1 "), "the bar: connected\n{}", r.sim.readback());
 }
 
 /// Channel-only mode hides VFO mode and all channel editing: V/M stays on the channel, hold SLOT edits nothing
@@ -391,4 +389,33 @@ fn quick_mute() {
         assert!(!heard, "muted broadcast heard at {} ms", r.t);
     }
     r.expect_text("Muted");
+}
+
+/// lodestone-aprs-car-radar M1: Car radar view entry and basic interaction.
+#[test]
+fn aprs_car_view() {
+    let mut r = Radio::new();
+    // The tenth row of the APRS list, so no digit key: the knob wraps back to it.
+    r.run("menu 0 5 1; hold MENU; knob -1; press MENU; expect screen \"APRS car radar\"");
+    // At 10 km: the nearest station big, five on the plot, north up.
+    r.expect_text("10 km");
+    r.expect_text("North up");
+    r.expect_text("VA3ZZB-7");
+    r.expect_text("5 in range");
+    // The knob steps the radius up and back, and stops at the ends.
+    r.run("knob 1; expect text \"20 km\"; knob 1; expect text \"50 km\"; knob 1; expect text \"50 km\"");
+    r.run("knob -1; knob -1; knob -1; expect text \"5.0 km\"");
+    r.run("knob -1; knob -1; expect text \"1.0 km\"");
+    // The nearest station is 1.8 km away: still named, but not on the plot.
+    r.expect_text("None in range");
+    r.expect_text("VA3ZZB-7");
+    r.run("knob -1; expect text \"1.0 km\"");
+    r.run("knob 1; knob 1; knob 1; expect text \"10 km\"; expect text \"5 in range\"");
+    // Hold MENU: the APRS list; BACK returns to the radar.
+    r.run("hold MENU; expect text \"Messages\"");
+    r.press(Key::Exit);
+    r.expect_screen("APRS car radar");
+    // BACK leaves it, and the next visit starts at 10 km again.
+    r.press(Key::Exit);
+    r.run("hold MENU; knob -1; press MENU; expect text \"10 km\"");
 }

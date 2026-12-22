@@ -1,0 +1,17 @@
+// Gradle init script: point Maven Central at Google's mirror, which serves the same jars when
+// repo.maven.apache.org answers 429 (Robolectric's android-all jars are the usual casualties).
+// tools/lodestone/gate.sh full installs it as a Gradle init.d script for the companion app tests.
+// The companion-tests CI job installs it the same way, into the cached Gradle home's init.d.
+def mirror = { r ->
+    if (r instanceof MavenArtifactRepository && r.url.toString().contains('repo.maven.apache.org')) {
+        r.url = 'https://maven-central.storage-download.googleapis.com/maven2'
+    }
+}
+gradle.settingsEvaluated { settings ->
+    settings.dependencyResolutionManagement.repositories.all(mirror)
+    settings.pluginManagement.repositories.all(mirror)
+}
+gradle.allprojects { project ->
+    project.repositories.all(mirror)
+    project.buildscript.repositories.all(mirror)
+}

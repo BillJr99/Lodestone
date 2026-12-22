@@ -249,21 +249,24 @@ const BUDGET: &[(&str, u64)] = &[
     ("B11 FM broadcast", 117000),
     ("B12 HF mode", 603000),
     ("B14 Tone search", 65000),
-    ("B22 Satellites", 60000),
+    // Dec 19, 2026: the list and pointing pages moved to the phone (lode-slim-13); MENU 0 3 6 opens the pass page.
+    ("B22 Satellites", 140000),
     // the picture area (240 x 192) drawn whole on opening, then the rows as they come
     ("B25 SSTV", 130000),
-    // the list drawn whole on opening (72,000 px measured Nov 24, 2026); the rows only when a message comes
-    ("B26 ACARS", 90000),
+    ("B28 CW practice", 75000), // 59,368 pixels across the standard live updates
+    ("B29 B Tracking", 10000),
+    ("B10a Band heatmap", 10000),
     ("B15 Frequency counter", 142000),
     ("B17 Alert", 2541000),
     ("B18 Crossband repeater", 135000),
     ("B21 Squelch", 430000),
-    ("C1 Event log", 90000),
-    ("C2 Event detail", 333000),
     ("C3 APRS heard", 90000),
     ("C3a APRS sent", 75000),
     // two-line rows drawn whole on opening (71,944 px measured Nov 25, 2026)
     ("C3b APRS traffic", 75000),
+    ("C3c ARISS", 10000),
+    ("C3d APRS car radar", 174000),
+    ("C3e APRS schedule", 17000),
     ("C4 APRS station", 293000),
     ("C5 APRS messages", 87000),
     ("C5a Contacts", 9300),
@@ -282,10 +285,7 @@ const BUDGET: &[(&str, u64)] = &[
     ("D2 More", 110000),
     ("D3 Settings group", 64000),
     ("D3 Settings list", 83000),
-    ("D6 Status", 727000),
-    ("D7 About", 16000),
     ("D8 Calibration", 10000),
-    ("D9 Key test", 214000),
     ("D10 Advanced squelch", 10000),
     ("D15 SSB patch confirm", 10000),
     ("D16 SSB patch", 10000),
@@ -296,7 +296,8 @@ const BUDGET: &[(&str, u64)] = &[
     ("D24 Mailbox", 10000),
     ("D25 Finish the update", 10000),
     ("D3 Settings group #2", 88000),
-    ("D3 Settings list #2", 77000), // Nov 10, 2026: the menus' rows 25 px from 22 (14 px text), each row 14 % more
+    // Dec 17, 2026: group 4's lists renumbered again (slice 9; the weather list is 0 4 4); 78,968 px now.
+    ("D3 Settings list #2", 99000),
     ("A5 Value editor #2", 70000),
     ("Home layout 0", 1061000),
     ("Home layout 1", 10413000),

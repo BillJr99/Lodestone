@@ -24,13 +24,16 @@ use ferrite_core::msg::{Device, LiveAll};
 use ferrite_ui::text::Buf;
 
 /// The APRS record's length (LINK-43): eight bytes, the custom path, FX.25 on transmit (APRS-45), then (protocol
-/// 4, decision 347) the message sound (APRS-6.1), symbol (APRS-47), TX delay (APRS-48), TX level (APRS-49), the
+/// 4, decision 347) the message sound (APRS-6.1), symbol (APRS-47), TX delay (APRS-48), Deviation (APRS-49), the
 /// comment (APRS-50), ambiguity (APRS-51), Mic-E (APRS-52) and telemetry (APRS-54): every MENU 0 5 value, so
 /// Console needs no terminal for them; then (0.8.2) auto reply (APRS-57): on and the delay, the pattern, the
 /// reply, at [`APRS_REPLY_AT`]; then (0.8.5) the beacon text rate (APRS-50.1, 0 5 6 5: 0 all, 1 every 2nd, 2 every 4th,
-/// 3 every 8th) at [`APRS_TEXT_AT`]; then (0.9.6) message retries (APRS-13.6) at [`APRS_RETRIES_AT`]. A shorter
-/// record (Console before them) keeps the radio's values past its end.
-pub const APRS_REC: usize = APRS_RETRIES_AT + 1;
+/// 3 every 8th) at [`APRS_TEXT_AT`]; then (0.9.6) message retries (APRS-13.6) at [`APRS_RETRIES_AT`]; then
+/// (0.9.7) position format (0 uncompressed, 1 compressed, 2 Mic-E) at [`APRS_FMT_AT`]. A shorter record
+/// (Console before them) keeps the radio's values past its end.
+pub const APRS_REC: usize = APRS_FMT_AT + 1;
+/// Position format (0 5 5 7), after retries.
+pub const APRS_FMT_AT: usize = APRS_RETRIES_AT + 1;
 /// APRS-13.6: message retries (0 off - 4), after the text rate. A record without it keeps the radio's.
 pub const APRS_RETRIES_AT: usize = APRS_TEXT_AT + 1;
 /// APRS-50.1: where the beacon text rate is in the record (the record before it ends here).
@@ -550,6 +553,9 @@ pub(super) fn msg_send<S: ChannelStore>(app: &mut App, st: &S, dev: &Device, p: 
     if !dev.tx_built {
         return invalid(o, "receive-only build: no transmit");
     }
+    if app.ariss_active() {
+        return invalid(o, "ARISS listening on C");
+    }
     let d = st.data();
     if d.callsign().is_none() {
         return invalid(o, "No callsign: MENU 0 8 6 1"); // APRS-8
@@ -629,7 +635,7 @@ pub(super) fn msg_delete<S: ChannelStore>(st: &S, p: &[u8], o: &mut Out) -> Stat
 pub(super) fn aprs_record(app: &App, w: &mut Window) {
     let c = app.aprs_cfg();
     w.put(&c.f5k.to_le_bytes());
-    w.put(&[c.beacon, c.power, c.path, c.digi, c.after_voice as u8, c.ssid]);
+    w.put(&[c.beacon, c.power, c.path, c.digi & crate::aprs::DIGI_LEGACY, c.after_voice as u8, c.ssid]);
     w.put(&c.custom);
     w.put(&[c.fx25, c.sound, c.symbol, c.txdelay, c.tx_level]);
     w.put(&c.comment);
@@ -639,13 +645,14 @@ pub(super) fn aprs_record(app: &App, w: &mut Window) {
     w.put(&c.reply_text);
     w.put(&[c.text_every]); // APRS-50.1
     w.put(&[c.retries]); // APRS-13.6
+    w.put(&[c.position_format]); // 0 5 5 7
 }
 
 /// A whole APRS record written (LINK-43): checked as MENU 0 5's editors check each value, then kept as they keep
 /// it (written back at the next tick, slot C retuned when it is the APRS slot). Nothing changes if any value is
 /// refused.
 pub(super) fn aprs_apply(app: &mut App, rec: &[u8], o: &mut Out) -> Status {
-    if rec.len() != APRS_REC && rec.len() != APRS_RETRIES_AT && rec.len() != APRS_TEXT_AT && rec.len() != APRS_REPLY_AT && rec.len() != APRS_V1 && rec.len() != APRS_V1 - 1 {
+    if rec.len() != APRS_REC && rec.len() != APRS_FMT_AT && rec.len() != APRS_RETRIES_AT && rec.len() != APRS_TEXT_AT && rec.len() != APRS_REPLY_AT && rec.len() != APRS_V1 && rec.len() != APRS_V1 - 1 {
         return Status::BadArg;
     }
     let invalid = |o: &mut Out, why: &str| {
@@ -672,7 +679,7 @@ pub(super) fn aprs_apply(app: &mut App, rec: &[u8], o: &mut Out) -> Status {
             return invalid(o, "message sound or symbol out of range");
         }
         if !(crate::aprs::TXDELAY_MIN..=crate::aprs::TXDELAY_MAX).contains(&c.txdelay) || c.tx_level > 2 {
-            return invalid(o, "TX delay: 10-100 (in 10 ms); TX level: 0-2");
+            return invalid(o, "TX delay: 10-100 (in 10 ms); Deviation: 0-2");
         }
         if c.comment[n..].iter().any(|&b| b != 0) || !c.comment[..n].iter().all(|&b| (b' '..=b'~').contains(&b)) {
             return invalid(o, "comment: up to 40 characters");
@@ -682,11 +689,20 @@ pub(super) fn aprs_apply(app: &mut App, rec: &[u8], o: &mut Out) -> Status {
         }
     }
     // APRS-50.1: the beacon text rate, as 0 5 6 5 steps it
-    if rec.len() == APRS_REC {
+    if rec.len() >= APRS_FMT_AT {
         if rec[APRS_RETRIES_AT] > crate::aprs::RETRIES_DEFAULT {
             return invalid(o, "message retries: 0-4");
         }
         c.retries = rec[APRS_RETRIES_AT];
+    }
+    if rec.len() == APRS_REC {
+        if rec[APRS_FMT_AT] > 2 {
+            return invalid(o, "position format: 0 uncompressed, 1 compressed, 2 Mic-E");
+        }
+        c.position_format = rec[APRS_FMT_AT];
+    } else if c.mic_e != 0 {
+        // 0.9.6's record had only Mic-E on or off, so a status still selects Mic-E.
+        c.position_format = crate::aprs::POS_FMT_MICE;
     }
     if rec.len() >= APRS_RETRIES_AT {
         if rec[APRS_TEXT_AT] > 3 {
@@ -736,8 +752,22 @@ pub(super) fn aprs_apply(app: &mut App, rec: &[u8], o: &mut Out) -> Status {
     if !c.path_ok(c.path) {
         return invalid(o, "path: none, WIDE1-1, WIDE1-1,WIDE2-1, APRSAT, ARISS, or custom once set");
     }
-    if c.digi & !0x73 != 0 || c.digi >> 4 & 7 > crate::aprs::DIGI_WAIT_MAX {
+    if c.digi & !crate::aprs::DIGI_LEGACY != 0 || c.digi >> 4 & 7 > crate::aprs::DIGI_WAIT_MAX {
         return invalid(o, "digipeater out of range");
+    }
+    // Position format compatibility: compressed cannot carry ambiguity; Mic-E needs a status.
+    if c.position_format == 1 && c.ambiguity != 0 {
+        return invalid(o, "compressed format needs exact position (ambiguity 0)");
+    }
+    if c.position_format == 2 && !(1..crate::aprs::MIC_E_NAMES.len() as u8).contains(&c.mic_e) {
+        return invalid(o, "Mic-E format needs a Mic-E status");
+    }
+    let old_digi = app.aprs_cfg().digi;
+    if old_digi & crate::aprs::DIGI_EXTENDED != 0 {
+        if c.digi != old_digi & crate::aprs::DIGI_LEGACY {
+            return invalid(o, "digipeater changed: use the dedicated record");
+        }
+        c.digi = old_digi;
     }
     if c.ssid > 15 {
         return invalid(o, "SSID: 0-15");
@@ -745,8 +775,50 @@ pub(super) fn aprs_apply(app: &mut App, rec: &[u8], o: &mut Out) -> Status {
     if !crate::aprs::FX25_CHECKS.contains(&c.fx25) {
         return invalid(o, "FX.25: 0 (off), 16, 32 or 64 check bytes");
     }
-    if c != *app.aprs_cfg() {
+    let old = app.aprs_cfg();
+    // Remote keys off: a record that turns a beacon, After voice or the digipeater on is refused whole.
+    if !app.set.remote_keys && (c.beacon & 0x7F != 0 && old.beacon & 0x7F == 0 || c.after_voice && !old.after_voice || digi_arms(old.digi, c.digi)) {
+        return Status::Refused;
+    }
+    if c != *old {
         app.set_aprs(c);
+    }
+    Status::Ok
+}
+
+/// The digipeater byte turns on, MYCALL on, or arms as [`crate::aprs::digi_bits_arm`] says.
+fn digi_arms(old: u8, new: u8) -> bool {
+    new & !old & (crate::aprs::DIGI_ON | crate::aprs::DIGI_MYCALL) != 0 || crate::aprs::digi_bits_arm(old, new)
+}
+
+// Version, raw settings, armed flag, inhibit flag. A radio without the owner adapter stays inhibited.
+pub(super) fn digi_record(app: &App, w: &mut Window) {
+    w.put(&[1, app.aprs_cfg().digi, app.full_digi_armed() as u8, (!app.full_digi_available()) as u8]);
+}
+
+/// Compare and set only the digipeater byte, through the normal authorized write path.
+pub(super) fn digi_apply(app: &mut App, rec: &[u8], o: &mut Out) -> Status {
+    let [1, expected, desired] = rec else { return Status::BadArg };
+    let mut cfg = *app.aprs_cfg();
+    if cfg.digi != *expected {
+        o.put(b"digipeater settings changed: read them again");
+        return Status::Invalid;
+    }
+    if desired >> 4 & 7 > crate::aprs::DIGI_WAIT_MAX {
+        o.put(b"digipeater wait must be 0 to 5 seconds");
+        return Status::Invalid;
+    }
+    let next = crate::aprs::normalize_digi(*desired);
+    if next & crate::aprs::DIGI_FULL != 0 && !app.full_digi_available() {
+        o.put(b"Full is unavailable in this build");
+        return Status::Refused;
+    }
+    if !app.set.remote_keys && digi_arms(cfg.digi, next) {
+        return Status::Refused;
+    }
+    cfg.digi = next;
+    if cfg != *app.aprs_cfg() {
+        app.set_aprs(cfg);
     }
     Status::Ok
 }

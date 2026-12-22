@@ -17,7 +17,7 @@ impl Radio {
             }
             self.tuned = [None; 2];
             self.live.mode = ModeLive::Off;
-            speaker(false);
+            self.speaker(false, Why::Off);
             log(b"xb off", 0);
             return;
         };
@@ -32,7 +32,7 @@ impl Radio {
         let a = self.save.activity(now_ms());
         self.apply(a).await;
         self.tuned = [None; 2];
-        speaker(false);
+        self.speaker(false, Why::Off);
         let rep = Repeater::new(cfg, now);
         self.live.mode = ModeLive::Xb(rep.live);
         self.xb = Some(XbRun { rep, sides, hop: 0, hop_t: now });
@@ -102,6 +102,7 @@ impl Radio {
         if self.path.rx_now() == Rx::Bk(Sel::rx(lf)) && self.has(n) && keyed_chip != Some(n) {
             let mut bk = self.chip(n);
             let (rssi, st) = (bk.rssi_dbm(), bk.status());
+            self.route.sample(ls, self.tuned[n as usize], self.slots[ls as usize].rx_freq());
             let sl = self.slots[ls as usize];
             let gate = x.rep.cfg.flags & ferrite_core::msg::XbCfg::TONE_GATE != 0 && sl.rx_tone != 0;
             let open = st.squelch_open && (!gate || radio_chip::tone_heard(sl.rx_tone, &st));
@@ -112,7 +113,9 @@ impl Radio {
             }
         }
         match x.rep.tick(now, heard) {
-            Some(XbCmd::Key { from }) => self.xb_key(&mut x, from, now).await,
+            // Keep the crossband key-up's async dispatch in its own direct poll frame so its
+            // switch and stack bounds can be resolved on the target.
+            Some(XbCmd::Key { from }) => crate::tasks::own_frame(self.xb_key(&mut x, from, now)).await,
             Some(XbCmd::Unkey { id }) => self.xb_unkey(&x, id, now).await,
             // Decision 95: stock's RX end while keyed (the mic back), and the repeat audio again on a return.
             Some(XbCmd::Drop) => {
@@ -149,9 +152,9 @@ impl Radio {
         let spk = heard_slot.is_some_and(|s| spk_set || self.monitor & 1 << s != 0);
         if self.path.keyed().is_some() {
             AMP_EN[0].write(true); // the audio stage carries the repeat audio (stock: PB8 on)
-            AMP_EN[1].write(spk);
+            self.speaker_amp(spk, if spk { Why::Xb } else { Why::Off });
         } else {
-            speaker(spk);
+            self.speaker(spk, if spk { Why::Xb } else { Why::Off });
         }
         self.live.mode = ModeLive::Xb(x.rep.live);
         self.xb = Some(x);
@@ -178,6 +181,10 @@ impl Radio {
     /// chip transmits): the key-up selects `from`'s receiver first (XB-5, decision 163), and the tick listens
     /// there until the pass ends, then hops again.
     async fn xb_key(&mut self, x: &mut XbRun, from: u8, now: u32) {
+        if Self::nearby_locked() || x.sides.iter().any(|&slot| self.slots[slot as usize].managed) {
+            x.rep.refused(now);
+            return;
+        }
         if let Some(c) = crate::chan::TX_CAL.try_take() {
             (self.tx.cal, self.tx.gauge) = c;
         }
@@ -229,6 +236,7 @@ impl Radio {
         // Decision 95: the TX side's own bandwidth (stock takes the receiving channel's).
         let narrow = self.slots[to as usize].narrow;
         let setup = self.tx_chip_setup(f, narrow, tone, false); // the user's mic gain, as stock's repeater
+        self.tx_chip_quiet(n); // TX-49, TX-49.1: no decoder's tone under the relayed audio, and each armed again after
         radio_chip::tx_setup(&mut self.chip(n), &setup);
         self.rx_set[n as usize] = None; // SQL-18.10: the next receive tune is the full one
         self.tuned[n as usize] = Some((to, f));

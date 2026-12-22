@@ -9,6 +9,8 @@
 //! simulator gives the PC's key down/up. Both go through this one tracker.
 
 use ferrite_core::keys::Key;
+use ferrite_ui::text::Buf;
+use ufmt::uwrite;
 
 /// A release before this is a short press; the long press fires at the same moment (KEY-3: no gap).
 pub const SHORT_MS: u32 = LONG_MS;
@@ -35,12 +37,12 @@ pub struct KeyEvent {
 #[derive(Clone, Copy)]
 struct Held {
     key: Key,
-    since: u32,
     /// A long press or repeat has fired, or the key was used as a modifier: the release does nothing.
     fired: bool,
     /// The long press fired (not a modifier use).
     long: bool,
-    /// When the next repeat is due.
+    /// First repeat deadline until a repeat fires, then the next repeat deadline.
+    /// Before firing, subtracting REPEAT_AFTER_MS recovers the original press time.
     next: u32,
     /// Taken by the quick menu (HOME-17): no long press, repeat or release event at all.
     dead: bool,
@@ -67,7 +69,7 @@ impl KeyTracker {
             return; // the PC's auto-repeat, or a bounce: one press
         }
         if let Some(slot) = self.held.iter_mut().find(|h| h.is_none()) {
-            *slot = Some(Held { key, since: now, fired: false, long: false, next: now.wrapping_add(REPEAT_AFTER_MS), dead: false, mark: 0 });
+            *slot = Some(Held { key, fired: false, long: false, next: now.wrapping_add(REPEAT_AFTER_MS), dead: false, mark: 0 });
         }
     }
 
@@ -86,7 +88,7 @@ impl KeyTracker {
         if h.fired {
             (h.long && !repeats(key)).then_some(KeyEvent { key, press: Press::LongUp })
         } else {
-            (now.wrapping_sub(h.since) < SHORT_MS).then_some(KeyEvent { key, press: Press::Short })
+            (now.wrapping_sub(h.next.wrapping_sub(REPEAT_AFTER_MS)) < SHORT_MS).then_some(KeyEvent { key, press: Press::Short })
         }
     }
 
@@ -102,7 +104,7 @@ impl KeyTracker {
                     h.next = h.next.wrapping_add(REPEAT_MS);
                     out(KeyEvent { key: h.key, press: Press::Repeat });
                 }
-            } else if !h.fired && now.wrapping_sub(h.since) >= LONG_MS {
+            } else if !h.fired && now.wrapping_sub(h.next.wrapping_sub(REPEAT_AFTER_MS)) >= LONG_MS {
                 h.fired = true;
                 h.long = true;
                 out(KeyEvent { key: h.key, press: Press::Long });
@@ -148,6 +150,29 @@ impl KeyTracker {
     /// Everything released (going home, the lock).
     pub fn clear(&mut self) {
         self.held = [None; 4];
+    }
+}
+
+/// The key's name as the manual writes it, for the bring-up log's `key <code> = <name>` line.
+pub fn key_name(key: Key, b: &mut Buf<16>) {
+    match key {
+        Key::Menu => b.set(b"MENU/OK"),
+        Key::Exit => b.set(b"BACK"),
+        Key::Up => b.set(b"Up"),
+        Key::Down => b.set(b"Down"),
+        Key::Left => b.set(b"Left"),
+        Key::Right => b.set(b"Right"),
+        Key::Slot => b.set(b"SLOT"),
+        Key::VfoMem => b.set(b"V/M"),
+        Key::Digit(d) => {
+            let _ = uwrite!(b, "{}", d);
+        }
+        Key::Star => b.set(b"*"),
+        Key::Hash => b.set(b"#"),
+        Key::Ptt(_) => b.set(b"PTT"),
+        Key::Side(n) => {
+            let _ = uwrite!(b, "SIDE{}", n);
+        }
     }
 }
 

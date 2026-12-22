@@ -2,7 +2,46 @@
 
 use super::*;
 
+/// DEC-7.2: the longest gap (ms) between the chip decoders' turns since the UI last took it (every 10 s,
+/// `Device::decoder_gap_ms`), while SAME has a chip.
+pub static DECODER_GAP_MS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
 impl Radio {
+    /// A wait (`us` µs) inside a sound or a broadcast's start that keeps the decoders reading their chips: in slices
+    /// of at most `same_rx::SOUND_READ_MS`, the decoders' turn after each (DEC-7.2). Waiting through a whole sound
+    /// overflowed the BK4829's 8-word receive FIFO: a second SAME header under the alert screen's beeps was never
+    /// decoded, and DTMF digits were missed. No turn when the last tick gave none (asleep, HF, satellite, crossband,
+    /// the scope, the counter, tone search): the chips are another mode's then.
+    pub(super) async fn sound_wait(&mut self, us: u64) {
+        let end = Instant::now() + embassy_time::Duration::from_micros(us);
+        let slice = embassy_time::Duration::from_millis(ferrite_core::same_rx::SOUND_READ_MS as u64);
+        loop {
+            let now = Instant::now();
+            if now >= end {
+                break;
+            }
+            Timer::after((end - now).min(slice)).await;
+            if self.decoders_at.is_some() {
+                self.decoders_turn(now_ms() as u32, None);
+            }
+        }
+    }
+
+    /// DEC-7.2: the chip decoders' reads (SAME, DTMF), from the tick (`sq`: the squelch it read) and from a wait
+    /// inside a sound (None: each chip's slot's carrier from the last tick; no squelch read, the sound has the
+    /// audio). The longest gap between turns while SAME has a chip goes to [`DECODER_GAP_MS`], for the readback.
+    #[inline(never)] // one copy for the tick and the sound waits
+    pub(super) fn decoders_turn(&mut self, now: u32, sq: Option<[bool; 2]>) {
+        // SAME alone: DTMF latches one digit and has no FIFO
+        if let (true, Some(t)) = (self.same.chip.is_some(), self.decoders_at) {
+            DECODER_GAP_MS.fetch_max(now.wrapping_sub(t), core::sync::atomic::Ordering::Relaxed);
+        }
+        self.decoders_at = Some(now);
+        self.same_tick(now);
+        let sq = sq.unwrap_or_else(|| self.tuned.map(|t| t.is_some_and(|(s, _)| self.live.slots.get(s as usize).is_some_and(|sl| sl.carrier))));
+        self.dtmf_tick(now, &sq);
+    }
+
     /// SND-11: a local beep from a BK4829's tone generator, as stock does it (0x0801EB8C, 0x0801EB4C): the chip
     /// leaves receive for the beep (REG_30 0x0302: no PLL, no PA) and comes back. It takes the chip that disturbs
     /// least: one nobody is hearing, a sleeping one before a listening one; a heard chip only if both are heard.
@@ -35,15 +74,15 @@ impl Radio {
             let _ = self.si.mute(true, &mut BusyDelay);
         }
         crate::hal::tone::start(hz as u32, self.beep_level);
-        Timer::after_millis(30).await;
+        self.sound_wait(30_000).await;
         if !playing {
-            speaker(true);
+            self.amp_only(true);
         }
-        Timer::after_millis(ms.min(tonegen::BEEP_MAX_MS) as u64).await;
+        self.sound_wait(ms.min(tonegen::BEEP_MAX_MS) as u64 * 1000).await;
         if !playing {
-            speaker(false);
+            self.amp_only(false);
         }
-        Timer::after_millis(30).await;
+        self.sound_wait(30_000).await;
         crate::hal::tone::stop();
         if si_playing {
             let _ = self.si.mute(false, &mut BusyDelay);
@@ -76,16 +115,16 @@ impl Radio {
         }
         let level = level.clamp(1, 11); // 0 7 5 6, its own volume
         crate::hal::tone::start(if packet { 1200 } else { notes[0].0.max(1) as u32 }, level);
-        Timer::after_millis(30).await;
+        self.sound_wait(30_000).await;
         if !playing {
-            speaker(true);
+            self.amp_only(true);
         }
         if packet {
             // APRS-6.1: Packet, a fake 1200 Bd burst, the bits 1 ms each
             for _ in 0..tonegen::PACKET_REPEAT {
                 for &(hz, bits) in tonegen::PACKET.iter() {
                     crate::hal::tone::start(hz as u32, level);
-                    Timer::after_micros(bits as u64 * 1000).await;
+                    self.sound_wait(bits as u64 * 1000).await;
                 }
             }
         }
@@ -95,12 +134,12 @@ impl Radio {
             } else {
                 crate::hal::tone::start(hz as u32, level);
             }
-            Timer::after_millis(ms as u64).await;
+            self.sound_wait(ms as u64 * 1000).await;
         }
         if !playing {
-            speaker(false);
+            self.amp_only(false);
         }
-        Timer::after_millis(30).await;
+        self.sound_wait(30_000).await;
         crate::hal::tone::stop();
         if si_playing {
             let _ = self.si.mute(false, &mut BusyDelay);
@@ -137,8 +176,8 @@ impl Radio {
         let Some((mut i, _)) = tonegen::boot_sound_step(since().max(tonegen::BOOT_SOUND_AT)) else { return };
         let (hz, level, _) = tonegen::BOOT_SOUND[i];
         crate::hal::tone::start(hz as u32, level);
-        Timer::after_millis(30).await;
-        speaker(true);
+        self.sound_wait(30_000).await;
+        self.amp_only(true);
         let mut on = (hz, level);
         while let Some((k, until)) = tonegen::boot_sound_step(since()) {
             i = k;
@@ -149,8 +188,8 @@ impl Radio {
             }
             Timer::at(t0 + embassy_time::Duration::from_millis(until as u64)).await;
         }
-        speaker(false);
-        Timer::after_millis(30).await;
+        self.amp_only(false);
+        self.sound_wait(30_000).await;
         crate::hal::tone::stop();
         log(b"boot sound to step ", i as u32);
     }

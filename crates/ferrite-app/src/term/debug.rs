@@ -7,19 +7,19 @@
 
 use super::cmd::Line;
 use ferrite_core::msg::{DebugAns, DebugReq};
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 use ferrite_core::msg::DEBUG_MEM;
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// GPIO port A's input data register; ports B to E follow every 0x400, the output register 4 bytes after.
 pub const GPIOA_IDR: u32 = 0x4001_0808;
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// Ports A to E.
 pub const GPIO_PORTS: u16 = 5;
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// BK4829 registers 0x00 to 0x7F.
 pub const BK_REGS: u16 = 0x80;
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// The longest `mem` (bytes) and `mem32` (words) read.
 pub const MEM_MAX: u16 = 1024;
 /// A request not answered in this long ends the job (a chip that never answers, a build without the path).
@@ -28,92 +28,92 @@ pub const ANSWER_MS: u32 = 2000;
 /// What a debug command asks for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `mem ADDR [LEN]` bytes, `mem32 ADDR [WORDS]` 32-bit words (`len` in bytes).
     Mem { addr: u32, len: u16, words: bool },
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `gpio`: each port's input and output registers.
     Gpio,
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `bk CHIP REG`.
     BkRead { chip: u8, reg: u8 },
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `bk CHIP REG VALUE`.
     BkWrite { chip: u8, reg: u8, val: u16 },
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `bk CHIP dump`: 0x00 to 0x7F.
     BkDump { chip: u8 },
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `si BYTES...`, `si prop P [V]`: a command and how many bytes come back.
     Si { cmd: [u8; 8], n: u8, reply: u8 },
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `bt AT+VERS?`: a read-only query to the Bluetooth module (TERM-27).
     Bt { text: [u8; 16], n: u8 },
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `bt stat`, `bt baud N` (0: only ask), `bt pace B G`: USART1's counters, rate and pacing (TERM-27, LINK-36).
     BtStat(u32, Option<ferrite_core::link::BtPace>),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `bt linkz`: the link codecs timed (decision 285, step 3).
     Linkz,
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `rx both`, `rx one`, `rx`: the bench test's hold on both band receive selects (TERM-29), or ask.
     RxBoth(Option<bool>),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `crash fault`, `crash hang`: SAFE-8.1's restart, on purpose.
     Crash(bool),
     /// `gps`: the GPS module's last GGA sentence and its two heights (TERM-30).
     Gga,
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `gps query N`, `gps nmea off|on`, `gps standby N [quiet]`: a CASIC sentence to the module and its TXT
     /// answer (TERM-36).
     Gps { id: u8, arg: u16, quiet: bool },
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `bk settle [WAKE [SLEEP]]`: the BK4829 settle waits (TERM-31), set or asked.
     Settle(Option<ferrite_core::settle::Settle>),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `mic`: a burst of PA0 (the mic level tap) readings, summed up (TERM-32); `af` (`true`): PA2, the receive
     /// audio (TERM-32.1).
     Mic(bool),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `txtest [MODE [FILTERS] [LEVEL]]`: the transmit test signal for the next PTT key-up (TERM-33).
     TxTest(ferrite_core::txtest::Ask),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `bk save ...`: Battery Save's cycle (TERM-41).
     Save(Option<Option<ferrite_core::rxsleep::Cycle>>),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `lcd ...`: the display's bench state (TERM-40).
     Lcd(ferrite_core::msg::LcdSet),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `bk turns [reset]`: each slot's turns on a chip (WATCH-17.1).
     Turns { reset: bool },
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `bk spi [HALF [READS]]`, `bk spi use RD WR`: the BK4829 bus speed test and speeds (TERM-53).
     Spi { half: Option<u8>, reads: u16, set: Option<[u8; 2]> },
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `bk rxaf [HEX|off]`: the receive AF filter override (TERM-42).
     RxAf(Option<Option<u16>>),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `bk rxif [HEX|off]`: the receive IF override (TERM-42.2).
     RxIf(Option<Option<u16>>),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `bk hold [REG VALUE|off]`: registers held after every FM tune (TERM-42.3).
     Hold(Option<Option<(u8, u16)>>),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `bk swap [A|B|C|off]`: slots received on the other band's chip (TERM-29.4).
     Swap(Option<u8>),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `synthfsk ...`: 4FSK from the keyed chip's tone generator (TERM-45).
     SynthFsk(ferrite_core::synthfsk::Cfg),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `pin PIN 0|1|u|d`: an audio pin (TERM-46).
     Pin { which: u8, mode: ferrite_core::msg::PinMode },
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `dac HZ [LEVEL]` or `dac off`: DAC1's tone (TERM-54).
     Dac { hz: u16, level: u8 },
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `meter [on|off]`: the receive level meter (TERM-44).
     Meter(Option<bool>),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     /// `fsk ...`: the BK4829's FSK modem test (TERM-43).
     Fsk(ferrite_core::fskbench::Ask),
 }
@@ -150,13 +150,13 @@ pub struct Job {
     /// Lines printed from the current answer.
     line: u8,
     /// `bk dump`: the current row of eight registers.
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     acc: [u16; 8],
 }
 
 impl Job {
     pub fn new(kind: Kind) -> Self {
-        Job { kind, done: 0, st: St::Ask, ans: None, line: 0, #[cfg(feature = "bench")]
+        Job { kind, done: 0, st: St::Ask, ans: None, line: 0, #[cfg(feature = "dev-cmds")]
             acc: [0; 8] }
     }
 
@@ -167,65 +167,65 @@ impl Job {
         }
         self.st = St::Wait(now);
         Some(match self.kind {
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::Mem { addr, len, words } => {
                 let n = (len - self.done).min(DEBUG_MEM as u16) as u8;
                 DebugReq::Mem { addr: addr + self.done as u32, n, words }
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::Gpio => DebugReq::Mem { addr: GPIOA_IDR + self.done as u32 * 0x400, n: 8, words: true },
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::BkRead { chip, reg } => DebugReq::BkRead { chip, reg },
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::BkWrite { chip, reg, val } => DebugReq::BkWrite { chip, reg, val },
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::BkDump { chip } => DebugReq::BkRead { chip, reg: self.done as u8 },
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::Si { cmd, n, reply } => DebugReq::Si { cmd, n, reply },
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::Bt { text, n } => DebugReq::Bt { text, n },
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::BtStat(baud, pace) => DebugReq::BtStat { baud, pace },
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::Linkz => DebugReq::Linkz,
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::RxBoth(on) => DebugReq::RxBoth(on),
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::Crash(f) => DebugReq::Crash(f),
             Kind::Gga => DebugReq::Gga,
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::Gps { id, arg, quiet } => DebugReq::Gps { id, arg, quiet },
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::Settle(s) => DebugReq::Settle(s),
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::Mic(pa2) => DebugReq::Mic(pa2),
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::TxTest(a) => DebugReq::TxTest(a),
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::Lcd(l) => DebugReq::Lcd(l),
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::Save(c) => DebugReq::Save(c),
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::Turns { reset } => DebugReq::Turns { reset },
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::Spi { half, reads, set } => DebugReq::Spi { half, reads, set },
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::RxAf(set) => DebugReq::RxAf(set),
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::RxIf(set) => DebugReq::RxIf(set),
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::Hold(set) => DebugReq::Hold(set),
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::Swap(set) => DebugReq::Swap(set),
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::SynthFsk(c) => DebugReq::SynthFsk(c),
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::Pin { which, mode } => DebugReq::Pin { which, mode },
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::Dac { hz, level } => DebugReq::Dac { hz, level },
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::Meter(set) => DebugReq::Meter(set),
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::Fsk(a) => DebugReq::Fsk(a),
         })
     }
@@ -233,7 +233,7 @@ impl Job {
     /// How long to wait for the answer: TERM-45's run blocks the Radio task for its length.
     fn answer_ms(&self) -> u32 {
         match self.kind {
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             Kind::SynthFsk(c) => ANSWER_MS + c.ms as u32,
             _ => ANSWER_MS,
         }
@@ -268,7 +268,7 @@ impl Job {
                 self.st = St::Over;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::Mem { len, words, .. }, DebugAns::Mem { addr, data, n }) => {
                 let k = self.line as usize * 16;
                 if k < n as usize {
@@ -280,7 +280,7 @@ impl Job {
                 self.st = if self.done < len && n > 0 { St::Ask } else { St::Over };
                 self.line(now, out)
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::Gpio, DebugAns::Mem { data, .. }) => {
                 let word = |i: usize| u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]);
                 let (idr, odr) = (word(0) as u16, word(4) as u16);
@@ -292,7 +292,7 @@ impl Job {
                 self.st = if self.done < GPIO_PORTS { St::Ask } else { St::Over };
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::BkRead { .. }, DebugAns::Reg { chip, reg, val }) => {
                 put!(out, "  bk{} REG_", chip);
                 hex(reg as u32, 2, out);
@@ -303,7 +303,7 @@ impl Job {
                 self.st = St::Over;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::BkWrite { val, .. }, DebugAns::Reg { chip, reg, val: back }) => {
                 put!(out, "  bk{} REG_", chip);
                 hex(reg as u32, 2, out);
@@ -317,7 +317,7 @@ impl Job {
                 self.st = St::Over;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::BkDump { chip }, DebugAns::Reg { val, .. }) => {
                 self.acc[self.done as usize % 8] = val;
                 self.done += 1;
@@ -334,7 +334,7 @@ impl Job {
                 }
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::Bt { text, n: tn }, DebugAns::Bt { data, n }) => {
                 out.push(b"  bt ");
                 out.push(&text[..tn as usize]);
@@ -349,7 +349,7 @@ impl Job {
                 self.st = St::Over;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::Linkz, DebugAns::Linkz(v)) => {
                 let us = |c: u32, mhz: u32| c / mhz.max(1);
                 match self.line {
@@ -367,7 +367,7 @@ impl Job {
                 self.line += 1;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::BtStat(..), DebugAns::BtStat(b)) => {
                 match self.line {
                     0 => put!(out, "  bt: USART1 {} baud, module {}", b.baud, if b.on { "on (PB9 high)" } else { "off" }),
@@ -381,7 +381,7 @@ impl Job {
                 self.line += 1;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::RxBoth(_), DebugAns::RxBoth(on)) => {
                 out.push(if on {
                     b"  rx both: VHF RX (PB0) and UHF RX (PE12) held on, until rx one or a restart"
@@ -391,7 +391,7 @@ impl Job {
                 self.st = St::Over;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::Save(_), DebugAns::Save { cycle, level, asleep }) => {
                 let now = if asleep { "asleep" } else { "awake" };
                 match (cycle, level) {
@@ -402,7 +402,7 @@ impl Job {
                 self.st = St::Over;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::Lcd(_), DebugAns::Lcd(l)) => {
                 let pct = |p: Option<u8>| p.map_or(Num(None), |p| Num(Some(p)));
                 put!(out, "  lcd: idle {}, partial {}, sleep {}, fps {}, bl {}, keys {}", onoff(l.idle), onoff(l.partial), onoff(l.sleep),
@@ -422,8 +422,8 @@ impl Job {
                 self.st = St::Over;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::Spi { .. }, DebugAns::Spi { half, reads, rd, wr, us, now }) => {
                 if reads == 0 {
                     put!(out, "  bk spi: reads {}.{} us, writes {}.{} us", now[0] / 10, now[0] % 10, now[1] / 10, now[1] % 10);
@@ -442,7 +442,7 @@ impl Job {
                 self.st = St::Over;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::Turns { reset }, DebugAns::Turns(t)) => {
                 out.push(b"  bk turns:");
                 for (s, name) in ["A", "B", "C"].into_iter().enumerate() {
@@ -460,7 +460,7 @@ impl Job {
                 self.st = St::Over;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::RxAf(_), DebugAns::RxAf(bits)) => {
                 match bits {
                     None => out.push(b"  bk rxaf: off (an FM tune writes REG_2B 0x0000, the APRS slot's 0x0500: APRS-55)"),
@@ -482,7 +482,7 @@ impl Job {
                 self.st = St::Over;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::RxIf(_), DebugAns::RxIf(v)) => {
                 match v {
                     None => out.push(b"  bk rxif: off (an FM tune writes REG_43 for the slot's bandwidth)"),
@@ -495,14 +495,14 @@ impl Job {
                 self.st = St::Over;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::SynthFsk(c), DebugAns::SynthFsk(r)) => {
                 put!(out, "  synthfsk {}: {} steps at {} a symbol; gain write {}.{} us avg, {}.{} max; {} late (worst {} us); carrier word {}",
                     if c.cal { "cal" } else { "4fsk" }, r.steps, c.sub, r.write_avg_x10 / 10, r.write_avg_x10 % 10, r.write_max_x10 / 10, r.write_max_x10 % 10, r.late, r.late_max_us, r.freq_word);
                 self.st = St::Over;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::Pin { .. }, DebugAns::Pin { which, mode, high }) => {
                 use ferrite_core::msg::{PinMode, PINS};
                 let m = match mode {
@@ -515,7 +515,7 @@ impl Job {
                 self.st = St::Over;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::Dac { .. }, DebugAns::Dac { hz, level }) => {
                 if hz == 0 {
                     out.push(b"  dac off");
@@ -525,7 +525,7 @@ impl Job {
                 self.st = St::Over;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::Swap(_), DebugAns::Swap(m)) => {
                 out.push(b"  bk swap:");
                 for s in 0..3u8 {
@@ -537,7 +537,7 @@ impl Job {
                 self.st = St::Over;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::Hold(_), DebugAns::Hold(h)) => {
                 out.push(b"  bk hold:");
                 let mut any = false;
@@ -552,7 +552,7 @@ impl Job {
                 self.st = St::Over;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::Meter(_), DebugAns::Meter(r)) => {
                 use ferrite_core::rxmeter::{FREQS, N, NONE};
                 // TERM-44: a head line, then five bins a line: Hz and dBFS
@@ -589,7 +589,7 @@ impl Job {
                 self.line += 1;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::Fsk(_), DebugAns::Fsk(r)) => {
                 fsk_line(&r, self.line, out);
                 let last = match r.cfg {
@@ -604,7 +604,7 @@ impl Job {
                 self.line += 1;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::Settle(_), DebugAns::Settle(s)) => {
                 put!(out, "  bk settle: wake {} ms, sleep {} ms", s.wake_ms, s.sleep_ms);
                 if s == ferrite_core::settle::Settle::STOCK {
@@ -613,7 +613,7 @@ impl Job {
                 self.st = St::Over;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::Mic(pa2), DebugAns::Mic(c)) => {
                 match self.line {
                     0 => put!(out, "  {}: {} readings in {} us: min {}, max {}, mean {} (12-bit)", if pa2 { "af PA2" } else { "mic PA0" }, ferrite_core::vox::MIC_SAMPLES, c.us, c.min, c.max, c.mean),
@@ -629,7 +629,7 @@ impl Job {
                 self.line += 1;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::TxTest(_), DebugAns::TxSuite { section, left_ms }) => {
                 match section {
                     0 => put!(out, "  txtest suite running: the lead-in, {} s to the end tone", left_ms.div_ceil(1000)),
@@ -639,13 +639,13 @@ impl Job {
                 self.st = St::Over;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::TxTest(_), DebugAns::TxTest(None)) => {
                 out.push(b"  txtest: off (nothing armed; PTT transmits the mic as normal)");
                 self.st = St::Over;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::TxTest(_), DebugAns::TxTest(Some(a))) => {
                 use ferrite_core::txtest::{Eq, Signal};
                 if self.line == 0 {
@@ -695,7 +695,7 @@ impl Job {
                 self.line += 1;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::Gps { id, arg, quiet }, DebugAns::GpsSent { data, n }) => {
                 use ferrite_core::gpspower::{casic, CASIC_MAX, CAS_NMEA, CAS_STANDBY};
                 if self.line == 0 {
@@ -718,7 +718,7 @@ impl Job {
                     } else if id == CAS_NMEA && arg == 0 {
                         out.push(b"  NMEA off if the cable log's 5 s counts drop to 0 sentences (gps nmea on undoes)");
                     } else if id == CAS_NMEA {
-                        out.push(b"  NMEA back if the cable log's 5 s counts climb again (Ferrite's set, GPS-34)");
+                        out.push(b"  NMEA back if the cable log's 5 s counts climb again (the firmware's set, GPS-34)");
                     } else if id == CAS_STANDBY {
                         out.push(b"  asleep if the cable log's 5 s counts drop to 0 sentences");
                     } else {
@@ -752,7 +752,7 @@ impl Job {
                 self.line += 1;
                 Step::Line
             }
-            #[cfg(feature = "bench")]
+            #[cfg(feature = "dev-cmds")]
             (Kind::Si { cmd, n: cn, .. }, DebugAns::Si { data, n }) => {
                 out.push(b"  si");
                 for b in &cmd[..cn as usize] {
@@ -767,7 +767,7 @@ impl Job {
                 self.st = St::Over;
                 Step::Line
             }
-            #[cfg_attr(not(feature = "bench"), allow(unreachable_patterns))]
+            #[cfg_attr(not(feature = "dev-cmds"), allow(unreachable_patterns))]
             _ => {
                 out.push(b"  unexpected answer");
                 self.st = St::Over;
@@ -778,7 +778,7 @@ impl Job {
 }
 
 /// TERM-43: line `k` of `fsk`'s answer: the run, then (receiving) the counts and the last frame's bytes in two rows.
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 fn fsk_line(r: &ferrite_core::fskbench::Report, k: u8, out: &mut Line) {
     let Some(c) = r.cfg else {
         out.push(b"  fsk: off (fsk rx SPEED or fsk tx SPEED N starts it)");
@@ -826,7 +826,7 @@ fn fsk_line(r: &ferrite_core::fskbench::Report, k: u8, out: &mut Line) {
 }
 
 /// TERM-43: the framing words a run was started with, those not the bench frame's ([`ferrite_core::fskbench::Opts`]).
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 fn opts_words(o: &ferrite_core::fskbench::Opts, out: &mut Line) {
     use ferrite_core::fskbench::{Opts, BASE_FSK};
     let d = Opts::FRAME;
@@ -856,7 +856,7 @@ fn opts_words(o: &ferrite_core::fskbench::Opts, out: &mut Line) {
 }
 
 /// TERM-43: a speed as typed (`2400`, `ffsk1800`, `acars`).
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 fn speed_word(sp: ferrite_core::fskbench::Speed, out: &mut Line) {
     use ferrite_core::fskbench::Mode;
     match sp.mode {
@@ -913,7 +913,7 @@ fn metres(dm: Option<i32>, out: &mut Line) {
     }
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// `digits` hex digits of v, capitals.
 pub fn hex(v: u32, digits: u32, out: &mut Line) {
     for i in (0..digits).rev() {
@@ -921,7 +921,7 @@ pub fn hex(v: u32, digits: u32, out: &mut Line) {
     }
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// 16 bits in four groups, bit 15 first: "0001 0010 0011 0100".
 fn bits16(v: u16, out: &mut Line) {
     for i in (0..16).rev() {
@@ -932,7 +932,7 @@ fn bits16(v: u16, out: &mut Line) {
     }
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// One dump line: the address, then 16 bytes and their characters, or 4 words.
 fn mem_line(addr: u32, d: &[u8], words: bool, out: &mut Line) {
     out.push(b"  ");
@@ -961,15 +961,15 @@ fn mem_line(addr: u32, d: &[u8], words: bool, out: &mut Line) {
     out.push(b"|");
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 fn onoff(on: bool) -> &'static str {
     if on { "on" } else { "off" }
 }
 
 /// TERM-40: a number, or "normal" for the setting's own.
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 struct Num(Option<u8>);
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 impl From<Num> for super::cmd::Arg<'_> {
     fn from(n: Num) -> Self {
         match n.0 {

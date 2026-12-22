@@ -18,7 +18,7 @@ Installing (`flash.py`, Console): the signature and every hash are checked first
 explicit developer flag (`--dev-unsigned`). Then the backup as today, the MCU flashed, then the SPI parts over the
 link's raw write (LINK-60). A part aimed at calibration (0x00F000-0x00FFFF), the update area (0x300000 up), the
 layout header or the migration mark, or outside the layout 3 region parts may use, is refused whatever the manifest
-says (UPD-24).
+says (UPD-24). Every part names the manifest's build in its header.
 """
 import argparse
 import base64
@@ -30,12 +30,14 @@ import struct
 import sys
 import zipfile
 
+import btf as btf_format
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FORMAT = "ferrite-update-1"
 MODEL = "RT-950"          # the model tag the bootloader checks (btf.MODEL_OFF)
 LAYOUT = 3                # crates/ferrite-core/src/layout.rs LAYOUT_VERSION
 PUBKEY = os.path.join(ROOT, "minisign.pub")
-BTF_MAX = 0xFD000 + 0x400  # the bootloader's image limit, plus the BTF's own header block
+BTF_MAX = btf_format.APP_MAX + btf_format.BLOCK
 SECTOR = 0x1000
 
 # UPD-24: never written, whatever a manifest says (layout.rs: CALIBRATION, UPDATE_AREA, LAYOUT_HEADER, MIGRATE_MARK).
@@ -45,9 +47,10 @@ LAYOUT_HEADER = (0x000000, 0x001000)
 MIGRATE_MARK = (0x00E000, 0x00F000)
 FORBIDDEN = [("calibration", CALIBRATION), ("the update area", UPDATE_AREA), ("the layout header", LAYOUT_HEADER),
              ("the migration mark", MIGRATE_MARK)]
-# The layout 3 regions SPI parts may go in (layout.rs): the text pack, the dictionary, language packs, boot screens,
-# fonts.
-PART_REGIONS = [("text pack", (0x090000, 0x0A0000)), ("dictionary", (0x0B0000, 0x0C0000)), ("language packs", (0x210000, 0x240000)),
+# The layout 3 regions SPI parts may go in (layout.rs): the text pack, the dictionary, language
+# packs, boot screens, fonts.
+PART_REGIONS = [("text pack", (0x090000, 0x0A0000)), ("dictionary", (0x0B0000, 0x0C0000)),
+                ("language packs", (0x210000, 0x240000)),
                 ("boot screens", (0x240000, 0x280000)), ("fonts", (0x280000, 0x2C0000))]
 PART_HEADER = 32
 PART_FORMAT = 1
@@ -257,11 +260,25 @@ def write(path, manifest, contents, minisig=None):
     return data
 
 
+def image_problems(encoded):
+    size = len(encoded) - btf_format.BLOCK
+    if size > btf_format.APP_MAX:
+        return [f"firmware.btf: image is {size:,} bytes; exceeds the {btf_format.APP_MAX:,}-byte limit"]
+    try:
+        image, _ = btf_format.unpack(encoded)
+    except ValueError as exc:
+        return [f"firmware.btf: {exc}"]
+    return [f"firmware.btf: {problem}" for problem in btf_format.check_image(image)]
+
+
 def pack(path, btf_path, parts_dir, kind, build, version):
     def slurp(path):
         with open(path, "rb") as f:
             return f.read()
     btf = slurp(btf_path)
+    problems = image_problems(btf)
+    if problems:
+        raise Refused(problems)
     parts = []
     if parts_dir:
         for p in json.loads(slurp(os.path.join(parts_dir, "parts.json"))):
@@ -325,8 +342,12 @@ def check(path_or_bytes, dev_unsigned=False, pubkey_text=None):
             problems.append(f"{name}: its size or SHA-256 doesn't match the manifest: a changed or damaged file")
             continue
         if f.get("target") == "mcu":
-            if name != "firmware.btf" or len(b) > f.get("max", 0) or len(b) > BTF_MAX:
-                problems.append(f"{name}: not an MCU image this bootloader takes")
+            if name != "firmware.btf":
+                problems.append(f"{name}: not the firmware.btf MCU image")
+                continue
+            problems.extend(image_problems(b))
+            if len(b) > f.get("max", 0):
+                problems.append(f"{name}: exceeds the manifest's limit")
         elif f.get("target") == "spi":
             why = spi_target_problem(name, f.get("addr"), len(b), f.get("max", 0))
             if why:
@@ -343,6 +364,18 @@ def check(path_or_bytes, dev_unsigned=False, pubkey_text=None):
     if problems:
         raise Refused(problems)
     return m, entries, sig is not None
+
+
+def pick(parts, names):
+    """Only the parts named (`flash.py --part logo.bin`, the file names without `spi/`), in the file's order;
+    all of them when none is named. Refused when a name isn't in the file."""
+    if not names:
+        return parts
+    have = {n[4:] if n.startswith("spi/") else n for n, _, _ in parts}
+    missing = [n for n in names if n not in have]
+    if missing:
+        raise Refused([f"no part {n} in this file (it has {', '.join(sorted(have))})" for n in missing])
+    return [p for p in parts if (p[0][4:] if p[0].startswith("spi/") else p[0]) in names]
 
 
 def spi_parts(m, entries):
@@ -492,7 +525,10 @@ def main():
     b.add_argument("image")
     a = ap.parse_args()
     if a.cmd == "pack":
-        m = pack(a.out, a.btf, a.parts, a.kind, a.build, a.version)
+        try:
+            m = pack(a.out, a.btf, a.parts, a.kind, a.build, a.version)
+        except Refused as e:
+            sys.exit("refusing to pack:\n  " + "\n  ".join(e.problems))
         print(f"{a.out}: {describe(m, False)}")
     elif a.cmd == "check":
         try:

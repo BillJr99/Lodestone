@@ -19,17 +19,48 @@ impl Radio {
     /// One command from the UI.
     pub(super) async fn cmd(&mut self, c: RadioCmd) {
         let now = now_ms() as u32;
+        #[cfg(feature = "tx")]
+        self.tx.unkeys.take(&c); // TX-L1
         // The single-receiver command is the active slot's tune.
-        let c = if let RadioCmd::Tune(freq) = c { RadioCmd::TuneSlot { slot: self.active, freq } } else { c };
+        let managed = matches!(c, RadioCmd::TuneManaged { .. });
+        let c = match c {
+            RadioCmd::Tune(freq) => RadioCmd::TuneSlot { slot: self.active, freq },
+            RadioCmd::TuneManaged { slot, freq } => RadioCmd::TuneSlot { slot, freq },
+            other => other,
+        };
+        // Only a change to this receiver's selection can withdraw its sample.
+        // Slot parameters that actually retune pass through retune or param.
+        let bit = 1 << self.active;
+        let mon = if ferrite_core::watch::roles() { 1 } else { self.active };
+        let withdraw = match c {
+            RadioCmd::Active(a) => a % SLOTS as u8 != self.active,
+            RadioCmd::TuneSlot { slot, freq } if slot == self.active => {
+                let current = &self.slots[slot as usize];
+                current.freq != freq || current.clar != 0
+            }
+            RadioCmd::Monitor { slot, on } => slot == mon && on != (self.monitor & (1 << mon) != 0),
+            RadioCmd::Mute(m) => (m ^ self.user_mute) & bit != 0,
+            RadioCmd::SlotOff(m) => (m ^ self.user_off) & bit != 0,
+            #[cfg(feature = "tx")]
+            RadioCmd::Transmit { on: true, .. } | RadioCmd::TransmitData { on: true, .. } => true,
+            RadioCmd::Counter(true) | RadioCmd::Broadcast(BroadcastCmd::Fm(_) | BroadcastCmd::Am(_)) | RadioCmd::ToneSearch { on: true, .. }
+            | RadioCmd::Sweep { on: true, .. } | RadioCmd::Hf { on: true, .. } | RadioCmd::Crossband(Some(_)) => true,
+            RadioCmd::SatRx(f) => f != 0,
+            _ => false,
+        };
+        if withdraw { self.watch_absent(); }
         self.lease.note(&c, now); // MODE-3
         // Channel scans: the set, priorities, resume rule, start, and the frequencies the UI answers with; one
         // a stopped scan waited for is tuned now.
         if let Some((i, f)) = self.chans.cmd(&c, &mut self.scans, now) {
             self.slots[i].freq = f;
             self.live.slots[i].freq = f;
+            self.scan_look(i); // SCAN-28
+            self.route.withdraw(i as u8);
         }
         match c {
             RadioCmd::ScanChans { slot, .. } => {
+                self.chans_start(slot as usize % SLOTS); // SCAN-28
                 let sl = &mut self.live.slots[slot as usize % SLOTS];
                 (sl.scanning, sl.hits, sl.skips) = (true, 0, 0);
                 log(b"scan start (channels) slot ", slot as u32);
@@ -38,12 +69,18 @@ impl Radio {
             | RadioCmd::ScanPrio { .. }
             | RadioCmd::ScanResume { .. }
             | RadioCmd::ScanEntry { .. }
+            | RadioCmd::ScanEntryLook { .. }
             | RadioCmd::ScanEntryTx { .. } => {}
             RadioCmd::TuneSlot { slot, freq } => {
                 let i = slot as usize % SLOTS;
+                #[cfg(feature = "tx")]
+                if self.slots[i].managed || managed {
+                    self.tx.plan = None;
+                }
+                self.slots[i].managed = managed;
                 (self.slots[i].freq, self.slots[i].clar) = (freq, 0); // VFO-22: a retune clears the clarifier
                 self.scans[i].stop();
-                self.chans.off(i);
+                self.chans_off(i);
                 let sl = &mut self.live.slots[i];
                 (sl.freq, sl.scanning) = (freq, false);
                 if slot == self.active && self.hf.is_none() {
@@ -52,7 +89,13 @@ impl Radio {
                 self.retune(slot);
                 self.save.activity(now_ms());
             }
-            RadioCmd::SlotParam { slot, param, value } => self.param(slot, param, value),
+            RadioCmd::SlotParam { slot, param, value } => {
+                #[cfg(feature = "tx")]
+                if self.slots[slot as usize % SLOTS].managed {
+                    self.tx.plan = None;
+                }
+                self.param(slot, param, value);
+            }
             RadioCmd::Active(a) => {
                 self.active = a % SLOTS as u8;
                 if self.hf.is_none() {
@@ -70,7 +113,8 @@ impl Radio {
                     (0..SLOTS as u8).filter(|s| changed & 1 << s != 0).for_each(|s| self.retune(s));
                 }
             }
-            RadioCmd::PauseWatch(secs) => self.watcher.pause(now, secs),
+            // WATCH-16.3 (upstream `d2f54150`): the slot that transmitted (PTT B keys B) keeps listening with the active one
+            RadioCmd::PauseWatch(secs) => self.watcher.pause(now, secs, 1 << (self.live.tx.slot as usize % SLOTS)),
             RadioCmd::Scan { slot, on } => self.scan(slot, on),
             RadioCmd::ScanRangeSet { slot, what, f } => self.scan_range_set(slot, what, f),
             RadioCmd::ScanSkip { slot } => {
@@ -79,7 +123,7 @@ impl Radio {
                     self.chans.skip_once(i, &mut self.scans[i], now)
                 } else {
                     let r = Range { skipped: if self.preset_slot as usize == i { &self.preset_skips[..self.preset_n as usize] } else { &[] }, ..self.ranges[i] };
-                    self.scans[i].skip_once(&r, now)
+                    self.scans[i].skip_once(&scan::Walk::Range(r), now)
                 };
                 self.scan_out(i, o);
             }
@@ -89,12 +133,14 @@ impl Radio {
                     self.chans.dir(i, &mut self.scans[i], up, now)
                 } else {
                     let r = Range { skipped: if self.preset_slot as usize == i { &self.preset_skips[..self.preset_n as usize] } else { &[] }, ..self.ranges[i] };
-                    self.scans[i].dir(up, &r, now)
+                    self.scans[i].dir(up, &scan::Walk::Range(r), now)
                 };
                 self.scan_out(i, o);
             }
             RadioCmd::Monitor { slot, on } => self.monitor = self.monitor & !(1 << slot) | (on as u8) << slot,
-            RadioCmd::Mute(m) => self.user_mute = m,
+            RadioCmd::Mute(m) => {
+                self.user_mute = m;
+            }
             RadioCmd::SlotOff(m) => self.user_off = m,
             RadioCmd::ScanTx(on) => self.scan_tx = on,
             RadioCmd::ToneLevel(l) => self.tone_level = l.min(2),
@@ -149,7 +195,7 @@ impl Radio {
             RadioCmd::Broadcast(b) => {
                 self.seek_cancel(); // a station, AM or off ends a seek
                 // Errors: the UI shows no station. The cable log (TERM-28) says what the SI4732 did.
-                let r = broadcast(&mut self.si, b, self.si_opts).await;
+                let r = self.broadcast(b).await;
                 // BCR-2, BCR-5: FM's live report (frequency, signal, stereo, RDS) from here on; the tick polls it.
                 self.fm = match (b, &r) {
                     (BroadcastCmd::Off, _) | (BroadcastCmd::Am(_), _) | (_, Err(_)) => None,
@@ -203,17 +249,16 @@ impl Radio {
                     self.tune_chip(n, None).await;
                 }
                 self.seek_cancel();
-                let _ = broadcast(&mut self.si, BroadcastCmd::Off, self.si_opts).await;
+                let _ = self.broadcast(BroadcastCmd::Off).await;
                 let mut s = Steps::default();
                 self.path.safe(now_ms() as u32, &mut s);
                 self.run(&s).await;
-                speaker(false);
+                self.speaker(false, Why::Off);
                 log(b"shutdown: chips off at ms ", now_ms() as u32);
             }
             RadioCmd::Counter(on) => self.counter(on).await,
             RadioCmd::Lease => {} // MODE-3: renewed above (`Lease::note`)
             RadioCmd::Same(on) => self.same_on = on,
-            RadioCmd::Pager(baud) => self.pager.baud = baud, // DEC-23
             RadioCmd::DtmfRx(on) => self.dtmf_on = on,
             RadioCmd::Beep { hz, ms } => self.beep(hz, ms).await,
             RadioCmd::Chime { sound, level } => self.chime(sound, level).await,
@@ -280,12 +325,13 @@ impl Radio {
             }
             #[cfg(feature = "tx")]
             RadioCmd::TxPlan { tx, region, extend, confirmed } => {
-                let r = Region::ALL.get(region as usize).copied().unwrap_or(Region::Other);
-                self.tx.plan = Some((tx, r, extend, confirmed));
-                self.tx.region = Some((r, extend));
+                let r = Region::ALL.get((region & 0x7f) as usize).copied().unwrap_or(Region::Other);
+                self.tx.plan = Some((tx, r, extend, confirmed as u8 | (region >> 7) << 1));
+                if region & 0x80 == 0 {
+                    self.tx.region = Some((r, extend));
+                }
             }
             RadioCmd::SatRx(f) => self.sat_rx(f).await,
-            RadioCmd::AcarsRx(f) => self.acars_rx(f).await,
             RadioCmd::SatUp(f) => self.sat_up(f).await,
             RadioCmd::SatTone { tone, hd, power } => self.sat_tone(tone, hd, power),
             #[cfg(feature = "tx")]
@@ -315,10 +361,20 @@ impl Radio {
             }
             #[cfg(feature = "tx")]
             RadioCmd::TransmitData { slot, power, on } => self.transmit(slot, on, Some(power)).await,
+            #[cfg(feature = "tx")]
+            RadioCmd::DigiKey { id, power, requested_ms } => self.digi_key(id, power, requested_ms).await,
+            #[cfg(feature = "tx")]
+            RadioCmd::DigiUnkey(id) => self.digi_unkey(id).await,
             // Transmit code is out of this build: the UI refuses first (RX-only build).
             #[cfg(not(feature = "tx"))]
-            RadioCmd::Transmit { .. } | RadioCmd::TxCut { .. } | RadioCmd::TransmitData { .. } | RadioCmd::TxPlan { .. } => {}
-            RadioCmd::Tune(_) => {}
+            RadioCmd::Transmit { .. } | RadioCmd::TxCut { .. } | RadioCmd::TransmitData { .. } | RadioCmd::TxPlan { .. } | RadioCmd::DigiKey { .. } | RadioCmd::DigiUnkey(_) => {}
+            #[cfg(feature = "tx")]
+            RadioCmd::NearbyCheck { freq, token } => self.nearby_check(freq, token),
+            #[cfg(feature = "tx")]
+            RadioCmd::NearbyRelease(token) => Self::nearby_release(token),
+            #[cfg(not(feature = "tx"))]
+            RadioCmd::NearbyCheck { .. } | RadioCmd::NearbyRelease(_) => {}
+            RadioCmd::Tune(_) | RadioCmd::TuneManaged { .. } => {}
         }
     }
 }

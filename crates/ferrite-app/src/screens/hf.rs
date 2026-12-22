@@ -18,13 +18,13 @@ use super::groups::agc_text;
 use super::transmit::{self, HF_SLOT};
 use super::nav::Dest;
 use super::shared::*;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
 use crate::{App, Screen};
 use ferrite_core::freq::{mhz, Freq10};
 use ferrite_core::keys::Key;
-use ferrite_core::msg::{LiveAll, ModeLive, RadioCmd};
+use ferrite_core::msg::{LiveAll, ModeLive, RadioCmd, HF_SSB_FAILED};
 use ferrite_core::txplan::Refusal;
 use ferrite_ui::assets::*;
 use ferrite_ui::gfx::*;
@@ -39,9 +39,8 @@ pub const FM: u8 = 0;
 const NFM: u8 = 1;
 pub(crate) const AM: u8 = 2;
 pub(crate) const USB: u8 = 3;
-const LSB: u8 = 4;
-const CW: u8 = 5;
-const MODE_ORDER: [u8; 5] = [AM, USB, LSB, CW, FM];
+pub(crate) const LSB: u8 = 4;
+pub(crate) const CW: u8 = 5;
 
 pub fn mode_name(m: u8) -> &'static str {
     match m {
@@ -91,13 +90,16 @@ const HAM: [bool; BANDS.len()] = [
     false, false, true, true, false, true, false, false, true, false, true, false, true, true, false, true, true, true, true,
 ];
 
-/// Steps in 10 Hz: AM 1, 5, 9, 10 kHz; USB/LSB/CW 10, 50, 100 Hz, 1 kHz; chip 1 FM the home steps.
+/// Steps in 10 Hz: AM 1, 5, 9, 10 kHz; USB/LSB/CW 10, 100, 500 Hz, 1 kHz; chip 1 FM the home steps.
 const STEPS_AM: [u32; 4] = [100, 500, 900, 1_000];
-const STEPS_SSB: [u32; 4] = [1, 5, 10, 100];
+/// HF-12.2 (ferrite#437): 10 Hz, 100 Hz, 500 Hz, 1 kHz; the 25 Hz fine tune (BFO) does finer.
+const STEPS_SSB: [u32; 4] = [1, 10, 50, 100];
+/// The SSB steps' 100 Hz: the first step in USB, LSB and CW (HF-32.1, HF-34).
+pub(crate) const SSB_100HZ: u8 = 1;
 const STEPS_FM: [u32; 4] = [500, 1_000, 1_250, 2_500];
 const STEP_NAMES: [[&str; 4]; 3] = [
     ["1 kHz", "5 kHz", "9 kHz", "10 kHz"],
-    ["10 Hz", "50 Hz", "100 Hz", "1 kHz"],
+    ["10 Hz", "100 Hz", "500 Hz", "1 kHz"],
     ["5 kHz", "10 kHz", "12.5 kHz", "25 kHz"],
 ];
 /// Bandwidths: the SI4732's AM and SSB filters; chip 1 wide or narrow.
@@ -118,8 +120,6 @@ const KEY_GRID: [(&str, &str); 8] = [
     ("hold 7", "Recent"),
     ("hold 9", "Save"),
 ];
-/// HF-12: how long SIDE2's mode row shows.
-const PICK_MS: u32 = 1_500;
 
 /// HF-15: the mode badge's colour: sideband amber, CW violet, AM green, FM blue.
 fn mode_colour(m: u8) -> u16 {
@@ -190,32 +190,6 @@ fn band_strip(lcd: &mut impl Panel, band: Option<usize>, marker: i32) {
         lcd.text4(228 - rw, 148, r.as_bytes(), &UI_12, DIM, BG);
         let mw = text4_width(mid, &UI_12);
         lcd.text4(120 - mw / 2, 148, mid, &UI_12, DIM, BG);
-    });
-}
-
-/// HF-12: SIDE2's row of the modes this frequency allows, the one picked lit.
-#[inline(never)]
-fn mode_row(lcd: &mut impl Panel, h: &HfMem, patch: bool) {
-    // below the step and signal line (its field ends at y 120), so a new reading never cuts the box's top
-    ferrite_ui::canvas::banded(lcd, 0, 120, 240, 62, BG, |lcd| {
-        lcd.fill_r(8, 121, 224, 59, 4, BLUE);
-        lcd.fill_r(9, 122, 222, 57, 4, SURFACE);
-        lcd.text4(16, 136, b"MODE   SIDE2 next", &UI_12, SUB, SURFACE);
-        let modes = MODE_ORDER.iter().copied().filter(|&m| h.allowed(m, patch));
-        let n = modes.clone().count().max(1) as i32;
-        let bw = (208 - 4 * (n - 1)) / n;
-        for (i, m) in modes.enumerate() {
-            let x = 16 + i as i32 * (bw + 4);
-            let on = m == h.mode;
-            let c = if on { mode_colour(m) } else { LINE };
-            lcd.fill_r(x, 144, bw, 30, 3, c);
-            if !on {
-                lcd.fill_r(x + 1, 145, bw - 2, 28, 3, SURFACE);
-            }
-            let t = mode_name(m).as_bytes();
-            let tw = text4_width(t, &UI_15B);
-            lcd.text4(x + (bw - tw) / 2, 165, t, &UI_15B, if on { BG } else { SUB }, if on { c } else { SURFACE });
-        }
     });
 }
 
@@ -445,7 +419,7 @@ pub fn recall(app: &mut App, c: &crate::chan::Channel) {
     app.show_toast(b"HF mode", l.as_bytes(), false);
 }
 
-/// In HF mode now (the status bar, the Status page).
+/// In HF mode now (the status bar).
 pub(crate) fn in_hf(app: &App) -> bool {
     app.radio.mode == Mode::Hf
 }
@@ -471,7 +445,10 @@ pub fn transmit(app: &mut App) {
     }
 }
 
-/// The SSB patch load (0-100; 255 loaded, 254 none), as the Radio task reports it.
+/// What the screen and the readback say when a sideband did not start (HF-19).
+pub(crate) const SSB_FAILED: &str = "SSB failed. Tune to try again.";
+
+/// The SSB patch load (0-100; 255 loaded or none, [`HF_SSB_FAILED`] not started), as the Radio task reports it.
 fn loading(live: &LiveAll) -> u8 {
     match live.mode {
         ModeLive::Hf { loading, .. } => loading,
@@ -502,18 +479,22 @@ pub(crate) fn send(app: &mut App) {
     app.out.push(RadioCmd::Hf { freq: h.freq, mode: h.mode, on: true });
 }
 
-fn tune_to(app: &mut App, f: Freq10, mode: Option<u8>) {
+pub(crate) fn band_name_of(h: &HfMem) -> &'static str {
+    h.band().map_or("", |b| BANDS[b].0)
+}
+
+pub(crate) fn tune_to(app: &mut App, f: Freq10, mode: Option<u8>) {
     tune_vfo(app, f, mode, None)
 }
 
 /// A band's step the first time it is tuned (HF-34): MW 10 kHz in the Americas (region 0 US, 1 Canada) and
-/// 9 kHz elsewhere, LW 9 kHz, shortwave broadcast 5 kHz; SSB and CW bands 100 Hz (index 2).
+/// 9 kHz elsewhere, LW 9 kHz, shortwave broadcast 5 kHz; SSB and CW bands 100 Hz ([`SSB_100HZ`]).
 fn first_step(b: usize, region: u8) -> u8 {
     match BANDS[b].0 {
         "MW" if region <= 1 => 3,
         "LW" | "MW" => 2,
         _ if BANDS[b].4 == AM => 1,
-        _ => 2,
+        _ => SSB_100HZ,
     }
 }
 
@@ -573,8 +554,9 @@ const ROW_RECENT: u8 = 3;
 pub struct Hf {
     /// The SSB patch has finished loading (or there is none): HF-3.
     pub loaded: bool,
-    /// The options page and its row.
+    /// The options page and its row (also reused as the Modulation picker cursor when `mod_pick` is true).
     pub menu: bool,
+    pub mod_pick: bool,
     pub row: u8,
     /// Typing a frequency (`RadioUi::hf_entry`): how many digits, and the digits after the point + 1 (0: no point).
     pub n: u8,
@@ -587,7 +569,7 @@ pub struct Hf {
 
 impl Hf {
     pub fn new() -> Self {
-        Hf { loaded: false, menu: false, row: 0, n: 0, point: 0, heard: 0 }
+        Hf { loaded: false, menu: false, mod_pick: false, row: 0, n: 0, point: 0, heard: 0 }
     }
 
     fn put(self, app: &mut App) {
@@ -648,6 +630,7 @@ pub(crate) struct Shown {
     pub entry: Buf<24>,
     pub tx: bool,
     pub seeking: bool,
+    pub fault: &'static str,
 }
 
 /// The options' names, for the readback's rows.
@@ -712,6 +695,7 @@ impl Hf {
             entry: self.entry_text(app),
             tx: h.can_tx(),
             seeking: app.radio.hf_seeking,
+            fault: if pct == HF_SSB_FAILED { SSB_FAILED } else { "" },
         }
     }
 }
@@ -729,6 +713,9 @@ impl View for Hf {
     /// MENU-25: the options page, drawn in the shared options style (not while the patch loads or a frequency
     /// is being typed).
     fn options(self, app: &mut App) -> bool {
+        if self.mod_pick {
+            return false;
+        }
         if self.loaded && self.n == 0 {
             Hf { menu: true, row: 0, ..self }.put(app);
         }
@@ -744,7 +731,7 @@ impl View for Hf {
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(b"HF"); // HF-5
+        b.set(if self.mod_pick { b"HF MODE" } else { b"HF" }); // HF-5
     }
 
     fn key(self, app: &mut App, e: KeyEvent, _: &impl ChannelStore) {
@@ -752,6 +739,22 @@ impl View for Hf {
         if !self.loaded {
             if (e.key, e.press) == (Key::Exit, Short) {
                 app.back(); // HF-3: BACK during the load cancels, one level back
+            }
+            return;
+        }
+        if self.mod_pick {
+            use super::modulation::{self, Context};
+            match (e.key, e.press) {
+                (Key::Up | Key::Left, Short | Repeat) => Hf { row: modulation::move_row(self.row, -1, Context::Hf), ..self }.put(app),
+                (Key::Down | Key::Right, Short | Repeat) => Hf { row: modulation::move_row(self.row, 1, Context::Hf), ..self }.put(app),
+                (Key::Digit(d @ 1..=5), Short) => Hf { row: d - 1, ..self }.put(app),
+                (Key::Menu, Short) => {
+                    if modulation::confirm_hf(app, self.row) {
+                        Hf { mod_pick: false, ..self }.put(app);
+                    }
+                }
+                (Key::Exit, Short) => Hf { mod_pick: false, ..self }.put(app),
+                _ => {}
             }
             return;
         }
@@ -819,16 +822,10 @@ impl View for Hf {
                     }
                 }
             }
-            // HF-12: SIDE2 the next mode the frequency allows, its row shown for a moment
+            // SIDE2 opens the context-aware Modulation picker without changing the active mode until OK.
             (Key::Side(2), Short) => {
-                let i = MODE_ORDER.iter().position(|&m| m == h.mode).unwrap_or(0);
-                let patch = app.radio.ssb_patch;
-                let next = (1..=MODE_ORDER.len()).map(|k| MODE_ORDER[(i + k) % MODE_ORDER.len()]).find(|&m| h.allowed(m, patch));
-                if let Some(m) = next {
-                    app.set.hf.step = if matches!(m, USB | LSB | CW) { 2 } else { app.set.hf.step };
-                    tune_to(app, h.freq, Some(m));
-                }
-                app.radio.hf_pick_at = app.now.max(1);
+                let row = super::modulation::initial_row(app, super::modulation::Context::Hf);
+                Hf { mod_pick: true, row, ..self }.put(app);
             }
             // HF-12: * a narrower filter, # a wider one, stopping at either end
             (Key::Star | Key::Hash, Short) => {
@@ -865,6 +862,10 @@ impl View for Hf {
         if !self.loaded {
             return;
         }
+        if self.mod_pick {
+            Hf { row: super::modulation::move_row(self.row, d, super::modulation::Context::Hf), ..self }.put(app);
+            return;
+        }
         if self.menu {
             return self.option(app, d);
         }
@@ -878,7 +879,7 @@ impl View for Hf {
     }
 
     fn ptt(self, app: &mut App, down: bool) {
-        if !down {
+        if !down || self.mod_pick {
             return;
         }
         transmit(app); // HF-23, HF-24
@@ -920,7 +921,14 @@ impl View for Hf {
     fn render(self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
         let pct = loading(cx.live);
         let loading = self.patch_loading(app, cx.live);
-        app.new_page(lcd, Mix::new().h(&self.menu).get());
+        let page: u32 = if self.menu { 1 } else if self.mod_pick { 2 } else { 0 };
+        // ferrite#478: `page` mixes the key, so main (0) and the options (1) are different pages and the switch
+        // clears the content area; the raw number made 0 and 1 the same (`key | 1`).
+        app.page(lcd, page);
+        if self.mod_pick {
+            super::modulation::render(app, lcd, cx, super::modulation::Context::Hf, self.row);
+            return;
+        }
         let h = app.set.hf;
         if self.menu {
             let vals = option_values(&h);
@@ -978,25 +986,21 @@ impl View for Hf {
             w::field(lcd, 12, 140, 104, 119, 116, t.as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Left) });
             w::field(lcd, 152, 80, 104, 119, 116, su.as_bytes(), const { &w::st(&UI_12B, TEXT, BG, Align::Right) });
         }
-        // SIDE2's mode row for a moment (HF-12), over the band strip and the meter; else those.
         // HF-3, HF-19: the patch's progress in a box of the same place while it streams.
-        let picking = app.radio.hf_pick_at != 0 && app.now.wrapping_sub(app.radio.hf_pick_at) < PICK_MS;
         // DISP-25: a centre popup (the lock's) sits over the strip and the meter: they wait, or the meter paints
         // into it (black, Nov 3, 2026); its going redraws them
         let popup = app.toast.is_some_and(|t| t.center);
-        let covered = picking || loading || popup;
+        let covered = loading || popup;
         let marker = band_i.map_or(0, |b| strip_x(h.freq, BANDS[b].1, BANDS[b].2));
-        let shown = if loading { 2 } else { picking as u32 };
+        let shown = if loading { 2 } else { 0 };
         if !popup && app.dirty(R_TOP, Mix::new().h(&shown).h(&h.mode).h(&band_i.map_or(99, |b| b as u32)).h(&marker).get()) {
             if loading {
                 patch_box(lcd);
-            } else if picking {
-                mode_row(lcd, &h, app.radio.ssb_patch);
             } else {
                 band_strip(lcd, band_i, marker);
                 // the meter's row beside its segments, where the mode row was
                 lcd.fill(0, 158, 12, 8, BG);
-                lcd.fill(12 + w::METER_SEGS as i32 * 10, 158, 228 - w::METER_SEGS as i32 * 10, 8, BG);
+                lcd.fill(12 + w::METER_W, 158, 228 - w::METER_W, 8, BG);
             }
         }
         let lit = w::meter_level(rssi);
@@ -1014,9 +1018,6 @@ impl View for Hf {
                 }
             });
         }
-        if picking {
-            app.forget(R_SUB, 1);
-        }
         if covered {
             app.forget(R_SCROLL, 1);
         }
@@ -1031,10 +1032,13 @@ impl View for Hf {
             rec.push(b" ");
             rec.push(mode_name(m).as_bytes());
         }
-        if app.dirty(R_NOTE, Mix::new().b(ent.as_bytes()).b(rec.as_bytes()).get()) {
+        let failed = pct == HF_SSB_FAILED; // HF-19: in the recent list's place; a tune tries the load again
+        if app.dirty(R_NOTE, Mix::new().b(ent.as_bytes()).b(rec.as_bytes()).h(&failed).get()) {
             ferrite_ui::canvas::banded(lcd, 0, 184, 240, 16, BG, |lcd| {
                 if !ent.is_empty() {
                     lcd.text4(12, 196, ent.as_bytes(), &UI_12B, AMBER, BG);
+                } else if failed {
+                    lcd.text4(12, 196, SSB_FAILED.as_bytes(), &UI_12, AMBER, BG);
                 } else if !rec.is_empty() {
                     let x = lcd.text4(12, 196, b"Recent ", &UI_12, DIM, BG);
                     lcd.text4(12 + x, 196, rec.as_bytes(), &UI_12, TEXT, BG);
@@ -1055,17 +1059,19 @@ impl View for Hf {
         }
     }
 
-    fn hints(self, _: &App) -> Hints {
+    fn hints(self, _: &App) -> HintList {
         if !self.loaded {
-            Hints::new(&[("BACK", "Cancel")])
+            crate::hints!("BACK" "Cancel").list()
+        } else if self.mod_pick {
+            super::modulation::hints()
         } else if self.menu {
-            Hints::new(&[("Knob", "Change"), ("0", "Full menu"), ("BACK", "Back")])
+            crate::hints!("Knob" "Change", "0" "Full menu", "BACK" "Back").list()
         } else if self.n > 0 && self.point > 1 {
-            Hints::new(&[("*/OK", "Go"), ("BACK", "Cancel")]) // VFO-24
+            crate::hints!("*/OK" "Go", "BACK" "Cancel").list() // VFO-24
         } else if self.n > 0 {
-            Hints::new(&[("*", "Point"), ("OK", "Go"), ("BACK", "Cancel")])
+            crate::hints!("*" "Point", "OK" "Go", "BACK" "Cancel").list()
         } else {
-            Hints::new(&[("Knob", "Tune"), (ARROWS_LR, "Step"), ("Hold MENU", "More")])
+            crate::hints!("Knob" "Tune", LR "Step", "Hold MENU" "More").list()
         }
     }
 }
@@ -1114,7 +1120,10 @@ mod band_list_tests {
         assert_eq!(khz(b("MW"), 0), 10);
         assert_eq!(khz(b("MW"), 3), 9);
         assert_eq!(khz(b("LW"), 2), 9);
-        assert_eq!(STEPS_SSB[first_step(b("40 m"), 0) as usize], 10);
+        assert_eq!(STEPS_SSB[first_step(b("40 m"), 0) as usize], 10, "100 Hz in 10 Hz units");
+        // HF-12.2 (ferrite#437): the SSB steps, 500 Hz among them
+        assert_eq!(STEPS_SSB.map(|s| s * 10), [10, 100, 500, 1_000]);
+        assert_eq!(STEP_NAMES[1][2], "500 Hz");
         assert_eq!(STEPS_AM[HfMem::DEFAULT.step as usize], 500);
     }
 }

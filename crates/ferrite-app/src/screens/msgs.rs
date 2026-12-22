@@ -5,11 +5,10 @@
 //! (APRS-8).
 
 use super::lists::*;
-use super::log::wrap;
 use super::nav::Dest;
 use super::opts::Of;
 use super::shared::*;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::data::{Draft, Message, MsgState, Op};
 use crate::keys::{KeyEvent, Press};
@@ -28,7 +27,11 @@ pub struct Msgs {
     pub cur: Cursor,
     /// The selected message's page (C6).
     pub open: bool,
+    /// The current thread index when viewing threads.
+    pub thread_idx: Option<u16>,
 }
+
+crate::screens::shared::mix_fields!(Msgs { cur, open, thread_idx });
 
 const ALL: fn(u16) -> bool = |_| true;
 
@@ -50,18 +53,25 @@ struct Walk<'a> {
     pos: u16,
     k: u16,
     j: u16,
+    pages: u16,
+    left: u16,
 }
 
 impl<'a> Walk<'a> {
-    fn new(d: &'a dyn crate::data::Data) -> Self {
-        Walk { d, pos: 0, k: 0, j: 0 }
+    fn new(d: &'a dyn crate::data::Data, pages: u16) -> Self {
+        Walk { d, pos: 0, k: 0, j: 0, pages, left: pages }
     }
 
     /// The next page at or after `j`, with its age.
     fn page(&mut self) -> Option<(u16, u32)> {
+        if self.left == 0 {
+            return None;
+        }
         while self.j < self.d.events() {
-            if let Some(e) = self.d.event(self.j).filter(|e| e.src == crate::data::Src::Pocsag) {
-                return Some((self.j, e.ago_s));
+            if self.d.event_head(self.j).is_some_and(|(src, _)| src == crate::data::Src::Pocsag) {
+                if let Some(e) = self.d.event(self.j) {
+                    return Some((self.j, e.ago_s));
+                }
             }
             self.j += 1;
         }
@@ -72,7 +82,7 @@ impl<'a> Walk<'a> {
         let g = self.d.notices();
         let Some(r) = sel.checked_sub(g) else { return Some(At::Notice(sel)) };
         if r < self.pos {
-            (self.pos, self.k, self.j) = (0, 0, 0);
+            (self.pos, self.k, self.j, self.left) = (0, 0, 0, self.pages);
         }
         loop {
             let m = (self.k < self.d.messages()).then(|| self.d.message(self.k).map_or(crate::data::AGO_UNKNOWN, |m| m.ago_s));
@@ -87,7 +97,7 @@ impl<'a> Walk<'a> {
                 return Some(here);
             }
             match here {
-                At::Page(_) => self.j += 1,
+                At::Page(_) => (self.j, self.left) = (self.j + 1, self.left - 1),
                 _ => self.k += 1,
             }
             self.pos += 1;
@@ -97,32 +107,213 @@ impl<'a> Walk<'a> {
 
 /// The pages in the event log (DEC-22) and how many are unread.
 fn pages(d: &dyn crate::data::Data) -> (u16, u16) {
-    let (mut n, mut new) = (0, 0);
-    for e in (0..d.events()).filter_map(|i| d.event(i)).filter(|e| e.src == crate::data::Src::Pocsag) {
-        n += 1;
-        new += e.unread as u16;
-    }
-    (n, new)
+    d.page_counts()
 }
 
-/// The list's length: the notices, the messages and the pages.
-fn rows_of(d: &dyn crate::data::Data) -> u16 {
-    d.notices() + d.messages() + pages(d).0
+/// A thread's summary: the peer (callsign-SSID) and counts, derived from the message store (no copy of messages).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ThreadSummary {
+    /// The 10-byte peer (callsign-SSID) that identifies this thread.
+    pub peer: Buf<10>,
+    /// Index of the newest message in the thread (newest first).
+    pub newest: u16,
+    /// Number of messages in this thread.
+    pub count: u16,
+    /// Number of unread messages in this thread.
+    pub unread: u16,
+}
+
+/// The threads listed at once: a window of the thread list, so the scratch stack stays small however many
+/// callsigns the store holds (see [`window`]).
+pub const MAX_THREADS: usize = 12;
+
+/// The most messages one open thread lists, and the most the thread scan reads: the whole message ring (496 slots,
+/// `ferrite_core::layout`).
+pub const MAX_THREAD_MSGS: usize = 496;
+
+/// The unread inbound messages in the store. Every message belongs to a thread, so this is the sum of every
+/// thread's unread count: the badge and the open threads agree.
+pub(crate) fn unread_total(d: &dyn crate::data::Data) -> usize {
+    (0..d.messages().min(MAX_THREAD_MSGS as u16)).filter(|&i| d.message(i).is_some_and(|m| m.inbound && m.state == MsgState::Unread)).count()
+}
+
+/// A 16-bit hash of a peer, so the thread scan compares RAM and reads a stored message only on a match.
+fn peer_hash(p: &Buf<10>) -> u16 {
+    p.as_bytes().iter().fold(0x811c_u16, |h, &b| (h ^ u16::from(b)).wrapping_mul(0x0101).rotate_left(5))
+}
+
+/// Reads every message's peer hash into `h`: the one pass that touches each message once. Returns the count.
+fn hashes(d: &dyn crate::data::Data, h: &mut [u16; MAX_THREAD_MSGS]) -> usize {
+    let n = usize::from(d.messages()).min(MAX_THREAD_MSGS);
+    for (i, h) in h.iter_mut().enumerate().take(n) {
+        *h = d.message(i as u16).map_or(0, |m| peer_hash(&m.peer));
+    }
+    n
+}
+
+/// Whether message `i` is the first of its peer (no earlier message has the same peer).
+fn is_first(d: &dyn crate::data::Data, h: &[u16; MAX_THREAD_MSGS], i: usize) -> bool {
+    let Some(m) = d.message(i as u16) else { return false };
+    !(0..i).any(|j| h[j] == h[i] && d.message(j as u16).is_some_and(|o| o.peer == m.peer))
+}
+
+/// The summary of the thread message `i` starts (its peer's counts and newest message), and the newest one's age.
+fn summarize(d: &dyn crate::data::Data, h: &[u16; MAX_THREAD_MSGS], n: usize, i: usize) -> Option<(ThreadSummary, u32)> {
+    let first = d.message(i as u16)?;
+    let mut s = ThreadSummary { peer: first.peer, newest: i as u16, count: 0, unread: 0 };
+    let mut age = u32::MAX;
+    for j in 0..n {
+        if h[j] != h[i] {
+            continue;
+        }
+        let Some(m) = d.message(j as u16) else { continue };
+        if m.peer != first.peer {
+            continue;
+        }
+        s.count = s.count.saturating_add(1);
+        s.unread = s.unread.saturating_add(u16::from(m.inbound && m.state == MsgState::Unread));
+        if m.ago_s < age {
+            (age, s.newest) = (m.ago_s, j as u16);
+        }
+    }
+    Some((s, age))
+}
+
+/// How many threads (distinct callsign-SSIDs) the store holds.
+pub(crate) fn thread_count(d: &dyn crate::data::Data) -> usize {
+    let mut h = [0u16; MAX_THREAD_MSGS];
+    let n = hashes(d, &mut h);
+    (0..n).filter(|&i| is_first(d, &h, i)).count()
+}
+
+/// Group APRS messages into threads by callsign-SSID (M3 APRS): messages sharing the same 10-byte peer belong to
+/// one thread. The threads are ordered by their newest message, newest first, and returned a window at a time:
+/// window `w` holds threads `w * MAX_THREADS` on, so any number of callsigns fits a small stack. Each window is
+/// found by one pass that keeps the next `MAX_THREADS` threads after the previous window's last. No message data
+/// is copied; the summary holds only the peer and counts. Returns how many `out` holds.
+pub(crate) fn window(d: &dyn crate::data::Data, w: usize, out: &mut [ThreadSummary; MAX_THREADS]) -> usize {
+    let mut h = [0u16; MAX_THREAD_MSGS];
+    let n = hashes(d, &mut h);
+    let mut after: Option<(u32, u16)> = None;
+    let mut len = 0usize;
+    for _ in 0..=w {
+        let mut keys = [(0u32, 0u16); MAX_THREADS];
+        len = 0;
+        for i in 0..n {
+            if !is_first(d, &h, i) {
+                continue;
+            }
+            let Some((s, age)) = summarize(d, &h, n, i) else { continue };
+            let k = (age, s.newest);
+            if after.is_some_and(|a| k <= a) || len == MAX_THREADS && k >= keys[len - 1] {
+                continue;
+            }
+            // Insert in key order (a smaller age is a newer message, so the newest thread is first); a full
+            // window drops its largest key, the oldest of the candidates.
+            let mut at = if len == MAX_THREADS { len - 1 } else { len };
+            while at > 0 && keys[at - 1] > k {
+                (keys[at], out[at]) = (keys[at - 1], out[at - 1]);
+                at -= 1;
+            }
+            (keys[at], out[at]) = (k, s);
+            len = (len + 1).min(MAX_THREADS);
+        }
+        if len == 0 {
+            return 0;
+        }
+        after = Some(keys[len - 1]);
+    }
+    len
+}
+
+/// The first window of threads: the newest ones, newest first; see [`window`].
+#[cfg(test)]
+pub(crate) fn threads(d: &dyn crate::data::Data, stack: &mut [ThreadSummary; MAX_THREADS]) -> usize {
+    window(d, 0, stack)
+}
+
+/// The message indices in `thread`'s peer group, oldest first (so the thread opens in conversation order).
+pub(crate) fn thread_messages(d: &dyn crate::data::Data, peer: &Buf<10>, out: &mut [u16; MAX_THREAD_MSGS]) -> usize {
+    let mut n = 0usize;
+    for i in 0..d.messages() {
+        if let Some(m) = d.message(i) {
+            if m.peer == *peer && n < out.len() {
+                out[n] = i;
+                n += 1;
+            }
+        }
+    }
+    // Oldest first: larger age first (insertion sort, as `threads`).
+    let age = |k: u16| d.message(k).map_or(u32::MAX, |m| m.ago_s);
+    for i in 1..n {
+        for j in (1..=i).rev() {
+            if age(out[j - 1]) >= age(out[j]) {
+                break;
+            }
+            out.swap(j - 1, j);
+        }
+    }
+    n
+}
+
+/// The peer of thread `t` (the scratch stack is gone before the caller's message list is made).
+fn thread_peer(d: &dyn crate::data::Data, t: u16) -> Option<Buf<10>> {
+    let mut stack = [ThreadSummary { peer: Buf::new(), newest: 0, count: 0, unread: 0 }; MAX_THREADS];
+    let n = window(d, usize::from(t) / MAX_THREADS, &mut stack);
+    (usize::from(t) % MAX_THREADS < n).then(|| stack[usize::from(t) % MAX_THREADS].peer)
 }
 
 /// The stored message at list row `sel`, if it is one.
 fn msg_index(sel: u16, d: &dyn crate::data::Data) -> Option<u16> {
-    match Walk::new(d).at(sel) {
+    match Walk::new(d, pages(d).0).at(sel) {
         Some(At::Msg(k)) => Some(k),
         _ => None,
     }
 }
 
-/// The page at list row `sel` (its event index), if it is one (DEC-22).
-fn page_at(sel: u16, d: &dyn crate::data::Data) -> Option<u16> {
-    match Walk::new(d).at(sel) {
-        Some(At::Page(j)) => Some(j),
-        _ => None,
+/// The first thread row: the notices and pages above the threads (M3).
+fn thread_start(d: &dyn crate::data::Data) -> u16 {
+    d.notices() + pages(d).0
+}
+
+/// The stored message the cursor is on: the flat list row, or the `sel`th message of an open thread.
+fn msg_at(d: &dyn crate::data::Data, thread_idx: Option<u16>, sel: u16) -> Option<u16> {
+    match thread_idx {
+        None => msg_index(sel, d),
+        Some(t) => {
+            let peer = thread_peer(d, t)?;
+            let mut idx = [0u16; MAX_THREAD_MSGS];
+            let n = thread_messages(d, &peer, &mut idx);
+            (usize::from(sel) < n).then(|| idx[usize::from(sel)])
+        }
+    }
+}
+
+/// The row count of the view up: the thread list, or an open thread's messages.
+fn rows_count(d: &dyn crate::data::Data, thread_idx: Option<u16>) -> u16 {
+    match thread_idx {
+        None => {
+            thread_start(d) + thread_count(d) as u16
+        }
+        Some(t) => {
+            let Some(peer) = thread_peer(d, t) else { return 0 };
+            thread_messages(d, &peer, &mut [0u16; MAX_THREAD_MSGS]) as u16
+        }
+    }
+}
+
+
+
+/// What the Messages screen shows, as its page key (DISP-31): 0 the list, 1 a notice, 2 a message, 3 none there.
+fn open_page(m: Msgs, d: &dyn crate::data::Data) -> u8 {
+    if !m.open {
+        0
+    } else if m.thread_idx.is_none() && notice_at(m.cur.sel, d).is_some() {
+        1
+    } else if msg_at(d, m.thread_idx, m.cur.sel).and_then(|k| d.message(k)).is_some() {
+        2
+    } else {
+        3
     }
 }
 
@@ -194,7 +385,7 @@ fn compose(app: &mut App, store: &impl ChannelStore, to: &[u8]) {
 pub(crate) fn stop_or_resend(app: &mut App, store: &impl ChannelStore, stop: bool) {
     let Screen::Msgs(s) = app.screen else { return };
     let data = store.data();
-    let Some(k) = msg_index(s.cur.sel, data) else { return };
+    let Some(k) = msg_at(data, s.thread_idx, s.cur.sel) else { return };
     let Some(m) = data.message(k) else { return };
     if stop {
         let ok = data.request(Op::StopMessage(k));
@@ -213,8 +404,8 @@ pub(crate) fn stop_or_resend(app: &mut App, store: &impl ChannelStore, stop: boo
         return app.show_toast(b"Not sent", b"4 messages sending", false);
     }
     if data.request(Op::ResendMessage(k)) {
-        // the new one is the newest: the list's first row
-        app.screen = Screen::Msgs(Msgs { cur: Cursor::default(), ..s });
+        // the new one is the newest: back to the thread list's first row
+        app.screen = Screen::Msgs(Msgs { cur: Cursor::default(), open: false, thread_idx: None });
         app.show_toast(b"Message queued", m.peer.as_bytes(), false);
     } else {
         app.show_toast(b"Not sent", b"try again", false);
@@ -225,7 +416,7 @@ pub(crate) fn stop_or_resend(app: &mut App, store: &impl ChannelStore, stop: boo
 pub(crate) fn delete(app: &mut App, store: &impl ChannelStore) {
     let Screen::Msgs(s) = app.screen else { return };
     let data = store.data();
-    let Some(k) = msg_index(s.cur.sel, data) else { return };
+    let Some(k) = msg_at(data, s.thread_idx, s.cur.sel) else { return };
     let Some(m) = data.message(k) else { return };
     if !data.request(Op::DeleteMessage(k)) {
         return app.show_toast(b"Not deleted", b"try again", false);
@@ -233,11 +424,14 @@ pub(crate) fn delete(app: &mut App, store: &impl ChannelStore) {
     if m.inbound && m.state == MsgState::Unread {
         app.inbox = app.inbox.saturating_sub(1); // INBOX-3.1: one unread fewer
     }
-    let n = rows_of(data);
+    // `thread_idx` is an ordinal over the threads sorted by newest message, so a delete can
+    // reorder or remove the thread and the ordinal would land on a different peer. Delete returns
+    // to the grouped list (as resend does), never to the stale ordinal.
+    let n = rows_count(data, None);
     let mut cur = s.cur;
     cur.sel = cur.sel.min(n.saturating_sub(1));
     cur.top = cur.top.min(cur.sel);
-    app.screen = Screen::Msgs(Msgs { cur, open: false });
+    app.screen = Screen::Msgs(Msgs { cur, open: false, thread_idx: None });
     app.show_toast(b"Message deleted", m.peer.as_bytes(), false);
 }
 
@@ -258,9 +452,9 @@ impl View for Msgs {
     fn key(self, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
         use Press::*;
         let d = store.data();
-        let k = msg_index(self.cur.sel, d);
+        let k = msg_at(d, self.thread_idx, self.cur.sel);
         let m = k.and_then(|k| d.message(k));
-        let note = notice_at(self.cur.sel, d);
+        let note = if self.thread_idx.is_none() { notice_at(self.cur.sel, d) } else { None };
         match (e.key, e.press) {
             (Key::Up | Key::Down, Short | Repeat) => self.knob(app, if e.key == Key::Up { -1 } else { 1 }, store),
             (Key::Menu, Long) => {
@@ -272,16 +466,10 @@ impl View for Msgs {
                 };
                 app.open_screen(of.screen());
             }
-            // DEC-22: a page opens as the event log's detail, read there (INBOX-7) and in the badge
-            (Key::Menu, Short) if !self.open && page_at(self.cur.sel, d).is_some() => {
-                let Some(j) = page_at(self.cur.sel, d) else { return };
-                d.request(Op::Read(j));
-                if let Some(e) = d.event(j) {
-                    app.event_read(&e);
-                }
-                let mut log = super::log::Log::pages();
-                (log.cur, log.detail) = (Cursor { sel: j, top: j }, true);
-                app.open_screen(Screen::Log(log));
+            (Key::Menu, Short) if !self.open && self.thread_idx.is_none() && self.cur.sel >= thread_start(d) && self.cur.sel < rows_count(d, None) => {
+                // M3: OK on a thread row opens the thread (its messages in order).
+                let t = self.cur.sel - thread_start(d);
+                app.screen = Screen::Msgs(Msgs { cur: Cursor::default(), open: false, thread_idx: Some(t) });
             }
             (Key::Menu, Short) if !self.open && note.is_some() => {
                 d.notice_read(self.cur.sel); // APRS-6.4: not in the envelope's count, so nothing to take off
@@ -304,6 +492,10 @@ impl View for Msgs {
             }
             (Key::Hash, Short) if !self.open => compose(app, store, b""),
             (Key::Exit, Short) if self.open => app.screen = Screen::Msgs(Msgs { open: false, ..self }),
+            (Key::Exit, Short) if !self.open && self.thread_idx.is_some() => {
+                let sel = thread_start(d) + self.thread_idx.unwrap();
+                app.screen = Screen::Msgs(Msgs { cur: Cursor { sel, top: sel }, open: false, thread_idx: None });
+            }
             (Key::Exit, Short) => app.back(),
             _ => {}
         }
@@ -311,10 +503,10 @@ impl View for Msgs {
 
     fn knob(self, app: &mut App, d: i32, store: &impl ChannelStore) {
         let data = store.data();
-        let cur = self.cur.step(d, rows_of(data), ROWS2, &ALL);
-        if self.open && cur.sel != self.cur.sel && notice_at(cur.sel, data).is_some() {
+        let cur = self.cur.step(d, rows_count(data, self.thread_idx), ROWS2, &ALL);
+        if self.open && self.thread_idx.is_none() && cur.sel != self.cur.sel && notice_at(cur.sel, data).is_some() {
             data.notice_read(cur.sel);
-        } else if let Some(k) = msg_index(cur.sel, data).filter(|_| self.open && cur.sel != self.cur.sel) {
+        } else if let Some(k) = msg_at(data, self.thread_idx, cur.sel).filter(|_| self.open && cur.sel != self.cur.sel) {
             let unread = data.message(k).is_some_and(|m| m.inbound && m.state == MsgState::Unread);
             if data.request(Op::MessageRead(k)) && unread {
                 (app.inbox, app.log_unread) = (app.inbox.saturating_sub(1), app.log_unread.saturating_sub(1)); // INBOX-3.1, INBOX-7.1
@@ -325,7 +517,10 @@ impl View for Msgs {
 
     fn render(self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
         let data = cx.store.data();
-        app.page(lcd, self.open);
+        // DISP-31: the list, a notice, a message and "No such message" each draw their own regions, so each is its own
+        // page (ferrite#507: a message gone under the open page left its header and text behind the empty note)
+        let shape = open_page(self, data);
+        app.page(lcd, shape);
         if !app.gate((self, data.version(), cx.dev.clock_min)) {
             return;
         }
@@ -335,14 +530,17 @@ impl View for Msgs {
             state_text(m, tries, st)
         };
         if self.open {
-            let k = msg_index(self.cur.sel, data);
-            if let Some(n) = notice_at(self.cur.sel, data) {
-                return notice_page(app, lcd, cx.dev.clock_min, &n);
+            let k = msg_at(data, self.thread_idx, self.cur.sel);
+            if self.thread_idx.is_none() {
+                if let Some(n) = notice_at(self.cur.sel, data) {
+                    return notice_page(app, lcd, cx.dev.clock_min, &n);
+                }
             }
-            if k.and_then(|k| data.message(k)).is_none() {
+            let Some(m) = k.and_then(|k| data.message(k)) else {
                 app.empty(lcd, b"No such message", b"");
-            }
-            if let Some(m) = k.and_then(|k| data.message(k)) {
+                return;
+            };
+            {
                 let (mut time, mut st, mut age) = (Buf::<12>::new(), Buf::<16>::new(), Buf::<12>::new());
                 let c = row(&m, &mut time, &mut st);
                 age_text(m.ago_s, &mut age);
@@ -355,7 +553,7 @@ impl View for Msgs {
                     to.push(if m.inbound { b"Received" } else { b"Sent" });
                 }
                 let top = Row2 { tag: if m.inbound { b"From" } else { b"To" }, title: m.peer.as_bytes(), big: true, right: time.as_bytes(), sub: to.as_bytes(), ..Row2::default() };
-                if app.dirty(R_TOP, Mix::new().any(&top).get()) {
+                if app.dirty(R_TOP, Mix::new().h(&top).get()) {
                     row2(lcd, 22, &top, w::Cue::default());
                 }
                 let mut b = Buf::<40>::new();
@@ -371,25 +569,96 @@ impl View for Msgs {
             }
             return;
         }
+        if let Some(t) = self.thread_idx {
+            // M3 APRS: a thread open: its messages in order (oldest first).
+            let Some(peer) = thread_peer(data, t) else { return };
+            let mut idx = [0u16; MAX_THREAD_MSGS];
+            let n = thread_messages(data, &peer, &mut idx);
+            let new = (0..n).filter(|&i| data.message(idx[i]).is_some_and(|m| m.inbound && m.state == MsgState::Unread)).count();
+            let mut l = Buf::<24>::new();
+            let _ = uwrite!(l, "{} {}", n, if n == 1 { "message" } else { "messages" });
+            if new > 0 {
+                let _ = uwrite!(l, " \u{b7} {} new", new);
+            }
+            app.list_head(lcd, l.as_bytes(), b"");
+            let n16 = n as u16;
+            let rows = self.cur.rows(n16, ROWS2, &ALL, |r, i| {
+                let k = idx[i as usize];
+                if let Some(m) = data.message(k) {
+                    let (mut time, mut st) = (Buf::<12>::new(), Buf::<16>::new());
+                    let c = row(&m, &mut time, &mut st);
+                    let mut sub = Buf::<84>::new();
+                    if let Some(k2) = cx.store.data().contact_of(m.peer.as_bytes()) {
+                        sub.push(k2.name.as_bytes());
+                        sub.push(" \u{b7} ".as_bytes());
+                    }
+                    sub.push(m.text.as_bytes());
+                    let r2 = Row2 {
+                        tag: if m.inbound { b"From" } else { b"To" },
+                        title: m.peer.as_bytes(),
+                        big: true,
+                        right: time.as_bytes(),
+                        sub: sub.as_bytes(),
+                        sub_right: st.as_bytes(),
+                        sub_c: if matches!(m.state, MsgState::Failed | MsgState::Rejected) { c } else { 0 },
+                        dot: m.state == MsgState::Unread,
+                        selected: i == self.cur.sel,
+                        ..Row2::default()
+                    };
+                    app.row2(lcd, r, &r2);
+                }
+            });
+            app.rows_end(lcd, rows, ROWS2, ROW2_H);
+            app.list_cue(lcd, self.cur, n16, ROWS2, ROW2_H, rows, &ALL);
+            if n16 == 0 {
+                app.empty(lcd, b"No messages", b"# writes one");
+            }
+            return;
+        }
         let g = data.notices();
         let (pn, pnew) = pages(data);
-        let n = g + data.messages() + pn;
-        let new = (0..data.messages()).filter(|&i| data.message(i).is_some_and(|m| m.state == MsgState::Unread)).count()
+        // M3 APRS: the list rows are the notices, the pages and one row per thread (by callsign-SSID).
+        // Only the window of threads the visible rows fall in is held (see `window`).
+        let mut stack = [ThreadSummary { peer: Buf::new(), newest: 0, count: 0, unread: 0 }; MAX_THREADS];
+        let (mut stack_w, mut stack_n) = (usize::MAX, 0usize);
+        let n = usize::from(g + pn) + thread_count(data);
+        let new = unread_total(data)
             + (0..g).filter(|&i| data.notice(i).is_some_and(|m| m.unread)).count()
             + pnew as usize;
-        let mut walk = Walk::new(data);
+        let mut walk = Walk::new(data, pn);
         let mut l = Buf::<24>::new();
         let _ = uwrite!(l, "{} {}", n, if n == 1 { "message" } else { "messages" });
         if new > 0 {
             let _ = uwrite!(l, " \u{b7} {} new", new);
         }
         app.list_head(lcd, l.as_bytes(), b"");
-        let rows = self.cur.rows(n, ROWS2, &ALL, |r, i| {
+        let n16 = n as u16;
+        let rows = self.cur.rows(n16, ROWS2, &ALL, |r, i| {
             if let Some(m) = notice_at(i, data) {
                 // APRS-6.4: a message to everyone: its addressee as the tag, the sender, how long ago
                 let mut time = Buf::<12>::new();
                 clock_text(cx.dev.clock_min, m.ago_s, &mut time);
                 let r2 = Row2 { tag: m.to.as_bytes(), title: m.from.as_bytes(), big: true, right: time.as_bytes(), sub: m.text.as_bytes(), dot: m.unread, selected: i == self.cur.sel, ..Row2::default() };
+                return app.row2(lcd, r, &r2);
+            }
+            if i >= g + pn {
+                // A thread row: its callsign-SSID, message count and unread mark.
+                let k = usize::from(i - g - pn);
+                if stack_w != k / MAX_THREADS {
+                    (stack_w, stack_n) = (k / MAX_THREADS, window(data, k / MAX_THREADS, &mut stack));
+                }
+                if k % MAX_THREADS >= stack_n {
+                    return;
+                }
+                let t = &stack[k % MAX_THREADS];
+                let (mut right, mut sub) = (Buf::<10>::new(), Buf::<84>::new());
+                let _ = uwrite!(right, "{}", t.count);
+                if t.count == 1 {
+                    sub.set(b"1 message");
+                } else {
+                    let _ = uwrite!(sub, "{} messages", t.count);
+                }
+                let r2 = Row2 { tag: t.peer.as_bytes(), title: t.peer.as_bytes(), big: true, right: right.as_bytes(), sub: sub.as_bytes(), dot: t.unread > 0, selected: i == self.cur.sel, ..Row2::default() };
                 return app.row2(lcd, r, &r2);
             }
             let at = walk.at(i);
@@ -433,17 +702,17 @@ impl View for Msgs {
             }
         });
         app.rows_end(lcd, rows, ROWS2, ROW2_H);
-        app.list_cue(lcd, self.cur, n, ROWS2, ROW2_H, rows, &ALL);
-        if n == 0 {
+        app.list_cue(lcd, self.cur, n16, ROWS2, ROW2_H, rows, &ALL);
+        if n16 == 0 {
             app.empty(lcd, b"No messages", b"# writes one");
         }
     }
 
-    fn hints(self, _: &App) -> Hints {
+    fn hints(self, _: &App) -> HintList {
         if self.open {
-            Hints::new(&[("OK", "Reply"), (ARROWS_UD, "Next"), ("BACK", "List")])
+            crate::hints!("OK" "Reply", UD "Next", "BACK" "List").list()
         } else {
-            Hints::new(&[("OK", "Open"), ("#", "New"), ("Hold MENU", "More")])
+            crate::hints!("OK" "Open", "#" "New", "Hold MENU" "More").list()
         }
     }
 }
@@ -457,7 +726,7 @@ fn notice_page(app: &mut App, lcd: &mut impl Panel, clock_min: Option<u16>, n: &
     sub.push(b"To ");
     sub.push(n.to.as_bytes());
     let top = Row2 { tag: b"From", title: n.from.as_bytes(), big: true, right: time.as_bytes(), sub: sub.as_bytes(), ..Row2::default() };
-    if app.dirty(R_TOP, Mix::new().any(&top).get()) {
+    if app.dirty(R_TOP, Mix::new().h(&top).get()) {
         row2(lcd, 22, &top, w::Cue::default());
     }
     let mut b = Buf::<40>::new();
@@ -474,8 +743,8 @@ fn notice_page(app: &mut App, lcd: &mut impl Panel, clock_min: Option<u16>, n: &
 
 /// Multi-tap letters per digit (KEY-12); 1 has the punctuation, the same marks as predictive's (TEXT-2.1).
 const TAPS: [&[u8]; 10] = [b" 0", b".,?!'/-@:+1", b"abc2", b"def3", b"ghi4", b"jkl5", b"mno6", b"pqrs7", b"tuv8", b"wxyz9"];
-/// The same key again within this many ms changes the last letter instead of adding one.
-pub const TAP_MS: u32 = 1000;
+// The same key again within text entry's TAP_MS changes the last letter instead of adding one.
+use super::text::TAP_MS;
 /// APRS limits: an addressee of 9, a message of 67 characters.
 const TO_MAX: usize = 9;
 const TEXT_MAX: usize = 67;
@@ -493,7 +762,7 @@ pub struct Compose {
     pub field: u8,
     /// Multi-tap: 0 lower case, 1 capitals, 2 digits (# cycles).
     pub case: u8,
-    /// The last multi-tap key (its digit + 1, 0 none), how often it was tapped, and when (ms / 64).
+    /// The last multi-tap key (its digit + 1, 0 none), the place on it of the letter typed, and when (milliseconds).
     pub key: u8,
     pub taps: u8,
     pub at: u16,
@@ -1002,7 +1271,7 @@ impl View for Compose {
         }
         let data = store.data();
         let mut d = data.draft();
-        let now = (app.now / 64) as u16;
+        let now = app.now as u16;
         let to = s.field == 0;
         // the field being typed in, as one buffer
         let mut cur: Buf<67> = if to { Buf::from(d.to.as_bytes()) } else { text_of(app, store, s) };
@@ -1010,28 +1279,29 @@ impl View for Compose {
         s.punct = 0; // 1 starts a new mark after anything else (a BACK, too)
         match (e.key, e.press) {
             (Key::Digit(k), Short) => {
-                let set = TAPS[k as usize];
-                let ch = |taps: u8| {
-                    let c = if s.case == 2 { b'0' + k } else { set[taps as usize % set.len()] };
-                    if s.case == 1 || to { c.to_ascii_uppercase() } else { c }
-                };
+                let set = if s.case == 2 { super::text::legend(2, k) } else { TAPS[k as usize % 10] };
+                let again = s.key == k + 1 && now.wrapping_sub(s.at) < TAP_MS as u16 && s.case != 2 && !cur.is_empty();
+                let caps = s.case == 1 || to;
                 // the recipient takes capitals, digits and "-" only
-                let ok = |c: u8| !to || c.is_ascii_alphanumeric() || c == b'-';
-                let again = s.key == k + 1 && now.wrapping_sub(s.at) < (TAP_MS / 64) as u16 && s.case != 2 && !cur.is_empty();
-                s.taps = if again { s.taps.wrapping_add(1) } else { 0 };
-                while !ok(ch(s.taps)) {
-                    s.taps = s.taps.wrapping_add(1);
-                }
+                let (i, c) = super::text::letter(set, if again { s.taps as usize + 1 } else { 0 }, &|c| {
+                    let c = if caps { c.to_ascii_uppercase() } else { c };
+                    (!to || c.is_ascii_alphanumeric() || c == b'-').then_some(c)
+                });
                 if again {
                     pop(&mut cur);
-                    cur.push(&[ch(s.taps)]);
-                } else if cur.len() < max {
-                    cur.push(&[ch(s.taps)]);
-                } else if !to {
-                    refuse_full(app, s);
                 }
-                s.key = k + 1;
-                s.at = now;
+                if cur.len() < max {
+                    cur.push(&[c]);
+                    s.taps = i;
+                    s.key = k + 1;
+                    s.at = now;
+                } else {
+                    // A refused tap must never replace the last accepted character.
+                    s.key = 0;
+                    if !to {
+                        refuse_full(app, s);
+                    }
+                }
             }
             // APRS-17.8: V/M sends a beacon; the draft stays as it is
             (Key::VfoMem, Short) => return super::opts::beacon_now(app, store),
@@ -1115,7 +1385,7 @@ impl View for Compose {
 
     fn tick(self, app: &mut App, _: &LiveAll) {
         // The pending letter is kept once the tap time has passed: its underline goes.
-        if self.key != 0 && ((app.now / 64) as u16).wrapping_sub(self.at) >= (TAP_MS / 64) as u16 {
+        if self.key != 0 && (app.now as u16).wrapping_sub(self.at) >= TAP_MS as u16 {
             app.screen = Screen::Compose(Compose { key: 0, ..self });
         }
     }
@@ -1225,8 +1495,9 @@ impl View for Compose {
         }
         let callsign = cx.store.data().callsign();
         let marks = pred && self.field == 1 && keys.is_empty() && self.punct > 0;
-        let strip = (pred, self.field, keys, self.pick, self.pcase, self.case, callsign, quick_list, head, self.list & SVC, (marks, self.punct, full.is_empty()));
-        if app.dirty(R_NOTE, Mix::new().any(&strip).get()) {
+        let strip = Mix::new().h(&pred).h(&self.field).h(&keys).h(&self.pick).h(&self.pcase).h(&self.case).h(&callsign);
+        let strip = strip.h(&quick_list).h(&head).h(&(self.list & SVC)).h(&(marks, self.punct, full.is_empty()));
+        if app.dirty(R_NOTE, strip.get()) {
             let y = 236;
             ferrite_ui::canvas::banded(lcd, 0, y, 240, 60, BG, |lcd| {
                 if pred && self.field == 1 && !keys.is_empty() {
@@ -1277,16 +1548,16 @@ impl View for Compose {
         }
     }
 
-    fn hints(self, app: &App) -> Hints {
+    fn hints(self, app: &App) -> HintList {
         let pred = self.pred(app) && self.field == 1;
         if self.field == 0 && self.list & LISTED != 0 {
-            Hints::new(&[("Knob", "Pick"), ("OK", "Use"), (ARROWS_LR, "Group")]) // APRS-38
+            crate::hints!("Knob" "Pick", "OK" "Use", LR "Group").list() // APRS-38
         } else if self.field == 0 {
-            Hints::new(&[("OK", "Next"), ("#", "Case"), ("BACK", "Delete")])
+            crate::hints!("OK" "Next", "#" "Case", "BACK" "Delete").list()
         } else if pred && !app.text.is_empty() {
-            Hints::new(&[("Knob", "Word"), ("*", "Space"), ("#", "abc")]) // TEXT-11
+            crate::hints!("Knob" "Word", "*" "Space", "#" "abc").list() // TEXT-11
         } else if pred && self.list & LISTED != 0 {
-            Hints::new(&[("Knob", "Pick"), ("OK", "Insert"), ("*", "Write")]) // TEXT-6.1
+            crate::hints!("Knob" "Pick", "OK" "Insert", "*" "Write").list() // TEXT-6.1
         } else {
             // TEXT-10: # names the mode it goes to: abc, ABC, 123, T9 (a service's message: back to abc)
             let next = match (pred, self.case) {
@@ -1297,7 +1568,7 @@ impl View for Compose {
                 (false, _) => "T9",
             };
             let ok = if self.quick_edit_on() { ("OK", "Keep") } else { ("OK", "Send") };
-            if pred { Hints::new(&[ok, ("1", "Mark"), ("#", next)]) } else { Hints::new(&[ok, ("#", next), ("BACK", "Delete")]) }
+            if pred { HintList::new(&[ok, ("1", "Mark"), ("#", next)]) } else { HintList::new(&[ok, ("#", next), ("BACK", "Delete")]) }
         }
     }
 }
@@ -1522,6 +1793,8 @@ pub struct QuickMsgs {
     pub cur: Cursor,
 }
 
+crate::screens::shared::mix_fields!(QuickMsgs { cur });
+
 impl View for QuickMsgs {
     fn name(self) -> &'static str {
         "Quick messages"
@@ -1578,7 +1851,7 @@ impl View for QuickMsgs {
         app.list_cue(lcd, self.cur, crate::words::QUICK as u16, ROWS2, ROW2_H, rows, &ALL);
     }
 
-    fn hints(self, _: &App) -> Hints {
-        Hints::new(&[("OK", "Edit"), ("#", "Factory"), ("BACK", "Back")])
+    fn hints(self, _: &App) -> HintList {
+        crate::hints!("OK" "Edit", "#" "Factory", "BACK" "Back").list()
     }
 }

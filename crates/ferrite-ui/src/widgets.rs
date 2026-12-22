@@ -286,6 +286,9 @@ pub fn freq3(f: Freq10) -> Buf<12> {
 /// The S-meter: 20 segments 8 px wide on a 10 px pitch, 8 px tall. Only segments between the old and new
 /// level are drawn (None: all of them).
 pub const METER_SEGS: u8 = 20;
+/// The meter's width: the last segment ends 8 px after its 10 px step (ferrite#430: clearing 200 px cut into the
+/// label beside it).
+pub const METER_W: i32 = (METER_SEGS as i32 - 1) * 10 + 8;
 pub fn meter(lcd: &mut impl Panel, x: i32, y: i32, old: Option<u8>, lit: u8, on: u16, bg: u16) {
     let (a, b) = match old {
         Some(o) => (o.min(lit), o.max(lit)),
@@ -293,7 +296,7 @@ pub fn meter(lcd: &mut impl Panel, x: i32, y: i32, old: Option<u8>, lit: u8, on:
     };
     if old.is_none() {
         // the whole meter in one band: the gaps' background and every segment (DISP-25)
-        crate::canvas::banded(lcd, x, y, METER_SEGS as i32 * 10, 8, bg, |band| meter_segs(band, x, y, 0, METER_SEGS, lit, on));
+        crate::canvas::banded(lcd, x, y, METER_W, 8, bg, |band| meter_segs(band, x, y, 0, METER_SEGS, lit, on));
     } else {
         meter_segs(lcd, x, y, a, b, lit, on);
     }
@@ -620,20 +623,20 @@ pub struct Row<'a> {
 }
 
 #[cfg_attr(feature = "clipcheck", track_caller)]
-pub fn list_row(lcd: &mut impl Panel, y: i32, h: i32, r: &Row, cue: Cue, big: bool) {
+pub fn list_row(lcd: &mut impl Panel, y: i32, h: i32, r: &Row, cue: Cue) {
     clip_site!();
     crate::canvas::banded(lcd, 0, y, 240, h, BG, |b| {
-        list_row_now(b, y, h, r, big);
+        list_row_now(b, y, h, r);
         cue.draw(b);
     });
 }
 
-fn list_row_now(lcd: &mut impl Panel, y: i32, h: i32, r: &Row, big: bool) {
+fn list_row_now(lcd: &mut impl Panel, y: i32, h: i32, r: &Row) {
     let bg = if r.selected { BLUE } else { BG };
     let (fg, sub) = if r.selected { (BLUE_FG, BLUE_FG) } else { (if r.grey { DIM } else { TEXT }, SUB) };
-    // The menus' rows (DISP-6) are in the 14 px font, names and values.
-    let nf: &Font4 = if big { &UI_14 } else { &UI_12 };
-    let base = if big { y + h / 2 + 6 } else { y + h / 2 + 5 };
+    // The menus' rows (DISP-6) are in the 12 px font, names and values (lode-slim-37).
+    let nf: &Font4 = &UI_12;
+    let base = y + h / 2 + 5;
     let nbase = base;
     let x = if let Some(n) = r.num {
         field(lcd, 0, 25, y, y + h, nbase, &[b'0' + n % 10], &st(nf, sub, bg, Align::Center));
@@ -657,8 +660,8 @@ fn list_row_now(lcd: &mut impl Panel, y: i32, h: i32, r: &Row, big: bool) {
     lcd.fill(232, y, 8, h, bg);
 }
 
-/// How a label + value row is laid out. One drawer ([`kv`]) for every "label: value" row: the Status page and
-/// the system pages ([`KV_STATUS`]), detail pages ([`KV_DETAIL`]) and a pair on a card ([`KV_PAIR`]).
+/// How a label + value row is laid out. One drawer ([`kv`]) for every "label: value" row: the system pages
+/// ([`KV_STATUS`]), detail pages ([`KV_DETAIL`]) and a pair on a card ([`KV_PAIR`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KvStyle {
     /// Where the value starts; it runs to x = 232.
@@ -673,7 +676,7 @@ pub struct KvStyle {
     pub wrap: bool,
 }
 
-/// The Status page: value at the right, a line under each row.
+/// The system pages: value at the right, a line under each row.
 pub const KV_STATUS: KvStyle = KvStyle { vx: 108, right: true, base: 0, line: true, wrap: false };
 /// A detail page (the AprsStation mock-up): value from x = 68, on two lines when it needs them.
 pub const KV_DETAIL: KvStyle = KvStyle { vx: 68, right: false, base: 13, line: true, wrap: true };
@@ -877,6 +880,8 @@ pub struct StatusBar {
     pub watch: u8,
     /// VOX on (0 8 2, SBAR-25): `VOX` in amber after TW/DW, as speech can key the radio.
     pub vox: bool,
+    /// Remote keys on (0 9 2 5): `RMT` in amber after VOX, as a phone or PC can press keys.
+    pub rmt: bool,
     /// A speaker mic plugged in (SND-12, SBAR-26): `SPK` after VOX, so it's clear which mic is live.
     pub spk: bool,
     pub inbox: u8,
@@ -917,8 +922,8 @@ pub const SAT_TEXT: u16 = 0x8000;
 
 impl StatusBar {
     fn left_eq(&self, o: &Self) -> bool {
-        (self.name, self.locked, self.lock_ptt, self.scan, self.watch, self.vox, self.spk, self.inbox, self.alert, self.alerts_paused)
-            == (o.name, o.locked, o.lock_ptt, o.scan, o.watch, o.vox, o.spk, o.inbox, o.alert, o.alerts_paused)
+        (self.name, self.locked, self.lock_ptt, self.scan, self.watch, self.vox, self.rmt, self.spk, self.inbox, self.alert, self.alerts_paused)
+            == (o.name, o.locked, o.lock_ptt, o.scan, o.watch, o.vox, o.rmt, o.spk, o.inbox, o.alert, o.alerts_paused)
     }
 
     fn right_eq(&self, o: &Self) -> bool {
@@ -965,6 +970,7 @@ impl StatusBar {
             + if self.scan { 21 + gap } else { 0 }
             + if self.watch >= 2 { 14 + gap } else { 0 }
             + if self.vox { text4_width(b"VOX", &UI_12) + gap } else { 0 }
+            + if self.rmt { text4_width(b"RMT", &UI_12) + gap } else { 0 }
             + if self.spk { text4_width(b"SPK", &UI_12) + gap } else { 0 }
             + if self.inbox > 0 { 14 + text4_width(count.as_bytes(), &UI_12B) + gap } else { 0 }
             + if self.alerts_paused { 11 + gap } else { 0 };
@@ -995,13 +1001,20 @@ impl StatusBar {
             field(lcd, x, w + gap, y0, y1, base, b"VOX", const { &st(&UI_12, AMBER, BG, Align::Left) });
             x += w + gap;
         }
+        // Remote keys on, in amber: a client can press the radio's keys (never PTT).
+        if self.rmt {
+            let w = text4_width(b"RMT", &UI_12);
+            field(lcd, x, w + gap, y0, y1, base, b"RMT", const { &st(&UI_12, AMBER, BG, Align::Left) });
+            x += w + gap;
+        }
         // SBAR-26: a speaker mic plugged in, in grey (a state, not a warning).
         if self.spk {
             let w = text4_width(b"SPK", &UI_12);
             field(lcd, x, w + gap, y0, y1, base, b"SPK", const { &st(&UI_12, SUB, BG, Align::Left) });
             x += w + gap;
         }
-        if self.inbox > 0 {
+        // The marks after RMT only draw where they fit: RMT is the warning, so it keeps its place and they yield.
+        if self.inbox > 0 && x + 14 + text4_width(count.as_bytes(), &UI_12B) <= x_end {
             let c = if self.alert { RED } else { SUB };
             lcd.fill(x, y0, 14, y1, BG);
             envelope(lcd, x, 5, c);
@@ -1010,7 +1023,7 @@ impl StatusBar {
             field(lcd, x, w, y0, y1, base, count.as_bytes(), &st(&UI_12B, if self.alert { RED } else { TEXT }, BG, Align::Left));
             x += w;
         }
-        if self.alerts_paused {
+        if self.alerts_paused && x + gap + 11 <= x_end {
             lcd.fill(x, y0, gap, y1, BG);
             x += gap;
             lcd.fill(x, y0, 11, y1, BG);
@@ -1143,6 +1156,23 @@ mod tests {
         assert_eq!(fit(s, &UI_12, 1000), s);
         assert_eq!(fit(s, &UI_12, 14), "A·".as_bytes()); // never half a middle dot
         assert_eq!(fit(s, &UI_12, 0), b"");
+    }
+
+    /// UPD-31, HOME-4 (ferrite#636, upstream `56a914b6`): a shorter name clears a longer one in the same field.
+    /// Lodestone has no name-font SPI part and no `names::usable` fallback: `field` measures, cuts and clears
+    /// with `st.f`, the font that draws, so the upstream fault (cleared by the name font's widths while drawing
+    /// in UI_15B) cannot happen here. This test pins the invariant; no production change.
+    #[test]
+    fn a_shorter_name_clears_a_longer_one_in_a_name_field() {
+        fn name(fb: &mut FrameBuffer, s: &[u8]) {
+            field(fb, 8, 224, 43, 76, 70, fit(s, &NAME_26, 224), &st(&NAME_26, TEXT, BG, Align::Left));
+        }
+        let (mut fb, mut fresh) = (FrameBuffer::new(), FrameBuffer::new());
+        name(&mut fb, b"ISS SSTV 70cmR3");
+        name(&mut fb, b"ISS Repeater");
+        name(&mut fresh, b"ISS Repeater");
+        let stale = (43..76).flat_map(|y| (0..240).map(move |x| (x, y))).filter(|&(x, y)| fb.at(x, y) != fresh.at(x, y)).count();
+        assert_eq!(stale, 0, "pixels of the longer name left behind");
     }
 
     #[test]
@@ -1302,7 +1332,7 @@ mod tests {
         hint_bar(&mut fb, &[("Hold ABC", "Edit"), ("OK", "Quick"), (LEFT, "Band")]);
         hint_bar(&mut fb, &[(UP, ""), ("Knob", "Change")]);
         toast(&mut fb, b"VE3KPW-9", b"On my way", true);
-        list_row(&mut fb, 41, 22, &Row { num: Some(1), name: b"Squelch", value: b"4", dot: true, selected: true, grey: false }, Cue::default(), false);
+        list_row(&mut fb, 41, 22, &Row { num: Some(1), name: b"Squelch", value: b"4", dot: true, selected: true, grey: false }, Cue::default());
         kv(&mut fb, 20, 18, &KV_STATUS, b"Transmit", b"Ready", GREEN, false, Cue::default());
         help_box(&mut fb, 265, 33, b"Audio opens above this level. Home: SIDE1 + knob.", b"MENU 1");
         edit_cell(&mut fb, 161, 85, 72, 31, b"Tone", b"T 100.0", true, false);

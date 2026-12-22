@@ -25,7 +25,7 @@ pub const APRS_SLOT: u8 = 2;
 
 /// APRS-4: the heard list holds this many stations, in the APRS task's RAM only (never flash: it changes every
 /// few minutes on a busy frequency). The oldest heard goes when a new one comes; power off empties it.
-pub const HEARD_MAX: u16 = 50; // 20 until decision 246
+pub const HEARD_MAX: u16 = 40; // Full digipeater RAM fallback; 50 until this change.
 
 /// The APRS settings kept with the APRS store (0 5 6 1 - 0 5 6 4, 0 5 9 1, 0 5 4, 0 5 9 5, 0 5 7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -41,7 +41,7 @@ pub struct AprsCfg {
     /// The path beacons and messages ask for (0 5 9 1): an index into [`PATHS`].
     pub path: u8,
     /// The digipeater (0 5 7, APRS-12, APRS-26): bit 0 on, bit 1 our callsign as an alias too, bits 4-6 the wait
-    /// before relaying in seconds (0-5).
+    /// before relaying in seconds (0-5). Full, one-hop cap and viscous use bits 2, 3 and 7.
     pub digi: u8,
     /// A beacon after each voice transmission (0 5 6 2, APRS-27).
     pub after_voice: bool,
@@ -58,15 +58,18 @@ pub struct AprsCfg {
     pub symbol: u8,
     /// TX delay (0 5 9 3, APRS-48): flags before our own frames, in 10 ms (10-100: 100-1000 ms).
     pub txdelay: u8,
-    /// TX level (0 5 9 4, APRS-49): 0 Low, 1 Mid, 2 High (`audio::AFSK_AMPS`).
+    /// Deviation (0 5 9 4, APRS-49): 0 Low, 1 Mid, 2 High (`audio::AFSK_AMPS`).
     pub tx_level: u8,
     /// The comment (0 5 5 3, APRS-50) sent at the end of every position report, zero-padded (empty: none).
     pub comment: [u8; COMMENT_LEN],
     /// Position ambiguity (0 5 5 6, APRS-51): digits dropped from both coordinates, 0 (exact) to 4.
     pub ambiguity: u8,
-    /// Mic-E (0 5 5 7, APRS-52): 0 off (the uncompressed report), else the standard status sent, an index into
+    /// Mic-E status (0 5 5 8, APRS-52): 0 off (the uncompressed report), else the standard status sent, an index into
     /// [`MIC_E_NAMES`] (Off duty to Priority; Emergency isn't offered).
     pub mic_e: u8,
+    /// 0 5 5 7: position report format, 0 uncompressed, 1 compressed, 2 Mic-E (uses `mic_e` status).
+    /// Records from before this byte are migrated to Mic-E when they have a status; the byte alone decides.
+    pub position_format: u8,
     /// APRS-54: telemetry (0 5 6 4): the battery, MCU temperature and beacon power after our position comment.
     pub telemetry: bool,
     /// APRS-50.1: the beacon text on every timed or smart beacon (0), or every 2nd, 4th or 8th (1-3: 1 << n);
@@ -82,6 +85,11 @@ pub struct AprsCfg {
     /// APRS-13.6: tries after the first while no ack comes, 0 (off: sent once) to 4 ([`RETRIES_DEFAULT`]).
     pub retries: u8,
 }
+
+/// 0 5 5 7: position format selector values.
+pub const POS_FMT_UNCOMPRESSED: u8 = 0;
+pub const POS_FMT_COMPRESSED: u8 = 1;
+pub const POS_FMT_MICE: u8 = 2;
 
 /// APRS-57.1: [`AprsCfg::reply_matches`]'s rule, on the pattern as typed.
 pub fn reply_pattern(pat: &[u8], call: &[u8]) -> bool {
@@ -114,8 +122,10 @@ pub const REPLY_TO_DEFAULT: [u8; REPLY_TO_LEN] = *b"*\0\0\0\0\0\0\0\0";
 pub const REPLY_HOLD_S: u32 = 30 * 60;
 /// APRS-51: 0 5 5 6's names, by the digits dropped.
 pub const AMBIGUITY_NAMES: [&str; 5] = ["Exact", "1 digit", "2 digits", "3 digits", "4 digits"];
-/// APRS-52: 0 5 5 7's names; the status's message bits are 8 minus its place (Off duty 111 to Priority 001).
+/// APRS-52: 0 5 5 8's names; the status's message bits are 8 minus its place (Off duty 111 to Priority 001).
 pub const MIC_E_NAMES: [&str; 8] = ["Off", "Off duty", "En route", "In service", "Returning", "Committed", "Special", "Priority"];
+/// 0 5 5 7: own-position report format.
+pub const POSITION_FORMAT_NAMES: [&str; 3] = ["Uncompressed", "Compressed", "Mic-E"];
 
 /// APRS-47: the symbols 0 5 5 2 offers, as (name, table, code) in the primary table. Person by default, what the
 /// beacons always sent (a handheld's SSID 7).
@@ -183,7 +193,7 @@ impl<'a> core::ops::Deref for PathNames<'a> {
 }
 
 impl AprsCfg {
-    pub const DEFAULT: AprsCfg = AprsCfg { f5k: 0, beacon: 0, power: 0, path: PATH_DEFAULT, digi: 0, after_voice: false, custom: [0; CUSTOM_LEN], ssid: SSID_DEFAULT, fx25: FX25_DEFAULT, sound: ferrite_core::tonegen::CHIME_DEFAULT, symbol: 0, txdelay: TXDELAY_DEFAULT, tx_level: 1, comment: [0; COMMENT_LEN], ambiguity: 0, mic_e: 0, telemetry: false, text_every: 0, reply: 0, reply_to: REPLY_TO_DEFAULT, reply_text: [0; REPLY_TEXT_LEN], retries: RETRIES_DEFAULT };
+    pub const DEFAULT: AprsCfg = AprsCfg { f5k: 0, beacon: 0, power: 0, path: PATH_DEFAULT, digi: 0, after_voice: false, custom: [0; CUSTOM_LEN], ssid: SSID_DEFAULT, fx25: FX25_DEFAULT, sound: ferrite_core::tonegen::CHIME_DEFAULT, symbol: 0, txdelay: TXDELAY_DEFAULT, tx_level: 1, comment: [0; COMMENT_LEN], ambiguity: 0, mic_e: 0, position_format: 0, telemetry: false, text_every: 0, reply: 0, reply_to: REPLY_TO_DEFAULT, reply_text: [0; REPLY_TEXT_LEN], retries: RETRIES_DEFAULT };
 
     /// APRS-13.6: how often a message is tried in all: the first, then the retries (0 5 2's options).
     pub fn tries(&self) -> u8 {
@@ -241,6 +251,22 @@ impl AprsCfg {
         &self.reply_text[..n]
     }
 
+    /// Effective position format. 0 uncompressed, 1 compressed, 2 Mic-E. The stored byte is authoritative; Mic-E
+    /// only takes effect with a status (`mic_e > 0`), because a Mic-E report cannot carry one otherwise. Records
+    /// from before the byte are migrated to Mic-E when they have a status (the store's load, the Link record).
+    pub fn position_format(&self) -> u8 {
+        match self.position_format {
+            1 => 1,
+            2 if self.mic_e != 0 => 2,
+            _ => 0,
+        }
+    }
+
+    /// Whether compressed position is allowed. Compressed format cannot represent ambiguity.
+    pub fn compressed_ok(&self) -> bool {
+        self.ambiguity == 0
+    }
+
     /// APRS-57.1: a station the pattern takes: `*` (or none) everyone; text then `*` every callsign starting so;
     /// else the callsign-SSID exactly ("VE7ABC" is SSID 0 only; "VE7ABC*" every SSID). Case doesn't matter.
     pub fn reply_matches(&self, call: &[u8]) -> bool {
@@ -276,7 +302,8 @@ impl AprsCfg {
     /// it): 0 5 9 5's for our own frames (beacons, messages, acks, answers), 0 (plain AX.25) for a digipeat, which
     /// goes out as it came.
     pub fn fx25_for(&self, what: &str) -> u8 {
-        if what == "Digipeat" { 0 } else { self.fx25 }
+        // The ARISS one-shot is plain AX.25 by plan, whatever 0 5 9 5 says for terrestrial frames.
+        if what == "Digipeat" || what == "ARISS position" { 0 } else { self.fx25 }
     }
 
     /// 0 5 9 5's choice: an index into [`FX25_CHECKS`].
@@ -287,6 +314,11 @@ impl AprsCfg {
     /// The digipeater is on (0 5 7 1).
     pub fn digi_on(&self) -> bool {
         self.digi & DIGI_ON != 0
+    }
+
+    /// Fill-in is an independently selected mode. A saved Full preference never enables Fill-in.
+    pub fn digi_fill_in(&self) -> bool {
+        self.digi & (DIGI_ON | DIGI_FULL) == DIGI_ON
     }
 
     /// The digipeater also relays frames that name our callsign (0 5 7 2).
@@ -361,7 +393,33 @@ pub const PATH_DEFAULT: u8 = 2;
 /// [`AprsCfg::digi`]'s bits.
 pub const DIGI_ON: u8 = 1;
 pub const DIGI_MYCALL: u8 = 2;
+pub const DIGI_FULL: u8 = 4;
+pub const DIGI_CAP1: u8 = 8;
+pub const DIGI_VISCOUS: u8 = 0x80;
 pub const DIGI_WAIT_MAX: u8 = 5;
+pub const DIGI_LEGACY: u8 = 0x73;
+pub const DIGI_EXTENDED: u8 = DIGI_FULL | DIGI_CAP1 | DIGI_VISCOUS;
+pub(crate) const DIGI_MODES: [&str; 3] = ["Off", "Fill-in", "Full"];
+
+/// True when the new settings widen access and therefore need a local confirmation.
+pub(crate) fn digi_bits_arm(old: u8, new: u8) -> bool {
+    new & !old & DIGI_FULL != 0 || old & !new & (DIGI_CAP1 | DIGI_VISCOUS) != 0
+}
+
+/// The on-disk byte has no version space. Treat erased flash as Off and normalize the wait.
+pub fn normalize_digi(mut bits: u8) -> u8 {
+    if bits == u8::MAX {
+        return 0;
+    }
+    if bits & DIGI_ON == 0 {
+        bits &= !DIGI_FULL;
+    }
+    let mut wait = (bits >> 4 & 7).min(DIGI_WAIT_MAX);
+    if bits & DIGI_VISCOUS != 0 && wait == 0 {
+        wait = 2;
+    }
+    (bits & 0x8F) | wait << 4
+}
 /// 0 5 7 2's values.
 pub const DIGI_ALIASES: [&str; 2] = ["WIDE1-1", "WIDE1-1, my call"];
 
@@ -438,6 +496,32 @@ pub fn beacon_due(c: &AprsCfg, last: Option<LastBeacon>, now_s: u32, fix: Option
     false
 }
 
+/// Seconds to the next timed beacon, every `m` minutes: 0 with none sent yet or when it is due. The one rule
+/// [`beacon_due`] uses (wrapping clock difference), shared by the schedule readout and the APRS card.
+pub fn timed_next_s(m: u32, last: Option<LastBeacon>, now_s: u32) -> u32 {
+    last.map_or(0, |l| (m * 60).saturating_sub(now_s.wrapping_sub(l.at_s)))
+}
+
+/// GPS-33: the fix a beacon (or a query's answer, APRS-33) may send: never one older than the beacon interval as
+/// current; the fixed position stands in as itself (GPS-3). The sender and the schedule readout both ask this.
+pub fn fresh(fix: Option<Fix>, cfg: &AprsCfg) -> Option<Fix> {
+    let max_s = cfg.every_min().map_or(u32::MAX, |m| m as u32 * 60);
+    fix.filter(|f| f.age_s == crate::gpsdata::FIXED_AGE || f.age_s as u32 <= max_s)
+}
+
+/// M3: compute the next automatic beacon in seconds from now, using the same inputs and rule as [`beacon_due`],
+/// without adding a timer. `Some(0)` means one is due now; `None` for manual or off (and for smart, which sends on
+/// movement rather than a clock, unless it is already due).
+pub fn next_beacon_s(c: &AprsCfg, last: Option<LastBeacon>, now_s: u32, fix: Option<Fix>) -> Option<u32> {
+    if let Some(m) = c.every_min() {
+        return Some(timed_next_s(m as u32, last, now_s));
+    }
+    if beacon_due(c, last, now_s, fix) {
+        return Some(0);
+    }
+    None
+}
+
 /// The region's APRS frequency (APRS-15): US, Canada and Other 144.390, UK and Europe 144.800, Australia
 /// 145.175, New Zealand 144.575, Japan 144.640 MHz. No region chosen yet: 144.390.
 pub fn region_freq(r: Option<Region>) -> Freq10 {
@@ -459,6 +543,8 @@ const LOADED: u8 = 1;
 const DIRTY: u8 = 2;
 /// A voice transmission ended (APRS-27); the next tick asks for the beacon.
 const AFTER_VOICE: u8 = 4;
+const DIGI_ARMED: u8 = 8;
+const DIGI_AVAILABLE: u8 = 0x80;
 /// APRS-29.2: the beacon mode Tracker starts with when 0 5 6 1 is off or manual: every 10 min.
 pub const TRACKER_BEACON: u8 = 5;
 
@@ -474,8 +560,8 @@ pub enum Holder {
     Mode,
     Kiss,
     Beacon,
-    /// Pager mode (DEC-20, APRS-29.3): C listens for POCSAG pages on 0 4 2's frequency.
-    Pager,
+    /// The ARISS profile (APRS > ARISS): C listens on the ISS packet channel, volatile, never persisted.
+    Ariss,
 }
 
 impl Holder {
@@ -485,7 +571,7 @@ impl Holder {
             Holder::Mode => "APRS mode",
             Holder::Kiss => "KISS",
             Holder::Beacon => "Tracker",
-            Holder::Pager => "Pager",
+            Holder::Ariss => "ARISS",
         }
     }
 
@@ -495,7 +581,7 @@ impl Holder {
             Holder::Mode => "mode",
             Holder::Kiss => "kiss",
             Holder::Beacon => "beacon", // Tracker (APRS-29.2); the word Console's Live View reads, kept
-            Holder::Pager => "pager", // DEC-20.2
+            Holder::Ariss => "ariss",
         }
     }
 
@@ -505,7 +591,7 @@ impl Holder {
             Some(Holder::Mode) => 1,
             Some(Holder::Kiss) => 2,
             Some(Holder::Beacon) => 3,
-            Some(Holder::Pager) => 4,
+            Some(Holder::Ariss) => 4,
         }) << 4
     }
 }
@@ -546,12 +632,47 @@ impl App {
             Some(Holder::Kiss) // KISS-10: first, APRS mode and beacons wait while it is on
         } else if self.set.aprs_mode {
             Some(Holder::Mode)
-        } else if self.set.pocsag_on {
-            Some(Holder::Pager) // DEC-20: 0 5 3's Pager
         } else if self.set.tracker && self.beacons_on() {
             Some(Holder::Beacon) // APRS-29.2: Tracker
+        } else if self.ariss_active() {
+            Some(Holder::Ariss) // last: any real holder taking C ends the profile's hold
         } else {
             None
+        }
+    }
+
+    /// The ISS packet channel, 145.825 MHz simplex (10 Hz units).
+    pub const ARISS_FREQ: Freq10 = 14_582_500;
+
+    /// The ARISS profile is listening: its screen is up with listening on. The screen is the only state the
+    /// profile keeps, so leaving the screen ends it and boot never starts with it. Nothing is persisted.
+    pub fn ariss_active(&self) -> bool {
+        matches!(self.screen, crate::Screen::Ariss(s) if s.listening)
+    }
+
+    /// Why the ARISS profile cannot start (or cannot stay) listening, if so. Entry is refused rather than
+    /// retuning anything live: another C holder, the satellite screen, Low Power Mode, an armed full
+    /// digipeater, or a transmission under way.
+    pub fn ariss_blocked(&self) -> Option<&'static str> {
+        self.ariss_owner_conflict().or_else(|| self.tx_busy().then_some("Transmitting"))
+    }
+
+    fn ariss_owner_conflict(&self) -> Option<&'static str> {
+        if self.low_power() {
+            return Some("Low Power Mode");
+        }
+        if self.sat_open() {
+            return Some("Satellite screen open");
+        }
+        if self.sat_auto_enabled() && self.sat.armed != 0 {
+            return Some("Satellite pass armed");
+        }
+        if self.full_digi_armed() {
+            return Some("Full digipeater armed");
+        }
+        match self.aprs_holder() {
+            None | Some(Holder::Ariss) => None,
+            Some(h) => Some(h.name()),
         }
     }
 
@@ -567,6 +688,12 @@ impl App {
         self.radio.keyed.is_some() || self.radio.data_keyed
     }
 
+    /// C cannot change while an ARISS data key is pending or active. Use the last applied owner,
+    /// since leaving the screen changes the requested owner before the unkey is sent.
+    pub(crate) fn ariss_c_is_keying_or_keyed(&self) -> bool {
+        self.radio.data_keyed && self.aprs_st & HELD == Holder::bits(Some(Holder::Ariss))
+    }
+
     /// Slot C is the APRS slot: APRS mode, KISS or beacons hold it (APRS-15, KISS-9, APRS-29).
     pub fn aprs_c(&self) -> bool {
         self.aprs_holder().is_some()
@@ -576,7 +703,13 @@ impl App {
     /// nothing; [`crate::aprs_live::Sending::may_send`] checks a waiting frame against it again (APRS-10.1).
     pub fn aprs_sending(&self) -> crate::aprs_live::Sending {
         use crate::aprs_live::Sending;
-        if self.aprs_on() {
+        // PIN-11 (ferrite#604): the power-on PIN holds APRS too, beacons and APRS mode on or not.
+        if self.pin_locked() {
+            return Sending::Nothing;
+        }
+        if self.aprs_holder() == Some(Holder::Ariss) {
+            Sending::Ariss
+        } else if self.aprs_on() {
             Sending::All
         } else if self.beacons_on() {
             Sending::Beacons
@@ -588,12 +721,7 @@ impl App {
     /// C has receive priority on its chip (APRS-21.1, decision 181): APRS mode or KISS hold it. Beacons alone
     /// don't: C is then an ordinary watched slot.
     pub fn aprs_prio(&self) -> bool {
-        self.aprs_on() || self.kiss_on() || self.pager_on()
-    }
-
-    /// Pager mode holds C (DEC-20): 0 5 3 on Pager, not in Low Power Mode (PWR-24).
-    pub fn pager_on(&self) -> bool {
-        self.aprs_holder() == Some(Holder::Pager)
+        self.aprs_on() || self.kiss_on() || self.aprs_holder() == Some(Holder::Ariss)
     }
 
     /// Slot `s` is the APRS slot now.
@@ -610,7 +738,7 @@ impl App {
     /// APRS-21.3: slot `s` (A or B) transmits on the APRS frequency while C is the APRS slot: voice there needs a
     /// person's PTT twice; VOX and remote PTT never key it.
     pub fn aprs_voice_gate(&self, s: u8) -> bool {
-        self.aprs_c() && !self.pager_on() && s < APRS_SLOT && crate::screens::transmit::tx_freq(self, s) == self.aprs_freq()
+        self.aprs_c() && s < APRS_SLOT && crate::screens::transmit::tx_freq(self, s) == self.aprs_freq()
     }
 
     /// Why the APRS slot can't change (APRS-19, KISS-9, APRS-29): what holds it, nothing more (decision 181).
@@ -618,7 +746,6 @@ impl App {
         match self.aprs_holder() {
             Some(Holder::Kiss) => "Slot C held by KISS",
             Some(Holder::Beacon) => "Slot C held by Tracker",
-            Some(Holder::Pager) => "Slot C held by Pager",
             _ => "Slot C held by APRS mode",
         }
     }
@@ -639,6 +766,9 @@ impl App {
     /// stops scanning, retunes, and is watched while it is, kept awake with priority while APRS mode or KISS hold
     /// it.
     pub(crate) fn c_follow(&mut self) {
+        if self.ariss_c_is_keying_or_keyed() {
+            return;
+        }
         self.c_settled();
         if self.aprs_c() && self.off & 1 << APRS_SLOT != 0 {
             self.off &= !(1 << APRS_SLOT); // HOME-15.1: the APRS slot is never off
@@ -677,9 +807,13 @@ impl App {
         }
     }
 
-    /// What C is held on: 0 4 2's frequency in Pager mode (DEC-20), else the APRS frequency.
+    /// What C is held on: the ISS packet channel while the ARISS profile holds C, else the APRS frequency.
     pub fn c_freq(&self) -> Freq10 {
-        if self.pager_on() { self.set.pocsag_freq } else { self.aprs_freq() }
+        if self.aprs_holder() == Some(Holder::Ariss) {
+            Self::ARISS_FREQ
+        } else {
+            self.aprs_freq()
+        }
     }
 
     /// What the slot is tuned to: its own frequency, or C's held one on the APRS slot.
@@ -734,10 +868,6 @@ impl App {
     pub(crate) fn set_aprs_select(&mut self, v: u8) {
         let v = v % crate::settings::APRS_MODES.len() as u8;
         let was = self.set.aprs_select();
-        if v != 4 {
-            self.pager_was = None;
-        }
-        self.set.pocsag_on = v == 4; // DEC-20: Pager, the same switch as 0 4 2 2
         // Leaving Tracker: the beacon mode it set itself goes back to what it was (off or manual).
         if v != 1 {
             if let Some(was) = self.tracker_was.take() {
@@ -761,47 +891,74 @@ impl App {
                 self.beacon_mode_text(&mut b);
                 self.show_toast(b"Tracker on", b.as_bytes(), false);
             }
+            0 if was == 3 => self.show_toast(b"KISS off", b"slot C restored", false),
             3 => self.show_toast(b"KISS on", crate::settings::KISS_VIA[(port as usize).saturating_sub(1) % 2].as_bytes(), false),
-            0 if was == 4 => self.show_toast(b"Pager off", b"slot C restored", false),
-            4 => {
-                // DEC-20: what Pager took C from
-                let mut b = Buf::<28>::new();
-                let _ = uwrite!(b, "C on {}", Txt(crate::slot::mhz3(self.set.pocsag_freq).as_bytes()));
-                if was != 0 && was != 4 {
-                    let _ = uwrite!(b, ", {} off", crate::settings::APRS_WAS[was as usize]);
-                }
-                self.show_toast(b"Pager on", b.as_bytes(), false);
-            }
             _ => {}
         }
     }
 
-    /// 0 4 2 2, Decode (DEC-20): Pager on, remembering the APRS mode it replaces; off puts that back.
-    pub(crate) fn set_pager(&mut self, on: bool) {
-        if on == self.set.pocsag_on {
-            return;
-        }
-        if on {
-            let was = self.set.aprs_select();
-            self.set_aprs_select(4);
-            self.pager_was = Some(was);
-        } else {
-            let back = self.pager_was.take().unwrap_or(0);
-            self.set_aprs_select(back);
+    /// The KISS host sent Return (0xFF): leave KISS mode as 0 5 3 set to Off would (C goes back, the port is kept
+    /// for the next time KISS is turned on). Nothing happens when KISS is not on.
+    pub fn kiss_exit(&mut self) {
+        if self.set.kiss_port != 0 {
+            self.set_aprs_select(0);
         }
     }
 
-    /// 0 4 2's frequency changed: C retunes when it is the pager slot (DEC-20).
-    pub(crate) fn pager_retune(&mut self) {
-        if self.pager_on() {
-            self.send_slot(APRS_SLOT);
+    pub fn set_full_digi_available(&mut self, available: bool) {
+        self.aprs_st = self.aprs_st & !(DIGI_AVAILABLE | DIGI_ARMED) | if available { DIGI_AVAILABLE } else { 0 };
+    }
+
+    pub fn full_digi_available(&self) -> bool {
+        self.radio.tx_built && self.aprs_st & DIGI_AVAILABLE != 0
+    }
+
+    pub fn full_digi_armed(&self) -> bool {
+        self.full_digi_available() && self.aprs_st & DIGI_ARMED != 0 && self.aprs.digi & (DIGI_ON | DIGI_FULL) == DIGI_ON | DIGI_FULL
+    }
+
+    pub(crate) fn digi_mode(&self) -> u8 {
+        if !self.aprs.digi_on() { 0 } else if self.aprs.digi_fill_in() { 1 } else { 2 }
+    }
+
+    pub(crate) fn set_digi_mode(&mut self, mode: u8) {
+        if mode == 2 && !self.full_digi_available() {
+            return;
+        }
+        self.edit_aprs(i32::from(mode), |c, mode| {
+            c.digi &= !(DIGI_ON | DIGI_FULL);
+            c.digi |= match mode { 1 => DIGI_ON, 2 => DIGI_ON | DIGI_FULL, _ => 0 };
+        });
+        self.aprs_st &= !DIGI_ARMED;
+    }
+
+    pub(crate) fn local_digi_policy(&mut self, next: u8) {
+        if digi_bits_arm(self.aprs.digi, next) {
+            if self.remote_tx_refused() {
+                return;
+            }
+            if self.full_digi_available() {
+                crate::screens::confirm::ask(self, crate::screens::confirm::Ask::FullDigi(next));
+            }
+        } else {
+            self.edit_aprs(i32::from(next), |cfg, bits| cfg.digi = normalize_digi(bits as u8));
+        }
+    }
+
+    pub(crate) fn confirm_digi_policy(&mut self, next: u8) {
+        if self.remote_in || !self.full_digi_available() {
+            return;
+        }
+        self.edit_aprs(i32::from(next), |cfg, bits| cfg.digi = normalize_digi(bits as u8));
+        if self.aprs.digi & (DIGI_ON | DIGI_FULL) == DIGI_ON | DIGI_FULL {
+            self.aprs_st |= DIGI_ARMED;
         }
     }
 
     /// New APRS settings: kept, written back at the next tick, and C retuned when it is the APRS slot.
     pub(crate) fn set_aprs(&mut self, c: AprsCfg) {
         self.aprs = c;
-        self.aprs_st |= DIRTY;
+        self.aprs_st = self.aprs_st & !DIGI_ARMED | DIRTY;
         if self.aprs_c() {
             self.send_slot(APRS_SLOT);
         }
@@ -812,7 +969,7 @@ impl App {
     #[inline(never)]
     pub(crate) fn edit_aprs(&mut self, d: i32, f: fn(&mut AprsCfg, i32)) {
         f(&mut self.aprs, d);
-        self.aprs_st |= DIRTY;
+        self.aprs_st = self.aprs_st & !DIGI_ARMED | DIRTY;
         if self.aprs_c() {
             self.send_slot(APRS_SLOT);
         }
@@ -923,7 +1080,7 @@ impl App {
 
     /// The reset: APRS settings back to their defaults (the store's went with [`crate::data::Op::Wipe`]).
     pub(crate) fn reset_aprs(&mut self) {
-        (self.aprs, self.aprs_st) = (AprsCfg::DEFAULT, LOADED | self.aprs_st & HELD);
+        (self.aprs, self.aprs_st) = (AprsCfg::DEFAULT, LOADED | self.aprs_st & (HELD | DIGI_AVAILABLE));
         self.send_slot(APRS_SLOT);
     }
 
@@ -939,9 +1096,19 @@ impl App {
                 }
             }
         }
+        // The ARISS profile yields C: another holder, the satellite screen or Low Power Mode stops the
+        // listening instead of the profile resuming when they go away.
+        if let crate::Screen::Ariss(mut s) = self.screen {
+            if s.listening && self.ariss_owner_conflict().is_some() {
+                data.request(crate::data::Op::ArissCancel);
+                s.listening = false;
+                s.confirm = false;
+                self.screen = crate::Screen::Ariss(s);
+            }
+        }
         // KISS-9, APRS-29: KISS or beacons turned on or off (the menu, `set`, a settings write): C follows, and
         // the toast names what holds it now.
-        if Holder::bits(self.aprs_holder()) != self.aprs_st & HELD {
+        if Holder::bits(self.aprs_holder()) != self.aprs_st & HELD && !self.ariss_c_is_keying_or_keyed() {
             self.c_follow();
             match self.aprs_holder() {
                 Some(h) => self.show_toast(b"Slot C held by", h.name().as_bytes(), false),
@@ -1083,6 +1250,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn position_format_defaults_and_mice_needs_a_status() {
+        let d = AprsCfg::DEFAULT;
+        assert_eq!(d.position_format(), POS_FMT_UNCOMPRESSED);
+        // A status alone does not select Mic-E: the format is distinct from the status, and the terminal and the
+        // store migrate an old Mic-E-on record when they read it.
+        let status_only = AprsCfg { mic_e: 2, ..AprsCfg::DEFAULT };
+        assert_eq!(status_only.position_format(), POS_FMT_UNCOMPRESSED);
+        let explicit = AprsCfg { mic_e: 2, position_format: POS_FMT_COMPRESSED, ..AprsCfg::DEFAULT };
+        assert_eq!(explicit.position_format(), POS_FMT_COMPRESSED);
+        let mice = AprsCfg { mic_e: 3, position_format: POS_FMT_MICE, ..AprsCfg::DEFAULT };
+        assert_eq!(mice.position_format(), POS_FMT_MICE);
+        let no_status = AprsCfg { position_format: POS_FMT_MICE, ..AprsCfg::DEFAULT };
+        assert_eq!(no_status.position_format(), POS_FMT_UNCOMPRESSED, "Mic-E has no status to send");
+    }
+
+    #[test]
+    fn compressed_rejects_ambiguity() {
+        let c = AprsCfg { ambiguity: 2, position_format: POS_FMT_COMPRESSED, ..AprsCfg::DEFAULT };
+        assert!(!c.compressed_ok());
+        assert_eq!(c.position_format(), POS_FMT_COMPRESSED);
+    }
+
+    #[test]
     fn weather_reports() {
         let w = wx(b"270/007g012t072r001p000P000h65b10123 Ottawa WX").unwrap();
         assert_eq!((w.dir, w.wind, w.gust, w.temp_f, w.rain, w.hum, w.baro), (Some(270), Some(7), Some(12), Some(72), Some(1), Some(65), Some(10123)));
@@ -1130,5 +1320,36 @@ mod tests {
         c.beacon |= BEACON_PAUSED;
         assert_eq!(c.mode(), 0);
         assert!(!beacon_due(&c, at(0), 10_000, None));
+    }
+
+    #[test]
+    fn next_beacon_schedule() {
+        let at = |t| Some(LastBeacon { at_s: t, ..LastBeacon::default() });
+        let mut c = AprsCfg::DEFAULT;
+        assert_eq!(next_beacon_s(&c, None, 0, None), None);
+        c.beacon = 2 + 3; // every 10 min
+        assert_eq!(next_beacon_s(&c, None, 0, None), Some(0));
+        assert_eq!(next_beacon_s(&c, at(100), 150, None), Some(550)); // 600 s interval, 50 s elapsed
+        assert_eq!(next_beacon_s(&c, at(100), 700, None), Some(0));
+        c.beacon = 0;
+        assert_eq!(next_beacon_s(&c, None, 0, None), None);
+    }
+
+    /// L2: a clock behind the last beacon, or wrapped past `u32::MAX`, reads the way [`beacon_due`] does.
+    #[test]
+    fn next_beacon_clock_behind_and_wrap() {
+        let at = |t| Some(LastBeacon { at_s: t, ..LastBeacon::default() });
+        let c = AprsCfg { beacon: 2 + 3, ..AprsCfg::DEFAULT }; // every 10 min
+        // Clock behind the last beacon: the wrapped difference is huge, so due, as beacon_due says.
+        assert_eq!(next_beacon_s(&c, at(100), 50, None), Some(0));
+        assert!(beacon_due(&c, at(100), 50, None));
+        // Wrap: last at u32::MAX - 9, now 20 s later (wrapped to 10): 20 s elapsed, 580 s to go.
+        assert_eq!(next_beacon_s(&c, at(u32::MAX - 9), 10, None), Some(580));
+        assert!(!beacon_due(&c, at(u32::MAX - 9), 10, None));
+        // The same rule for the pure helper, and for any pair of times.
+        for (last, now) in [(100u32, 50u32), (u32::MAX - 9, 10), (0, 599), (0, 600), (5, 0)] {
+            let due = beacon_due(&c, at(last), now, None);
+            assert_eq!(timed_next_s(10, at(last), now) == 0, due, "last {last} now {now}");
+        }
     }
 }

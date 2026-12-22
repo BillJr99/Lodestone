@@ -1,6 +1,6 @@
 //! The MCU's 96-bit factory unique ID as text (SELF-8, LINK-35.1): Crockford base32, 20 characters for the 12
-//! bytes, nothing lost. The alphabet has no I, L, O or U, so it reads back without mix-ups; the same text on About,
-//! from the link's `INFO` (tools/ferrite_link.py) and in Ferrite Console.
+//! bytes, nothing lost. The alphabet has no I, L, O or U, so it reads back without mix-ups; the same text on the
+//! System page, from the link's `INFO` (tools/ferrite_link.py) and in Ferrite Console.
 
 /// Crockford's base32 digits.
 pub const DIGITS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";

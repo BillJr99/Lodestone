@@ -11,7 +11,7 @@ use super::activity::Mode;
 use super::entry::{Entry, EntryFor};
 use super::parts;
 use super::shared::*;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
 use crate::settings::{SCOPE_BAR_COUNTS, SCOPE_TRIGGERS};
@@ -45,6 +45,8 @@ const TRIGGER_WAIT_MS: u32 = 2000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Scope {
+    /// True when opened from B Tracking (`B Spectrum`).
+    pub track_b: bool,
     /// Bar index; the centre is n / 2.
     pub marker: u8,
     /// 0 sweeping; 1 the marker, 2 the strongest (SIDE1, SIDE2), 3 the trigger (SCOPE-10).
@@ -73,9 +75,17 @@ pub fn step_of(app: &App) -> u16 {
 
 /// Hold 1 on home, MENU 0 3 1 6 (SCOPE-1): the scope around the active slot's frequency.
 pub fn open(app: &mut App) -> Screen {
-    let f = app.slot(app.active).freq();
+    open_slot(app, app.active, false)
+}
+
+pub(crate) fn open_tracking(app: &mut App) -> Screen {
+    open_slot(app, crate::tracking::B, true)
+}
+
+fn open_slot(app: &mut App, slot: u8, track_b: bool) -> Screen {
+    let f = app.slot(slot).freq();
     app.radio.centre = f; // MODE-2: the reconciler starts the sweep here
-    Screen::Scope(Scope { marker: (bars_n(app) / 2) as u8, listen: 0, at: 0, peak: 255, run: 0, seen: 0, heard: false, since: 0 })
+    Screen::Scope(Scope { track_b, marker: (bars_n(app) / 2) as u8, listen: 0, at: 0, peak: 255, run: 0, seen: 0, heard: false, since: 0 })
 }
 
 /// A new centre or setting while the scope runs; [`App::reconcile_mode`] starts it otherwise (MODE-2).
@@ -177,14 +187,14 @@ impl View for Scope {
     }
 
     fn name(self) -> &'static str {
-        "Scope"
+        if self.track_b { "B Spectrum" } else { "Scope" }
     }
 
     fn mockup(self) -> Option<&'static str> {
         Some("Scope.png")
     }
 
-    fn key(self, app: &mut App, e: KeyEvent, _: &impl ChannelStore) {
+    fn key(self, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
         use Press::*;
         let (n, step, centre) = (bars_n(app), step_of(app), app.radio.centre);
         let m = (self.marker as usize).min(n - 1);
@@ -197,6 +207,10 @@ impl View for Scope {
             (Key::Menu, Short) => {
                 // SCOPE-3: OK (Go) tunes the active slot's VFO to the marker.
                 let f = bar_freq(centre, step, n, m as i32);
+                if self.track_b {
+                    if super::tracking::listen(app, f, 0, store) { app.back(); }
+                    return;
+                }
                 tune(app, f);
                 app.go_home();
                 app.send_slot(app.active);
@@ -266,6 +280,9 @@ impl View for Scope {
         if !down {
             return;
         }
+        if self.track_b {
+            return app.show_toast(b"Receive only", b"Slot B spectrum", false);
+        }
         if self.listen != 0 {
             tune(app, self.freq(app));
             app.send_slot(app.active); // the transmit's way home stops the scope (MODE-1)
@@ -305,7 +322,7 @@ impl View for Scope {
                 }
             }
         }
-        if s != self && app.screen == Screen::Scope(self) {
+        if s != self && matches!(app.screen, Screen::Scope(x) if x == self) {
             app.screen = Screen::Scope(s);
         }
     }
@@ -321,7 +338,7 @@ impl View for Scope {
         let line = app.set.scope_line;
         // Header: band, centre; the MHz labels under the graph (SCOPE-2).
         if app.dirty(1, Mix::new().h(&centre).h(&n).h(&step).get()) {
-            w::field(lcd, 8, 80, 21, 39, 34, band_name(centre).as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Left) });
+            w::field(lcd, 8, 80, 21, 39, 34, if self.track_b { b"B Spectrum" } else { band_name(centre).as_bytes() }, const { &w::st(&UI_12, SUB, BG, Align::Left) });
             let fq = w::freq3(centre);
             let fw = text4_width(fq.as_bytes(), &UI_12B);
             w::field(lcd, 88, 144 - fw - 4, 21, 39, 34, b"centre", const { &w::st(&UI_12, SUB, BG, Align::Right) });
@@ -399,7 +416,7 @@ impl View for Scope {
             });
         }
         // Waterfall (0 3 1 5): one row per sweep, wrapping; the next row's place shows dark.
-        let wf = app.set.scope_wf;
+        let wf = self.track_b || app.set.scope_wf;
         if app.dirty(10, Mix::new().h(&wf).h(&wf.then_some(sweeps)).get()) {
             if wf {
                 let row = (sweeps as i32) % WF_ROWS;
@@ -422,7 +439,7 @@ impl View for Scope {
         let mut p = Buf::<40>::new();
         if self.listen != 0 {
             p.push(if open { b"Signal" } else { b"Quiet " });
-            p.push(" \u{b7} PTT talks here".as_bytes());
+            p.push(if self.track_b { b" | RX only" } else { " \u{b7} PTT talks here".as_bytes() });
         } else {
             p.push(b"Strongest ");
             match pk {
@@ -454,19 +471,22 @@ impl View for Scope {
         if app.set.scope_trig != 0 {
             t.push(" \u{b7} ".as_bytes());
             // "Mon" for Monitor: the whole word doesn't fit beside "60 bars" (SCOPE-2).
-            t.push(match app.set.scope_trig % 3 { 1 => "Mon", i => SCOPE_TRIGGERS[i as usize] }.as_bytes());
+            t.push(match app.set.scope_trig % 3 { 1 => "Mon", i => SCOPE_TRIGGERS.at(i as usize) }.as_bytes());
         }
         if app.dirty(13, Mix::new().h(&t).get()) {
             w::field(lcd, 8, 224, INFO_Y, INFO_Y + 17, INFO_Y + 13, t.as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Left) });
         }
     }
 
-    fn hints(self, _: &App) -> Hints {
+    fn hints(self, _: &App) -> HintList {
+        if self.track_b {
+            return crate::hints!(LR "Marker", "SIDE1" "Listen", "OK" "Use RX").list();
+        }
         match self.listen {
-            0 => Hints::new(&[(ARROWS_LR, "Marker"), ("SIDE1", "Listen"), ("OK", "Go")]),
-            1 => Hints::new(&[("PTT", "Talk"), ("SIDE1", "Stop"), ("OK", "Go")]),
-            2 => Hints::new(&[("PTT", "Talk"), ("SIDE2", "Stop"), ("OK", "Go")]),
-            _ => Hints::new(&[("PTT", "Talk"), ("BACK", "Stop"), ("OK", "Go")]),
+            0 => crate::hints!(LR "Marker", "SIDE1" "Listen", "OK" "Go").list(),
+            1 => crate::hints!("PTT" "Talk", "SIDE1" "Stop", "OK" "Go").list(),
+            2 => crate::hints!("PTT" "Talk", "SIDE2" "Stop", "OK" "Go").list(),
+            _ => crate::hints!("PTT" "Talk", "BACK" "Stop", "OK" "Go").list(),
         }
     }
 }
@@ -516,9 +536,19 @@ pub fn strip(app: &mut App, lcd: &mut impl Panel, region: usize, y: i32, h: i32,
     }
     let Some(clear) = app.dirty_shape(region, Mix::new().h(&bars).h(&centre).get(), true) else { return };
     if clear {
-        lcd.fill(0, y, 240, h + 18, BG);
-        lcd.fill(X0, y + h, 224, 1, LINE);
+        // Off-screen, sent once: blanked on the panel first, the axis flickered as the strip came back after
+        // being off (DISP-25, MODE-5.2).
+        ferrite_ui::canvas::banded(lcd, 0, y, 240, h + 18, BG, |b| {
+            b.fill(X0, y + h, 224, 1, LINE);
+            strip_body(b, y, h, centre, step, bars);
+        });
+    } else {
+        strip_body(lcd, y, h, centre, step, bars);
     }
+}
+
+/// The strip's bars and labels (as [`strip`] draws them, on the panel or off-screen).
+fn strip_body(lcd: &mut impl Panel, y: i32, h: i32, centre: Freq10, step: u16, bars: &[u8]) {
     for (i, &v) in bars.iter().enumerate() {
         let bx = X0 + i as i32 * 4;
         let bh = parts::level_h(v, h).max(2);
@@ -546,14 +576,17 @@ pub fn strip_off(app: &mut App, lcd: &mut impl Panel, region: usize, y: i32, h: 
     if app.dirty_shape(region, Mix::new().h(&y).h(&h).h(&note).get(), false).is_none() {
         return;
     }
-    lcd.fill(0, y, 240, h + 18, BG);
-    lcd.fill(X0, y, 224, 1, LINE);
-    lcd.fill(X0, y + h, 224, 1, LINE);
-    lcd.fill(X0, y + 1, 1, h - 1, LINE);
-    lcd.fill(X0 + 223, y + 1, 1, h - 1, LINE);
-    if !note.is_empty() {
-        w::field(lcd, X0 + 1, 222, y + 1, y + h, y + h / 2 + 6, note, const { &w::st(&UI_12, SUB, BG, Align::Center) });
-    }
+    // Off-screen, sent once: a blank before the frame and the note showed as flicker (DISP-25), seen once a scan
+    // turned the strip off under live updates (MODE-5.2).
+    ferrite_ui::canvas::banded(lcd, 0, y, 240, h + 18, BG, |b| {
+        b.fill(X0, y, 224, 1, LINE);
+        b.fill(X0, y + h, 224, 1, LINE);
+        b.fill(X0, y + 1, 1, h - 1, LINE);
+        b.fill(X0 + 223, y + 1, 1, h - 1, LINE);
+        if !note.is_empty() {
+            w::field(b, X0 + 1, 222, y + 1, y + h, y + h / 2 + 6, note, const { &w::st(&UI_12, SUB, BG, Align::Center) });
+        }
+    });
 }
 
 #[cfg(test)]

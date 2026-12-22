@@ -138,3 +138,15 @@ fn slot_line_gone_channel_and_scanning() {
     let s = String::from_utf8_lossy(l.as_bytes()).into_owned();
     assert!(s.starts_with("A* ch 10 "), "{s}");
 }
+
+/// Bench report: `bench` is the read-only readback the companion's Bench tests screen reads. It answers with
+/// the same lines as `ui radio` (version, build, tx, bench and dry flags, MCU, selftest), so a bench run records
+/// which firmware it ran on, and extra words are refused.
+#[test]
+fn bench_reads_what_ui_radio_reads() {
+    let mut r = Rig::main();
+    let out = cmd::run(&mut r.app, &r.store, &r.dev, b"bench", false);
+    assert!(matches!(out, Ok(cmd::Done::List(cmd::List::UiRadio))), "bench lists the radio readback");
+    assert!(!cmd::writes(b"bench"), "it only reads");
+    assert_eq!(run(&mut r, "bench now"), Err("bench: no arguments; it prints the radio readback".into()));
+}

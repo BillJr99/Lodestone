@@ -50,7 +50,7 @@
   |   crash fault|hang       bench test: the radio restarts and says so (SAFE-8.1)
   |   bk settle 2 1          bench test: BK4829 wake and sleep waits, ms (0 stock's)
   |   gps query [0|1|2|4|6]  ask the GPS module (CAS06: 0 firmware, 1 hardware, 6 chip)
-  |   gps nmea off   on      bench test: CAS03, all NMEA off (RAM only); on: Ferrite's set
+  |   gps nmea off   on      bench test: CAS03, all NMEA off (RAM only); on: the firmware's set
   |   gps standby 60         bench test: CAS12, the module asleep 60 s (cable log)
   |   gps standby 60 quiet   bench test: NMEA off, CAS12; NMEA on after the wake or 63 s
   |   mic                    bench test: 32 ms of the mic tap (PA0) at 8 kHz, summed up
@@ -68,7 +68,6 @@
   |   synthfsk 3000 4 2400 1290 10 40 70 100   bench test while keyed: 4FSK from tone 1's gain
   |   fsk rx 2400 [nocrc]    bench test: the BK4829's FSK modem on the active slot; fsk, fsk off
   |   fsk tx 2400 20         20 test frames at the next PTT key-up (Dry TX only; ffsk1800 ...)
-  |   acars feed [N]         the ACARS list: N sample messages heard now; acars clear; acars
   |   The radio's own logic may rewrite a register you set (a tune, Battery Save).
 > ?
   writes false
@@ -110,7 +109,7 @@
   |   crash fault|hang       bench test: the radio restarts and says so (SAFE-8.1)
   |   bk settle 2 1          bench test: BK4829 wake and sleep waits, ms (0 stock's)
   |   gps query [0|1|2|4|6]  ask the GPS module (CAS06: 0 firmware, 1 hardware, 6 chip)
-  |   gps nmea off   on      bench test: CAS03, all NMEA off (RAM only); on: Ferrite's set
+  |   gps nmea off   on      bench test: CAS03, all NMEA off (RAM only); on: the firmware's set
   |   gps standby 60         bench test: CAS12, the module asleep 60 s (cable log)
   |   gps standby 60 quiet   bench test: NMEA off, CAS12; NMEA on after the wake or 63 s
   |   mic                    bench test: 32 ms of the mic tap (PA0) at 8 kHz, summed up
@@ -128,7 +127,6 @@
   |   synthfsk 3000 4 2400 1290 10 40 70 100   bench test while keyed: 4FSK from tone 1's gain
   |   fsk rx 2400 [nocrc]    bench test: the BK4829's FSK modem on the active slot; fsk, fsk off
   |   fsk tx 2400 20         20 test frames at the next PTT key-up (Dry TX only; ffsk1800 ...)
-  |   acars feed [N]         the ACARS list: N sample messages heard now; acars clear; acars
   |   The radio's own logic may rewrite a register you set (a tune, Battery Save).
 > HELP
   writes false
@@ -170,7 +168,7 @@
   |   crash fault|hang       bench test: the radio restarts and says so (SAFE-8.1)
   |   bk settle 2 1          bench test: BK4829 wake and sleep waits, ms (0 stock's)
   |   gps query [0|1|2|4|6]  ask the GPS module (CAS06: 0 firmware, 1 hardware, 6 chip)
-  |   gps nmea off   on      bench test: CAS03, all NMEA off (RAM only); on: Ferrite's set
+  |   gps nmea off   on      bench test: CAS03, all NMEA off (RAM only); on: the firmware's set
   |   gps standby 60         bench test: CAS12, the module asleep 60 s (cable log)
   |   gps standby 60 quiet   bench test: NMEA off, CAS12; NMEA on after the wake or 63 s
   |   mic                    bench test: 32 ms of the mic tap (PA0) at 8 kHz, summed up
@@ -188,7 +186,6 @@
   |   synthfsk 3000 4 2400 1290 10 40 70 100   bench test while keyed: 4FSK from tone 1's gain
   |   fsk rx 2400 [nocrc]    bench test: the BK4829's FSK modem on the active slot; fsk, fsk off
   |   fsk tx 2400 20         20 test frames at the next PTT key-up (Dry TX only; ffsk1800 ...)
-  |   acars feed [N]         the ACARS list: N sample messages heard now; acars clear; acars
   |   The radio's own logic may rewrite a register you set (a tune, Battery Save).
 > Get 0 7 1
   writes false
@@ -203,9 +200,6 @@
 > get 0 5 1
   writes false
   = 0 5 1 Heard: a page on the radio, not a setting
-> get 0 4 2 4
-  writes false
-  = 0 4 2 4 Capcode filter: None
 > get 0 5 4
   writes false
   = 0 5 4 Frequency: 144.390
@@ -232,7 +226,7 @@
   = 0 7 1 Theme: Night red
 > set 0 7 1 purple
   writes true
-  ! Theme: one of Night red, Cyberpunk, Dark, Daylight
+  ! Theme: one of Night red, Cyberpunk, Green phosphor, Amber, Oldtimer, Green LCD, Custom, Dark, Da
 > set 0 7 1
   writes true
   ! set needs a value, e.g. set 0 7 1 Dark
@@ -242,6 +236,21 @@
 > set 0 9 4 EU
   writes true
   ! Region changes only on the radio
+> set 0 5 7 1 on
+  writes true
+  = 0 5 7 1 Digipeat: Fill-in
+> get 0 5 7 1
+  writes false
+  = 0 5 7 1 Digipeat: Fill-in (not the default)
+> set 0 5 7 1 Full
+  writes true
+  ! Digipeat: Full is unavailable in this build
+> get 0 5 7 1
+  writes false
+  = 0 5 7 1 Digipeat: Fill-in (not the default)
+> set 0 5 7 1 off
+  writes true
+  = 0 5 7 1 Digipeat: Off
 > set 0 9 3 1 Off
   writes true
   ! PIN lock changes only on the radio
@@ -251,15 +260,6 @@
 > set 0 8 8 5 on
   writes true
   ! Dry TX changes only on the radio
-> set 0 4 2 4 1234
-  writes true
-  = 0 4 2 4 Capcode filter: 1234
-> set 0 4 2 4 99999999
-  writes true
-  ! Capcode filter: a capcode up to 2097151, or None
-> set 0 4 2 4 none
-  writes true
-  = 0 4 2 4 Capcode filter: None
 > set 0 5 5 3 Hello there
   writes true
   = 0 5 5 3 Comment: Hello there
@@ -272,9 +272,6 @@
 > set 0 5 4 abc
   writes true
   ! Frequency: a frequency in MHz, e.g. 145.495
-> set 0 4 2 3 439.9875
-  writes true
-  = 0 4 2 3 Frequency: 439.987
 > set 0 5 9 2 wide1-1,wide2-1
   writes true
   = 0 5 9 2 Custom path: WIDE1-1,WIDE2-1
@@ -643,7 +640,7 @@
   list Ui
   | screen Home "Home" title=""
   | state frame=0 ago=16400 dark=0 locked=0 active=B keyed=- remote=0 mode=off fm=0 leave=0 theme=0
-  | bar lock=0 scan=0 watch=0 inbox=0 alert=0 gps=off bt_on=0 bt=0 battery=0 low=0 cutoff=0 dry=0 lpm=0 vox=0 spk=0 mcu=0 switches=0 held_us=0 why=0 clock=14:32 utc=0 call=""
+  | bar lock=0 scan=0 watch=0 inbox=0 alert=0 gps=off bt_on=0 bt=0 battery=0 low=0 cutoff=0 dry=0 lpm=0 vox=0 rmt=1 spk=0 mcu=0 switches=0 held_us=0 why=0 clock=14:32 utc=0 call=""
   | card A active=0 head="VFO · VHF" state="off" freq=146.52000 name="" mode="AM" tone="D023I*" shift="SPLIT" power="No TX" s="+60" meter=20 rx=0 scan=0 kind=slot
   | card B active=1 head="VFO · UHF" state="idle" freq=443.47500 name="" mode="FM" tone="" shift="" power="No TX" s="+60" meter=20 rx=0 scan=0 kind=slot
   | card C active=0 head="VFO · Airband" state="off" freq=118.95000 name="" mode="AM" tone="" shift="" power="No TX" s="+60" meter=20 rx=0 scan=0 kind=slot
@@ -749,23 +746,21 @@
   | set 0 1 6 2 Up                    # Direction
   | set 0 1 6 3 Off                   # Scan inputs
   | set 0 1 6 4 Last hit              # Return to
+  | set 0 1 6 5 Off                   # Slot roles
   | set 0 2 4 Name                    # Channel shows
-  | set 0 2 5 50 km                   # Local zone
-  | set 0 2 6 1 100 kHz               # Step
-  | set 0 2 6 2 Auto                  # AGC
-  | set 0 2 6 3 On                    # Radio monitor
-  | set 0 2 6 4 Off                   # Sleep timer
+  | set 0 2 5 1 100 kHz               # Step
+  | set 0 2 5 2 Auto                  # AGC
+  | set 0 2 5 3 On                    # Radio monitor
+  | set 0 2 5 4 Off                   # Sleep timer
   | set 0 3 1 1 60                    # Bars
   | set 0 3 1 2 25 kHz                # Step
   | set 0 3 1 3 10.0 ms               # Sweep speed
   | set 0 3 1 4 Off                   # Trigger
   | set 0 3 1 5 Off                   # Waterfall row
-  | set 0 4 2 2 Off                   # Decode
-  | set 0 4 2 3 439.987               # Frequency
-  | set 0 4 2 4 None                  # Capcode filter
-  | set 0 4 2 5 1200                  # Speed
-  | set 0 4 3 On                      # DTMF decode
-  | set 0 4 4 On                      # Popups
+  | set 0 4 2 On                      # DTMF decode
+  | set 0 4 3 On                      # Popups
+  | set 0 4 6 Off                     # SSTV watch
+  | set 0 4 1 Auto                    # SSTV capture
   | set 0 5 3 Off                     # APRS mode
   | set 0 5 4 144.390                 # Frequency
   | set 0 5 5 1 7 Handheld            # SSID
@@ -773,7 +768,8 @@
   | set 0 5 5 3 None                  # Comment
   | set 0 5 5 4 GPS                   # Position source
   | set 0 5 5 6 Exact                 # Ambiguity
-  | set 0 5 5 7 Off                   # Mic-E
+  | set 0 5 5 7 Uncompressed          # Format
+  | set 0 5 5 8 Off                   # Mic-E status
   | set 0 5 6 1 Off                   # Mode
   | set 0 5 6 2 Off                   # After voice TX
   | set 0 5 6 3 Low                   # Power
@@ -782,11 +778,13 @@
   | set 0 5 7 1 Off                   # Digipeat
   | set 0 5 7 2 WIDE1-1               # Aliases
   | set 0 5 7 3 0 s                   # Wait
+  | set 0 5 7 4 2                     # Max path hops
+  | set 0 5 7 5 Off                   # Viscous
   | set 0 5 8 Bluetooth               # KISS port
   | set 0 5 9 1 WIDE1-1,WIDE2-1       # Path
   | set 0 5 9 2 None                  # Custom path
   | set 0 5 9 3 300 ms                # TX delay
-  | set 0 5 9 4 Mid                   # TX level
+  | set 0 5 9 4 Mid                   # Deviation
   | set 0 5 9 5 16 bytes              # FX.25 on TX
   | set 0 5 9 6 On                    # Mute speaker
   | set 0 5 9 7 APRS first            # Shared VHF
@@ -796,13 +794,15 @@
   | set 0 6 3 DDM                     # Coordinates
   | set 0 6 4 Metric                  # Units
   | set 0 6 5 UTC                     # Time zone
-  | set 0 6 6 24 h, GPS               # Clock
+  | set 0 6 6 1 24 h, GPS             # Clock
   | set 0 6 8 Never                   # GPS off during
   | set 0 7 1 Night red               # Theme
   | set 0 7 2 Watch                   # Layout
   | set 0 7 3 1 Bars                  # S-meter
+  | set 0 7 3 5 On                    # Peak hold
   | set 0 7 3 2 Callsign              # Power-on text
   | set 0 7 3 3 Logo                  # Boot screen
+  | set 0 7 3 4 Cyan                  # Theme colour
   | set 0 7 4 1 1 min                 # Timeout
   | set 0 7 4 2 3                     # Brightness
   | set 0 7 4 3 On                    # On transmit
@@ -838,9 +838,9 @@
   | set 0 9 2 1 Off                   # Bluetooth
   | set 0 9 2 3 Auto                  # Cable port
   | set 0 9 5 Chip                    # Squelch
-  | set 0 9 9 3 Off                   # Terminal colour
-  | set 0 9 9 4 Dynamic               # MCU clock
-  | set 0 9 9 5 Off                   # Cable log
+  | set 0 9 8 3 Off                   # Terminal colour
+  | set 0 9 8 4 Dynamic               # MCU clock
+  | set 0 9 8 5 Off                   # Cable log
   | # 0 9 4 Region: Not set (changes only on the radio)
   | # Zones (a channel's zone=N is one of these)
   | zone 1 "Simplex" scan=off shown=on distance=off resume=radio dwell=radio
@@ -897,7 +897,7 @@
 > sat
   writes false
   list Sats
-  | No satellites. Load them from Ferrite Console, or sat add to paste a TLE.
+  | No satellites. Load them from the web app, or sat add to paste a TLE.
 > sat add
   writes true
   sat paste
@@ -1012,23 +1012,21 @@
   | set 0 1 6 2 Up                    # Direction
   | set 0 1 6 3 Off                   # Scan inputs
   | set 0 1 6 4 Last hit              # Return to
+  | set 0 1 6 5 Off                   # Slot roles
   | set 0 2 4 Name                    # Channel shows
-  | set 0 2 5 50 km                   # Local zone
-  | set 0 2 6 1 100 kHz               # Step
-  | set 0 2 6 2 Auto                  # AGC
-  | set 0 2 6 3 On                    # Radio monitor
-  | set 0 2 6 4 Off                   # Sleep timer
+  | set 0 2 5 1 100 kHz               # Step
+  | set 0 2 5 2 Auto                  # AGC
+  | set 0 2 5 3 On                    # Radio monitor
+  | set 0 2 5 4 Off                   # Sleep timer
   | set 0 3 1 1 60                    # Bars
   | set 0 3 1 2 25 kHz                # Step
   | set 0 3 1 3 10.0 ms               # Sweep speed
   | set 0 3 1 4 Off                   # Trigger
   | set 0 3 1 5 Off                   # Waterfall row
-  | set 0 4 2 2 Off                   # Decode
-  | set 0 4 2 3 439.987               # Frequency
-  | set 0 4 2 4 None                  # Capcode filter
-  | set 0 4 2 5 1200                  # Speed
-  | set 0 4 3 On                      # DTMF decode
-  | set 0 4 4 On                      # Popups
+  | set 0 4 2 On                      # DTMF decode
+  | set 0 4 3 On                      # Popups
+  | set 0 4 6 Off                     # SSTV watch
+  | set 0 4 1 Auto                    # SSTV capture
   | set 0 5 3 Off                     # APRS mode
   | set 0 5 4 144.390                 # Frequency
   | set 0 5 5 1 7 Handheld            # SSID
@@ -1036,7 +1034,8 @@
   | set 0 5 5 3 None                  # Comment
   | set 0 5 5 4 GPS                   # Position source
   | set 0 5 5 6 Exact                 # Ambiguity
-  | set 0 5 5 7 Off                   # Mic-E
+  | set 0 5 5 7 Uncompressed          # Format
+  | set 0 5 5 8 Off                   # Mic-E status
   | set 0 5 6 1 Off                   # Mode
   | set 0 5 6 2 Off                   # After voice TX
   | set 0 5 6 3 Low                   # Power
@@ -1045,11 +1044,13 @@
   | set 0 5 7 1 Off                   # Digipeat
   | set 0 5 7 2 WIDE1-1               # Aliases
   | set 0 5 7 3 0 s                   # Wait
+  | set 0 5 7 4 2                     # Max path hops
+  | set 0 5 7 5 Off                   # Viscous
   | set 0 5 8 Bluetooth               # KISS port
   | set 0 5 9 1 WIDE1-1,WIDE2-1       # Path
   | set 0 5 9 2 None                  # Custom path
   | set 0 5 9 3 300 ms                # TX delay
-  | set 0 5 9 4 Mid                   # TX level
+  | set 0 5 9 4 Mid                   # Deviation
   | set 0 5 9 5 16 bytes              # FX.25 on TX
   | set 0 5 9 6 On                    # Mute speaker
   | set 0 5 9 7 APRS first            # Shared VHF
@@ -1059,13 +1060,15 @@
   | set 0 6 3 DDM                     # Coordinates
   | set 0 6 4 Metric                  # Units
   | set 0 6 5 UTC                     # Time zone
-  | set 0 6 6 24 h, GPS               # Clock
+  | set 0 6 6 1 24 h, GPS             # Clock
   | set 0 6 8 Never                   # GPS off during
   | set 0 7 1 Dark                    # Theme
   | set 0 7 2 Watch                   # Layout
   | set 0 7 3 1 Bars                  # S-meter
+  | set 0 7 3 5 On                    # Peak hold
   | set 0 7 3 2 Callsign              # Power-on text
   | set 0 7 3 3 Logo                  # Boot screen
+  | set 0 7 3 4 Cyan                  # Theme colour
   | set 0 7 4 1 1 min                 # Timeout
   | set 0 7 4 2 7                     # Brightness
   | set 0 7 4 3 On                    # On transmit
@@ -1101,9 +1104,9 @@
   | set 0 9 2 1 Off                   # Bluetooth
   | set 0 9 2 3 Auto                  # Cable port
   | set 0 9 5 Chip                    # Squelch
-  | set 0 9 9 3 Off                   # Terminal colour
-  | set 0 9 9 4 Dynamic               # MCU clock
-  | set 0 9 9 5 Off                   # Cable log
+  | set 0 9 8 3 Off                   # Terminal colour
+  | set 0 9 8 4 Dynamic               # MCU clock
+  | set 0 9 8 5 Off                   # Cable log
   | # 0 9 4 Region: Not set (changes only on the radio)
   | # Zones (a channel's zone=N is one of these)
   | zone 1 "Simplex" scan=off shown=on distance=off resume=radio dwell=radio

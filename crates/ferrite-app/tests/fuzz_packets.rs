@@ -203,23 +203,6 @@ fn fuzz_aprs_live() {
     Fuzz::new("aprs_live", 0xA11E, 60_000).run(|r| from(r, &s.live, 1200), harness::aprs_live);
 }
 
-/// ACARS-2.1: any bytes through the ACARS parser and log never panic; seeds are the sample traffic's frames, alone
-/// and in a row.
-#[test]
-fn fuzz_acars() {
-    let mut corpus = Vec::new();
-    let mut all = Vec::new();
-    for (_, f, _) in ferrite_app::acars::sample::FRAMES.iter() {
-        let mut b = [0u8; 256];
-        let n = ferrite_core::acars::encode(f, &mut b);
-        corpus.push(b[..n].to_vec());
-        all.push(ferrite_core::acars::SOH);
-        all.extend_from_slice(&b[..n]);
-    }
-    corpus.push(all);
-    Fuzz::new("acars", 0xACA5, 40_000).run(|r| from(r, &corpus, 1200), harness::acars);
-}
-
 // ---- Liveness (ferrite#73: a freeze after APRS traffic): a decoder that has eaten garbage is back to idle for the
 // next good frame. Each input is two bytes picking the good frame, then the garbage (a seed mutated, or random).
 
@@ -376,15 +359,9 @@ fn fuzz_afsk_recovers() {
     );
 }
 
-// ---- Timing-driven state (ferrite#73): the APRS and ACARS logs with the clock fuzzed too. A turn can come late by
-// any amount (a long transmission, an SSTV picture). ACARS's clock is the App's millisecond count (u32, wrapping
-// every 49.7 days) over 1000; APRS's is the seconds since power-on (embassy's Instant: it was the wrapping
+// ---- Timing-driven state (ferrite#73): the APRS log with the clock fuzzed too. A turn can come late by
+// any amount (a long transmission, an SSTV picture). APRS's clock is the seconds since power-on (embassy's Instant: it was the wrapping
 // millisecond count over 1000 too, and fuzz_aprs_clock found what that did at the wrap).
-
-/// ACARS's seconds: the App's millisecond count over 1000 (App::acars_heard, App::acars_tick).
-fn secs(ms: u32) -> u32 {
-    ms / 1000
-}
 
 /// APRS's seconds (firmware/src/tasks/aprs.rs): since power-on, from a 64-bit count, so they never go back.
 fn secs64(ms: u64) -> u32 {
@@ -492,77 +469,6 @@ fn fuzz_aprs_clock() {
                 ms += 1000;
             }
             assert!(sent, "a new message not sent");
-        },
-    );
-}
-
-/// ACARS-2.1, ACARS-2.3, ACARS-2.4: the ACARS log under any frames (good, damaged, blocks of two-block messages)
-/// with the clock jumping (late turns, hours, the wrap). The log stays within KEEP and its pool; a block heard
-/// twice in the same second is kept once; afterwards a message's first block waiting for its second is kept on
-/// its own within JOIN_S, and a single block is listed at once.
-#[test]
-fn fuzz_acars_clock() {
-    use ferrite_app::acars::{AcarsLive, KEEP};
-    use ferrite_core::acars::{encode, Fields, JOIN_MAX, JOIN_S, NAK};
-    let enc = |f: &Fields| {
-        let mut b = [0u8; 256];
-        let n = encode(f, &mut b);
-        b[..n].to_vec()
-    };
-    let base = Fields { mode: b'2', reg: b".C-FTJO", ack: NAK, label: *b"H1", block: b'1', msgno: b"M01A", flight: b"AC0123", text: b"FIRST BLOCK", more: true };
-    let mut corpus: Vec<Vec<u8>> = ferrite_app::acars::sample::FRAMES.iter().map(|(_, f, _)| enc(f)).collect();
-    corpus.push(enc(&base));
-    corpus.push(enc(&Fields { msgno: b"M01B", block: b'2', text: b"SECOND", more: false, ..base }));
-    Fuzz::new("acars_clock", 0xACA7, 3_000).run(
-        |r| {
-            let n = r.len(80);
-            r.bytes(4 + n * 3)
-        },
-        |d| {
-            let Some((start, ev)) = d.split_first_chunk::<4>() else { return };
-            let live = AcarsLive::new();
-            let mut ms = u32::from_le_bytes(*start);
-            let mut text = [0u8; JOIN_MAX];
-            for e in ev.as_chunks::<3>().0 {
-                ms = ms.wrapping_add(step_ms(e[0] >> 5, e[1]));
-                let now = secs(ms);
-                let mut f = corpus[e[1] as usize % corpus.len()].clone();
-                match e[0] & 3 {
-                    0 => live.tick(now),
-                    1 => {
-                        let i = e[2] as usize % f.len();
-                        f[i] ^= e[1] | 1;
-                        let _ = live.frame(&f, e[2] % 7, now);
-                    }
-                    _ => {
-                        let crc_ok = ferrite_core::acars::parse(&f).is_ok_and(|p| p.crc_ok);
-                        let _ = live.frame(&f, e[2] % 7, now);
-                        let (len, dups) = (live.len(), live.counts().2);
-                        if crc_ok && e[0] & 4 != 0 {
-                            let _ = live.frame(&f, e[2] % 7, now);
-                            assert_eq!((live.len(), live.counts().2), (len, dups + 1), "a block heard twice in one second kept twice");
-                        }
-                    }
-                }
-                assert!(live.len() as usize <= KEEP);
-                for i in 0..live.len() {
-                    let (m, n) = live.get(i, &mut text).expect("every message counted is there");
-                    assert!(n <= JOIN_MAX && m.blocks >= 1);
-                }
-            }
-            // The clock runs normally: a first block alone is listed within JOIN_S; a single block at once.
-            ms = ms.wrapping_add(1000);
-            let first = enc(&Fields { flight: b"WS0099", msgno: b"M77A", ..base });
-            live.frame(&first, 0, secs(ms)).expect("a good block");
-            for _ in 0..=JOIN_S {
-                ms = ms.wrapping_add(1000);
-                live.tick(secs(ms));
-            }
-            let (m, _) = live.get(0, &mut text).expect("the waiting message listed");
-            assert_eq!(&m.flight, b"WS0099", "a first block still waiting after JOIN_S");
-            let one = enc(&Fields { flight: b"AC0777", msgno: b"M88A", more: false, ..base });
-            live.frame(&one, 0, secs(ms)).expect("a good block");
-            assert_eq!(&live.get(0, &mut text).unwrap().0.flight, b"AC0777", "a single block not listed at once");
         },
     );
 }

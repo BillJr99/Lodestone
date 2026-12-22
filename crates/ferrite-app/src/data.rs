@@ -22,6 +22,8 @@ pub struct Pos {
     pub lon: i32,
 }
 
+crate::screens::shared::mix_fields!(Pos { lat, lon });
+
 impl Pos {
     /// GPS-3.2: on the globe: latitude within ±90°, longitude within ±180° (degrees x 1e7). A position from a damaged
     /// store or over the link can be past either (ferrite#149: the grid square overflowed).
@@ -97,6 +99,8 @@ pub enum Sym {
     Boat,
 }
 
+crate::screens::shared::mix_enum!(Sym);
+
 impl Sym {
     /// In discriminant order (`Sym::ALL[s as usize] == s`): the heard rows' byte (APRS-4).
     pub const ALL: [Sym; 8] = [Sym::Car, Sym::Home, Sym::Digi, Sym::Wx, Sym::Ht, Sym::IGate, Sym::Truck, Sym::Boat];
@@ -131,6 +135,8 @@ pub struct Station {
     /// APRS-5.2: the radio its Mic-E device codes named, an index into `uaprs::parse::MIC_E_DEVICES`.
     pub device: Option<u8>,
 }
+
+crate::screens::shared::mix_fields!(Station { call, sym, pos, ago_s, via, course, alt_m, times, comment, msg, msg_min, msg_to, fx25, device });
 
 /// A message's state (APRS-6, APRS-13, APRS-34).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -177,6 +183,8 @@ pub struct Notice {
 pub struct Beacon {
     /// One is due but needs the band relay in the other state (APRS-20): it waits for the active slot.
     pub waiting: bool,
+    /// The ARISS profile holds slot C: no automatic beacon goes out.
+    pub ariss: bool,
     /// Seconds to the next timed beacon.
     pub next_s: Option<u32>,
     /// APRS-36: the digipeater last heard repeating one of our frames (empty: none since power-on).
@@ -208,6 +216,8 @@ pub enum WpSrc {
     Grid,
 }
 
+crate::screens::shared::mix_enum!(WpSrc);
+
 /// A saved station (APRS-37): its callsign and SSID as compose takes them, and a name.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Contact {
@@ -222,6 +232,8 @@ pub struct Waypoint {
     pub pos: Pos,
     pub src: WpSrc,
 }
+
+crate::screens::shared::mix_fields!(Waypoint { name, pos, src });
 
 /// GPS-3.1 (LINK-72): a position from the phone: where, its altitude (None unknown) and accuracy in metres, and
 /// how old it was when sent (s).
@@ -249,6 +261,8 @@ pub struct Fix {
     /// GPS-3.1 (decision 388): the phone's position (LINK-72), not the radio's own: used here, never beaconed.
     pub phone: bool,
 }
+
+crate::screens::shared::mix_fields!(Fix { pos, three_d, alt_m, speed_kmh, heading, hdop_x10, used, age_s, utc_s, phone });
 
 /// A satellite in view.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -423,6 +437,10 @@ pub enum Op {
     Unqueue(Buf<10>, Buf<67>),
     MessageRead(u16),
     BeaconNow,
+    /// The ARISS profile's one locally confirmed position packet (consumed only while the profile holds C).
+    ArissNow,
+    /// Discard the unconsumed position request at an ARISS profile boundary.
+    ArissCancel,
     /// A voice transmission ended with beacon after voice on (APRS-27): a beacon when APRS-9's spacing allows.
     AfterVoice,
     ClearHeard,
@@ -460,6 +478,7 @@ pub enum Op {
     SatPrefs(u32, ferrite_core::sat::data::Prefs),
 }
 
+
 impl Op {
     /// LINK-71: the lists this request may change ([`crate::chan::LISTS_CHANNELS`] and the others); 0 for the logs,
     /// messages and other records.
@@ -496,6 +515,13 @@ pub enum DataWrite {
     Stamp,
 }
 
+/// The storage task fences eviction behind the physical writes of one watch picture.
+pub enum WatchWrite {
+    Header(DataWrite),
+    Finish { slot: u8, vis: u8, lines: u16, whole: bool },
+    Erase(u8),
+}
+
 /// LINK-73 (`SSB_WRITE`, HF-18): one step of the SSB patch's write over the link, for the store's owner. The link
 /// has checked the shape, the length and the hash; the store writes only its SSB region.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -514,17 +540,22 @@ pub trait Data {
         0
     }
 
-    /// ACARS (chapter 27b): the messages heard, in RAM (None: not kept here).
-    fn acars(&self) -> Option<&crate::acars::AcarsLive> {
-        None
-    }
-
     /// The event log, newest first.
     fn events(&self) -> u16 {
         0
     }
     fn event(&self, _i: u16) -> Option<Event> {
         None
+    }
+    /// Source and unread status of event `i`, without loading its body where supported.
+    fn event_head(&self, i: u16) -> Option<(Src, bool)> {
+        self.event(i).map(|e| (e.src, e.unread))
+    }
+    /// Number of pager events and number unread.
+    fn page_counts(&self) -> (u16, u16) {
+        (0..self.events()).filter_map(|i| self.event_head(i))
+            .filter(|&(src, _)| src == Src::Pocsag)
+            .fold((0, 0), |(pages, new), (_, unread)| (pages + 1, new + u16::from(unread)))
     }
     /// Event `i`'s sequence number (newest first, as [`Data::event`]): one more for each event ever logged, so the
     /// link's `LOG_READ` (LINK-42) can go on from where it was while new ones arrive. By default the count.
@@ -632,6 +663,11 @@ pub trait Data {
     fn fix(&self) -> Option<Fix> {
         None
     }
+    /// M3: the APRS task's clock (seconds) and last automatic beacon, for the schedule readout: the same inputs
+    /// [`crate::aprs::beacon_due`] takes, so the screen shows the sender's own decision and keeps no timer.
+    fn beacon_inputs(&self) -> Option<(Option<crate::aprs::LastBeacon>, u32)> {
+        None
+    }
     /// GPS-3.1 (LINK-72): the phone's position, as the link's `POSITION` gives it: used while fresh when the radio
     /// has no fix of its own (never beaconed). A store without GPS data ignores it.
     fn phone_position(&self, _p: PhonePos) {}
@@ -728,6 +764,12 @@ pub trait Data {
         false
     }
 
+    /// LINK-60: the flash failed a write the link asked for: the chip failed, or a raw or picture write didn't take
+    /// since this was last asked (it is told once, then cleared, so a write sent again can go).
+    fn write_failed(&self) -> bool {
+        false
+    }
+
     /// HF-20: the SSB patch the store holds, verified (at boot, or by the write that stored it); None while a link
     /// write is under way, or with no flash here.
     fn ssb(&self) -> Option<ferrite_core::ssb::Patch> {
@@ -739,6 +781,14 @@ pub trait Data {
     fn ssb_write(&self, _w: SsbWrite) -> bool {
         false
     }
+
+    fn picture_watch(&self, _write: WatchWrite) -> bool { false }
+
+    /// A completed watch header finish: VIS and whether a whole image reached flash.
+    fn picture_watch_result(&self) -> Option<(u8, bool)> { None }
+
+    /// Picture jobs which can be submitted in this turn (finish header, then spare erase).
+    fn picture_room(&self) -> usize { 2 }
 
     /// SSTV-4: an erase or program inside the picture slots, queued as the store's own write (no update, unlike
     /// [`Data::data_write`]; false: no room, or no flash here).

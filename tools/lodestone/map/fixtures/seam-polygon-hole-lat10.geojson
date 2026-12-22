@@ -1,0 +1,16 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {"name": "seam-polygon-hole-lat10"},
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [[170, 0], [170, 20], [-170, 20], [-170, 0], [170, 0]],
+          [[175, 5], [175, 15], [-175, 15], [-175, 5], [175, 5]]
+        ]
+      }
+    }
+  ]
+}

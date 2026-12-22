@@ -12,7 +12,7 @@
 //! | Home | hold 0-9 ([`hold_digit`]: runs [`shortcut`] at the long press, a popup names it, HOME-8, KEY-11) | 0 home channel, 1 band scope, 2 TX power, 3 squelch, 4 watch, 5 tones, 6 step, 7 shift, 8 offset, 9 copy (KEY-23: a VFO to [`Dest::SaveChannel`], a channel to "Copy to VFO?") |
 //! | Home | a digit (NAV-4, VFO-11) | [`Dest::Entry`] with the digit |
 //! | Home | hold V/M (KEY-23) | [`Dest::Zones`] |
-//! | Home | hold SLOT / MENU / hold MENU / # | edit in place (on a channel: [`Dest::ChannelEdit`]) / quick / advanced / Status |
+//! | Home | hold SLOT / MENU / hold MENU / # | edit in place (on a channel: [`Dest::ChannelEdit`]) / quick / tabbed quick panel / help |
 //! | Home | SIDE2 (SCAN-1) / SIDE1 + knob (SQL-10) | [`Dest::Scan`] / [`Dest::Squelch`] |
 //! | Any screen | PTT down (KEY-7) | home, then [`Dest::Transmit`], or [`Dest::TxRefused`] (TX-20) or [`Dest::Emergency`] (TX-3); PTT up: home ([`super::View::ptt`]) |
 //! | Any screen | BACK / hold BACK (KEY-5, MENU-24) | back one level, to the screen it was opened from / home (not the modal ones: PIN at power on, link write, power off) |
@@ -20,12 +20,11 @@
 //! | Edit in place | OK on a cell | [`Dest::Value`] / [`Dest::Tones`] |
 //! | Advanced (MENU 0) | 1-9 or OK | [`Dest::Group`]; inside, digits follow [`MENU0`] (MENU-5) |
 //! | A list or mode screen | hold MENU (MENU-25) | that screen's options (D4) |
-//! | Status page | OK on a row (SBAR-15) | the row's setting or screen |
 //! | Locked, PIN "at power on and unlock" | hold # (KEY-16) | [`Dest::Pin`] |
 //! | Power on | the firmware: [`App::first_boot`] / [`App::ask_pin`] | [`Dest::Setup`] (BOOT-12) / [`Dest::Pin`] (BOOT-13) |
 //! | [`App::notify`], [`App::raise_alert`] | automatic (WX-4) | [`Dest::Alert`] |
 //!
-//! Crossband is MENU 0 3 4 (Tools); the mailbox is the Status page's last row. The screens an event opens
+//! Crossband is MENU 0 3 4 (Tools); the mailbox page is D24. The screens an event opens
 //! have App hooks the firmware (and the simulator's keys) call: [`App::power_off`], [`App::battery_empty`],
 //! [`App::ssb_patch_found`], [`App::link_write_progress`] and
 //! [`App::link_write_done`], [`App::same_alert`].
@@ -34,7 +33,6 @@
 use super::advanced::{Advanced, GROUPS};
 use super::coming::Coming;
 use super::quick::Quick;
-use super::status::Status;
 use crate::chan::ChannelStore;
 use crate::slot::Item;
 use crate::{App, Screen};
@@ -66,7 +64,7 @@ pub enum Dest {
     RangePreset,
     /// A12: one zone's settings.
     ZoneEdit,
-    /// A13: SAME location codes (MENU 0 4 5 2).
+    /// A13: SAME location codes (MENU 0 4 4 2).
     LocationCodes,
     /// A16b: APRS auto reply (MENU 0 5 9 9, APRS-57).
     AutoReply,
@@ -102,6 +100,10 @@ pub enum Dest {
     Scan,
     /// B10: band scope (hold 1, MENU 0 3 1 6).
     BandScope,
+    /// M13: the band activity heatmap (per-band hit counts from the slot B tracking history).
+    Heatmap,
+    /// B29: slot B receive tracking (MENU 0 1 6 6).
+    TrackB,
     /// B12, B13: HF mode (MENU 0 3 3 only).
     HfMode,
     /// B14: tone search (MENU 0 3 5).
@@ -110,8 +112,7 @@ pub enum Dest {
     Satellites,
     /// B25: SSTV pictures (MENU 0 3 7).
     Sstv,
-    /// B26: ACARS messages (MENU 0 3 8; on trial).
-    Acars,
+    CwPractice,
     /// B15: frequency counter (MENU 0 3 2).
     Counter,
     /// B17: an alert (SAME, DSC distress).
@@ -122,12 +123,6 @@ pub enum Dest {
     Squelch,
 
     // ---- C: lists and data ----
-    /// C1: the event log (MENU 0 4 1).
-    EventLog,
-    /// C2: one event.
-    EventDetail,
-    /// DEC-22: Pages, the event log on its POCSAG filter (MENU 0 4 2 1).
-    Pages,
     /// C3: APRS heard (MENU 0 5 1).
     AprsHeard,
     /// C4: one APRS station.
@@ -136,6 +131,12 @@ pub enum Dest {
     AprsSent,
     /// C3b: every packet heard lately (the APRS list's Traffic, APRS-59).
     AprsTraffic,
+    /// C3d: the Car radar (the APRS list's Car): nearest station and a north-up plot, receive-only.
+    AprsCar,
+    /// C3e: the beacon schedule readout (M3).
+    AprsSchedule,
+    /// C3c: the ARISS profile (the APRS list's ARISS row).
+    Ariss,
     /// C5: APRS messages (MENU 0 5 2).
     AprsMessages,
     /// C6: one APRS message.
@@ -160,21 +161,17 @@ pub enum Dest {
     // ---- D: system and modes ----
     /// D1: quick settings (MENU).
     Quick,
+    QuickPanel,
+    ReceiveMeter,
     /// D2: advanced settings (MENU 0).
     Advanced,
     /// D3: a settings group, MENU 0 n.
     Group(u8),
     /// D3: a third-level list, MENU 0 n m.
     Sub(u8, u8),
-    /// D6: the Status page (#, MENU 0 0).
-    Status,
-    /// D7: About, battery, self-test (MENU 0 9 8).
-    About,
-    /// D8: calibration, read only (MENU 0 9 9 2).
+    /// D8: calibration, read only (MENU 0 9 8 2).
     Calibration,
-    /// D9: key test (MENU 0 9 1 2).
-    KeyTest,
-    /// D10: advanced squelch per band (MENU 0 9 9 1).
+    /// D10: advanced squelch per band (MENU 0 9 8 1).
     AdvSquelch,
     /// D15: SSB patch confirm at boot.
     SsbConfirm,
@@ -192,6 +189,26 @@ pub enum Dest {
     Mailbox,
     /// D25: finish the update in Ferrite Console (UPD-16: the chip holds another layout's data).
     FinishUpdate,
+}
+
+// By hand (ferrite#478): `mix_variants!`'s exhaustive match of every variant built a jump table (+60 B). Only
+// five variants carry fields (Entry, Group, Value, Text, Sub) and all five are listed, so a region showing one
+// redraws when its field changes; the unit variants are told apart by `variant(self)`. The `_ => m` is the
+// deliberate distinction from the macro: it keeps the size win, but a field-carrying variant added later falls
+// into it and silently stops mixing its field (a stale screen, no build failure). Extend this match when a
+// variant gains a field, as `Ask` in confirm.rs does with its exhaustive match.
+impl crate::screens::shared::MixIn for Dest {
+    #[inline(never)]
+    fn mix(&self, m: crate::screens::shared::Mix) -> crate::screens::shared::Mix {
+        let m = m.n(crate::screens::shared::variant(self));
+        match self {
+            Dest::Entry(n) | Dest::Group(n) => m.h(n),
+            Dest::Value(i) => m.h(i),
+            Dest::Text(t) => m.h(t),
+            Dest::Sub(g, s) => m.h(g).h(s),
+            _ => m,
+        }
+    }
 }
 
 impl Dest {
@@ -231,22 +248,24 @@ impl Dest {
             Emergency => ("Emergency frequency", "15", "B8"),
             Scan => ("Scan", "14", "B9"),
             BandScope => ("Band scope", "21", "B10"),
+            Heatmap => ("Band heatmap", "21", "B10a"),
+            TrackB => ("B Tracking", "10", "B29"),
             HfMode => ("HF mode", "20a", "B12"),
             ToneSearch => ("Tone search", "22", "B14"),
             Satellites => ("Satellites", "28a", "B22"),
             Sstv => ("SSTV", "27a", "B25"),
-            Acars => ("ACARS", "27b", "B26"),
+            CwPractice => ("CW practice", "", "B28"),
             Counter => ("Frequency counter", "22", "B15"),
             Alert => ("Alert", "23", "B17"),
             Crossband => ("Crossband repeater", "19", "B18"),
             Squelch => ("Squelch", "12", "B21"),
-            EventLog => ("Event log", "24", "C1"),
-            EventDetail => ("Event detail", "27", "C2"),
-            Pages => ("Pages", "27", "C1"),
             AprsHeard => ("APRS heard", "25", "C3"),
             AprsStation => ("APRS station", "25", "C4"),
             AprsSent => ("APRS sent", "25", "C3a"),
             AprsTraffic => ("APRS traffic", "25", "C3b"),
+            AprsCar => ("APRS car radar", "25", "C3d"),
+            AprsSchedule => ("APRS schedule", "25", "C3e"),
+            Ariss => ("ARISS", "25", "C3c"),
             AprsMessages => ("APRS messages", "25", "C5"),
             AprsMessage => ("APRS message", "25", "C6"),
             Browse => ("Channel browser", "10", "C8"),
@@ -258,13 +277,12 @@ impl Dest {
             GpsPosition => ("GPS position", "28", "C16"),
             HfRecent => ("HF recent", "20a", "C18"),
             Quick => ("Quick", "11", "D1"),
+            QuickPanel => ("Quick panel", "11", "D1a"),
+            ReceiveMeter => ("Receive meter", "6", "B6a"),
             Advanced => ("More", "11", "D2"),
             Group(_) => ("Settings group", "11", "D3"),
             Sub(..) => ("Settings list", "11", "D3"),
-            Status => ("Status", "8", "D6"),
-            About => ("About", "36", "D7"),
             Calibration => ("Calibration", "35", "D8"),
-            KeyTest => ("Key test", "7", "D9"),
             AdvSquelch => ("Advanced squelch", "12", "D10"),
             SsbConfirm => ("SSB patch confirm", "30", "D15"),
             SsbPatch => ("SSB patch", "20a", "D16"),
@@ -320,24 +338,26 @@ pub const ALL: [Dest; 72] = {
         Entry(1), ChannelEdit, Value(Item::Squelch), Tones, Text(super::text::TextFor::Callsign), PositionEntry, SaveChannel, AddRepeater, RangePreset,
         ZoneEdit, LocationCodes, DtmfDialer, DtmfMemories, Compose, QuickMessages, Contacts, Pin, Confirm, ExtendTx, Setup, ShortcutMap,
         Transmit, TxRefused, Emergency, Scan, BandScope, HfMode, ToneSearch, Counter, Alert,
-        Crossband, Squelch, EventLog, EventDetail, AprsHeard, AprsStation, AprsSent, AprsMessages, AprsMessage,
+        Crossband, Squelch, AprsHeard, AprsStation, AprsSent, AprsMessages, AprsMessage,
         Browse, Zones, RangePresets, SkipList, Waypoints, WaypointGo, GpsPosition, HfRecent, Quick,
-        Advanced, Group(5), Sub(9, 1), Status, About, Calibration, KeyTest, AdvSquelch, SsbConfirm, SsbPatch,
+        Advanced, Group(5), Sub(9, 1), Calibration, AdvSquelch, SsbConfirm, SsbPatch,
         LinkStatus, WriteProgress, PowerOff, EmptyBattery, Mailbox,
-        Group(1), Sub(4, 2), Value(Item::Power), FinishUpdate, Satellites, AutoReply, Sstv, Acars, AprsTraffic,
+        Group(1), Sub(4, 4), Value(Item::Power), FinishUpdate, Satellites, AutoReply, Sstv, AprsTraffic, Ariss,
+        CwPractice, TrackB, AprsCar, AprsSchedule, Heatmap,
     ]
 };
 
 /// MENU 0 paths that open a screen or a third-level list (manual Appendix A). Every other path
 /// is a plain value, edited in its group's list.
-pub const MENU0: [(&[u8], Dest); 57] = [
+pub const MENU0: [(&[u8], Dest); 53] = [
     (&[1, 6], Dest::Sub(1, 6)),
     (&[1, 4], Dest::RangePresets),
     (&[1, 5], Dest::SkipList),
+    (&[1, 6, 6], Dest::TrackB),
     (&[2, 1], Dest::Browse),
     (&[2, 2], Dest::AddRepeater),
     (&[2, 3], Dest::Zones),
-    (&[2, 6], Dest::Sub(2, 6)), // BCR-1 (decision 352): FM broadcast's settings; a slot in the band is the receiver
+    (&[2, 5], Dest::Sub(2, 5)), // BCR-1 (decision 352): FM broadcast's settings; a slot in the band is the receiver
     (&[3, 1], Dest::Sub(3, 1)),
     (&[3, 1, 6], Dest::BandScope),
     (&[3, 2], Dest::Counter),
@@ -346,12 +366,9 @@ pub const MENU0: [(&[u8], Dest); 57] = [
     (&[3, 5], Dest::ToneSearch),
     (&[3, 6], Dest::Satellites), // SAT-1
     (&[3, 7], Dest::Sstv), // SSTV-1
-    (&[3, 8], Dest::Acars), // ACARS-1
-    (&[4, 1], Dest::EventLog),
-    (&[4, 2], Dest::Sub(4, 2)),
-    (&[4, 2, 1], Dest::Pages), // DEC-22
-    (&[4, 5], Dest::Sub(4, 5)),
-    (&[4, 5, 2], Dest::LocationCodes),
+    (&[4, 4], Dest::Sub(4, 4)),
+    (&[4, 4, 2], Dest::LocationCodes),
+    (&[4, 5], Dest::CwPractice),
     (&[5, 9, 9], Dest::AutoReply),
     (&[5, 1], Dest::AprsHeard),
     (&[5, 2], Dest::AprsMessages),
@@ -374,20 +391,18 @@ pub const MENU0: [(&[u8], Dest); 57] = [
     (&[8, 5, 2], Dest::DtmfMemories),
     (&[8, 6], Dest::Sub(8, 6)),
     (&[9, 1], Dest::Sub(9, 1)),
-    (&[9, 1, 2], Dest::KeyTest),
-    (&[9, 1, 3], Dest::ShortcutMap),
+    (&[9, 1, 2], Dest::ShortcutMap),
     (&[9, 3, 3], Dest::Pin),
     (&[9, 2], Dest::Sub(9, 2)),
     (&[9, 2, 2], Dest::LinkStatus),
     (&[9, 3], Dest::Sub(9, 3)),
-    (&[9, 9], Dest::Sub(9, 9)),
-    (&[9, 9, 1], Dest::AdvSquelch),
+    (&[9, 8], Dest::Sub(9, 8)),
+    (&[9, 8, 1], Dest::AdvSquelch),
     (&[9, 6], Dest::SsbPatch),
-    (&[9, 9, 2], Dest::Calibration),
+    (&[9, 8, 2], Dest::Calibration),
     (&[9, 7], Dest::Sub(9, 7)),
     (&[9, 7, 1], Dest::Setup),
     (&[9, 7, 2], Dest::Confirm),
-    (&[9, 8], Dest::About),
 ];
 
 /// The screen at a MENU 0 path, if the path opens one.
@@ -414,8 +429,9 @@ pub fn enter(dest: Dest, app: &mut App) -> Screen {
         Dest::Confirm => Screen::Confirm(confirm::Confirm { ask: confirm::Ask::Reset { armed: false }, boot: false, since: 0 }),
         Dest::ShortcutMap => Screen::Shortcut(shortcut::Shortcut { sel: 0 }),
         Dest::Quick => Screen::Quick(Quick { row: 0 }),
+        Dest::QuickPanel => Screen::QuickPanel(super::quick_panel::QuickPanel::default()),
+        Dest::ReceiveMeter => Screen::ReceiveMeter(super::rx_meter::ReceiveMeter),
         Dest::Advanced => Screen::Advanced(Advanced { row: 0, from_quick: false }),
-        Dest::Status => Screen::Status(Status { row: 0, from_menu: false }),
         // Group B, radio activity.
         Dest::Transmit => Screen::Transmit(transmit::Transmit { slot: a, dial: false }),
         Dest::TxRefused => {
@@ -425,20 +441,28 @@ pub fn enter(dest: Dest, app: &mut App) -> Screen {
         Dest::Emergency => Screen::Emergency(transmit::Emergency { slot: a, aprs: false }),
         Dest::Scan => Screen::Scan(scan::Scan { slot: a, list: false, sel: 0 }),
         Dest::BandScope => scope::open(app),
+        Dest::Heatmap => Screen::Heatmap(super::heatmap::Heatmap),
+        Dest::TrackB => Screen::Track(super::tracking::Track::default()),
         Dest::ToneSearch => probe::open_tone(app),
         Dest::Counter => probe::open_counter(app),
         Dest::Crossband => Screen::Crossband(xb::Crossband { cell: 0 }),
         Dest::Squelch => Screen::Squelch(squelch::Squelch { floor: 0 }),
         // Group C: lists and data
-        Dest::EventLog => Screen::Log(super::log::Log::new()),
-        Dest::Pages => Screen::Log(super::log::Log::pages()), // DEC-22: the log on its pager filter
-        Dest::EventDetail => Screen::Log(super::log::Log { detail: true, ..super::log::Log::new() }),
-        Dest::AprsHeard => Screen::Aprs(super::aprs::Aprs { cur: Default::default(), station: false }),
-        Dest::AprsStation => Screen::Aprs(super::aprs::Aprs { cur: Default::default(), station: true }),
+        Dest::AprsHeard => {
+            app.aprs_call = Default::default();
+            Screen::Aprs(super::aprs::Aprs { cur: Default::default(), station: false })
+        }
+        Dest::AprsStation => {
+            app.aprs_call = Default::default();
+            Screen::Aprs(super::aprs::Aprs { cur: Default::default(), station: true })
+        }
         Dest::AprsSent => Screen::AprsSent(super::aprs::Sent { cur: Default::default() }),
         Dest::AprsTraffic => Screen::AprsTraffic(super::aprs::Traffic { cur: Default::default() }),
-        Dest::AprsMessages => Screen::Msgs(super::msgs::Msgs { cur: Default::default(), open: false }),
-        Dest::AprsMessage => Screen::Msgs(super::msgs::Msgs { cur: Default::default(), open: true }),
+        Dest::AprsCar => Screen::Car(super::car::Car::default()),
+        Dest::AprsSchedule => Screen::AprsSchedule(super::aprs_schedule::AprsSchedule),
+        Dest::Ariss => Screen::Ariss(super::aprs::Ariss::default()),
+        Dest::AprsMessages => Screen::Msgs(super::msgs::Msgs { cur: Default::default(), open: false, thread_idx: None }),
+        Dest::AprsMessage => Screen::Msgs(super::msgs::Msgs { cur: Default::default(), open: true, thread_idx: None }),
         Dest::Compose => {
             app.text.clear(); // the keys of a predicted word (TEXT-2)
             Screen::Compose(super::msgs::Compose::new())
@@ -456,7 +480,7 @@ pub fn enter(dest: Dest, app: &mut App) -> Screen {
         Dest::SkipList => Screen::ScanLists(super::scanlists::ScanLists::new(super::scanlists::Page::Skips)),
         Dest::HfRecent => Screen::Recall(super::recall::Recall { cur: Default::default() }),
         // D: system and modes
-        // A group opened to a setting (the Status page, a shortcut) is on row 1; plain menu navigation brings
+        // A group opened to a setting (a shortcut) is on row 1; plain menu navigation brings
         // back the remembered row afterwards ([`super::groups::restore_row`], MENU-24).
         Dest::Group(g) => Screen::Group(super::groups::Group { g: g.clamp(1, 9), sub: 0, row: 0 }),
         Dest::Sub(g, m) => Screen::Group(super::groups::Group { g, sub: m, row: 0 }),
@@ -464,7 +488,6 @@ pub fn enter(dest: Dest, app: &mut App) -> Screen {
         Dest::ExtendTx => Screen::ExtendTx(super::setup::ExtendTx),
         Dest::Pin if app.locked() => Screen::Pin(super::pin::Pin::unlock()),
         Dest::Pin => Screen::Pin(super::pin::Pin::change(app)), // 0 9 3 3 Change PIN
-        Dest::About => Screen::Info(Info { page: Page::About }),
         Dest::Calibration => Screen::Info(Info { page: Page::Calibration }),
         Dest::AdvSquelch => Screen::Info(Info { page: Page::AdvSquelch }),
         Dest::SsbPatch => Screen::Info(Info { page: Page::SsbPatch }),
@@ -473,7 +496,6 @@ pub fn enter(dest: Dest, app: &mut App) -> Screen {
         Dest::EmptyBattery => Screen::Info(Info { page: Page::EmptyBattery }),
         Dest::Mailbox => Screen::Info(Info { page: Page::Mailbox }),
         Dest::FinishUpdate => Screen::Info(Info { page: Page::FinishUpdate }),
-        Dest::KeyTest => Screen::KeyTest(super::keytest::KeyTest::new()),
         Dest::PositionEntry => Screen::PosEntry(super::posentry::PosEntry::new()),
         Dest::LocationCodes => Screen::SameCodes(super::samecodes::SameCodes::new()),
         Dest::AutoReply => Screen::AutoReply(super::autoreply::AutoReply::new()),
@@ -484,7 +506,7 @@ pub fn enter(dest: Dest, app: &mut App) -> Screen {
         Dest::HfMode => hf::open(app),
         Dest::Satellites => sat::open(app),
         Dest::Sstv => super::sstv::open(app),
-        Dest::Acars => super::acars::open(app),
+        Dest::CwPractice => super::cw::open(app),
         Dest::Alert => Screen::Alert(super::alert::Alert { silenced: false }),
         // Every destination has its own screen now; a new one shows the placeholder until it is built.
         #[allow(unreachable_patterns)]
@@ -495,14 +517,15 @@ pub fn enter(dest: Dest, app: &mut App) -> Screen {
 /// A digit held on home: the shortcut runs at the long press, while still held; the release does nothing (HOME-8,
 /// KEY-3). No page during the hold: a popup in the middle names what ran.
 pub fn hold_digit(app: &mut App, d: u8, store: &impl ChannelStore) {
-    let (before, prev) = (app.screen, app.toast.map(|t| t.until));
+    // home is stateless: a shortcut that opens a screen changes the variant
+    let (before, prev) = (core::mem::discriminant(&app.screen), app.toast.map(|t| t.until));
     shortcut(app, d, store);
     // A popup in the middle names what ran: a toggle's own toast (with its new value) or an error moves there;
     // a shortcut that opens a screen gets just its name.
     match app.toast.filter(|t| !t.center && Some(t.until) != prev) {
         Some(t) => app.show_popup(t.head.as_bytes(), t.body.as_bytes()),
         // a confirm (hold 9's "Copy to VFO?", KEY-23) names itself: no popup over its title
-        None if app.screen != before && !matches!(app.screen, Screen::Confirm(_)) => {
+        None if core::mem::discriminant(&app.screen) != before && !matches!(app.screen, Screen::Confirm(_)) => {
             app.show_popup(super::shortcut::name(app, d).as_bytes(), b"")
         }
         None => {}

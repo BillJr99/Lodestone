@@ -1,16 +1,11 @@
 #!/usr/bin/env python3
 """Flash an image into the RT-950 Pro over the programming cable, through the stock bootloader.
 
-    pip install pyserial
-    python3 tools/flash.py /dev/tty.usbserial-XXXX build/target/hwtest.btf
-    python3 tools/flash.py /dev/tty.usbserial-XXXX build/target/hwtest.bin     # packed on the fly
-    python3 tools/flash.py --dry-run - stock.BTF                               # checks only, no radio
-    python3 tools/flash.py PORT target/ferrite.btf --backup flash.bin         # Ferrite: needs the backup
-    python3 tools/flash.py auto target/ferrite-tx.ffw ...                     # PORT: auto, or a radio's name
-    python3 tools/flash.py PORT stock.BTF --backup flash.bin                  # back to stock, marker put back
-    python3 tools/flash.py PORT ferrite-0.9.ffw --backup flash.bin           # an update file (decision 335)
-    python3 tools/flash.py PORT target/ferrite-tx.ffw --backup flash.bin --dev-unsigned   # a local build's
-    python3 tools/flash.py PORT FILE.ffw --parts-only                         # only the SPI parts, radio running
+    python3 tools/flash.py --dry-run - IMAGE.ffw --backup DIR/flash.bin --dev-unsigned
+    python3 tools/flash.py PORT IMAGE.ffw --backup DIR/flash.bin --dev-unsigned
+    python3 tools/flash.py PORT DIR/stock-restore.BTF --backup DIR/flash.bin
+    python3 tools/flash.py PORT target/ferrite-reader.btf --stock-btf STOCK.BTF --stock-version VERSION
+    python3 tools/flash.py PORT FILE.ffw --backup DIR/flash.bin --parts-only
 
 A `.ffw` (tools/ffw.py, UPD-20 - UPD-24) is checked whole before anything is written: the release key's signature
 (an unsigned file only with --dev-unsigned), every file's SHA-256, each SPI part's target (never calibration, the
@@ -18,18 +13,15 @@ update area, the layout header or the migration mark, nor outside the layout 3 r
 manifest says). Then the MCU is flashed as below; once Ferrite is running, its SPI parts are written over the link's
 raw write (LINK-60, the cable only), each read back by CRC, and the layout stamped (LINK-62): the radio restarts.
 
-Ferrite images (they contain "Ferrite terminal") are refused without --backup: the whole SPI flash read with
-the hwtest image (tools/flashdump.py, in ../fw). The backup must look like this radio's chip (2, 4 or 8 MB,
+Ordinary writes require --backup DIR/flash.bin from a verified same-radio recovery bundle. The backup
+must hold the whole supported SPI chip (2, 4 or 8 MB,
 calibration present at 0xF000), and it must not hold a pending phone/Bluetooth update (magic 0xA55A at
 0x300000): the bootloader would flash that over Ferrite at the next power-on (roadmap 1b). Ferrite never
 writes the update area, not even to clear it, so restore stock and update it the normal way first.
 
-The MCU's top 64 KB (0x080F0000, stock's marker sector: decision 338, BACKUP-12) holds one word only stock firmware
-writes (UV85 or BJ90, the model name on stock's info page); a Ferrite image past 948 KB overwrites it. Its first 16
-bytes are recorded at backup time in `marker.bin` beside the backup (fw/tools/backup.py, read with the reader's or
-hwtest's `mdump 0x080F0000 16`; or `--marker FILE`). A stock image (neither Ferrite, the reader nor the restorer) goes padded with
-0xFF through 0x080F07FF, the bootloader erasing that page, and the recorded word put back when it is a stock marker;
-without a record the page is left erased (stock then shows its default model name). `--as-is` sends a file unchanged.
+A verified stock recovery sends the saved MCU application image unchanged, including the
+saved marker and menu icons. It leaves the external SPI flash alone.
+See docs/lodestone/BACKUP.md for first-time reader setup and limited bootstrap recovery.
 
 Getting into the bootloader needs nothing from the running firmware: at every power-on the
 bootloader listens about 200 ms for a probe packet before starting the app. This script floods
@@ -146,13 +138,18 @@ def command(port, cmd, seq=0, data=b"", timeout=2.0, tries=3):
         port.reset_input_buffer()
         port.write(frame(cmd, seq, data))
         r = read_reply(port, timeout)
-        if r is None or r[1] == 0xE1:                         # lost or garbled: the same frame again
+        if r is None or r[0] != cmd or r[1] == 0xE1:                         # lost or garbled: the same frame again
             continue
         return r[1]
     return None
 
 
-FERRITE_MARK = b"Ferrite terminal"
+# Lodestone images carry "Lodestone terminal" (its terminal's name) instead; both get the same backup check.
+FERRITE_MARKS = (b"Ferrite terminal", b"Lodestone terminal")
+
+
+def has_mark(img):
+    return any(m in img for m in FERRITE_MARKS)
 CAL, SECTOR, UPDATE_AREA = 0xF000, 0x1000, 0x300000
 
 
@@ -249,6 +246,70 @@ def icons_note(img, icons, ipath):
     return f"from {ipath}" if icons else "none: the tiles stay blank (BACKUP-12.3)"
 
 
+def wire_blocks(data, app_limit=btf.BOOT_MAX):
+    """Validate the final, possibly repacked transfer before opening serial.
+
+    Sequence 1 is the bootloader's key block. All other blocks map to the
+    application from APP_BASE onward. Include wire padding in that bound.
+    """
+    count = (len(data) + btf.BLOCK - 1) // btf.BLOCK
+    if count < 3 or not 0 < app_limit <= btf.MCU_END - btf.APP_BASE or (count - 1) * btf.BLOCK > app_limit:
+        raise ValueError("the padded transfer would exceed the allowed MCU application range")
+    return [data[i:i + btf.BLOCK].ljust(btf.BLOCK, b"\x00") for i in range(0, len(data), btf.BLOCK)]
+
+
+def send_image(port, data, blocks, progress=False):
+    """Send an already checked transfer through the entered stock bootloader."""
+    steps = [(CMD_HELLO, 0, b""), (CMD_MODEL, 0, data[btf.MODEL_OFF:btf.MODEL_OFF + 32]),
+             (CMD_COUNT, 0, struct.pack(">H", len(blocks) - 1))]
+    for cmd, seq, payload in steps:
+        result = command(port, cmd, seq, payload)
+        if result != ACK:
+            sys.exit(f"command {cmd:02X}: {RESULTS.get(result, 'no reply' if result is None else hex(result))}")
+    start = time.monotonic()
+    for seq, block in enumerate(blocks):
+        result = command(port, CMD_DATA, seq, block, timeout=3.0)
+        if result != ACK:
+            sys.exit(f"\nblock {seq}: {RESULTS.get(result, 'no reply' if result is None else hex(result))}; "
+                     "the application may be incomplete. Re-enter the stock bootloader and retry.")
+        if progress:
+            print(f"\r{(seq + 1) * 100 // len(blocks):3d}%  block {seq + 1}/{len(blocks)}", end="", flush=True)
+    # Finalize may already have committed the application and reset the radio.
+    result = command(port, CMD_END, tries=1)
+    if result is None:
+        sys.exit("the bootloader did not acknowledge completion. The image may already be complete. Check what the radio starts before retrying; "
+                 "no SPI parts have been sent")
+    if result != ACK:
+        sys.exit(f"bootloader rejected completion: {RESULTS.get(result, hex(result))}; no SPI parts have been sent")
+    print(f"{chr(10) if progress else ''}transfer acknowledged in {time.monotonic() - start:.0f} s; "
+          "check that the radio starts the selected image")
+
+
+def recovery_module():
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lodestone"))
+    import restorable_backup
+    return restorable_backup
+
+
+def require_backup(path):
+    """Check the recovery bundle and return its directory before any radio I/O."""
+    if not path or os.path.basename(path) != "flash.bin":
+        sys.exit("a verified recovery bundle is required: pass --backup DIR/flash.bin")
+    directory = os.path.dirname(os.path.abspath(path))
+    errors = recovery_module().verify_backup(directory)
+    if errors:
+        sys.exit("invalid recovery bundle:\n  " + "\n  ".join(errors))
+    return directory
+
+
+def resolve_cable(port):
+    import ferrite_link
+    try:
+        return ferrite_link.resolve_port(port, cable_only=True)
+    except ferrite_link.PortError as e:
+        sys.exit(str(e))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("port", help="the programming cable: a device, a radio's name (radios.toml) or auto ('-' with --dry-run)")
@@ -257,7 +318,12 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="check the file and stop")
     ap.add_argument("--progress", action="store_true", help="show a progress line per block (off: quiet until done)")
     ap.add_argument("--backup", metavar="FLASH.BIN",
-                    help="the whole-SPI-flash backup taken with the hwtest image (required for Ferrite images)")
+                    help="DIR/flash.bin from the same radio's verified recovery bundle")
+    ap.add_argument("--stock-btf", metavar="STOCK.BTF",
+                    help="the matching original stock .BTF, required to load the backup reader")
+    ap.add_argument("--stock-version", help="software version read from the radio before its first reader load")
+    ap.add_argument("--bootstrap-recovery", action="store_true",
+                    help="return to the original stock .BTF if backup was interrupted after loading the reader")
     ap.add_argument("--ssb-from", metavar="STOCK.BTF",
                     help="bundle the SI4732 SSB patch from your own stock firmware file (Ferrite images only)")
     ap.add_argument("--marker", metavar="MARKER.BIN",
@@ -271,26 +337,29 @@ def main():
                     help="take an unsigned .ffw (a local build): releases are signed with the release key")
     ap.add_argument("--parts-only", action="store_true",
                     help="a .ffw's SPI parts only, to a radio already running that build (no MCU flash)")
+    ap.add_argument("--part", action="append", metavar="NAME",
+                    help="with --parts-only: write only this part (e.g. logo.bin; repeat for more). "
+                         "Only a radio running the file's build takes a part")
     ap.add_argument("--pin", help="the radio's PIN, if it has a PIN lock (for writing the SPI parts)")
     a = ap.parse_args()
-    if not a.dry_run:
-        import ferrite_link
-        try:
-            a.port = ferrite_link.resolve_port(a.port, cable_only=True)  # a name, FERRITE_PORT or the only cable
-        except ferrite_link.PortError as e:
-            sys.exit(str(e))
-
+    if a.part and not a.parts_only:
+        sys.exit("--part goes with --parts-only")
     parts = []
     if a.file.lower().endswith(".ffw"):
         import ffw
         try:
             m, entries, signed = ffw.check(open(a.file, "rb"), a.dev_unsigned)
-            parts = ffw.spi_parts(m, entries)
+            parts = ffw.pick(ffw.spi_parts(m, entries), a.part)
         except ffw.Refused as e:
             sys.exit("refusing the update file:\n  " + "\n  ".join(e.problems))
         print(ffw.describe(m, signed))
         if a.parts_only:
+            if a.stock_btf or a.stock_version or a.bootstrap_recovery or a.ssb_from or a.marker or a.icons or a.as_is:
+                sys.exit("--parts-only does not take MCU image options")
+            if a.backup or not a.dry_run:
+                require_backup(a.backup)
             if not a.dry_run:
+                a.port = resolve_cable(a.port)
                 write_spi(a, parts)
             return
         data, is_btf = entries["firmware.btf"], True
@@ -299,30 +368,82 @@ def main():
     else:
         data = open(a.file, "rb").read()
         is_btf = a.file.upper().endswith(".BTF")
-    img = btf.unpack(data)[0] if is_btf else data
-    errs = btf.check_image(img, btf.BOOT_MAX if is_btf else btf.APP_MAX)
-    if not parts:
+    try:
+        img = btf.unpack(data)[0] if is_btf else data
+    except (ValueError, IndexError) as e:
+        sys.exit(f"refusing to flash: malformed BTF: {e}")
+    reader = READER_MARK in img and not has_mark(img)
+    stock = not has_mark(img) and not reader and RESTORER_MARK not in img
+    # A verified stock recovery image can cover the stock marker page. It is never a Lodestone update.
+    stock_recovery = stock and is_btf and a.backup and not a.file.lower().endswith(".ffw")
+    errs = btf.check_image(img, btf.BOOT_MAX if stock_recovery else btf.APP_MAX)
+    if not a.file.lower().endswith(".ffw"):
         errs += check_sha256(a.file, data)
-    if FERRITE_MARK in img:
-        if a.backup:
-            berrs, desc = check_backup(a.backup)
-            errs += berrs
-            if desc:
-                print(desc)
-        elif not a.dry_run:
-            errs.append("a Ferrite image needs --backup: first read the whole SPI flash with the hwtest image "
-                        "(fw/tools/flashdump.py PORT flash.bin), keep it safe, and pass it here")
-        else:
-            print("note: flashing this Ferrite image will need --backup FLASH.BIN")
     if errs:
         sys.exit("refusing to flash:\n  " + "\n  ".join(errs))
+
+    verified_restore = False
+    if a.bootstrap_recovery and not stock:
+        sys.exit("--bootstrap-recovery requires the original stock BTF")
+    if a.stock_version and (not reader or not a.stock_btf):
+        sys.exit("--stock-version is for reader setup with --stock-btf")
+    if a.stock_btf and not (reader or a.bootstrap_recovery):
+        sys.exit("--stock-btf is for reader setup or interrupted backup recovery")
+    if a.ssb_from and not has_mark(img):
+        sys.exit("--ssb-from requires a Ferrite or Lodestone application image")
+    if reader or a.bootstrap_recovery:
+        if a.backup or a.marker or a.icons or a.ssb_from or a.as_is or parts:
+            sys.exit("reader setup or bootstrap recovery cannot also modify stock data or install SPI parts")
+        if a.stock_btf or a.bootstrap_recovery or not a.dry_run:
+            if not a.stock_btf:
+                sys.exit("the backup reader requires the matching official --stock-btf before it can be loaded")
+            recovery = recovery_module()
+            try:
+                if reader:
+                    if not is_btf:
+                        sys.exit("the backup reader must be a BTF")
+                    version = recovery.validate_pair(a.stock_btf, a.file, reader_bytes=data)
+                    print(f"Stock BTF software version: {version}")
+                    if a.stock_version or not a.dry_run:
+                        recovery.confirm_stock_version(version, a.stock_version or "")
+                else:
+                    recovery.validate_stock(a.stock_btf)
+                    with open(a.stock_btf, "rb") as original:
+                        if not is_btf or data != original.read():
+                            sys.exit("--bootstrap-recovery sends only the validated original stock BTF")
+            except (OSError, recovery.BackupError) as e:
+                sys.exit(f"refusing to flash: {e}")
+    elif a.backup or not a.dry_run:
+        directory = require_backup(a.backup)
+        if a.marker or a.icons or a.as_is:
+            sys.exit("verified transfers use the bundle's original data without marker, icon or as-is overrides")
+        if a.ssb_from:
+            with open(a.ssb_from, "rb") as patch_source, open(os.path.join(directory, "stock-original.BTF"), "rb") as original:
+                if patch_source.read() != original.read():
+                    sys.exit("--ssb-from differs from the recovery bundle's original stock BTF")
+        if stock:
+            recovery = recovery_module()
+            try:
+                prepared = recovery.restore_path(directory).read_bytes()
+            except (OSError, recovery.BackupError) as e:
+                sys.exit(f"refusing to restore: {e}")
+            if data != prepared or a.ssb_from or parts:
+                sys.exit("stock restore requires the verified stock-restore.BTF without overrides")
+            verified_restore = True
+    else:
+        print("file-only check: a real transfer requires a verified recovery bundle (or reader bootstrap)")
+    if reader and not a.stock_btf:
+        recovery = recovery_module()
+        try:
+            recovery.verify_reader_build(a.file, data)
+        except (OSError, recovery.BackupError) as e:
+            sys.exit(f"refusing to flash: {e}")
     mpath = marker_path(a)
     marker = load_marker(mpath)
     fb_marker, fb_icons = read_backup(a.backup)[1:] if a.backup and os.path.exists(a.backup) else (None, None)
     if marker is None and fb_marker is not None:  # a .fbin carries its own (decision 407)
         marker, mpath = fb_marker, a.backup
-    stock = FERRITE_MARK not in img and READER_MARK not in img and RESTORER_MARK not in img
-    if stock and not a.as_is:                  # BACKUP-12: the way back covers 0x080F0000's first page
+    if stock and not (a.as_is or a.bootstrap_recovery or verified_restore):                  # BACKUP-12: the way back covers 0x080F0000's first page
         ipath = a.icons or (os.path.join(os.path.dirname(os.path.abspath(a.backup)), "icons.bin") if a.backup else None)
         icons = open(ipath, "rb").read() if ipath and os.path.exists(ipath) else None
         if icons is None and fb_icons is not None:  # a .fbin carries them (decision 407)
@@ -344,17 +465,27 @@ def main():
         known = hashlib.sha256(patch).hexdigest() == ssbpatch.KNOWN_SHA256
         img, at = ssbpatch.bundle(img, patch)
         if len(img) > btf.APP_MAX:
-            sys.exit("image plus SSB patch does not fit in MCU flash")
+            sys.exit(f"refusing to flash: image plus SSB patch is {len(img):,} bytes; exceeds the {btf.APP_MAX:,}-byte limit")
         print(f"SSB patch from {a.ssb_from}: {len(patch)} bytes, {'known' if known else 'UNKNOWN (Ferrite will ask)'}, "
               f"bundled at 0x{btf.APP_BASE + at:08X}")
         is_btf = False                         # repack below
-    if FERRITE_MARK in img and len(img) > btf.MARKER_OFF:
+    if has_mark(img) and len(img) > btf.MARKER_OFF:
         # BACKUP-12: this image overwrites the marker sector; its bytes must be in the backup's record first.
         print(f"this image reaches 0x{btf.MARKER_ADDR:08X} (stock's marker sector): "
               f"{btf.marker_describe(marker)}{f', recorded in {mpath}' if marker is not None else ''}")
-    if not is_btf:
-        data = btf.pack(img)
-    blocks = [data[i:i + 1024].ljust(1024, b"\x00") for i in range(0, len(data), 1024)]   # 00 pad, as Radtel
+    try:
+        if not is_btf:
+            data = btf.pack(img, limit=btf.BOOT_MAX if stock else btf.APP_MAX)
+        # Stock recovery can restore bytes outside the new application ceiling. Its bundle
+        # has already been verified above; the two stock-only paths keep their own bounds.
+        limit = btf.BOOT_MAX if stock else btf.APP_MAX
+        if reader:
+            limit = 0x08040000 - btf.APP_BASE
+        if a.bootstrap_recovery:
+            limit = min(btf.ICONS_OFF, btf.MARKER_OFF)
+        blocks = wire_blocks(data, limit)
+    except ValueError as e:
+        sys.exit(f"refusing to flash: {e}")
     print(f"{a.file}: {btf.describe(img)}; {len(blocks)} blocks")
     if a.dry_run:
         return
@@ -363,27 +494,12 @@ def main():
         import serial
     except ImportError:
         sys.exit("needs pyserial: pip install pyserial")
+    a.port = resolve_cable(a.port)
     with serial.Serial(a.port, 115200, timeout=0.01) as port:
         if not enter_bootloader(port, a.wait):
             sys.exit("no answer from the bootloader")
         print("bootloader answered")
-        steps = [(CMD_HELLO, 0, b""), (CMD_MODEL, 0, data[btf.MODEL_OFF:btf.MODEL_OFF + 32]),
-                 (CMD_COUNT, 0, struct.pack(">H", max(len(blocks) - 1, 1)))]
-        for cmd, seq, payload in steps:
-            r = command(port, cmd, seq, payload)
-            if r != ACK:
-                sys.exit(f"command {cmd:02X}: {RESULTS.get(r, 'no reply') if r is not None else 'no reply'}")
-        t0 = time.monotonic()
-        for seq, blk in enumerate(blocks):
-            r = command(port, CMD_DATA, seq, blk, timeout=3.0)
-            if r != ACK:
-                sys.exit(f"\nblock {seq}: {RESULTS.get(r, 'no reply') if r is not None else 'no reply'}; "
-                         "the radio stays in the bootloader, run this again")
-            if a.progress:
-                print(f"\r{(seq + 1) * 100 // len(blocks):3d}%  block {seq + 1}/{len(blocks)}", end="", flush=True)
-        r = command(port, CMD_END)
-        print(f"{chr(10) if a.progress else ''}done in {time.monotonic() - t0:.0f} s{'' if r == ACK else ' (no reply to end; check the radio)'}; "
-              "the radio restarts into the new image")
+        send_image(port, data, blocks, a.progress)
     if parts:
         write_spi(a, parts)
 

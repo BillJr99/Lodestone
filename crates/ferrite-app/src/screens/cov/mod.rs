@@ -21,14 +21,14 @@ mod entry;
 mod fm;
 mod gps;
 mod groups;
+mod heatmap;
 mod hf;
 mod info;
 mod home;
-mod keytest;
 mod layouts;
-mod log;
 mod misc;
 mod lowpower;
+mod modulation;
 mod msgs;
 mod opts;
 mod pin;
@@ -42,7 +42,6 @@ mod scan;
 mod scanlists;
 mod scope;
 mod setup;
-mod status;
 mod text;
 mod tones;
 mod transmit;
@@ -282,13 +281,13 @@ impl ferrite_ui::panel::Panel for Texts {
     }
 }
 
-/// DISP-6: every MENU 0 row's name and value fit the row at the menus' 14 px (a value never cut): each
+/// DISP-6: every MENU 0 row's name and value fit the row at the menus' 12 px (lode-slim-37; the UI_14 font is gone) (a value never cut): each
 /// row as drawn (a fresh radio and a set-up one, the row highlighted or not) and every value each setting can show,
 /// with the not-default dot.
 #[test]
-fn menu_rows_fit_at_14px() {
+fn menu_rows_fit_at_12px() {
     use crate::screens::groups::{Group, GROUP_ITEMS, SUBS};
-    use ferrite_ui::assets::UI_14;
+    use ferrite_ui::assets::UI_12;
     use ferrite_ui::gfx::text4_width;
     let mut out = std::collections::BTreeSet::new();
     for ready in [false, true] {
@@ -302,9 +301,9 @@ fn menu_rows_fit_at_14px() {
                 for sel in [0u8, 1] {
                     let grp = Group { row: if sel == 1 { i } else { 255 }, ..grp };
                     let (name, v, dot, _) = grp.row(&t.app, &t.dev, &t.s, i);
-                    let nw = text4_width(name.as_bytes(), &UI_14).min(232 - 25 - 40);
+                    let nw = text4_width(name.as_bytes(), &UI_12).min(232 - 25 - 40);
                     let room = 232 - 25 - nw - if dot { 18 } else { 8 };
-                    let vw = text4_width(v.as_bytes(), &UI_14);
+                    let vw = text4_width(v.as_bytes(), &UI_12);
                     if vw > room {
                         out.insert(std::format!("0 {} {} {}: {:?} {:?} ({} > {})", g, sub, i + 1, name, core::str::from_utf8(v.as_bytes()).unwrap(), vw, room));
                     }
@@ -320,11 +319,11 @@ fn menu_rows_fit_at_14px() {
             SUBS.iter().find(|x| x.0 == (p[0], p[1])).and_then(|x| x.1.get(p[2] as usize - 1)).map(|e| e.name())
         };
         let Some(name) = name else { continue };
-        let nw = text4_width(name.as_bytes(), &UI_14).min(232 - 25 - 40);
+        let nw = text4_width(name.as_bytes(), &UI_12).min(232 - 25 - 40);
         for v in vals {
             for dot in [false, true] {
                 let room = 232 - 25 - nw - if dot { 18 } else { 8 };
-                let vw = text4_width(v.as_bytes(), &UI_14);
+                let vw = text4_width(v.as_bytes(), &UI_12);
                 if vw > room {
                     out.insert(std::format!("0 {} {} {}: {:?} {:?} ({} > {}{})", p[0], p[1], p[2], name, v, vw, room, if dot { " with the dot" } else { "" }));
                 }
@@ -339,10 +338,10 @@ fn menu_rows_fit_at_14px() {
         t.dev.tx_built = false;
         for (i, (name, _)) in crate::screens::advanced::GROUPS.iter().enumerate() {
             for v in [crate::screens::advanced::group_value(&t.app, 1024, &t.dev, i), crate::screens::advanced::group_value(&T::new().app, 1024, &T::new().dev, i)] {
-                let nw = text4_width(name.as_bytes(), &UI_14).min(232 - 25 - 40);
-                let (room, vw) = (232 - 25 - nw - 8, text4_width(v.as_bytes(), &UI_14));
+                let nw = text4_width(name.as_bytes(), &UI_12).min(232 - 25 - 40);
+                let (room, vw) = (232 - 25 - nw - 8, text4_width(v.as_bytes(), &UI_12));
                 let name_room = 232 - 25 - if v.is_empty() { 8 } else { 40 };
-                if vw > room || text4_width(name.as_bytes(), &UI_14) > name_room {
+                if vw > room || text4_width(name.as_bytes(), &UI_12) > name_room {
                     out.insert(std::format!("0 {}: {:?} {:?} ({} > {})", i + 1, name, core::str::from_utf8(v.as_bytes()).unwrap(), vw, room));
                 }
             }
@@ -351,13 +350,13 @@ fn menu_rows_fit_at_14px() {
         for t in [T::new(), T::ready()] {
             for item in crate::slot::QUICK {
                 let v = crate::screens::quick::row_value(&t.app, item);
-                let nw = text4_width(item.name().as_bytes(), &UI_14).min(232 - 25 - 40);
-                let (room, vw) = (232 - 25 - nw - 18, text4_width(v.as_bytes(), &UI_14));
+                let nw = text4_width(item.name().as_bytes(), &UI_12).min(232 - 25 - 40);
+                let (room, vw) = (232 - 25 - nw - 18, text4_width(v.as_bytes(), &UI_12));
                 if vw > room {
                     out.insert(std::format!("Quick {:?}: {:?} ({} > {} with the dot)", item.name(), core::str::from_utf8(v.as_bytes()).unwrap(), vw, room));
                 }
             }
         }
     }
-    assert!(out.is_empty(), "menu values that don't fit at 14 px:\n{}", out.iter().cloned().collect::<std::vec::Vec<_>>().join("\n"));
+    assert!(out.is_empty(), "menu values that don't fit at 12 px:\n{}", out.iter().cloned().collect::<std::vec::Vec<_>>().join("\n"));
 }

@@ -5,6 +5,7 @@
 
 use ferrite_checks::{code, files_using, hex_literals, root, rs_files, walk};
 use std::collections::BTreeSet;
+use std::io::Read;
 
 fn set(v: Vec<String>) -> BTreeSet<String> {
     v.into_iter().collect()
@@ -104,6 +105,163 @@ fn transmit_is_a_feature() {
     assert!(others.is_empty(), "only the firmware's tx feature may enable bk4829/tx: {others:?}");
 }
 
+/// Whether a `dev-cmds = [...]` feature line in `manifest` forwards only what that crate may forward. The lists
+/// are deliberately one entry each: the app forwards the shared bench items its debug handlers read (and no
+/// transmit feature), the firmware forwards only the app's `dev-cmds`. A second entry, or a `dev-cmds` in any
+/// other manifest, is a change to review, so this test fails until the list here is edited on purpose.
+fn dev_cmds_allowed(manifest: &str, l: &str) -> bool {
+    // The path is the manifest's path relative to the workspace root, so a different tree whose absolute
+    // path happens to end in the same suffix cannot match.
+    let allowed: &[&str] = if manifest == "crates/ferrite-app/Cargo.toml" {
+        &["ferrite-core/bench"]
+    } else if manifest == "firmware/Cargo.toml" {
+        &["ferrite-app/dev-cmds"]
+    } else {
+        &[]
+    };
+    let Some(list) = l.strip_prefix("dev-cmds = [").and_then(|r| r.split(']').next()) else { return false };
+    let entries: Vec<&str> = list.split(',').map(|e| e.trim().trim_matches('"')).filter(|e| !e.is_empty()).collect();
+    !entries.is_empty() && entries.iter().all(|e| allowed.contains(e))
+}
+
+#[test]
+fn dev_cmds_exception_is_an_exact_allowlist() {
+    let app = "crates/ferrite-app/Cargo.toml";
+    assert!(dev_cmds_allowed(app, r#"dev-cmds = ["ferrite-core/bench"]"#));
+    assert!(dev_cmds_allowed("firmware/Cargo.toml", r#"dev-cmds = ["ferrite-app/dev-cmds"]"#));
+    for bad in [
+        r#"dev-cmds = ["ferrite-core/bench", "tx"]"#,
+        r#"dev-cmds = ["ferrite-core/bench", "bk4829/tx"]"#,
+        r#"dev-cmds = ["ferrite-core/bench", "ferrite-radio/tx"]"#,
+        r#"dev-cmds = ["tx"]"#,
+        r#"dev-cmds = ["bk4829/tx"]"#,
+        r#"dev-cmds = []"#,
+    ] {
+        assert!(!dev_cmds_allowed(app, bad), "{bad} must be refused");
+    }
+    // Each crate has its own list: the firmware forwards only the app's feature, the app only core's.
+    assert!(!dev_cmds_allowed("firmware/Cargo.toml", r#"dev-cmds = ["ferrite-core/bench"]"#));
+    assert!(!dev_cmds_allowed(app, r#"dev-cmds = ["ferrite-app/dev-cmds"]"#));
+    // An absolute path (the walker's) must be made relative first: the same suffix in another tree is not this crate.
+    assert!(!dev_cmds_allowed("/tmp/xcrates/ferrite-app/Cargo.toml", r#"dev-cmds = ["ferrite-core/bench"]"#));
+    assert!(!dev_cmds_allowed("/tmp/x/firmware/Cargo.toml", r#"dev-cmds = ["ferrite-app/dev-cmds"]"#));
+}
+
+/// The entry lists of every `dev-cmds` feature in a manifest's text: only inside `[features]`, comments cut,
+/// spaces and tabs around the name and `=` ignored, and an array spread over several lines joined.
+fn dev_cmds_lists(text: &str) -> Vec<Vec<String>> {
+    let mut out = Vec::new();
+    let (mut in_features, mut open) = (false, None::<String>);
+    for raw in text.lines() {
+        let l = raw.split('#').next().unwrap_or("").trim();
+        if let Some(acc) = open.as_mut() {
+            acc.push_str(l);
+        } else if l.starts_with('[') {
+            in_features = l == "[features]";
+            continue;
+        } else if in_features {
+            let rest = l.strip_prefix("dev-cmds").map(str::trim_start).and_then(|r| r.strip_prefix('='));
+            match rest {
+                Some(r) => open = Some(r.trim().to_string()),
+                None => continue,
+            }
+        } else {
+            continue;
+        }
+        if open.as_ref().is_some_and(|a| a.contains(']')) {
+            let acc = open.take().unwrap();
+            let list = acc.trim_start_matches('[').split(']').next().unwrap_or("");
+            out.push(list.split(',').map(|e| e.trim().trim_matches('"').to_string()).filter(|e| !e.is_empty()).collect());
+        }
+    }
+    out
+}
+
+/// Whether every `dev-cmds` list in `text` stays on its manifest's allowlist. An unknown manifest path has an
+/// empty allowlist, so any `dev-cmds` there is refused on purpose: a new crate that adds the feature must add its
+/// own entry here, in review (fail closed).
+fn dev_cmds_text_ok(manifest: &str, text: &str) -> bool {
+    dev_cmds_lists(text).iter().all(|l| {
+        let one = format!("dev-cmds = [{}]", l.iter().map(|e| format!("\"{e}\"")).collect::<Vec<_>>().join(", "));
+        dev_cmds_allowed(manifest, &one)
+    })
+}
+
+/// The spellings TOML allows must all be seen: no spaces around `=`, leading whitespace, an array over several
+/// lines, and a line inside a different table or a comment must not count.
+#[test]
+fn dev_cmds_lines_are_found_in_every_spelling() {
+    let app = "crates/ferrite-app/Cargo.toml";
+    for bad in [
+        "[features]\ndev-cmds=[\"tx\"]\n",
+        "[features]\n  dev-cmds = [\"tx\"]\n",
+        "[features]\n\tdev-cmds = [\"ferrite-core/bench\", \"tx\"]\n",
+        "[features]\ndev-cmds = [\n  \"ferrite-core/bench\",\n  \"tx\",\n]\n",
+        "[features]\ndev-cmds = [\"ferrite-core/bench\",\n \"bk4829/tx\"]\n",
+    ] {
+        assert!(!dev_cmds_text_ok(app, bad), "{bad:?} must be refused");
+    }
+    for good in [
+        "[features]\ndev-cmds = [\"ferrite-core/bench\"]\n",
+        "[features]\ndev-cmds=[ \"ferrite-core/bench\" ]\n",
+        "[features]\ndev-cmds = [\n  \"ferrite-core/bench\",\n]\n",
+        "[features]\n# dev-cmds = [\"tx\"]\ndev-cmds = [\"ferrite-core/bench\"]\n",
+    ] {
+        assert!(dev_cmds_text_ok(app, good), "{good:?} must pass");
+    }
+    // A manifest with no allowlist (a third crate) is refused whatever it forwards.
+    assert!(!dev_cmds_text_ok("crates/other/Cargo.toml", "[features]\ndev-cmds = [\"ferrite-core/bench\"]\n"));
+    assert!(dev_cmds_text_ok("crates/other/Cargo.toml", "[features]\nbench = []\n"));
+}
+
+/// Every `dev-cmds` feature in every manifest is checked, whether or not it names "bench" (the bench scan below
+/// only sees lines that do).
+#[test]
+fn every_dev_cmds_line_is_allowlisted() {
+    let mut bad = Vec::new();
+    let r = root();
+    walk(&r, &mut |p| {
+        if p.file_name().is_some_and(|n| n == "Cargo.toml") {
+            let m = std::fs::read_to_string(p).unwrap_or_default();
+            if !dev_cmds_text_ok(&p.strip_prefix(&r).unwrap_or(p).display().to_string(), &m) {
+                bad.push(p.display().to_string());
+            }
+        }
+    });
+    assert!(bad.is_empty(), "dev-cmds may forward only its crate's allowlist: {bad:?}");
+}
+
+/// A manifest's `tx` or `default` feature list that turns `dev-cmds` on (it forwards `ferrite-core/bench`).
+fn release_enables_dev_cmds(manifest: &str) -> bool {
+    manifest.lines().any(|l| (l.starts_with("tx = [") || l.starts_with("default = [")) && l.contains("dev-cmds"))
+}
+
+/// TERM-38: `tx = ["dev-cmds"]` and `default = ["dev-cmds"]` put the debug commands on a release image.
+#[test]
+fn release_features_reject_dev_cmds() {
+    assert!(release_enables_dev_cmds("[features]\ntx = [\"dev-cmds\"]\n"));
+    assert!(release_enables_dev_cmds("[features]\ndefault = [\"dev-cmds\"]\n"));
+    assert!(!release_enables_dev_cmds("[features]\ntx = [\"x\"]\nbench = [\"dev-cmds\"]\n"));
+}
+
+/// Whether `l` in the manifest at `rel` (relative to the workspace root) is a feature line that may turn bench on.
+/// Every crate may forward its own `bench`; `bench-core`, `tx-bench` and `bringup` exist only in the firmware's.
+fn bench_forwarding(rel: &str, l: &str) -> bool {
+    l.starts_with("bench = [")
+        || (rel == "firmware/Cargo.toml" && ["bench-core = [", "tx-bench = [", "bringup = ["].iter().any(|p| l.starts_with(p)))
+}
+
+#[test]
+fn bench_core_forwarding_is_firmware_only() {
+    let line = r#"bench-core = ["ferrite-core/bench"]"#;
+    assert!(bench_forwarding("firmware/Cargo.toml", line));
+    assert!(!bench_forwarding("crates/ferrite-app/Cargo.toml", line), "a non-firmware manifest may not forward bench-core");
+    for l in [r#"tx-bench = ["bench"]"#, r#"bringup = ["bench-core"]"#] {
+        assert!(!bench_forwarding("crates/ferrite-app/Cargo.toml", l));
+    }
+    assert!(bench_forwarding("crates/ferrite-app/Cargo.toml", r#"bench = ["ferrite-core/bench"]"#));
+}
+
 /// TERM-38 (decision 151): the bench commands are the `bench` cargo feature, never a default. The firmware's
 /// `bringup` and `tx-bench` turn it on and its plain `tx` doesn't, so the receive and tx images a user installs have
 /// none of it; no other manifest turns it on but by forwarding a `bench` feature of its own (the sims' is off), and
@@ -116,16 +274,23 @@ fn bench_is_a_feature() {
     };
     let fw = section("firmware/Cargo.toml");
     let line = |name: &str| fw.lines().find(|l| l.starts_with(&format!("{name} = "))).unwrap_or_default().to_string();
-    assert!(line("tx-bench").contains("\"bench\"") && line("bringup").contains("\"bench\""), "tx-bench and bringup are bench builds");
+    // `bench` is `bench-core` (the commands) plus the drawing profile; the bring-up image takes the commands alone
+    // because the profile overflows its FLASH region. Either way the commands reach ferrite-core/bench.
+    // tx-bench takes the commands alone too: it leaves out the profile and the terminal's pages (lode-txbench-trim).
+    assert!(line("tx-bench").contains("\"bench-core\"") && line("bringup").contains("\"bench-core\""), "tx-bench and bringup are bench builds");
+    assert!(line("bench-core").contains("\"ferrite-core/bench\"") && line("bench").contains("\"bench-core\""), "bench-core carries the commands");
+    assert!(!line("tx").contains("bench") && !line("default").contains("bench"), "bench is never a default or in tx");
     assert!(!line("tx").contains("bench"), "the tx build a user installs has no bench commands");
     let mut on = Vec::new();
     walk(&root(), &mut |p| {
         if p.file_name().is_some_and(|n| n == "Cargo.toml") {
             let m = std::fs::read_to_string(p).unwrap_or_default();
+            assert!(!release_enables_dev_cmds(&m), "{}: tx and default must not enable dev-cmds", p.display());
             // Feature lists and dependency lines (`bench = false` on a [[bin]] is cargo's own benchmark switch).
             for l in m.lines().filter(|l| l.contains("bench") && !l.trim_start().starts_with('#') && l.trim() != "bench = false") {
-                let forwarding = l.starts_with("bench = [") || l.starts_with("tx-bench = [") || l.starts_with("bringup = [");
-                if !forwarding || l.trim_start().starts_with("default") {
+                let rel = p.strip_prefix(root()).unwrap_or(p).to_string_lossy().replace('\\', "/");
+                let forwarding = bench_forwarding(&rel, l);
+                if (!forwarding && !dev_cmds_allowed(&rel, l)) || l.trim_start().starts_with("default") {
                     on.push(format!("{}: {l}", p.display()));
                 }
             }
@@ -138,7 +303,7 @@ fn bench_is_a_feature() {
         assert!(core.contains(m) && before.trim_end().ends_with("#[cfg(feature = \"bench\")]"), "{m} only in a bench build");
     }
     let hal = code(&root().join("firmware/src/hal/mod.rs"));
-    assert!(hal.contains("#[cfg(all(feature = \"tx\", feature = \"bench\"))]\npub mod edge;"), "TMR5's bit clock only in a tx bench build");
+    assert!(hal.contains("#[cfg(all(feature = \"tx\", feature = \"bench-core\"))]\npub mod edge;"), "TMR5's bit clock only in a tx bench-core build");
 }
 
 /// GOAL-2: the receive-only firmware builds (and the transmit one too). Slow (two firmware builds, a minute or
@@ -258,6 +423,48 @@ fn tones_never_use_the_dac() {
     assert!(uses.iter().all(|&i| inside(i)), "only the beep, the chime, the boot sound and the bench's dac use the DAC tone");
 }
 
+/// Decision 290: the DSP task, which preempts every thread-mode task, puts its audio frames into the cable's send
+/// ring while `TERM_OUT_LOCK` is clear. So a thread-mode task writes there only inside `term_out_locked`, or an
+/// audio frame can land inside its own. The DSP task asks the lock first, and the cable log masks interrupts.
+/// Seen: every `TERM_OUT.put(`, wrapped onto the next line or not, and the two writers that hold the ring under
+/// another name today (the session's `Out::put`, KISS). Not seen: a new writer that gets the ring under another name
+/// (`let r = &TERM_OUT`, `use ... as`, a parameter), and a helper that puts and is called outside the lock.
+#[test]
+fn cable_frames_are_written_under_the_lock() {
+    let at_open = |c: &str, i: usize, call: &str| {
+        c[..i].rfind(call).is_some_and(|from| {
+            let depth = |ch| c[from..i].matches(ch).count();
+            depth('(') > depth(')')
+        })
+    };
+    let flat = |s: &str| s.split_whitespace().collect::<String>();
+    let mut seen = 0;
+    for f in files_using("firmware/src", "TERM_OUT") {
+        let c = code(&root().join(&f));
+        // the DSP task's one way in, which asks the lock before its put
+        let cable = c.find("\nfn to_cable(").map(|at| at..at + c[at..].find("\n}\n").expect("its end"));
+        for (i, name) in c.match_indices("TERM_OUT") {
+            if !c[i + name.len()..].trim_start().starts_with(".put(") {
+                continue;
+            }
+            seen += 1;
+            let safe = match f.as_str() {
+                "firmware/src/tasks/dsp.rs" => cable.as_ref().is_some_and(|r| r.contains(&i) && c[r.start..i].contains("TERM_OUT_LOCK.load(")),
+                "firmware/src/bringup.rs" => at_open(&c, i, "critical_section::with("),
+                _ => at_open(&c, i, "term_out_locked("),
+            };
+            assert!(safe, "{f}:{}: TERM_OUT.put outside term_out_locked", c[..i].matches('\n').count() + 1);
+        }
+    }
+    assert!(seen > 0, "nothing puts into TERM_OUT: it has moved, fix this check");
+
+    let ui = flat(&code(&root().join("firmware/src/tasks/ui.rs")));
+    assert!(ui.contains("ifcore::ptr::eq(r,&TERM_OUT){crate::chan::term_out_locked(copy);}else{copy();}"), "ui.rs: the session's frames (Out::put) go into TERM_OUT under term_out_locked");
+    let aprs = code(&root().join("firmware/src/tasks/aprs.rs"));
+    let kiss: Vec<_> = aprs.match_indices("out.put(").map(|(i, _)| i).collect();
+    assert!(!kiss.is_empty() && kiss.iter().all(|&i| at_open(&aprs, i, "term_out_locked(")), "aprs.rs: the KISS frames (out.put) go into the cable's ring under term_out_locked");
+}
+
 /// BCR-14: PA7/PC5, the SI4732's input switch, are set only by the Radio task's path state.
 #[test]
 fn si_input_pins_belong_to_the_radio_task() {
@@ -307,16 +514,27 @@ fn no_csv_in_the_terminal() {
 /// patch (15,832 bytes, or with its 64-byte header), and none is named after it.
 #[test]
 fn ssb_patch_never_committed() {
+    let root = root();
+    let kotlin_classes = root.join("companion/app/build/tmp/kotlin-classes");
     let mut found = Vec::new();
-    walk(&root(), &mut |p| {
+    walk(&root, &mut |p| {
         let n = p.file_name().unwrap().to_string_lossy().to_lowercase();
         let len = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
         // Python's bytecode cache (git-ignored) is code, not data: tools/ssbpatch.py's own .pyc is named after it.
         if p.components().any(|c| c.as_os_str() == "__pycache__") {
             return;
         }
-        let binary = !matches!(p.extension().and_then(|e| e.to_str()), Some("rs" | "md" | "txt" | "toml" | "py" | "svg" | "html" | "json" | "lock" | "sh" | "yml"));
+        let binary = !matches!(p.extension().and_then(|e| e.to_str()), Some("rs" | "md" | "txt" | "toml" | "py" | "svg" | "html" | "json" | "lock" | "sh" | "yml" | "kt" | "kts" | "xml"));
         if binary && ((15_800..=15_960).contains(&len) || n.contains("ssb") && !n.ends_with(".png")) {
+            // Generated KissBridge classes match the name check, and other classes can match the size check.
+            let mut magic = [0; 4];
+            if p.starts_with(&kotlin_classes)
+                && p.extension().is_some_and(|extension| extension == "class")
+                && std::fs::File::open(p).and_then(|mut file| file.read_exact(&mut magic)).is_ok()
+                && magic == [0xca, 0xfe, 0xba, 0xbe]
+            {
+                return;
+            }
             found.push(p.display().to_string());
         }
     });
@@ -356,7 +574,14 @@ fn channels_are_read_on_demand() {
     assert!(per_channel.is_empty(), "no per-channel field: {per_channel:?}");
     assert!(body.contains("lists: RefCell<[Members; 3]>"), "the slots' member lists");
     let members = code(&root().join("crates/ferrite-store/src/members.rs"));
-    assert!(members.contains("pub nums: [u16; ZONE_CAP as usize],"), "a list holds a zone's channels at most");
+    let member_fields = members.split("pub struct Members {").nth(1).unwrap().split("\n}").next().unwrap();
+    assert_eq!(
+        member_fields.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>(),
+        ["pub zone: ZoneId,", "pub n: u16,", "pub over: bool,", "low: [u8; MEMBERS_LEN],", "high: [u8; HIGH_LEN],"],
+        "a list stores only its zone metadata and packed channel numbers",
+    );
+    assert!(members.contains("const MEMBERS_LEN: usize = ZONE_CAP as usize;"));
+    assert!(members.contains("const HIGH_LEN: usize = MEMBERS_LEN.div_ceil(2);"));
     assert!(!body.contains("Channel;") && !body.contains("[Channel"), "no channel array in the store");
 }
 

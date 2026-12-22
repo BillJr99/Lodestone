@@ -7,3 +7,4 @@ Pillow>=10        # art.py, mklogo.py, the promo videos' key chips
 fonttools>=4.40   # fontgen.py, tighten.py
 segno>=1.5        # mkqr.py
 Markdown>=3.5     # the manual (just manual, in ../docs)
+PyYAML>=6.0       # tools/ci workflow checks

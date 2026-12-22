@@ -188,6 +188,24 @@ fn kiss_on_makes_c_the_aprs_slot() {
     assert!(a.app.aprs_slot(APRS_SLOT), "APRS mode still has C");
 }
 
+/// KISS 0xFF (Return): the host leaves KISS mode; C is given back, the port is kept for the next time, and with
+/// KISS off it does nothing.
+#[test]
+fn kiss_return_leaves_kiss_mode() {
+    let mut a = A::new();
+    a.app.kiss_exit();
+    assert_eq!(a.app.set.aprs_select(), 0, "nothing to leave");
+    a.app.set_aprs_select(3);
+    a.app.set.kiss_port = 1; // the cable
+    a.tick();
+    assert!(a.app.kiss_on() && a.app.aprs_slot(APRS_SLOT));
+    a.app.kiss_exit();
+    a.tick();
+    assert!(!a.app.kiss_on() && a.app.set.kiss_port == 0);
+    assert!(!a.app.aprs_slot(APRS_SLOT), "C is the user's again");
+    assert_eq!(a.app.set.kiss_port_kept(), 1, "the cable is kept for next time");
+}
+
 /// APRS-29.1 (decision 439, ferrite#101): APRS mode is the master switch. Automatic beacons with APRS mode off
 /// hold nothing and send nothing: C stays the user's slot and nothing goes out. With APRS mode on they beacon as
 /// part of it (C held by APRS mode, with priority); APRS mode off gives C back whatever 0 5 6 1 says. KISS still
@@ -249,6 +267,27 @@ fn ptt_on_aprs_slot_composes_and_ptt_sends() {
     a.app.key_down(Key::Ptt(1), a.t, &a.s);
     assert!(!matches!(a.app.screen(), Screen::Compose(_)));
     a.app.key_up(Key::Ptt(1), a.t + 100, &a.s);
+}
+
+/// APRS-18.1 (ferrite#554): with the keypad locked, PTT on the APRS slot opens nothing, compose being unusable and
+/// unleaveable until unlocked; the locked toast instead, the screen kept, no voice. Unlocked, PTT opens it again.
+#[test]
+fn locked_ptt_on_aprs_slot_opens_nothing() {
+    let mut a = A::new();
+    a.mode(true);
+    a.app.active = 2;
+    a.app.open(crate::screens::nav::Dest::AprsHeard);
+    a.cmds();
+    a.app.lock = Some(crate::settings::Lock::Keypad);
+    a.cmds();
+    let before = a.app.screen().name();
+    a.press(Key::Ptt(0), 100);
+    assert_eq!(a.app.screen().name(), before, "the screen kept");
+    assert!(!a.cmds().iter().any(|c| matches!(c, RadioCmd::Transmit { on: true, .. })), "no voice");
+    // Unlocked, PTT opens it again (APRS-18).
+    a.app.lock = None;
+    a.press(Key::Ptt(0), 100);
+    assert_ne!(a.app.screen().name(), before, "unlocked, PTT opens it");
 }
 
 /// Beacon mode and power (0 5 6 1, 0 5 6 3, APRS-17.1); a mode paused by the old "Beacon on/off" (decision 375
@@ -727,7 +766,7 @@ fn stop_sending_and_send_again() {
     assert_eq!(a.s.message(1).map(|m| m.state), Some(MsgState::Cancelled), "the old one kept");
     // A message to us has neither: Delete leads its options (APRS-46.1).
     let k = (0..a.s.messages()).find(|&i| a.s.message(i).is_some_and(|m| m.inbound)).unwrap();
-    a.app.screen = Screen::Msgs(crate::screens::msgs::Msgs { cur: crate::screens::lists::Cursor { sel: k, top: 0 }, open: false });
+    a.app.screen = Screen::Msgs(crate::screens::msgs::Msgs { cur: crate::screens::lists::Cursor { sel: k, top: 0 }, open: false, thread_idx: None });
     a.press(Key::Menu, 800);
     assert!(matches!(a.app.screen(), Screen::Options(o) if o.of == Of::Msg));
 }
@@ -764,18 +803,15 @@ fn data_frames_key_only_while_c_is_held() {
     assert_eq!(a.app.aprs_sending(), crate::aprs_live::Sending::Nothing);
 }
 
-/// INBOX-3.2: an emptied log has nothing new; reading every message takes their log entries' count with it.
+/// INBOX-3.2: reading every message takes their log entries' count with it (the unread badge follows the store).
 #[test]
-fn log_counts_follow_clear_and_read_all() {
+fn read_all_takes_the_log_count_with_it() {
     use crate::screens::opts::{Of, Options};
     let mut a = A::new();
     (a.app.inbox, a.app.log_unread) = (2, 5);
     a.app.screen = Screen::Options(Options { of: Of::Messages, row: 3, confirm: false }); // Mark all read
     a.tap(Key::Menu);
     assert_eq!((a.app.inbox, a.app.log_unread), (0, 3));
-    a.app.screen = Screen::Options(Options { of: Of::Log, row: 1, confirm: true }); // Clear the log
-    a.tap(Key::Menu);
-    assert_eq!(a.app.log_unread, 0);
 }
 
 /// APRS-13.6: the Messages options' last row, Message retries, shows its value; OK steps 4, off, 1, 2, 3, 4 and
@@ -896,13 +932,7 @@ fn aprs_mode_selector_off_tracker_on_kiss() {
     assert_eq!((a.app.set.kiss_port, a.app.set.kiss_via), (1, 1), "0 5 8 moves KISS to the cable");
     change(&mut a.app, &[5, 3], 1);
     a.tick();
-    // DEC-20, APRS-29.3: Pager after KISS, the same switch as 0 4 2 2
-    assert_eq!((shown(&a, &mut b), a.app.aprs_holder(), a.app.set.kiss_port), ("Pager".into(), Some(Holder::Pager), 0));
-    assert!(a.app.set.pocsag_on && !a.app.set.aprs_mode && !a.app.set.tracker);
-    change(&mut a.app, &[5, 3], 1);
-    a.tick();
     assert_eq!((shown(&a, &mut b), a.app.aprs_holder(), a.app.set.kiss_port), ("Off".into(), None, 0));
-    assert!(!a.app.set.pocsag_on, "leaving Pager turns Decode off");
     assert_eq!(a.app.set.kiss_via, 1, "the port is kept");
     // A beacon mode of the user's own stays when leaving Tracker.
     a.app.set_aprs(AprsCfg { beacon: 3, ..*a.app.aprs_cfg() }); // every 2 min
@@ -912,20 +942,314 @@ fn aprs_mode_selector_off_tracker_on_kiss() {
     assert_eq!(a.app.aprs_cfg().beacon, 3);
 }
 
-/// MODE-5.1, DEC-20: Pager mode's C blocks home's strip as APRS's does: C active on the single + scope layout, no
-/// sweep (the pager decoder would hear nothing); A active, the strip sweeps and # pauses it, as beside APRS.
+/// KISS-2, KISS-3, TX-50 (the 0.9.9 report "KISS TX over Bluetooth": counted as sent, never heard): a client's
+/// frame over Bluetooth keys slot C on the APRS frequency as a data key-up, and the Radio task's refusal of it is
+/// told apart from one before it, so the APRS task says why and doesn't count it as sent.
 #[test]
-fn pager_slot_blocks_the_strip_like_aprs() {
-    use crate::screens::activity::Mode;
+fn kiss_frame_keys_c_and_a_refusal_is_its_own() {
+    use crate::screens::transmit::{data_key, data_refused};
+    use ferrite_core::msg::TxLive;
+    use ferrite_core::txplan::Refusal;
     let mut a = A::new();
-    a.app.set_pager(true);
-    a.app.set_layout(1);
-    a.app.active = APRS_SLOT;
-    a.wait(700);
-    assert!(a.app.pager_on(), "Pager mode holds C");
-    assert!(a.app.strip_blocked() && !a.app.strip_pausable());
-    assert_ne!(a.app.radio.mode, Mode::Strip, "no sweep around the pager slot");
-    a.app.active = 0;
-    a.wait(700);
-    assert!(!a.app.strip_blocked() && a.app.strip_pausable(), "A active: the strip sweeps, # can pause it");
+    a.app.radio.tx_built = true;
+    a.app.set_region(Some(Region::Us), false);
+    a.app.set.set_callsign(b"VE7XYZ");
+    a.app.set.bt = true;
+    a.app.set.kiss_port = 2;
+    a.tick();
+    a.cmds();
+    assert!(data_key(&mut a.app, APRS_SLOT, 0, b"KISS"), "asked for");
+    let c = a.cmds();
+    assert!(c.contains(&RadioCmd::TransmitData { slot: APRS_SLOT, power: 0, on: true }), "{c:?}");
+    assert!(c.iter().any(|c| matches!(c, RadioCmd::TxPlan { tx: 14_439_000, .. })), "on the APRS frequency: {c:?}");
+    // TX-50: an old refusal (count 5 when asked) isn't this key-up's; a new one is
+    let mut tx = TxLive { slot: APRS_SLOT, refused: Some(Refusal::Battery), refusals: 5, ..Default::default() };
+    assert_eq!(data_refused(&tx, 5), None, "the last key-up's refusal, not this one's");
+    (tx.refused, tx.refusals) = (Some(Refusal::Hot), 6);
+    assert_eq!(data_refused(&tx, 5), Some(Refusal::Hot));
+    tx = TxLive { keyed: true, slot: APRS_SLOT, refusals: 5, ..Default::default() };
+    assert_eq!(data_refused(&tx, 5), None, "keyed");
+}
+
+/// PIN-11 (ferrite#604): KISS frames wait while the power-on PIN is up, the same hold as APRS: `data_key`
+/// for a KISS frame refuses while locked and keys once the PIN is entered.
+#[test]
+fn kiss_frame_waits_for_the_power_on_pin() {
+    use crate::screens::transmit::data_key;
+    let mut a = A::new();
+    a.app.radio.tx_built = true;
+    a.app.set_region(Some(Region::Us), false);
+    a.app.set.set_callsign(b"VE7XYZ");
+    a.app.set.bt = true;
+    a.app.set.kiss_port = 2;
+    (a.app.set.pin, a.app.set.pin_len, a.app.set.pin_mode) = (1234, 4, 1);
+    a.app.power_on(true);
+    assert!(a.app.pin_locked(), "the power-on PIN is up");
+    a.tick();
+    a.cmds();
+    assert!(!data_key(&mut a.app, APRS_SLOT, 0, b"KISS"), "nothing keys while the PIN is up");
+    assert!(!a.cmds().iter().any(|c| matches!(c, RadioCmd::TransmitData { .. })), "no key-up went out");
+    for d in [1, 2, 3, 4] {
+        a.tap(Key::Digit(d));
+    }
+    a.tap(Key::Menu);
+    a.wait(100);
+    assert!(!a.app.pin_locked());
+    assert!(data_key(&mut a.app, APRS_SLOT, 0, b"KISS"), "keys once unlocked");
+}
+
+#[test]
+fn a_kiss_client_cannot_send_with_less_than_100_ms_of_flags() {
+    use crate::aprs_live::kiss_txdelay;
+    assert_eq!([0, 9, 10, 11, 255].map(kiss_txdelay), [10, 10, 10, 11, 255]);
+}
+
+#[test]
+fn full_digi_arms_only_on_local_confirmation() {
+    use crate::aprs::{digi_bits_arm, DIGI_CAP1, DIGI_FULL, DIGI_ON, DIGI_VISCOUS};
+    let mut app = App::new(crate::tests::set(), crate::tests::alert());
+    app.radio.tx_built = true;
+    app.set_digi_mode(2);
+    app.confirm_digi_policy(DIGI_ON | DIGI_FULL);
+    assert!(!app.full_digi_armed(), "a regular TX build cannot arm Full");
+    app.set_full_digi_available(true);
+    app.set_digi_mode(2);
+    assert!(!app.full_digi_armed(), "a stored preference is not a local confirmation");
+    app.remote_in = true;
+    app.confirm_digi_policy(DIGI_ON | DIGI_FULL);
+    assert!(!app.full_digi_armed(), "remote input cannot confirm");
+    app.remote_in = false;
+    app.confirm_digi_policy(DIGI_ON | DIGI_FULL);
+    assert!(app.full_digi_armed());
+    app.set_digi_mode(2);
+    assert!(!app.full_digi_armed(), "host preference clears arming even if it keeps Full");
+    app.radio.tx_built = false;
+    app.confirm_digi_policy(DIGI_ON | DIGI_FULL);
+    assert!(!app.full_digi_armed(), "RX builds never arm");
+    assert!(digi_bits_arm(0, DIGI_FULL));
+    assert!(digi_bits_arm(DIGI_CAP1, 0));
+    assert!(digi_bits_arm(DIGI_VISCOUS, 0));
+    assert!(!digi_bits_arm(0, DIGI_CAP1 | DIGI_VISCOUS));
+}
+
+/// The ARISS profile (lodestone-ariss-sstv-pd120 M1): Enter on its screen holds C on 145.825 MHz without
+/// touching the saved APRS settings, BACK restores C exactly, and a standing holder refuses entry instead
+/// of being retuned.
+#[test]
+fn ariss_holds_c_and_restores() {
+    use crate::aprs::Holder;
+    use crate::screens::nav::Dest;
+    let mut a = A::new();
+    let own = a.app.slot(APRS_SLOT).freq();
+    let saved_freq_step = a.app.aprs_cfg().f5k;
+    a.app.open(Dest::Ariss);
+    a.tick();
+    assert_eq!(a.app.aprs_holder(), None, "preview holds nothing");
+    a.tap(Key::Menu); // Listen
+    a.tick();
+    assert_eq!(a.app.aprs_holder(), Some(Holder::Ariss));
+    assert_eq!(a.app.tuned_freq(APRS_SLOT), 14_582_500, "C on the ISS packet channel");
+    assert_eq!(a.app.aprs_sending(), crate::aprs_live::Sending::Ariss);
+    let c = a.cmds();
+    assert!(c.contains(&RadioCmd::TuneSlot { slot: 2, freq: 14_582_500 }), "C retuned on entry: {c:?}");
+    a.tap(Key::Exit); // End
+    a.tick();
+    assert_eq!(a.app.aprs_holder(), None, "leaving the screen ends the profile");
+    let c = a.cmds();
+    assert!(c.contains(&RadioCmd::TuneSlot { slot: 2, freq: own }), "C back as it was");
+    assert_eq!((a.app.slot(APRS_SLOT).freq(), a.app.aprs_cfg().f5k), (own, saved_freq_step), "no saved setting changed");
+    // With APRS mode already holding C, entry is refused, never a retune of the live mode.
+    a.mode(true);
+    a.app.open(Dest::Ariss);
+    a.tap(Key::Menu);
+    a.tick();
+    assert_eq!(a.app.aprs_holder(), Some(Holder::Mode));
+    assert_eq!(a.app.tuned_freq(APRS_SLOT), a.app.aprs_freq());
+}
+
+/// While the profile owns C: PTT on C never keys, and a second holder taking C stops the listening for
+/// good instead of the profile resuming when it goes away.
+#[test]
+fn ariss_c_ptt_never_keys_and_profile_yields() {
+    use crate::screens::nav::Dest;
+    let mut a = A::new();
+    for _ in 0..4 {
+        if a.app.active() != APRS_SLOT {
+            a.tap(Key::Slot);
+        }
+    }
+    assert_eq!(a.app.active(), APRS_SLOT);
+    a.app.open(Dest::Ariss);
+    a.tap(Key::Menu);
+    a.tick();
+    assert!(a.app.ariss_active());
+    a.cmds();
+    for _ in 0..2 {
+        a.press(Key::PTT, 100);
+        assert!(a.app.ariss_active());
+        assert!(a.cmds().iter().all(|c| !matches!(c, RadioCmd::Transmit { on: true, .. } | RadioCmd::TransmitData { on: true, .. })), "PTT on C sent a key command");
+    }
+    // APRS mode takes C: the profile stops listening and does not come back when the mode goes off.
+    a.mode(true);
+    a.tick();
+    assert!(!a.app.ariss_active(), "APRS mode taking C ends the listening");
+    a.mode(false);
+    a.tick();
+    assert!(!a.app.ariss_active() && a.app.aprs_holder().is_none(), "the profile does not resume");
+}
+
+#[test]
+fn ariss_exit_restores_c_only_after_unkey_command() {
+    use crate::screens::{nav::Dest, transmit};
+    let mut a = A::new();
+    let own = a.app.slot(APRS_SLOT).freq();
+    a.app.open(Dest::Ariss);
+    a.tap(Key::Menu);
+    assert!(a.app.ariss_active());
+    a.cmds();
+    transmit::data_begin(&mut a.app);
+    a.tap(Key::Exit);
+    assert!(!a.app.ariss_active());
+    let before = a.cmds();
+    assert!(!before.iter().any(|cmd| matches!(cmd, RadioCmd::TuneSlot { slot: APRS_SLOT, .. } | RadioCmd::AprsSlot(0))), "ARISS restored C before unkey: {before:?}");
+
+    transmit::data_unkey(&mut a.app, APRS_SLOT);
+    a.tick();
+    let after = a.cmds();
+    let unkey = after.iter().position(|cmd| matches!(cmd, RadioCmd::TransmitData { slot: APRS_SLOT, on: false, .. })).unwrap();
+    let restore = after.iter().position(|cmd| *cmd == RadioCmd::TuneSlot { slot: APRS_SLOT, freq: own }).unwrap();
+    assert!(unkey < restore, "unkey must precede C restore: {after:?}");
+}
+
+/// PD120 (128 s with its VIS) fits only a 150 s or longer transmit timeout, and the send freezes the
+/// slot and frequency it was confirmed on (lodestone-ariss-sstv-pd120 M2).
+#[test]
+fn pd120_timeout_and_frozen_slot() {
+    use crate::sstv::{mode_secs, SEND_MODES};
+    assert_eq!(SEND_MODES, [8, 44, 60, 99, 95]);
+    assert_eq!(mode_secs(95), 128);
+    let mut a = A::new();
+    a.app.set.tx_timeout = 4; // 120 s: too short, refused and nothing queued
+    a.app.sstv_send(95, 0);
+    assert!(a.app.sstv.send.is_none(), "PD120 queued under a 120 s timeout");
+    a.app.set.tx_timeout = 5; // 150 s
+    let slot = a.app.active();
+    let freq = crate::screens::transmit::tx_freq(&a.app, slot);
+    a.app.sstv_send(95, 0);
+    let s = a.app.sstv.send.expect("PD120 queued at 150 s");
+    assert_eq!((s.vis, a.app.sstv.at), (95, (slot, freq)), "slot and frequency frozen at confirmation");
+}
+
+#[test]
+fn ariss_queue_and_kiss_conflict_never_reroute() {
+    use crate::aprs::Holder;
+    use crate::aprs_live::Sending;
+    use crate::screens::nav::Dest;
+    let mut a = A::new();
+    a.app.open(Dest::Ariss);
+    a.tap(Key::Menu);
+    assert_eq!(a.app.aprs_holder(), Some(Holder::Ariss));
+    let mut out = [0; crate::aprs_live::FRAME_MAX];
+    let cfg = *a.app.aprs_cfg();
+    let me = b"VE3ABC-1";
+    let aprs = crate::aprs_live::AprsLive::new();
+    aprs.ariss_now();
+    a.app.set.kiss_port = 1;
+    a.tick();
+    assert_eq!(a.app.aprs_holder(), Some(Holder::Kiss));
+    assert!(!a.app.ariss_active());
+    let t = aprs.tick(1, a.app.aprs_sending(), true, me, fix(45_000_000, 0, 0), &cfg, &mut out);
+    assert_eq!(t.len, 0, "queued ARISS data reached KISS");
+    a.app.set.kiss_port = 0;
+    a.tap(Key::Menu);
+    assert_eq!(a.app.aprs_holder(), Some(Holder::Ariss));
+    assert_eq!(aprs.tick(2, Sending::Ariss, true, me, fix(45_000_000, 0, 0), &cfg, &mut out).len, 0);
+}
+
+#[test]
+fn ariss_digi_armed_profile_holds_digi_idle() {
+    use crate::aprs::{DIGI_FULL, DIGI_ON};
+    use crate::screens::nav::Dest;
+    let mut a = A::new();
+    a.app.radio.tx_built = true;
+    a.app.set_full_digi_available(true);
+    a.app.open(Dest::Ariss);
+    a.tap(Key::Menu);
+    assert!(a.app.ariss_active());
+    assert!(!crate::screens::transmit::full_digi_rf_allowed(&a.app));
+    a.app.confirm_digi_policy(DIGI_ON | DIGI_FULL);
+    assert!(a.app.full_digi_armed());
+    a.tick();
+    assert!(!a.app.ariss_active(), "arming Full must stop ARISS listening");
+    a.tap(Key::Menu);
+    assert!(!a.app.ariss_active(), "arming Full must also refuse ARISS entry");
+}
+
+#[test]
+fn ariss_sat_open_refuses_entry() {
+    use crate::screens::nav::Dest;
+    let mut a = A::new();
+    a.app.open(Dest::Satellites);
+    assert!(a.app.sat_open());
+    assert_eq!(a.app.ariss_blocked(), Some("Satellite screen open"));
+}
+
+#[test]
+fn pd120_send_preview_cancel_and_stop() {
+    use crate::screens::nav::Dest;
+    let mut a = A::new();
+    a.app.set.tx_timeout = 5;
+    a.app.open(Dest::Sstv);
+    a.tap(Key::Menu);
+    a.tap(Key::Left); // Wrap first mode to PD120.
+    assert!(matches!(a.app.screen(), Screen::Sstv(s) if s.send == Some(4)));
+    a.tap(Key::Exit);
+    assert!(a.app.sstv.send.is_none(), "Back never confirms the preview");
+
+    a.tap(Key::Menu);
+    a.tap(Key::Left);
+    a.tap(Key::Menu);
+    assert!(a.app.sstv.send.is_some_and(|s| s.vis == 95));
+    a.cmds();
+    a.tap(Key::Exit);
+    assert!(a.app.sstv.stop || a.app.sstv.send.is_none(), "Back cancels the confirmed request");
+    assert!(!a.cmds().iter().any(|c| matches!(c, RadioCmd::TransmitData { on: true, .. })));
+}
+
+#[test]
+fn pd120_key_refusal_has_no_audio() {
+    let mut a = A::new();
+    a.app.radio.tx_built = false;
+    a.cmds();
+    assert!(!crate::screens::transmit::sstv_key(&mut a.app, 0, 0));
+    assert!(!a.app.radio.data_keyed);
+    assert!(!a.cmds().iter().any(|c| matches!(c, RadioCmd::TransmitData { on: true, .. })));
+}
+
+#[test]
+fn pd120_ptt_cannot_retarget_or_resume() {
+    let mut a = A::new();
+    a.app.set.tx_timeout = 5;
+    for key in [Key::Ptt(ferrite_core::keys::PTT_A), Key::Ptt(ferrite_core::keys::PTT_B)] {
+        a.app.sstv_send(95, 0);
+        assert!(a.app.sstv.send.is_some());
+        a.press(key, 100);
+        a.wait(300);
+        assert!(a.app.sstv.send.is_none(), "PTT left an SSTV request to resume");
+        assert!(!a.cmds().iter().any(|c| matches!(c, RadioCmd::TransmitData { on: true, .. })));
+    }
+}
+
+#[test]
+fn pd120_preview_displays_offset_tx_frequency() {
+    use crate::screens::{sstv::Sstv, transmit::tx_freq};
+    use ferrite_ui::{text::Buf, widgets};
+    let mut a = A::new();
+    let slot = a.app.active();
+    a.app.slots[slot as usize].cfg_mut().offset = 60_000;
+    let tx = tx_freq(&a.app, slot);
+    assert_ne!(tx, a.app.tuned_freq(slot));
+    let (mut title, mut detail, mut controls) = (Buf::new(), Buf::new(), Buf::new());
+    Sstv::info(&a.app, &a.s, Some(4), &mut title, &mut detail, &mut controls);
+    assert!(detail.as_bytes().ends_with(widgets::freq3(tx).as_bytes()));
 }

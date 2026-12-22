@@ -19,7 +19,8 @@ use ferrite_ui::text::Buf;
 type Store = FlashStore<SimFlash, NoData>;
 
 fn app() -> App {
-    let set: &'static mut Settings = Box::leak(Box::new(Settings::DEFAULT));
+    // The dump carries arming rows; a terminal load refuses them while Remote keys is off.
+    let set: &'static mut Settings = Box::leak(Box::new(Settings { remote_keys: true, ..Settings::DEFAULT }));
     let alert: &'static mut AlertInfo = Box::leak(Box::new(AlertInfo::NONE));
     App::new(set, alert)
 }

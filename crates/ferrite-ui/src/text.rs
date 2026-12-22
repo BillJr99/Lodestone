@@ -44,6 +44,38 @@ impl<const N: usize> Buf<N> {
         self.n = 0;
         self.push(s);
     }
+
+    /// Appends one byte inline without calling the out-of-line copy helper.
+    #[inline(always)]
+    pub fn push_byte(&mut self, byte: u8) {
+        if self.n < N {
+            self.b[self.n].write(byte);
+            self.n += 1;
+        }
+    }
+
+    #[inline(always)]
+    pub fn push_date_ymd(&mut self, y: u32, m: u32, d: u32) {
+        let at = self.n;
+        if at + 10 <= N {
+            let p = self.b.as_mut_ptr().cast::<u8>();
+            // SAFETY: at + 10 <= N and all 10 ASCII bytes are written before updating self.n.
+            unsafe {
+                let dst = p.add(at);
+                *dst = b'0' + (y / 1000 % 10) as u8;
+                *dst.add(1) = b'0' + (y / 100 % 10) as u8;
+                *dst.add(2) = b'0' + (y / 10 % 10) as u8;
+                *dst.add(3) = b'0' + (y % 10) as u8;
+                *dst.add(4) = b'-';
+                *dst.add(5) = b'0' + (m / 10) as u8;
+                *dst.add(6) = b'0' + (m % 10) as u8;
+                *dst.add(7) = b'-';
+                *dst.add(8) = b'0' + (d / 10) as u8;
+                *dst.add(9) = b'0' + (d % 10) as u8;
+            }
+            self.n = at + 10;
+        }
+    }
 }
 
 /// The one copy of `push` for every size: appends what of s fits after b[..n], keeping n <= b.len().
@@ -109,6 +141,12 @@ macro_rules! v {
         let _ = ufmt::uwrite!($buf, $($fmt)*);
         $buf.as_bytes()
     }};
+}
+
+/// The GPS and terminal ring loss counts for the 5 s cable-log line (`gpsov: ov N drop N term N`): at most 59 bytes,
+/// whole in a `Buf<96>` (a stack buffer in `bringup::linef`, no static RAM).
+pub fn ring_counts(b: &mut Buf<96>, ov: u32, gps_drop: u32, term_drop: u32) {
+    let _ = ufmt::uwrite!(b, "gpsov: ov {} drop {} term {}", ov, gps_drop, term_drop);
 }
 
 fn pad<W: uWrite + ?Sized>(f: &mut Formatter<'_, W>, n: usize, c: char) -> Result<(), W::Error> {
@@ -215,6 +253,14 @@ impl uDisplay for Ch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ring_counts_line_fits_with_the_largest_values() {
+        let mut b = Buf::<96>::new();
+        ring_counts(&mut b, u32::MAX, u32::MAX, u32::MAX);
+        assert_eq!(b.as_bytes(), b"gpsov: ov 4294967295 drop 4294967295 term 4294967295");
+        assert!(b.as_bytes().len() <= 59);
+    }
 
     // The cases of fw/tests/host/test_fmt.c that the firmware uses, through ufmt.
     #[test]

@@ -8,7 +8,33 @@ __pycache__/
 .env
 personal.just
 /.venv/
-!tools/mkairlines-fixture.bin
 upstream-ref/
 backups/
 *.bin
+!companion/app/src/main/assets/basemap/*.bin
+!companion/app/src/main/assets/airports/*.bin
+!tools/lodestone/map/fixtures/*.bin
+dist/
+# Lodestone: radio backups and stock firmware never go into git (docs/lodestone/BACKUP.md)
+*.[bB][tT][fF]
+*.fbin
+*.ffw
+# Published firmware update files are committed in release/ (one rx and one tx per version).
+!release/*.ffw
+stock-mcu*
+*-backup*/
+*.partial/
+lodestone-backups/
+radio-backups/
+calibration.bin
+marker.bin
+icons.bin
+
+# Lodestone build runs (build container results, tools/lodestone/m1-run.sh output)
+.dockrun-out/
+/out/
+# Lodestone Companion signing key material: never in git, anywhere.
+keystore/
+*.jks
+*.keystore
+signing.properties

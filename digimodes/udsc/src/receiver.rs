@@ -18,6 +18,21 @@ pub struct Receiver<const S: usize = 4> {
 }
 
 impl<const S: usize> Receiver<S> {
+    /// Initialize the DSC receiver directly in place without staging it on the stack.
+    ///
+    /// # Safety
+    /// `dst` must point to valid, aligned writable storage for `Self`.
+    #[inline(never)]
+    pub unsafe fn init_in_place(dst: *mut Self, cfg: Config) {
+        core::ptr::write_bytes(dst, 0, 1);
+        core::ptr::addr_of_mut!((*dst).fsk).write(Fsk::new(cfg, DSC_VHF));
+        for k in 0..S {
+            core::ptr::addr_of_mut!((*dst).framers[k]).write(Framer::new());
+        }
+        core::ptr::addr_of_mut!((*dst).last).write(None);
+        core::ptr::addr_of_mut!((*dst).age).write(0);
+    }
+
     pub fn new(cfg: Config) -> Self {
         Receiver { fsk: Fsk::new(cfg, DSC_VHF), framers: core::array::from_fn(|_| Framer::new()), last: None, age: 0 }
     }

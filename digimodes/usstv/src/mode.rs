@@ -137,6 +137,38 @@ impl Mode {
         (0, 0)
     }
 
+    /// The logical source rows the encoder asks a picture for: `lines`, except a PD mode whose given-out
+    /// lines equal its frames (PD120), which sends two source rows a frame and so asks for 2 * frames.
+    pub fn logical_lines(&self) -> u16 {
+        match self.layout {
+            Layout::Pd if self.lines == self.frames => 2 * self.frames,
+            _ => self.lines,
+        }
+    }
+
+    /// The two logical source rows frame `f` reads (the same row twice outside Robot and PD), shared by
+    /// the encoder and by any picture cache that must agree with it about which rows a frame needs.
+    pub fn source_rows(&self, f: u16) -> (u16, u16) {
+        let last = self.logical_lines().saturating_sub(1);
+        let (a, b) = match self.layout {
+            Layout::Rgb => (f, f),
+            Layout::Robot if f.is_multiple_of(2) => (f, f + 1),
+            Layout::Robot => (f - 1, f),
+            Layout::Pd if self.lines == self.frames => (2 * f, 2 * f + 1),
+            Layout::Pd => {
+                let l = self.lines_of(f);
+                (l.start, l.end - 1)
+            }
+        };
+        (a.min(last), b.min(last))
+    }
+
+    /// Nearest stored row for logical row `y` of [`Mode::logical_lines`], across a source `stored` rows
+    /// tall: full-frame resampling, so a 248-row source gives two PD120 output rows per stored row.
+    pub fn map_row(&self, y: u16, stored: u16) -> u16 {
+        map_row(y, self.logical_lines(), stored)
+    }
+
     /// The image lines frame `f` gives (PD90: two; Robot 36: two on odd frames, none on even).
     pub fn lines_of(&self, f: u16) -> core::ops::Range<u16> {
         match self.layout {
@@ -162,3 +194,12 @@ pub fn vis_tones(vis: u8) -> [Seg; 13] {
 
 /// The VIS header's length, µs: from the first leader to the end of the stop bit.
 pub const VIS_US: u32 = 300_000 + 10_000 + 300_000 + 30_000 * 10;
+
+/// Nearest stored row for logical row `y` of a `logical`-row picture sent from `stored` rows (the part of
+/// [`Mode::map_row`] a picture cache keeps without holding the mode).
+pub fn map_row(y: u16, logical: u16, stored: u16) -> u16 {
+    if stored <= 1 {
+        return 0;
+    }
+    ((y as u32 * stored as u32) / logical.max(1) as u32).min(stored as u32 - 1) as u16
+}

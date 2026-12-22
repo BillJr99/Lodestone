@@ -1,5 +1,5 @@
 //! The system's read-only pages, one module because they are one pattern (a title, label + value rows, a note
-//! at the foot): About, System (SELF-9) and the self-test detail (D7; chapter 36, SELF-5 to SELF-8), calibration (D8; CAL-5 to
+//! at the foot): System (SELF-9) and the self-test detail (D7; chapter 36, SELF-5 to SELF-8), calibration (D8; CAL-5 to
 //! CAL-7), advanced squelch (D10; SQL-1, SQL-2: read only for now), SSB patch status (D16; HF-20, SELF-6), the
 //! SSB patch confirm at boot (D15; INST-12), add a device (D19), power off (D22; PWR-17), empty battery
 //! (D23; PWR-16) and the mailbox (D24; chapter 38, no menu number yet).
@@ -10,13 +10,12 @@
 use super::help::{self, Help};
 use super::shared::*;
 use super::table::{Ctx, Table, Val};
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, Hints, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
 use crate::{App, Screen};
 use ferrite_core::keys::Key;
 use ferrite_core::msg::{CalState, Device};
-use ferrite_core::VERSION;
 use ferrite_ui::assets::*;
 use ferrite_ui::gfx::*;
 use ferrite_ui::panel::Panel;
@@ -26,11 +25,10 @@ use ufmt::uwrite;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Page {
-    About,
-    /// SELF-9: the live numbers, after About.
+    /// SELF-9: the live numbers.
     System,
     Checks,
-    /// HELP-1: the Help pages between About and the self-test.
+    /// HELP-1: the Help pages between System and the self-test.
     Help(Help),
     Calibration,
     AdvSquelch,
@@ -43,6 +41,8 @@ pub enum Page {
     FinishUpdate,
 }
 
+crate::screens::shared::mix_variants!(Page { System, Checks, Help(h), Calibration, AdvSquelch, SsbPatch, SsbConfirm, PowerOff, EmptyBattery, Mailbox, FinishUpdate });
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Info {
     pub page: Page,
@@ -54,32 +54,14 @@ pub(crate) type InfoRow = (&'static str, Val<()>);
 pub(crate) struct PageDef {
     pub title: &'static str,
     pub rows: &'static [InfoRow],
-    /// The note at the foot, in the text pack (UPD-22), or fixed in the MCU's flash (About's licence, SELF-10).
+    /// The note at the foot, in the text pack (UPD-22).
     pub note: Note,
-    hints: &'static [(&'static str, &'static str)],
+    hints: Hints,
 }
 
 fn fixed(b: &mut Buf<40>, s: &str, c: u16) -> u16 {
     b.set(s.as_bytes());
     c
-}
-
-/// Why transmit is locked, if it is (BOOT-11, SELF-2).
-pub(crate) fn tx_lock(dev: &Device) -> Option<&'static str> {
-    let t = &dev.selftest;
-    if !dev.tx_built {
-        Some("RX-only build")
-    } else if !t.mcu_ok {
-        Some("Locked: MCU check")
-    } else if t.cal != CalState::Ok {
-        Some("Locked: calibration")
-    } else if let Some(row) = super::groups::band_locked(t) {
-        Some(["UHF locked", "VHF locked", "200 MHz locked", "HF locked"][row as usize % 4]) // CAL-6.1: the rest transmits
-    } else if dev.battery_cutoff {
-        Some("Battery too low")
-    } else {
-        None
-    }
 }
 
 /// The self-test's checks: name and result (None = not run).
@@ -109,85 +91,8 @@ fn volts(b: &mut Buf<40>, mv: u16) {
     let _ = uwrite!(b, "{}.{} V", mv / 1000, Zero((mv % 1000 / 10) as u32, 2));
 }
 
-/// SELF-5.1 (decision 466): the version row's label, "Unofficial build" on any build but an official release's.
-const VERSION_LABEL: &str = if ferrite_core::OFFICIAL { "Version" } else { "Unofficial build" };
-
-const ABOUT: [InfoRow; 9] = [
-    // SELF-5: version and build (the git commit; "+" built from uncommitted changes); SELF-5.1: amber when unofficial.
-    (VERSION_LABEL, |_, b| {
-        let _ = uwrite!(b, "{} {}", VERSION, ferrite_core::build());
-        if ferrite_core::OFFICIAL { TEXT } else { AMBER }
-    }),
-    ("MCU", |Ctx { dev: d, .. }, b| {
-        let t = &d.selftest;
-        match (t.idcode, t.mcu_ok) {
-            (0, _) => fixed(b, "Not read", SUB),
-            (_, true) => fixed(b, "AT32F403A", TEXT),
-            (id, false) => {
-                let _ = uwrite!(b, "Unknown {:08X}", id);
-                RED
-            }
-        }
-    }),
-    // SELF-8: the MCU's 96-bit factory unique ID, 20 base32 digits on one row ("ID": the label leaves it room).
-    ("ID", |Ctx { dev: d, .. }, b| uid_text(b, d)),
-    ("SPI flash", |Ctx { dev: d, .. }, b| {
-        let t = &d.selftest;
-        if t.flash_id == 0 {
-            return fixed(b, "No answer", RED);
-        }
-        let _ = uwrite!(b, "{} MB \u{b7} {:06X}", t.flash_mb, t.flash_id);
-        TEXT
-    }),
-    ("Calibration", |Ctx { dev: d, .. }, b| fixed(b, super::groups::cal_label(&d.selftest), if d.selftest.cal == CalState::Ok { TEXT } else { AMBER })),
-    ("Transmit", |Ctx { dev: d, .. }, b| match tx_lock(d) {
-        None => fixed(b, "Ready", GREEN),
-        Some(why) => fixed(b, why, AMBER),
-    }),
-    ("Self-test", |Ctx { dev: d, .. }, b| {
-        let c = checks(d);
-        let ok = c.iter().filter(|x| x.1 == Some(true)).count();
-        let failed = c.iter().any(|x| x.1 == Some(false));
-        let _ = uwrite!(b, "{} of {} passed", ok, c.len());
-        if failed { RED } else { TEXT }
-    }),
-    // SELF-5: the SI4732's firmware, chip and component revisions, from the boot probe
-    ("SI4732", |Ctx { dev: d, .. }, b| {
-        let r = d.selftest.si_rev;
-        if r == [0; 5] {
-            return fixed(b, "Not read", SUB);
-        }
-        let c = |v: u8| if v.is_ascii_alphanumeric() { v } else { b'?' };
-        b.push(b"FW ");
-        b.push(&[c(r[0]), b'.', c(r[1])]);
-        b.push(b", rev ");
-        b.push(&[c(r[4])]);
-        b.push(b", cmp ");
-        b.push(&[c(r[2]), b'.', c(r[3])]);
-        TEXT
-    }),
-    ("SSB patch", |Ctx { dev: d, .. }, b| if d.selftest.ssb_patch { fixed(b, "Installed", TEXT) } else { fixed(b, "Not installed", SUB) }),
-];
-
-/// The unique ID (SELF-8): "R28JM FRR1S 27V4T WPTH0", its 20 base32 digits in four groups of five
-/// (`ferrite_core::uid::text`), "Not read" while all zero.
-fn uid_text(b: &mut Buf<40>, d: &Device) -> u16 {
-    let u = d.selftest.uid;
-    if u == [0; 3] {
-        return fixed(b, "Not read", SUB);
-    }
-    let t = ferrite_core::uid::text(u);
-    for (i, g) in t.chunks(5).enumerate() {
-        if i > 0 {
-            b.push(b" ");
-        }
-        b.push(g);
-    }
-    TEXT
-}
-
-/// SELF-9: the live numbers, on the page after About (they change; About's don't).
-const SYSTEM: [InfoRow; 7] = [
+/// SELF-9: the live numbers (they change every second).
+const SYSTEM: [InfoRow; 8] = [
     // SELF-9.1: the share of the last 10 s the MCU was awake.
     ("CPU", |Ctx { dev: d, .. }, b| match d.cpu_pct {
         Some(p) => {
@@ -244,15 +149,31 @@ const SYSTEM: [InfoRow; 7] = [
         b.push(if d.mcu.switches == 1 { b" switch".as_slice() } else { b" switches" });
         TEXT
     }),
+    ("Audio DMA", |Ctx { dev: d, .. }, b| {
+        if d.audio_dma_wedged {
+            let _ = uwrite!(b, "Wedged ({})", d.audio_dma_fails);
+            RED
+        } else if d.audio_dma_fails > 0 {
+            let _ = uwrite!(b, "Recovered {}", d.audio_dma_recovered);
+            AMBER
+        } else {
+            fixed(b, "OK", GREEN)
+        }
+    }),
 ];
 
 /// PWR-26.6: a count with thousands commas: 1,234.
 fn grouped(b: &mut Buf<40>, n: u32) {
-    if n >= 1000 {
-        grouped(b, n / 1000);
-        let _ = uwrite!(b, ",{}{}{}", n / 100 % 10, n / 10 % 10, n % 10);
-    } else {
-        let _ = uwrite!(b, "{}", n);
+    // A loop, not recursion: the TX stack analyzer fails the gate on any call cycle.
+    let mut unit = 1;
+    while n / unit >= 1000 {
+        unit *= 1000;
+    }
+    let _ = uwrite!(b, "{}", n / unit);
+    while unit > 1 {
+        unit /= 1000;
+        let g = n / unit % 1000;
+        let _ = uwrite!(b, ",{}{}{}", g / 100, g / 10 % 10, g % 10);
     }
 }
 
@@ -289,7 +210,7 @@ const CALIBRATION: [InfoRow; 4] = [
         CalState::Unknown => fixed(b, "Not checked", SUB),
         _ => fixed(b, "Matches", GREEN),
     }),
-    ("User trims", |_, b| fixed(b, "MENU 0 9 9", SUB)),
+    ("User trims", |_, b| fixed(b, "MENU 0 9 8", SUB)),
 ];
 
 const ADV_SQUELCH: [InfoRow; 3] = [
@@ -321,9 +242,8 @@ const MAILBOX: [InfoRow; 4] = [
 
 const NONE: [InfoRow; 0] = [];
 
-/// HELP-1: About's pages in ◀▶ order; ▶ goes on, ◀ back, round.
-const CYCLE: [Page; 8] = [
-    Page::About,
+/// HELP-1: the read-only pages in ◀▶ order; ▶ goes on, ◀ back, round.
+const CYCLE: [Page; 7] = [
     Page::System,
     Page::Help(Help::Manual),
     Page::Help(Help::HomeKeys),
@@ -334,7 +254,7 @@ const CYCLE: [Page; 8] = [
 ];
 
 /// HOME-10: the quick help's pages in #'s order, round, the holds first (Alex: "start with the hold page"); ◀▶
-/// still go through About's ring (KEY-19).
+/// still go through the read-only ring (KEY-19).
 const HELP_PAGES: [Help; 5] = [Help::Digits, Help::HomeKeys, Help::SideKeys, Help::MenuNos, Help::Manual];
 
 /// The help page # goes to next.
@@ -343,72 +263,65 @@ fn next_help(h: Help) -> Help {
     HELP_PAGES[(i + 1) % HELP_PAGES.len()]
 }
 
-const BACK_ONLY: [(&str, &str); 1] = [("BACK", "Back")];
+const BACK_ONLY: Hints = crate::hints!("BACK" "Back");
 
 pub(crate) fn def(p: Page) -> PageDef {
     match p {
-        Page::About => PageDef {
-            title: "About",
-            rows: &ABOUT,
-            // SELF-10: the licence and the copyright holder, with the update hint.
-            note: Note::Fixed("Copyright 2026 Alex Harvey. Free for any noncommercial use: PolyForm Noncommercial 1.0.0. To update, hold PF1 + PF2 while switching on."),
-            hints: &[(ARROWS_LR, "System"), ("BACK", "Back")], // HELP-1: the page ▶ goes to
-        },
         Page::System => PageDef {
             title: "System",
             rows: &SYSTEM,
             note: Note::Txt(txt!("Live: CPU is the share of the last 10 s the MCU was awake; RAM is the statics and the stack's peak since power-on; Clock is the MCU's speed now and its switches.")),
-            hints: &[(ARROWS_LR, "Manual"), ("BACK", "Back")],
+            hints: crate::hints!(LR "Manual", "BACK" "Back"),
         },
         Page::Checks => PageDef {
             title: "Self-test",
             rows: &CHECKS,
             note: Note::Txt(txt!("A failed check never stops receive. Transmit needs the MCU and calibration checks to pass.")),
-            hints: &[(ARROWS_LR, "About"), ("BACK", "Back")],
+            hints: crate::hints!(LR "System", "BACK" "Back"),
         },
         // The hint bar names the page ▶ goes to.
         Page::Help(h) => {
-            // HOME-10: # names the help page it goes to; ◀▶ still go round About's pages
-            let (title, hints): (_, &'static [(&str, &str)]) = match h {
-                Help::Digits => ("Holds", &[("#", "Home keys"), ("BACK", "Back")]),
-                Help::HomeKeys => ("Home keys", &[("#", "Side keys"), ("BACK", "Back")]),
-                Help::SideKeys => ("Side keys", &[("#", "Menu numbers"), ("BACK", "Back")]),
-                Help::MenuNos => ("Menu numbers", &[("#", "Manual"), ("BACK", "Back")]),
-                Help::Manual => ("Manual", &[("#", "Holds"), ("BACK", "Back")]),
+            // HOME-10: # names the help page it goes to; ◀▶ still go round the read-only pages
+            let (title, hints) = match h {
+                Help::Digits => ("Holds", crate::hints!("#" "Home keys", "BACK" "Back")),
+                Help::HomeKeys => ("Home keys", crate::hints!("#" "Side keys", "BACK" "Back")),
+                Help::SideKeys => ("Side keys", crate::hints!("#" "Menu numbers", "BACK" "Back")),
+                Help::MenuNos => ("Menu numbers", crate::hints!("#" "Manual", "BACK" "Back")),
+                Help::Manual => ("Manual", crate::hints!("#" "Holds", "BACK" "Back")),
             };
             PageDef { title, rows: &NONE, note: Note::None, hints }
         }
         Page::Calibration => PageDef {
             title: "Calibrate",
             rows: &CALIBRATION,
-            note: Note::Txt(txt!("Read only: Ferrite never writes the factory calibration. A failed check locks transmit on every band.")),
-            hints: &BACK_ONLY,
+            note: Note::Txt(txt!("Read only: Lodestone never writes the factory calibration. A failed check locks transmit on every band.")),
+            hints: BACK_ONLY,
         },
         Page::AdvSquelch => PageDef {
             title: "Squelch",
             rows: &ADV_SQUELCH,
             note: Note::Txt(txt!("Noise open, ceiling, RSSI open, glitch and hysteresis per band come from the calibration. Editing comes later.")),
-            hints: &BACK_ONLY,
+            hints: BACK_ONLY,
         },
         Page::SsbPatch => PageDef {
             title: "SSB patch",
             rows: &SSB_PATCH,
             note: Note::Txt(txt!("Import it from your own stock firmware with the flasher (--ssb-from) or the web app. Without it HF mode has AM only.")),
-            hints: &BACK_ONLY,
+            hints: BACK_ONLY,
         },
         Page::SsbConfirm => PageDef {
             title: "SSB patch",
             rows: &NONE,
             note: Note::None,
-            hints: &[("OK", "Use it"), ("BACK", "Not now")],
+            hints: crate::hints!("OK" "Use it", "BACK" "Not now"),
         },
-        Page::PowerOff | Page::EmptyBattery => PageDef { title: "Power", rows: &NONE, note: Note::None, hints: &[] },
-        Page::FinishUpdate => PageDef { title: "Update", rows: &NONE, note: Note::None, hints: &[("BACK", "Use it")] },
+        Page::PowerOff | Page::EmptyBattery => PageDef { title: "Power", rows: &NONE, note: Note::None, hints: Hints::NONE },
+        Page::FinishUpdate => PageDef { title: "Update", rows: &NONE, note: Note::None, hints: crate::hints!("BACK" "Use it") },
         Page::Mailbox => PageDef {
             title: "Mailbox",
             rows: &MAILBOX,
             note: Note::Txt(txt!("Callers connect to your callsign-SSID at 1200 baud to leave and read mail. Settings come with the packet station.")),
-            hints: &BACK_ONLY,
+            hints: BACK_ONLY,
         },
     }
 }
@@ -419,8 +332,6 @@ pub(crate) enum Note {
     None,
     /// In the text pack (UPD-22).
     Txt(crate::text::Txt),
-    /// In the MCU's flash: About's licence (SELF-10), there whatever the SPI flash holds.
-    Fixed(&'static str),
 }
 
 /// A page's note, a text pack's read when drawn (UPD-22). Without the pack the self-test says so (the update
@@ -428,9 +339,8 @@ pub(crate) enum Note {
 pub(crate) fn note_text(p: Page, n: Note) -> crate::text::Text {
     match n {
         Note::None => crate::text::Text::EMPTY,
-        Note::Fixed(s) => crate::text::Text::from_bytes(s.as_bytes()),
         Note::Txt(_) if p == Page::Checks && !crate::text::present() => {
-            crate::text::Text::from_bytes(b"Text pack missing: install this version's update file (.ffw) again with Ferrite Console or flash.py.")
+            crate::text::Text::from_bytes(b"Text pack missing: install this version's update file (.ffw) again with the web app or flash.py.")
         }
         Note::Txt(t) => crate::text::load(t),
     }
@@ -455,7 +365,7 @@ pub(crate) fn message(p: Page, dev: &Device, busy: bool, b: &mut Buf<40>) -> Opt
         // UPD-16: nothing is lost; the radio works, but saves nothing until Console has moved the data
         Page::FinishUpdate => (
             "Finish the update",
-            "Your channels and settings are waiting in the old layout. Connect the cable and open Ferrite Console to finish the update. Until then nothing is saved.",
+            "Your channels and settings are waiting in the old layout. Connect the cable and open the web app to finish the update. Until then nothing is saved.",
             AMBER,
         ),
         Page::EmptyBattery => {
@@ -467,7 +377,7 @@ pub(crate) fn message(p: Page, dev: &Device, busy: bool, b: &mut Buf<40>) -> Opt
 }
 
 impl View for Info {
-    /// KEY-19: ◀▶ go through About, Help and the self-test (HELP-1).
+    /// KEY-19: ◀▶ go through the read-only pages, Help and the self-test (HELP-1).
     fn own_arrows(self) -> bool {
         true
     }
@@ -491,7 +401,7 @@ impl View for Info {
                 app.screen = Screen::Info(Info { page: CYCLE[(i + d).rem_euclid(CYCLE.len() as i32) as usize] });
             }
             // CAL-20: the calibration reads "Changed": OK asks to use it as it is now
-            (Page::About, Key::Menu) if app.cal_changed => super::confirm::ask(app, super::confirm::Ask::AcceptCal),
+            (Page::Calibration, Key::Menu) if app.cal_changed => super::confirm::ask(app, super::confirm::Ask::AcceptCal),
             (Page::SsbConfirm, Key::Menu) => {
                 app.back();
                 app.show_toast(b"SSB patch", b"in use", false);
@@ -510,10 +420,11 @@ impl View for Info {
 
     fn render(self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
         let d = def(self.page);
+        let dma_fault = self.page == Page::System && (cx.dev.audio_dma_wedged || cx.dev.audio_dma_fails > 0);
         // CAL-20: OK's action; not while the store couldn't check it (accepting needs the store)
         let t = &cx.dev.selftest;
         app.cal_changed = t.cal == ferrite_core::msg::CalState::CrcMismatch && t.cal_fault != ferrite_core::msg::CalFault::Unchecked;
-        app.new_page(lcd, Mix::new().any(&self.page).get());
+        app.new_page(lcd, Mix::new().h(&self.page).h(&dma_fault).get());
         if let Page::Help(h) = self.page {
             return help::render(app, lcd, h);
         }
@@ -536,9 +447,11 @@ impl View for Info {
             }
             return;
         }
-        app.table(lcd, &Table { rows: d.rows, go: &[], y: 22, h: 20, style: w::KV_STATUS }, cx.live, cx.dev, &(), None);
-        if !matches!(d.note, Note::None) && app.dirty(R_HELP, Mix::new().any(&self.page).get()) {
-            let y = 30 + 20 * d.rows.len() as i32;
+        let rh: i32 = 20;
+        let rows = if self.page == Page::System && !dma_fault { &d.rows[..7] } else { d.rows };
+        app.table(lcd, &Table { rows, y: 22, h: rh as _, style: w::KV_STATUS }, cx.dev, &(), None);
+        if !matches!(d.note, Note::None) && app.dirty(R_HELP, Mix::new().h(&self.page).h(&dma_fault).get()) {
+            let y = 30 + rh * rows.len() as i32;
             let h = (292 - y).min(110);
             let note = note_text(self.page, d.note);
             ferrite_ui::canvas::banded(lcd, 0, y - 6, 240, 300 - y + 6, BG, |lcd| {
@@ -548,10 +461,25 @@ impl View for Info {
         }
     }
 
-    fn hints(self, app: &App) -> Hints {
-        if self.page == Page::About && app.cal_changed {
-            return Hints::new(&[("OK", "Calibration"), (ARROWS_LR, "System"), ("BACK", "Back")]); // CAL-20
+    fn hints(self, app: &App) -> HintList {
+        if self.page == Page::Calibration && app.cal_changed {
+            return crate::hints!("OK" "Use it", "BACK" "Back").list(); // CAL-20
         }
-        Hints::new(def(self.page).hints)
+        def(self.page).hints.list()
+    }
+}
+
+#[cfg(test)]
+mod grouped_tests {
+    use super::*;
+
+    /// PWR-26.6: thousands commas, at every group boundary and at the top of the range.
+    #[test]
+    fn grouped_puts_commas_between_thousands() {
+        for (n, want) in [(0, "0"), (999, "999"), (1000, "1,000"), (1005, "1,005"), (1_234_567, "1,234,567"), (u32::MAX, "4,294,967,295")] {
+            let mut b = Buf::<40>::new();
+            grouped(&mut b, n);
+            assert_eq!(b.as_bytes(), want.as_bytes(), "{n}");
+        }
     }
 }

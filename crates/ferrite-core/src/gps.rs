@@ -36,6 +36,16 @@ const LINE: usize = 88;
 const SATS: usize = 24;
 const TALKERS: [&[u8; 2]; 6] = [b"GP", b"GL", b"GA", b"BD", b"GB", b"GQ"];
 
+/// Verified per-sentence UTC observation from a single parsed NMEA RMC sentence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UtcObs {
+    pub date_dmy: u32,
+    pub utc_hms: u32,
+    pub subsec_ms: u16,
+    pub valid: bool,
+    pub wire_bytes: u8,
+}
+
 #[derive(Clone, Copy)]
 pub struct Nmea {
     pub sentences: u32,
@@ -70,6 +80,8 @@ pub struct Nmea {
     line: [u8; LINE],
     len: u8,
     in_sentence: bool,
+    /// UTC observation carried directly by the just-parsed sentence, if any (never inherited across sentences).
+    last_utc: Option<UtcObs>,
 }
 
 /// Field i (0 = the address field) of a comma-separated sentence body.
@@ -77,7 +89,8 @@ fn field(body: &[u8], i: usize) -> Option<&[u8]> {
     body.split(|&c| c == b',').nth(i)
 }
 
-/// Unsigned decimal with up to `frac` fractional digits, scaled by 10^frac. None when empty or bad.
+/// Unsigned decimal with up to `frac` fractional digits, scaled by 10^frac. None when empty, bad, or too big for an
+/// i64 once scaled (checked: fifteen digits scaled by 10^5 overflowed, ferrite#534).
 fn fixed(s: &[u8], frac: u32) -> Option<i64> {
     if s.is_empty() || s.len() > 15 {
         return None;
@@ -94,19 +107,21 @@ fn fixed(s: &[u8], frac: u32) -> Option<i64> {
                     }
                     seen += 1;
                 }
-                v = v * 10 + (c - b'0') as i64;
+                v = v.checked_mul(10)?.checked_add((c - b'0') as i64)?;
             }
             _ => return None,
         }
     }
     for _ in seen..frac {
-        v *= 10;
+        v = v.checked_mul(10)?;
     }
     Some(v)
 }
 
-fn num(body: &[u8], idx: usize, frac: u32) -> Option<i64> {
-    field(body, idx).and_then(|f| fixed(f, frac))
+/// Field `idx` as a number (saturated to i32: every NMEA field this reads is far smaller).
+#[inline(never)]
+fn num(body: &[u8], idx: usize, frac: u32) -> Option<i32> {
+    field(body, idx).and_then(|f| fixed(f, frac)).map(|v| v.min(i32::MAX as i64) as i32)
 }
 
 fn fixed_signed(s: &[u8], frac: u32) -> Option<i64> {
@@ -124,7 +139,9 @@ fn coord(s: &[u8], h: &[u8], out: &mut i32) {
     }
     let (deg, min_e5) = (v / 10_000_000, v % 10_000_000);
     let e7 = deg * 10_000_000 + (min_e5 * 10 + 3) / 6; // minutes / 60, rounded
-    *out = if h[0] == b'S' || h[0] == b'W' { -e7 } else { e7 } as i32;
+    // a number past i32 would have wrapped into some other position: refused (as drivers/nmea, #163)
+    let Ok(e7) = i32::try_from(e7) else { return };
+    *out = if h[0] == b'S' || h[0] == b'W' { -e7 } else { e7 };
 }
 
 fn hexval(c: u8) -> Option<u8> {
@@ -140,6 +157,21 @@ fn days_from_civil(y: i32, m: u32, d: u32) -> i32 {
     let doy = (153 * mp + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy as i32;
     era * 146_097 + doe - 719_468
+}
+
+/// Civil date `(year, month, day)` from days since 1970-01-01 (Howard Hinnant's algorithm, 2000-2099 here).
+#[inline(always)]
+pub fn civil_from_days(z: i32) -> (i32, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u32;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i32 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (y + (m <= 2) as i32, m, d)
 }
 
 /// UTC seconds since 1970 from RMC's ddmmyy and hhmmss; None for a missing or impossible date.
@@ -187,7 +219,13 @@ impl Nmea {
             line: [0; LINE],
             len: 0,
             in_sentence: false,
+            last_utc: None,
         }
+    }
+
+    /// Per-sentence UTC observation produced by the most recent complete RMC sentence, if any.
+    pub fn last_utc(&self) -> Option<UtcObs> {
+        self.last_utc
     }
 
     /// A position fix: RMC valid or GGA quality above 0.
@@ -200,6 +238,7 @@ impl Nmea {
         if c == b'$' {
             self.in_sentence = true;
             self.len = 0;
+            self.last_utc = None;
             return false;
         }
         if !self.in_sentence {
@@ -256,6 +295,7 @@ impl Nmea {
     }
 
     fn parse(&mut self, body: &[u8]) {
+        self.last_utc = None;
         let Some(addr) = field(body, 0).filter(|a| a.len() == 5) else { return };
         let talker = TALKERS.iter().position(|t| addr[..2] == t[..]);
         match &addr[2..] {
@@ -280,8 +320,9 @@ impl Nmea {
                 self.gsa_since_gga = 0;
             }
             b"RMC" => {
-                if let Some(v) = num(body, 1, 0) {
-                    self.utc_hms = v as u32;
+                let hms_ms = num(body, 1, 3).filter(|&v| v >= 0);
+                if let Some(v) = hms_ms {
+                    self.utc_hms = (v / 1000) as u32;
                 }
                 self.valid = field(body, 2) == Some(&b"A"[..]);
                 if self.valid {
@@ -291,11 +332,21 @@ impl Nmea {
                     if let (Some(f), Some(g)) = (field(body, 5), field(body, 6)) {
                         coord(f, g, &mut self.lon_e7);
                     }
-                    self.speed_kn10 = num(body, 7, 1).unwrap_or(0).clamp(0, u32::MAX as i64) as u32;
+                    self.speed_kn10 = num(body, 7, 1).unwrap_or(0).max(0) as u32;
                     self.course10 = num(body, 8, 1).unwrap_or(0).clamp(0, 3599) as u16;
                 }
-                if let Some(v) = num(body, 9, 0) {
+                let date_dmy = num(body, 9, 0).filter(|&v| v > 0);
+                if let Some(v) = date_dmy {
                     self.date_dmy = v as u32;
+                }
+                if let (Some(hms), Some(dmy)) = (hms_ms, date_dmy) {
+                    self.last_utc = Some(UtcObs {
+                        date_dmy: dmy as u32,
+                        utc_hms: (hms / 1000) as u32,
+                        subsec_ms: (hms % 1000) as u16,
+                        valid: self.valid,
+                        wire_bytes: self.len.saturating_add(2),
+                    });
                 }
             }
             b"GSA" => {
@@ -437,6 +488,20 @@ mod tests {
         assert_eq!(unix_time(320_126, 0), None);
     }
 
+    /// A number too long for its field is refused and the last good position kept (ferrite#534, as drivers/nmea's
+    /// #163 fix): fifteen digits of latitude scaled to 1e-7 degree overflowed an i64, and a coordinate past i32
+    /// wrapped into some other position.
+    #[test]
+    fn overlong_numbers_are_refused() {
+        let mut n = Nmea::new();
+        feed(&mut n, &["GPRMC,183413.00,A,4900.60000,N,12305.40000,W,0.0,,290926,,,A"]);
+        assert_eq!(n.lat_e7, 490_100_000);
+        feed(&mut n, &["GPRMC,183413.00,A,999999999999999,N,12305.40000,W,0.0,,290926,,,A"]);
+        assert_eq!(n.lat_e7, 490_100_000, "fifteen digits: refused, not overflowed");
+        feed(&mut n, &["GNGGA,000000.00,99968438368563,S,17959.99999,E,2,12,99.9,-420.5,M,,M,,"]);
+        assert_eq!(n.lat_e7, 490_100_000, "past i32: kept, not wrapped");
+    }
+
     #[test]
     fn checksum_and_overlong() {
         let mut n = Nmea::new();
@@ -576,6 +641,15 @@ mod tests {
         assert_eq!((n.lon_e7, n.speed_kn10, n.course10, n.date_dmy, n.utc_hms), (-756_976_667, 0, 0, 10_126, 10_206));
     }
 
+    /// A number field too large for any real sentence saturates (the reader works in i32), not wraps.
+    #[test]
+    fn huge_fields_saturate() {
+        let mut n = Nmea::new();
+        feed(&mut n, &["GPRMC,010206,A,4525.0000,N,07541.8600,W,99999999999.9,0.0,010126,,,A"]);
+        assert_eq!(n.speed_kn10, i32::MAX as u32);
+        assert_eq!((n.date_dmy, n.utc_hms), (10_126, 10_206));
+    }
+
     /// GPS-18: a BeiDou GSA without NMEA 4.10's system ID is told by its talker; a GSV of an unknown talker,
     /// without its total, or with satellites numbered 0 or over 255, adds nothing.
     #[test]
@@ -616,4 +690,24 @@ mod tests {
         "GPGSV,1,1,03,02,45,080,22,12,70,020,25,25,55,110,0,0",
         "GNRMC,143000.000,V,,,,,,,071026,,,N,V",
     ];
+
+    #[test]
+    fn gps_last_utc_rmc_subsecond_and_clearing() {
+        let mut n = Nmea::new();
+        assert_eq!(n.last_utc(), None);
+
+        feed(&mut n, &["GNRMC,143210.250,A,4525.2950,N,07541.8600,W,12.6,87.3,071026,,,A,V"]);
+        let obs = n.last_utc().expect("RMC carries subsecond UTC observation");
+        assert_eq!((obs.date_dmy, obs.utc_hms, obs.subsec_ms, obs.valid), (71_026, 143_210, 250, true));
+        assert!(obs.wire_bytes > 50);
+
+        // A subsequent GGA/GSV must never re-emit the previous RMC UTC observation.
+        feed(&mut n, &["GNGGA,143211.000,4525.2950,N,07541.8600,W,1,09,0.9,71.2,M,-34.0,M,,"]);
+        assert_eq!(n.last_utc(), None);
+
+        // RMC with status V preserves valid=false and subsecond phase.
+        feed(&mut n, &["GNRMC,143212.500,V,,,,,,,071026,,,N,V"]);
+        let obs_v = n.last_utc().expect("RMC V still emits observation with valid=false");
+        assert_eq!((obs_v.utc_hms, obs_v.subsec_ms, obs_v.valid), (143_212, 500, false));
+    }
 }

@@ -13,19 +13,39 @@ default = ["vt100", "line-cmds"]
 # build.rs) and their interpreter. Without it the cable terminal is a plain command line; the line commands
 # (TERM-12), dump and load stay either way (Console and the tools use them).
 vt100 = []
-# The terminal's bench commands (decision 151): `txtest`, `bk`, `si`, `mem`, `gpio`, `rx`, `mic`, `bt` and the raw
-# `gps` sends. Without it they are known by name only and refused ("not in this build").
-bench = ["ferrite-core/bench", "line-cmds"]
+# The terminal's bench commands (decision 151): `txtest`, `bk`, `si`, `mem`, `gpio`, `rx`, `mic` and `bt`. Without it they are known by name only and refused ("not in this build").
+bench = ["ferrite-core/bench", "line-cmds", "dev-cmds"]
+# The terminal's debug commands (TERM-21 to TERM-24, TERM-27, TERM-29, TERM-31 to TERM-33): the same set as
+# `bench`'s debug handlers (not `gps`, which stays in every build). On in bench and bringup builds only, so a release image leaves them out. It forwards all of `ferrite-core/bench`, which the rules test keeps to that one entry.
+dev-cmds = ["ferrite-core/bench"]
 # The line commands (TERM-12; decision 347): the terminal's command line, `CMD` over the link (LINK-34), dump and
 # load. On by default (Console's scratch radio and the simulator use them) and in bench builds; a user build leaves
 # them out: `CMD` and the command line answer "not in this build", Console uses the records (caps2 RADIO).
 line-cmds = []
+# The tx-bench image's slimming: no full-screen pages (the `vt100` feature is ignored) so the image fits its fast flash.
+# The line commands, dump and load stay, so every command a bench step types (docs/lodestone/*BENCH*.md) still answers.
+slim-image = []
+# Omit the shared native Link compression block in the compact TX evaluation image.
+compact-link = []
+# The first-install image leaves out the SSTV capture profile and its watch-pause label.
+bringup = ["dev-cmds"]
+# Satellite mode predicts on the device (SAT-4, SAT-6); the propagator and predictor live in `ferrite-core`.
+sat-predict = ["ferrite-core/sat-predict"]
 
 [dependencies]
 ufmt.workspace = true
 ferrite-core.workspace = true
 ferrite-ui.workspace = true
 uaprs.workspace = true # smart beaconing (APRS-24)
+
+# Simulation only. The recording adapter has no transport and cannot be linked into either firmware.
+[target.'cfg(not(target_os = "none"))'.dependencies]
+ferrite-radio = { workspace = true, features = ["tx"] }
+
+# Firmware only. Outbox::push couples the unkey publish to the accept under a short mask (TX-L1);
+# host builds preempt nothing, so they need no implementation.
+[target.'cfg(target_os = "none")'.dependencies]
+critical-section = "1"
 
 [dev-dependencies]
 ferrite-ui = { workspace = true, features = ["std", "clipcheck"] }

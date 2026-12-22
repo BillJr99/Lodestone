@@ -20,14 +20,46 @@ pub const DARK: u8 = 0;
 pub const DAYLIGHT: u8 = 1;
 pub const NIGHT_RED: u8 = 2;
 pub const CYBERPUNK: u8 = 3;
+/// Lodestone: semantic monochrome themes (inspired in spirit by SPARK's phosphor palettes, original colours): one
+/// hue, meaning carried by brightness, shape and word (DISP-10). A green phosphor screen and an amber one.
+pub const PHOSPHOR: u8 = 4;
+pub const AMBER_CRT: u8 = 5;
+pub const OLDTIMER: u8 = 6;
+pub const GREEN_LCD: u8 = 7;
+pub const CUSTOM: u8 = 8;
+
+/// Twelve contrast-checked hue presets for [`CUSTOM`], ordered cool to warm and back.
+pub const HUES: ferrite_core::strtab::List = ferrite_core::strtab::List("Cyan\x00Aqua\x00Jade\x00Mint\x00Leaf\x00Spring\x00Lime\x00Chartreuse\x00Yellow\x00Gold\x00Sand\x00Ice\x00");
+
+#[inline]
+pub fn hue_rgb(i: u8) -> (u8, u8, u8) {
+    const RGB: [(u8, u8, u8); 12] = [
+        (0x00, 0xFF, 0xFF),
+        (0x48, 0xFF, 0xE8),
+        (0x68, 0xFF, 0xC0),
+        (0x84, 0xFF, 0x9C),
+        (0x94, 0xFF, 0x70),
+        (0x94, 0xFF, 0x44),
+        (0xB0, 0xFF, 0x18),
+        (0xD4, 0xFF, 0x10),
+        (0xFF, 0xF8, 0x10),
+        (0xFF, 0xEC, 0x68),
+        (0xFF, 0xEA, 0xAC),
+        (0xAC, 0xF8, 0xFF),
+    ];
+    RGB[i as usize % RGB.len()]
+}
 
 // The radio: one global, set and read by the UI task only (never from interrupts). On the PC, one per thread, so
 // parallel tests and simulators can't change each other's theme.
 #[cfg(not(any(test, feature = "std")))]
 static THEME: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(DARK);
+#[cfg(not(any(test, feature = "std")))]
+static HUE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 #[cfg(any(test, feature = "std"))]
 std::thread_local! {
     static THEME: core::cell::Cell<u8> = const { core::cell::Cell::new(DARK) };
+    static HUE: core::cell::Cell<u8> = const { core::cell::Cell::new(0) };
 }
 
 /// The theme every following draw uses.
@@ -45,19 +77,117 @@ pub fn get() -> u8 {
     THEME.with(|c| c.get())
 }
 
+/// The hue preset index every following draw uses when [`CUSTOM`] is active.
+pub fn set_hue(h: u8) {
+    #[cfg(not(any(test, feature = "std")))]
+    HUE.store(h, core::sync::atomic::Ordering::Relaxed);
+    #[cfg(any(test, feature = "std"))]
+    HUE.with(|c| c.set(h));
+}
+
+pub fn hue() -> u8 {
+    #[cfg(not(any(test, feature = "std")))]
+    return HUE.load(core::sync::atomic::Ordering::Relaxed);
+    #[cfg(any(test, feature = "std"))]
+    HUE.with(|c| c.get())
+}
+
 /// A colour as the current theme draws it (an ink: text, lines, a mask, a thin or a highlight fill).
 #[inline]
 pub fn map(c: u16) -> u16 {
-    match get() {
-        CYBERPUNK => cyber(c),
-        DAYLIGHT => day(base(c)),
-        NIGHT_RED => night(base(c)),
-        _ => base(c),
+    let t = get();
+    if t == CYBERPUNK {
+        return cyber(c);
+    }
+    let c = base(c);
+    match t {
+        DAYLIGHT => day(c),
+        NIGHT_RED => night(c),
+        PHOSPHOR => mono(c, (0x33, 0xFF, 0x66)),
+        AMBER_CRT => mono(c, (0xFF, 0xB0, 0x20)),
+        OLDTIMER | GREEN_LCD => oldtimer(c),
+        CUSTOM => mono(c, (0, 0, 0)),
+        _ => c,
+    }
+}
+
+/// Reflective green-yellow LCD face with dark olive-green lettering.
+#[inline(always)]
+fn green_lcd(c: u16) -> u16 {
+    match c {
+        BG | BLUE_FG => rgb565(184, 206, 152),
+        SURFACE | WHITE => rgb565(198, 218, 168),
+        TEXT | BLACK => rgb565(20, 38, 18),
+        SUB => rgb565(38, 62, 34),
+        DIM => rgb565(76, 98, 66),
+        LINE => rgb565(118, 142, 96),
+        BLUE => rgb565(22, 62, 52),
+        GREEN => rgb565(28, 72, 24),
+        RED | ALERT_TONE => rgb565(128, 28, 20),
+        AMBER => rgb565(96, 56, 12),
+        VIOLET => rgb565(70, 44, 90),
+        FOCUS => rgb565(162, 188, 128),
+        TOAST => rgb565(168, 192, 134),
+        PASS_FILL => rgb565(166, 194, 132),
+        ALERT_BG => rgb565(214, 196, 164),
+        _ => c,
+    }
+}
+
+/// An ivory instrument face, dark lettering and an oxide-red needle accent.
+fn oldtimer(c: u16) -> u16 {
+    if get() == GREEN_LCD {
+        return green_lcd(c);
+    }
+    match c {
+        BG | BLUE_FG => rgb565(236, 220, 182),
+        SURFACE | WHITE => rgb565(249, 237, 207),
+        TEXT | BLACK => rgb565(51, 39, 28),
+        SUB => rgb565(94, 67, 47),
+        DIM => rgb565(122, 94, 65),
+        LINE => rgb565(164, 134, 97),
+        BLUE => rgb565(72, 87, 65),
+        GREEN => rgb565(64, 95, 65),
+        RED | ALERT_TONE => rgb565(157, 49, 31),
+        AMBER | VIOLET => rgb565(130, 73, 38),
+        FOCUS | TOAST | PASS_FILL => rgb565(220, 197, 151),
+        ALERT_BG => rgb565(237, 197, 157),
+        _ => c,
+    }
+}
+
+/// A monochrome theme (Lodestone): `hue` at the brightness each token stands for. Grounds near black with a trace
+/// of the hue; text and the accent full; receive, warnings and lines a step down each; transmit and alerts full
+/// with a little white, so they still stand out. Colours that aren't tokens (the scope's gradient) keep their
+/// luminance in the hue.
+pub fn mono(c: u16, (r, g, b): (u8, u8, u8)) -> u16 {
+    let (r, g, b) = if (r | g | b) == 0 { hue_rgb(hue()) } else { (r, g, b) };
+    let at = |k: u32| rgb565((r as u32 * k / 255) as u8, (g as u32 * k / 255) as u8, (b as u32 * k / 255) as u8);
+    let hot = |k: u32| {
+        let w = |v: u8| (v as u32 + (255 - v as u32) * k / 255) as u8;
+        rgb565(w(r), w(g), w(b))
+    };
+    match c {
+        BG | BLACK | BLUE_FG => at(10),
+        SURFACE | TOAST | PASS_FILL => at(26),
+        FOCUS => at(48),
+        ALERT_BG => at(40),
+        LINE => at(70),
+        DIM => at(110),
+        SUB => at(170),
+        GREEN => at(200),
+        AMBER | VIOLET => at(225),
+        TEXT | BLUE | WHITE => at(255),
+        RED | ALERT_TONE => hot(110),
+        _ => {
+            let (cr, cg, cb) = (((c >> 11) & 31) as u32 * 255 / 31, ((c >> 5) & 63) as u32 * 255 / 63, (c & 31) as u32 * 255 / 31);
+            at(((77 * cr + 150 * cg + 29 * cb) >> 8).min(255))
+        }
     }
 }
 
 /// A role token as the token it is drawn as outside cyberpunk; other colours as they are.
-#[inline]
+#[inline(always)]
 pub fn base(c: u16) -> u16 {
     match c {
         FREQ | KEYS => TEXT,
@@ -234,19 +364,98 @@ mod tests {
         assert_eq!(map(BG), night(BG));
         set(DAYLIGHT);
         assert_eq!(map(BG), WHITE);
+        set(GREEN_LCD);
+        assert_eq!(map(BG), green_lcd(BG));
+        set(CUSTOM);
+        set_hue(4);
+        assert_eq!(map(BG), mono(BG, hue_rgb(4)));
+        set_hue(0);
         set(DARK);
         assert_eq!(map(BG), BG);
     }
 
-    /// WCAG contrast ratio of two RGB565 colours.
-    fn contrast(a: u16, b: u16) -> f32 {
+    fn expand(c: u16) -> (i16, i16, i16) {
+        (
+            (((c >> 11) & 31) * 255 / 31) as i16,
+            (((c >> 5) & 63) * 255 / 63) as i16,
+            ((c & 31) * 255 / 31) as i16,
+        )
+    }
+
+    fn luminance(c: u16) -> f32 {
         let lin = |v: u16, bits: u32| {
             let c = v as f32 / ((1u32 << bits) - 1) as f32;
             if c <= 0.039_28 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
         };
-        let lum = |c: u16| 0.2126 * lin(c >> 11, 5) + 0.7152 * lin((c >> 5) & 0x3F, 6) + 0.0722 * lin(c & 0x1F, 5);
-        let (x, y) = (lum(a), lum(b));
+        0.2126 * lin(c >> 11, 5) + 0.7152 * lin((c >> 5) & 0x3F, 6) + 0.0722 * lin(c & 0x1F, 5)
+    }
+
+    /// WCAG contrast ratio of two RGB565 colours.
+    fn contrast(a: u16, b: u16) -> f32 {
+        let (x, y) = (luminance(a), luminance(b));
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn green_lcd_is_light_ground_and_dark_ink() {
+        assert!(luminance(green_lcd(BG)) > luminance(green_lcd(TEXT)), "ground must be lighter than ink");
+        assert_ne!(green_lcd(BG), mono(BG, (0x33, 0xFF, 0x66)));
+        assert_ne!(green_lcd(TEXT), mono(TEXT, (0x33, 0xFF, 0x66)));
+        let pairs = [(TEXT, BG), (SUB, BG), (BLUE, BG), (GREEN, BG), (AMBER, BG), (RED, BG), (TEXT, SURFACE), (TEXT, TOAST), (BLUE_FG, BLUE)];
+        for (f, g) in pairs {
+            assert!(contrast(green_lcd(f), green_lcd(g)) >= 4.5, "green_lcd: {f:04x} on {g:04x} is {:.2}", contrast(green_lcd(f), green_lcd(g)));
+        }
+        for (fg, g) in [(TEXT, ALERT_BG), (TEXT, PASS_FILL), (TEXT, FOCUS), (SUB, SURFACE)] {
+            assert!(contrast(green_lcd(fg), green_lcd(g)) >= 4.5, "green_lcd tint: {fg:04x} on {g:04x}");
+        }
+        assert!(contrast(green_lcd(ALERT_TONE), green_lcd(ALERT_BG)) >= 3.0);
+    }
+
+    #[test]
+    fn hue_presets_hold_text_contrast() {
+        let pairs = [(TEXT, BG), (SUB, BG), (BLUE, BG), (GREEN, BG), (AMBER, BG), (RED, BG), (TEXT, SURFACE), (TEXT, TOAST), (BLUE_FG, BLUE)];
+        let tints = [(TEXT, ALERT_BG), (TEXT, PASS_FILL), (TEXT, FOCUS), (SUB, SURFACE)];
+        let lp_red = rgb565(0xFF, 0x50, 0x50);
+        for i in 0..HUES.len() as u8 {
+            let h = hue_rgb(i);
+            assert!(!(h.0 == h.1 && h.1 == h.2), "hue {i} ({}) must not be grey", HUES.at(i as usize));
+            assert!(!(h.0 >= 200 && h.1 >= 200 && h.2 >= 200), "hue {i} ({}) must not be white", HUES.at(i as usize));
+            for (f, g) in pairs {
+                let c = contrast(mono(f, h), mono(g, h));
+                assert!(c >= 4.5, "hue {i} ({}) {f:04x} on {g:04x}: {c:.2}", HUES.at(i as usize));
+            }
+            for (f, g) in tints {
+                let c = contrast(mono(f, h), mono(g, h));
+                assert!(c >= 4.5, "hue {i} ({}) tint {f:04x} on {g:04x}: {c:.2}", HUES.at(i as usize));
+            }
+            assert!(contrast(mono(ALERT_TONE, h), mono(ALERT_BG, h)) >= 3.0);
+            assert!(contrast(mono(BLACK, h), mono(lp_red, h)) >= 4.5, "hue {i} ({}) TX tag contrast failed", HUES.at(i as usize));
+            for tok in [RED, ALERT_TONE] {
+                let a = mono(tok, h);
+                let b = mono(TEXT, h);
+                assert_ne!(a, b);
+                let ea = expand(a);
+                let eb = expand(b);
+                let diff = (ea.0 - eb.0).abs().max((ea.1 - eb.1).abs()).max((ea.2 - eb.2).abs());
+                assert!(diff >= 32, "hue {i} ({}) RED/ALERT_TONE too close to TEXT ({diff})", HUES.at(i as usize));
+            }
+        }
+    }
+
+    #[test]
+    fn custom_uses_the_mono_engine() {
+        let all = [BG, SURFACE, LINE, TEXT, SUB, BLUE, BLUE_FG, GREEN, AMBER, RED, VIOLET, FOCUS, TOAST, DIM, WHITE, BLACK, ALERT_BG, ALERT_TONE, PASS_FILL];
+        set(CUSTOM);
+        for i in 0..HUES.len() as u8 {
+            set_hue(i);
+            assert_eq!(hue(), i);
+            let h = hue_rgb(i);
+            for c in all {
+                assert_eq!(map(c), mono(base(c), h), "hue {i} token {c:04x}");
+            }
+        }
+        set_hue(0);
+        set(DARK);
     }
 
     /// DISP-8: text is at least 4.5:1 against its ground in the dark, daylight and cyberpunk themes (main and secondary
@@ -272,16 +481,25 @@ mod tests {
     /// its own; a colour that isn't a token (the scope's waterfall) passes through cyberpunk as drawn.
     #[test]
     fn the_screens_tints_in_every_theme() {
-        for (name, f) in [("dark", (|c| c) as fn(u16) -> u16), ("daylight", day), ("cyberpunk", cyber)] {
+        for (name, f) in [("dark", (|c| c) as fn(u16) -> u16), ("daylight", day), ("cyberpunk", cyber), ("green_lcd", green_lcd)] {
             for (fg, g) in [(TEXT, ALERT_BG), (TEXT, PASS_FILL), (TEXT, FOCUS), (SUB, SURFACE)] {
                 assert!(contrast(f(fg), f(g)) >= 4.5, "{name}: {fg:04x} on {g:04x} is {:.2}", contrast(f(fg), f(g)));
             }
             assert!(contrast(f(ALERT_TONE), f(ALERT_BG)) >= 3.0, "{name}: the alert's tone");
         }
-        for f in [day as fn(u16) -> u16, cyber] {
+        for f in [day as fn(u16) -> u16, cyber, green_lcd] {
             assert!([ALERT_BG, ALERT_TONE, PASS_FILL, DIM, LINE, TOAST].iter().all(|&c| f(c) != c), "a colour of its own");
         }
+        set(CUSTOM);
+        set_hue(0);
+        for (fg, g) in [(TEXT, ALERT_BG), (TEXT, PASS_FILL), (TEXT, FOCUS), (SUB, SURFACE)] {
+            assert!(contrast(map(fg), map(g)) >= 4.5);
+        }
+        assert!(contrast(map(ALERT_TONE), map(ALERT_BG)) >= 3.0);
+        set_hue(0);
+        set(DARK);
         let other = rgb565(0x0F, 0x2A, 0x45);
         assert_eq!(cyber(other), other);
+        assert_eq!(green_lcd(other), other);
     }
 }

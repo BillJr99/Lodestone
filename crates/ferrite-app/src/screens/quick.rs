@@ -6,7 +6,7 @@ use super::advanced::Advanced;
 use super::fm;
 use super::nav::Dest;
 use super::shared::*;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
 use crate::slot::{band_name, chan_label, mode_chip, Item, QUICK};
@@ -34,12 +34,19 @@ impl View for Quick {
         Some("MenuQuick.png")
     }
 
+    fn own_hold_menu(self) -> bool {
+        true
+    }
+
     fn timeout(self) -> Option<u32> {
         Some(MENU_TIMEOUT_MS) // MENU-28
     }
 
     fn key(self, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
         use Press::*;
+        if (e.key, e.press) == (Key::Menu, Long) {
+            return app.open(Dest::QuickPanel);
+        }
         let row = self.row;
         if bcast(app) {
             let n = FM_ROWS + 2;
@@ -156,22 +163,22 @@ impl View for Quick {
         app.help_note(lcd, 265, 33, help, p.as_bytes());
     }
 
-    fn hints(self, app: &App) -> Hints {
+    fn hints(self, app: &App) -> HintList {
         if bcast(app) {
             return if self.row == 0 || self.row >= FM_ROWS {
-                Hints::new(&[(ARROWS_UD, "Move"), ("OK", "Open"), ("BACK", "Back")])
+                crate::hints!(UD "Move", "OK" "Open", "BACK" "Back").list()
             } else {
-                Hints::new(&[(ARROWS_UD, "Move"), ("Knob", "Change"), ("BACK", "Back")])
+                crate::hints!(UD "Move", "Knob" "Change", "Hold OK" "Panel").list()
             };
         }
         if app.undo.is_some() {
-            Hints::new(&[("Knob", "Change"), ("*", "Undo"), ("BACK", "Back")])
+            crate::hints!("Knob" "Change", "*" "Undo", "BACK" "Back").list()
         } else if self.row == 9 {
-            Hints::new(&[(ARROWS_UD, "Move"), ("OK", "Open"), ("BACK", "Back")])
+            crate::hints!(UD "Move", "OK" "Open", "BACK" "Back").list()
         } else if QUICK[self.row as usize] == Item::Tones && heard(app) != 0 {
-            Hints::new(&[(ARROWS_UD, "Move"), ("OK", "Use heard"), ("BACK", "Back")])
+            crate::hints!(UD "Move", "OK" "Use heard", "BACK" "Back").list()
         } else {
-            Hints::new(&[(ARROWS_UD, "Move"), ("Knob", "Change"), ("BACK", "Back")])
+            crate::hints!(UD "Move", "Knob" "Change", "Hold OK" "Panel").list()
         }
     }
 }

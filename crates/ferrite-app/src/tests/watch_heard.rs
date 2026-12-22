@@ -89,7 +89,7 @@ fn heard_slot_never_becomes_active() {
     assert_eq!((t.app.active(), r.active), (0, 0), "A stays active");
     r.run(&mut t, 5_000, 0);
     assert_eq!(t.app.active(), 0, "and after B closes");
-    t.open(crate::screens::nav::Dest::Status);
+    t.open(crate::screens::nav::Dest::Group(1));
     r.run(&mut t, 3_000, 0b010);
     assert_eq!(t.app.active(), 0, "a screen open: the same");
 }
@@ -116,7 +116,7 @@ fn muted_active_slot_lets_watched_be_heard() {
 }
 
 /// The two flag bits that were Follow's (decision 81) keep scan inputs' bit in place: old records still load it.
-/// TERM-28: the first is Cable log (0 9 9 5), off by default, toggled from the menu and kept across a save.
+/// TERM-28: the first is Cable log (0 9 8 5), off by default, toggled from the menu and kept across a save.
 #[test]
 fn flags_round_trip_around_the_spare_bits() {
     struct V(Vec<u8>);
@@ -141,17 +141,17 @@ fn flags_round_trip_around_the_spare_bits() {
         let b = load(&save(&a));
         assert_eq!((b.show_hidden, b.chan_only, b.scan_tx, b.cable_log, b.aprs_fixed), (h, c, x, false, false));
     }
-    // TERM-28: Cable log is off by default, 0 9 9 5 toggles it, and it keeps its bit.
+    // TERM-28: Cable log is off by default, 0 9 8 5 toggles it, and it keeps its bit.
     assert!(!d.cable_log);
     let b = load(&save(&crate::settings::Settings { cable_log: true, ..d }));
     assert!(b.cable_log && b.scan_tx == d.scan_tx && b.chan_only == d.chan_only);
-    // The menu item is in bench builds only (TERM-28); a user build has no 0 9 9 5.
+    // The menu item is in bench builds only (TERM-28); a user build has no 0 9 8 5.
     let mut t = T::new();
     let bench = cfg!(feature = "bench");
-    assert_eq!(crate::screens::groups::change(&mut t.app, &[9, 9, 5], 1), bench);
+    assert_eq!(crate::screens::groups::change(&mut t.app, &[9, 8, 5], 1), bench);
     assert_eq!(t.app.set.cable_log, bench);
     if bench {
-        assert!(crate::screens::groups::change(&mut t.app, &[9, 9, 5], 1));
+        assert!(crate::screens::groups::change(&mut t.app, &[9, 8, 5], 1));
         assert!(!t.app.set.cable_log);
     }
     // A record saved with Follow's bits set (Follow off, a change from its old default): ignored.
@@ -214,7 +214,10 @@ fn squelch_setting_from_a_0_9_4_record_is_chip() {
         full.load(&mut SliceSource(&v.0));
         assert!(full.sq_soft, "this build's record keeps Software");
         let mut b = crate::settings::Settings::DEFAULT;
-        b.load(&mut SliceSource(&v.0[..v.0.len() - 7])); // 0.9.4's ended before 0 9 5's byte, 0.9.6's Tracker and KISS port, its mark, 0 4 2 5, ACARS's frequency and the tool
+        b.load(&mut SliceSource(
+            &v.0[..v.0.len() - 9 - a.favourites.len() - 4],
+        )); // 0.9.4's ended before 0 9 5's byte, 0.9.6's Tracker and KISS port, its mark, 0 4 2 5, ACARS's frequency, the tool, Lodestone's slot roles, favourites, theme_hue, the satellite Doppler mode, Remote keys, the peak hold and the SSTV capture profile
+
         assert!(!b.sq_soft, "0.9.4 with {}: Chip", if old_chip { "Chip" } else { "Software" });
         assert_eq!((b.sat_min_el, b.decode_log), (23, true), "the fields before it in place");
     }

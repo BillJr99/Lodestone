@@ -6,7 +6,7 @@
 //! Nothing is buffered whole: [`dump_line`] makes one line at a time from where [`DumpPos`] says it is.
 
 use super::{blocked, mhz5, parse_mhz};
-use crate::chan::{Channel, ChannelStore, Name, FLAG_APRS, FLAG_HIDDEN, FLAG_PRIORITY, FLAG_RX_ONLY, FLAG_SKIP, MAX_CHANNELS, NO_ZONE, ZoneId};
+use crate::chan::{Channel, ChannelStore, Name, FLAG_APRS, FLAG_HIDDEN, FLAG_IMPORTED, FLAG_PRIORITY, FLAG_RX_ONLY, FLAG_SKIP, MAX_CHANNELS, NO_ZONE, ZoneId};
 use crate::data::{Op, Pos, RangePreset, ZoneCfg};
 use crate::screens::groups::{self, SUBS};
 use crate::screens::tones::{CTCSS_MAX, CTCSS_MIN};
@@ -654,9 +654,9 @@ const POWERS: [&str; 3] = ["low", "mid", "high"];
 const BUSY: [&str; 2] = ["off", "on"];
 const BW: [&str; 2] = ["wide", "narrow"];
 /// Channel fields by name, in the order a `ch` line writes them.
-const FIELDS: [&str; 22] = [
+const FIELDS: [&str; 23] = [
     "name", "rx", "offset", "mode", "bw", "tone", "rxtone", "txtone", "power", "zone", "step", "squelch", "busy", "reverse", "skip", "aprs", "rxonly", "tx", "hidden",
-    "priority", "endtone", "tail",
+    "priority", "endtone", "tail", "imported",
 ];
 /// A channel's end tone and tail words (crate::chan::END_TONES, TAILS; decision 86).
 const END_WORDS: [&str; 7] = ["global", "off", "beep", "up", "down", "chirp", "quindar"];
@@ -667,6 +667,10 @@ const TAIL_WORDS: [&str; 3] = ["global", "off", "on"];
 /// Channel `c` as its `ch` line: number, name and RX, then the fields always written, then those not at their
 /// defaults. Every field `load` reads back is here, so a dump and a load give the same channel.
 fn ch_line<S: ChannelStore>(c: &Channel, st: &S, out: &mut Line) {
+    if st.nearby_protects(c.num) {
+        out.push(b"# Nearby managed memory");
+        return;
+    }
     let g = &c.cfg;
     head(b"ch ", c.num, c.name(), out);
     out.push(b" ");
@@ -710,6 +714,7 @@ fn ch_line<S: ChannelStore>(c: &Channel, st: &S, out: &mut Line) {
         (c.flags & FLAG_RX_ONLY != 0, "rxonly"),
         (c.flags & FLAG_HIDDEN != 0, "hidden"),
         (c.scan() == 2, "priority"),
+        (c.flags & FLAG_IMPORTED != 0, "imported"),
     ] {
         if on {
             out.push(b" ");
@@ -755,6 +760,7 @@ fn field<S: ChannelStore>(c: &mut Channel, key: &[u8], v: Option<Tok>, st: &S, t
         16 => return flag(c, FLAG_RX_ONLY, v, "rxonly"),
         18 => return flag(c, FLAG_HIDDEN, v, "hidden"),
         19 => return flag(c, FLAG_PRIORITY, v, "priority"),
+        22 => return flag(c, FLAG_IMPORTED, v, "imported"),
         _ => {}
     }
     let v = match v {
@@ -1165,13 +1171,14 @@ fn path(t: &mut Toks) -> Result<([u8; 3], usize), No> {
     p[0] = digit(t, 9)?;
     p[1] = digit(t, groups::items(p[0], 0).len())?;
     if SUBS.iter().any(|(q, _)| *q == (p[0], p[1])) {
-        // TX-48: 0 8 8 alone still names Extend TX, as before Dry TX joined it in a list (0 8 8 4, 0 8 8 5).
+        // Only the Clock submenu accepts a missing third digit. Other lists require an explicit item.
         let n = groups::items(p[0], p[1]).len() as u32;
         let at = t.i;
         let third = t.word("").ok().and_then(number).is_some_and(|d| (1..=n).contains(&d));
         t.i = at;
-        if (p[0], p[1]) == (8, 9) && !third {
-            return Ok((p, 2));
+        if (p[0], p[1]) == (6, 6) && !third {
+            p[2] = 1;
+            return Ok((p, 3));
         }
         p[2] = digit(t, groups::items(p[0], p[1]).len())?;
         return Ok((p, 3));
@@ -1182,8 +1189,8 @@ fn path(t: &mut Toks) -> Result<([u8; 3], usize), No> {
 /// The item's name ("Theme").
 fn path_name(p: &[u8]) -> &'static str {
     match p {
-        [g, x] => groups::items(*g, 0)[*x as usize - 1].name(),
-        [g, s, x] => groups::items(*g, *s)[*x as usize - 1].name(),
+        [g, x] => groups::items(*g, 0).at(*x as usize - 1).name(),
+        [g, s, x] => groups::items(*g, *s).at(*x as usize - 1).name(),
         _ => "",
     }
 }
@@ -1203,8 +1210,8 @@ fn value(app: &App, dev: &Device, p: &[u8], b: &mut Buf<24>) -> bool {
         Some(d) => d,
         None => {
             let e = match p {
-                [g, x] => groups::items(*g, 0)[*x as usize - 1],
-                [g, s, x] => groups::items(*g, *s)[*x as usize - 1],
+                [g, x] => groups::items(*g, 0).at(*x as usize - 1),
+                [g, s, x] => groups::items(*g, *s).at(*x as usize - 1),
                 _ => return false,
             };
             b.set(e.value().as_bytes());
@@ -1260,21 +1267,12 @@ fn set(app: &mut App, dev: &Device, t: &mut Toks) -> Result<Done, No> {
     if want.is_empty() {
         return Err(no!(t, "set needs a value, e.g. set 0 7 1 Dark"));
     }
-    // Typed values (DEC-4's capcode, APRS-26's custom path): taken as written, "None" clears.
+    // Remote keys off: a setting that arms transmit may only be turned off from here.
+    if !app.set.remote_keys && groups::arms_tx(p) && !same(want, b"off") {
+        return Err(no!(t, "{}: remote keys are off (0 9 2 5 on the radio)", name));
+    }
+    // Typed values (APRS-26's custom path): taken as written, "None" clears.
     match p {
-        [4, 2, 4] => {
-            let v = if same(want, b"none") {
-                0
-            } else if want.len() <= 7 && want.iter().all(u8::is_ascii_digit) {
-                want.iter().fold(0u32, |a, &c| a * 10 + (c - b'0') as u32)
-            } else {
-                u32::MAX
-            };
-            if v > ferrite_core::decoders::CAPCODE_MAX {
-                return Err(no!(t, "{}: a capcode up to 2097151, or None", name));
-            }
-            app.set.pocsag_cap = v;
-        }
         [5, 9, 2] | [5, 5, 3] if same(want, b"none") => groups::reset(app, p),
         // APRS-50: the comment as written (a dump line's '#' starts its note, so none in it)
         [5, 5, 3] => {
@@ -1284,15 +1282,67 @@ fn set(app: &mut App, dev: &Device, t: &mut Toks) -> Result<Done, No> {
             app.set_aprs_comment(want);
         }
         // MENU-31: a frequency setting typed in MHz, with the entry box's checks
-        [5, 4] | [4, 2, 3] => {
-            let fs = if p == [5, 4] { crate::screens::entry::FreqSet::Aprs } else { crate::screens::entry::FreqSet::Pager };
+        [5, 4] => {
+            let fs = crate::screens::entry::FreqSet::Aprs;
             let f = ferrite_core::freq::parse(want).ok_or_else(|| no!(t, "{}: a frequency in MHz, e.g. 145.495", name))?;
-            let now = if p == [5, 4] { app.aprs_freq() } else { app.set.pocsag_freq };
+            let now = app.aprs_freq();
             // `get` and `dump` show 3 decimals: the value as shown is the value kept (439.987 stays 439.9875)
             if ferrite_ui::widgets::freq3(now).as_bytes() != want {
                 if let Err(why) = fs.set_setting(app, f) {
                     return Err(no!(t, "{}: {}", name, why));
                 }
+            }
+        }
+        // 0 5 5 7: the three formats, each a fixed value. Taken as written, not walked: stepping the format
+        // leaves Mic-E and its status behind, so a refused `set` would not put the radio back as it was.
+        [5, 5, 7] => {
+            use crate::aprs::{POS_FMT_COMPRESSED, POS_FMT_MICE, POS_FMT_UNCOMPRESSED};
+            let v = if same(want, b"uncompressed") { POS_FMT_UNCOMPRESSED }
+                else if same(want, b"compressed") { POS_FMT_COMPRESSED }
+                else if same(want, b"mic-e") || same(want, b"mice") { POS_FMT_MICE }
+                else { return Err(no!(t, "{}: one of Uncompressed, Compressed, Mic-E", name)) };
+            if v == POS_FMT_COMPRESSED && !app.aprs_cfg().compressed_ok() {
+                return Err(no!(t, "{}: Compressed needs an exact position (0 5 5 6 Exact)", name));
+            }
+            // As the knob's step does: Mic-E seeds Off duty when it has no status; leaving Mic-E keeps the
+            // status dormant, so the format row's walk puts both values back where it found them.
+            app.edit_aprs(v.into(), |c, v| {
+                c.position_format = v as u8;
+                if v as u8 == POS_FMT_MICE && c.mic_e == 0 { c.mic_e = 1; }
+            });
+        }
+        [5, 7, 1] => {
+            let mode = if same(want, b"off") { 0 }
+                else if same(want, b"fill-in") || same(want, b"on") { 1 }
+                else if same(want, b"full") { 2 }
+                else { return Err(no!(t, "{}: one of Off, Fill-in, Full", name)) };
+            if mode == 2 && !app.full_digi_available() {
+                return Err(no!(t, "{}: Full is unavailable in this build", name));
+            }
+            app.set_digi_mode(mode); // Terminal and Link CMD only store the preference.
+        }
+        [5, 7, 4] | [5, 7, 5] => {
+            use crate::aprs::{normalize_digi, DIGI_CAP1, DIGI_VISCOUS};
+            let (flag, set) = if p == [5, 7, 4] {
+                let set = match want {
+                    b"1" => true,
+                    b"2" => false,
+                    _ => return Err(no!(t, "{}: one of 1, 2", name)),
+                };
+                (DIGI_CAP1, set)
+            } else {
+                let set = if same(want, b"on") { true }
+                    else if same(want, b"off") { false }
+                    else { return Err(no!(t, "{}: one of Off, On", name)) };
+                (DIGI_VISCOUS, set)
+            };
+            let old = app.aprs_cfg().digi;
+            let bits = normalize_digi(if set { old | flag } else { old & !flag });
+            if !app.set.remote_keys && crate::aprs::digi_bits_arm(old, bits) {
+                return Err(no!(t, "{}: remote keys are off (0 9 2 5 on the radio)", name));
+            }
+            if bits != old {
+                app.edit_aprs(i32::from(bits), |cfg, value| cfg.digi = value as u8);
             }
         }
         [5, 9, 2] => {
@@ -1307,7 +1357,7 @@ fn set(app: &mut App, dev: &Device, t: &mut Toks) -> Result<Done, No> {
         }
         _ => {}
     }
-    if matches!(p, [4, 2, 4] | [5, 9, 2] | [5, 5, 3] | [5, 4] | [4, 2, 3]) {
+    if matches!(p, [5, 7, 1 | 4 | 5] | [5, 9, 2] | [5, 5, 3] | [5, 5, 7] | [5, 4]) {
         let mut v = Buf::<24>::new();
         value(app, dev, p, &mut v);
         let mut m = Msg::new();
@@ -1476,7 +1526,7 @@ fn sat_list_line<S: ChannelStore>(st: &S, i: u16, out: &mut Line) -> bool {
     let held = d.sat_places();
     if held == 0 {
         if i == 0 {
-            out.push("No satellites. Load them from Ferrite Console, or sat add to paste a TLE.".as_bytes());
+            out.push("No satellites. Load them from the web app, or sat add to paste a TLE.".as_bytes());
         }
         return i == 0;
     }
@@ -1496,6 +1546,7 @@ pub struct SatPaste {
 }
 
 /// A TLE's catalogue number (columns 3-7), alpha-5 too ("A0001" is 100001; I and O aren't used).
+#[cfg(feature = "sat-predict")]
 fn tle_id(l1: &[u8]) -> Option<u32> {
     let f = l1.get(2..7)?;
     let lead = match f[0] {
@@ -1509,6 +1560,7 @@ fn tle_id(l1: &[u8]) -> Option<u32> {
     Some(if lead == 0 { digits(f)? } else { lead * 10_000 + digits(&f[1..])? })
 }
 
+#[cfg(feature = "sat-predict")]
 fn trim_sp(s: &[u8]) -> &[u8] {
     let a = s.iter().position(|c| !c.is_ascii_whitespace()).unwrap_or(s.len());
     let b = s.iter().rposition(|c| !c.is_ascii_whitespace()).map_or(a, |k| k + 1);
@@ -1524,6 +1576,7 @@ pub fn sat_line<S: ChannelStore>(st: &S, p: &mut SatPaste, line: &[u8]) -> Resul
     sat_paste(st, p, line, &mut t).map_err(|_| t.e)
 }
 
+#[cfg(feature = "sat-predict")]
 fn sat_paste<S: ChannelStore>(st: &S, p: &mut SatPaste, line: &[u8], t: &mut Toks) -> Result<Done, No> {
     use ferrite_core::sat::{tle, Sat, Status};
     let line = trim_sp(line);
@@ -1572,6 +1625,12 @@ fn sat_paste<S: ChannelStore>(st: &S, p: &mut SatPaste, line: &[u8], t: &mut Tok
     Ok(Done::Said(if same_id.is_some() { msg!("{}: new elements", Bytes(s.name())) } else { msg!("{} added at {} (no transponders)", Bytes(s.name()), k as u32 + 1) }))
 }
 
+#[cfg(not(feature = "sat-predict"))]
+fn sat_paste<S: ChannelStore>(_st: &S, _p: &mut SatPaste, _line: &[u8], t: &mut Toks) -> Result<Done, No> {
+    // Without sat-predict the satellites come from the phone's list, so a pasted TLE is refused.
+    Err(no!(t, "satellite paste requires sat-predict feature"))
+}
+
 // ---- Running a line ----
 
 /// Runs one line: typed after `:`, or read by `load` (`loading`: only the lines a dump holds).
@@ -1583,7 +1642,7 @@ pub fn writes(line: &[u8]) -> bool {
     let mut w = line.split(|b| b.is_ascii_whitespace()).filter(|x| !x.is_empty());
     let Some(c) = w.next() else { return false };
     let rest = w.count();
-    let reads = [&b"get"[..], b"help", b"?", b"dump", b"mem", b"mem32", b"gpio", b"mic", b"af"].iter().any(|r| same(c, r));
+    let reads = [&b"get"[..], b"help", b"?", b"dump", b"mem", b"mem32", b"gpio", b"mic", b"af", b"bench"].iter().any(|r| same(c, r));
     // TERM-36: `gps` and `gps query` only read; `gps standby` puts the module to sleep.
     let second = line.split(|b| b.is_ascii_whitespace()).filter(|x| !x.is_empty()).nth(1);
     let reads = reads || same(c, b"gps") && second.is_none_or(|w| same(w, b"query"));
@@ -1591,7 +1650,7 @@ pub fn writes(line: &[u8]) -> bool {
     // `bk settle` alone only shows the waits (TERM-31).
     let shows = shows || same(c, b"slot") && rest <= 1; // TERM-35: `slot`, `slot A`
     let shows = shows || same(c, b"xb") && rest == 0; // XB-20: `xb` alone shows the state
-    let shows = shows || same(c, b"bk") && rest == 1 && second.is_some_and(|w| same(w, b"settle") || same(w, b"save") || cfg!(feature = "bench") && (same(w, b"turns") || same(w, b"rxaf") || same(w, b"rxif") || same(w, b"hold") || same(w, b"swap") || same(w, b"spi")));
+    let shows = shows || same(c, b"bk") && rest == 1 && second.is_some_and(|w| same(w, b"settle") || same(w, b"save") || cfg!(feature = "dev-cmds") && (same(w, b"turns") || same(w, b"rxaf") || same(w, b"rxif") || same(w, b"hold") || same(w, b"swap") || same(w, b"spi")));
     let shows = shows || same(c, b"fsk") && rest == 0; // TERM-43: `fsk` alone shows the counts
     let shows = shows || same(c, b"meter") && rest == 0; // TERM-44: `meter` alone shows the bins
     let shows = shows || same(c, b"lcd") && rest == 0; // TERM-40, TERM-41: `lcd` and `bk save` alone show
@@ -1611,6 +1670,8 @@ enum C {
     Get,
     Slot,
     Ui,
+    /// The radio readback for the companion's Bench tests screen: the lines `ui radio` gives.
+    BenchInfo,
     Key,
     Knob,
     Xb,
@@ -1620,14 +1681,12 @@ enum C {
     Load,
     Sat,
     Clear,
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     Mem(bool),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     Job(u8),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     Bench(u8),
-    #[cfg(feature = "bench")]
-    Acars,
 }
 
 /// The commands by name (TERM-12): one table, looked up once; the arguments are each command's.
@@ -1641,6 +1700,7 @@ const CMDS: &[(&str, C)] = &[
     ("get", C::Get),
     ("slot", C::Slot),
     ("ui", C::Ui),
+    ("bench", C::BenchInfo),
     ("key", C::Key),
     ("knob", C::Knob),
     ("xb", C::Xb),
@@ -1648,42 +1708,40 @@ const CMDS: &[(&str, C)] = &[
     ("?", C::Help),
     ("dump", C::Dump),
     ("gps", C::Gps),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     ("mem", C::Mem(false)),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     ("mem32", C::Mem(true)),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     ("gpio", C::Job(0)),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     ("mic", C::Job(1)),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     ("af", C::Job(2)),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     ("txtest", C::Bench(0)),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     ("bk", C::Bench(1)),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     ("fsk", C::Bench(2)),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     ("meter", C::Bench(3)),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     ("synthfsk", C::Bench(4)),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     ("pin", C::Bench(5)),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     ("si", C::Bench(6)),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     ("bt", C::Bench(7)),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     ("rx", C::Bench(8)),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     ("lcd", C::Bench(9)),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     ("crash", C::Bench(10)),
-    #[cfg(feature = "bench")]
+    #[cfg(feature = "dev-cmds")]
     ("dac", C::Bench(11)),
-    #[cfg(feature = "bench")]
-    ("acars", C::Acars),
     ("load", C::Load),
     ("sat", C::Sat),
     ("clear", C::Clear),
@@ -1691,6 +1749,10 @@ const CMDS: &[(&str, C)] = &[
 
 pub fn run<S: ChannelStore>(app: &mut App, st: &S, dev: &Device, line: &[u8], loading: bool) -> Result<Done, Msg> {
     let mut t = Toks::new(line);
+    if st.nearby_applying() {
+        let _ = no!(t, "Nearby write pending");
+        return Err(t.e);
+    }
     // Decision 347: a user build has no line commands (Console uses the records); the compiler drops them.
     if !cfg!(feature = "line-cmds") {
         let _ = no!(t, "Line commands: not in this build.");
@@ -1713,7 +1775,7 @@ fn line_run<S: ChannelStore>(app: &mut App, st: &S, dev: &Device, loading: bool,
         Some(k) if !loading || matches!(k, C::Set | C::Ch | C::Zone | C::Preset | C::Home) => k,
         _ if loading => return Err(no!(t, "{} can't be in a load", core::str::from_utf8(c).unwrap_or("that"))),
         // TERM-38 (decision 151): a user build knows the bench commands by name only.
-        #[cfg(not(feature = "bench"))]
+        #[cfg(not(feature = "dev-cmds"))]
         _ if BENCH_ONLY.iter().any(|b| same(c, b.as_bytes())) => return Err(not_in_build(c, t)),
         _ => return Err(no!(t, "{}: no such command; help lists them", Bytes(c))),
     };
@@ -1733,20 +1795,22 @@ fn line_run<S: ChannelStore>(app: &mut App, st: &S, dev: &Device, loading: bool,
             Some(Tok::Word(w)) if same(w, b"radio") => Ok(Done::List(List::UiRadio)),
             _ => Err(t.say_t(txt!("ui, ui keys, ui status or ui radio"))),
         },
+        C::BenchInfo => match t.next()? {
+            None => Ok(Done::List(List::UiRadio)),
+            _ => Err(t.say_t(txt!("bench: no arguments; it prints the radio readback"))),
+        },
         C::Key => key(app, st, t),
         C::Knob => knob(app, st, t),
         C::Xb => xb(app, t),
         C::Help => Ok(Done::List(List::Help)),
         C::Dump => Ok(Done::Dump),
         C::Gps => gps(t),
-        #[cfg(feature = "bench")]
+        #[cfg(feature = "dev-cmds")]
         C::Mem(words) => mem(t, words),
-        #[cfg(feature = "bench")]
+        #[cfg(feature = "dev-cmds")]
         C::Job(j) => Ok(Done::Debug(Job::new([Kind::Gpio, Kind::Mic(false), Kind::Mic(true)][j as usize]))),
-        #[cfg(feature = "bench")]
+        #[cfg(feature = "dev-cmds")]
         C::Bench(b) => [txtest, bk, fsk, meter, synthfsk, pin, si, bt, rx, lcd, crash, dac][b as usize](t),
-        #[cfg(feature = "bench")]
-        C::Acars => acars(app, st, t),
         C::Load => Ok(Done::Load),
         C::Sat => sat(st, t, loading),
         C::Clear => clear(app, st, t),
@@ -1801,6 +1865,9 @@ fn key<S: ChannelStore>(app: &mut App, st: &S, t: &mut Toks) -> Result<Done, No>
         Some(Tok::Word(w)) if same(w, b"up") => Press::Up,
         _ => return Err(t.say_t(usage)),
     };
+    if !app.set.remote_keys {
+        return Err(no!(t, "key: remote keys are off (0 9 2 5 on the radio)"));
+    }
     let now = app.now;
     match app.remote_press(code, how, crate::remote::BY_TERM, now, st) {
         Ok(()) => Ok(Done::Said(msg!("key {} {}", crate::uistate::key_name(code), ["up", "down", "short", "long"][how as usize]))),
@@ -1818,6 +1885,9 @@ fn knob<S: ChannelStore>(app: &mut App, st: &S, t: &mut Toks) -> Result<Done, No
         _ => (false, w),
     };
     let n = number(digits).filter(|&n| (1..=20).contains(&n)).ok_or_else(|| t.say_t(usage))? as i8;
+    if !app.set.remote_keys {
+        return Err(no!(t, "knob: remote keys are off (0 9 2 5 on the radio)"));
+    }
     let now = app.now;
     match app.remote_knob(if neg { -n } else { n }, now, st) {
         Ok(()) => Ok(Done::Said(msg!("knob {}{}", if neg { "-" } else { "+" }, n as u32))),
@@ -1852,6 +1922,9 @@ fn xb(app: &mut App, t: &mut Toks) -> Result<Done, No> {
             }
         }
         Some(Tok::Word(w)) if same(w, b"start") => {
+            if !app.set.remote_keys {
+                return Err(no!(t, "xb start: remote keys are off (0 9 2 5 on the radio)"));
+            }
             if xb::running(app) {
                 return Err(no!(t, "xb start: already running; xb stop stops it"));
             }
@@ -1887,64 +1960,21 @@ fn xb(app: &mut App, t: &mut Toks) -> Result<Done, No> {
 // ---- Debug (TERM-21 to TERM-24) ----
 
 use super::debug::{Job, Kind};
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 use super::debug::{BK_REGS, MEM_MAX};
 
 /// TERM-38 (decision 151): the bench builds' commands (bring-up and tx-bench, the `bench` cargo feature). A receive
 /// or tx build compiles them out but knows their names, so it can say where they are; `gps` alone (the last fix)
 /// is in every build, its `query`, `nmea` and `standby` are the bench's.
-pub const BENCH_ONLY: [&str; 18] = ["dac", "pin", "mem", "mem32", "gpio", "bk", "si", "bt", "rx", "mic", "af", "txtest", "lcd", "fsk", "meter", "synthfsk", "crash", "acars"];
-
-/// ACARS-8: `acars feed [N]` hands the first N sample frames (all without N) to the ACARS list as if just heard on
-/// the frequency picked; `acars clear` empties it; `acars` says how many there are. ACARS-11.1: `acars tune FREQ`
-/// has the ACARS screen listen there instead of its frequency (RAM only; the bench's bladeRF on 446.475, never on
-/// airband), `acars tune off` ends it.
-#[cfg(feature = "bench")]
-fn acars<S: ChannelStore>(app: &mut App, st: &S, t: &mut Toks) -> Result<Done, No> {
-    const USAGE: Txt = txt!("acars, acars feed [N] (the first N sample frames), acars clear, acars tune FREQ|off");
-    let Some(live) = st.data().acars() else { return Err(t.say_t(txt!("acars: no ACARS list here"))) };
-    match t.next()? {
-        None => {
-            let (frames, bad, dups) = live.counts();
-            Ok(Done::Said(msg!("ACARS: {} messages; {} frames, {} bad CRC, {} copies", live.len(), frames, bad, dups)))
-        }
-        Some(Tok::Word(w)) if same(w, b"feed") => {
-            let n = match t.next()? {
-                None => usize::MAX,
-                Some(Tok::Word(w)) => number(w).filter(|&n| n > 0).ok_or_else(|| t.say_t(USAGE))? as usize,
-                Some(_) => return Err(t.say_t(USAGE)),
-            };
-            let put = crate::acars::sample::feed(live, n, app.set.acars_freq, app.now / 1000);
-            Ok(Done::Said(msg!("ACARS: {} sample frames fed, {} messages", put, live.len())))
-        }
-        Some(Tok::Word(w)) if same(w, b"clear") => {
-            live.clear();
-            Ok(Done::Said(msg!("ACARS: cleared")))
-        }
-        Some(Tok::Word(w)) if same(w, b"tune") => {
-            let f = match t.next()? {
-                Some(Tok::Word(w)) if same(w, b"off") => 0,
-                Some(Tok::Word(w)) => freq(w, "frequency", t)?,
-                _ => return Err(t.say_t(USAGE)),
-            };
-            app.radio.acars_test = f;
-            if f == 0 {
-                Ok(Done::Said(msg!("ACARS: back on the screen's frequency")))
-            } else {
-                Ok(Done::Said(msg!("ACARS: the screen listens on {} kHz (bench)", f / 100)))
-            }
-        }
-        _ => Err(t.say_t(USAGE)),
-    }
-}
+pub const BENCH_ONLY: [&str; 17] = ["dac", "pin", "mem", "mem32", "gpio", "bk", "si", "bt", "rx", "mic", "af", "txtest", "lcd", "fsk", "meter", "synthfsk", "crash"];
 
 /// TERM-38: what a user build says to a bench command.
-#[cfg(not(feature = "bench"))]
+#[cfg(not(feature = "dev-cmds"))]
 fn not_in_build(c: &[u8], t: &mut Toks) -> No {
     no!(t, "{}: not in this build: a bench build has it", Bytes(c))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// Hex, with or without 0x, up to 8 digits.
 fn hexnum(w: &[u8]) -> Option<u32> {
     let w = w.strip_prefix(b"0x").or_else(|| w.strip_prefix(b"0X")).unwrap_or(w);
@@ -1954,12 +1984,12 @@ fn hexnum(w: &[u8]) -> Option<u32> {
     w.iter().try_fold(0u32, |n, &c| Some(n << 4 | (c as char).to_digit(16)?))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 fn hex_word(t: &mut Toks, what: Txt) -> Result<u32, No> {
     hexnum(t.word_t(what)?).ok_or_else(|| t.say_t(what))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 fn mem(t: &mut Toks, words: bool) -> Result<Done, No> {
     let usage = if words { txt!("mem32 ADDR [WORDS]: hex address, word-aligned; up to 256 words") } else { txt!("mem ADDR [LEN]: hex address, up to 1024 bytes") };
     let addr = hex_word(t, usage)?;
@@ -1978,7 +2008,7 @@ fn mem(t: &mut Toks, words: bool) -> Result<Done, No> {
     Ok(Done::Debug(Job::new(Kind::Mem { addr, len: len as u16, words })))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 fn bk(t: &mut Toks) -> Result<Done, No> {
     const USAGE: Txt = txt!("bk CHIP REG [VALUE] (hex; 0 VHF, 1 UHF/HF), bk CHIP dump, bk settle|save|turns|spi|rxaf|rxif|hold");
     let chip = match t.word_t(USAGE)? {
@@ -2012,7 +2042,7 @@ fn bk(t: &mut Toks) -> Result<Done, No> {
     }
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// TERM-42 (decision 305, a bench test): `bk rxaf` shows the receive AF filter override, `bk rxaf HEX` sets it (REG_2B
 /// bits 10:8 only: 400 the 300 Hz high-pass off, 200 the 3 kHz low-pass off, 100 de-emphasis off; 700 all three),
 /// written after every FM tune on either chip, `bk rxaf off` ends it. RAM only. TERM-42.1: a top nibble (e.g. 9700)
@@ -2031,7 +2061,7 @@ fn rxaf(t: &mut Toks) -> Result<Done, No> {
     Ok(Done::Debug(Job::new(Kind::RxAf(set))))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// TERM-42.2 (decision 315, a bench test): `bk rxif` shows the receive IF override, `bk rxif HEX` sets it (the whole
 /// of REG_43: IF bandwidth strong and weak, TX LPF2, BW mode; stock's 25 kHz data mode is 5A20), written after every
 /// FM tune on either chip, `bk rxif off` ends it. RAM only.
@@ -2052,7 +2082,7 @@ fn rxif(t: &mut Toks) -> Result<Done, No> {
 /// `bk swap [A|B|C|off]` (TERM-29.4, a bench test): the slot received on the other band's chip, to measure how much
 /// a signal drops there (a fox hunt's attenuation without taking the antenna off); `bk swap off` ends it; alone it
 /// says which. RAM only. `rx both` keeps both bands' receive paths powered meanwhile.
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 fn swap(t: &mut Toks) -> Result<Done, No> {
     const USAGE: Txt = txt!("bk swap [A|B|C|off]: the slot on the other band's chip, a bench test");
     let set = match t.next()? {
@@ -2067,7 +2097,7 @@ fn swap(t: &mut Toks) -> Result<Done, No> {
     Ok(Done::Debug(Job::new(Kind::Swap(set))))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// TERM-42.3 (decision 316, a bench test): `bk hold` shows the held registers, `bk hold REG VALUE` holds one (up to
 /// four; the same register again replaces it) on both chips after every FM tune, `bk hold off` ends them all. The
 /// raw write's refusals (`bk_write_refused`) apply. RAM only.
@@ -2095,7 +2125,7 @@ fn hold(t: &mut Toks) -> Result<Done, No> {
     Ok(Done::Debug(Job::new(Kind::Hold(set))))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// TERM-46 (decisions 319, 320, a bench test): `pin PIN MODE` sets an audio pin now from the Radio task: PIN one of
 /// `ferrite_core::msg::PINS`, MODE 0 (driven low), 1 (driven high), u (input with pull-up) or d (input with pull-down).
 fn pin(t: &mut Toks) -> Result<Done, No> {
@@ -2118,7 +2148,7 @@ fn pin(t: &mut Toks) -> Result<Done, No> {
     Ok(Done::Debug(Job::new(Kind::Pin { which, mode })))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// TERM-54 (a bench test): `dac HZ [LEVEL]` plays DAC1's triangle tone now (HZ 100-5000, LEVEL 1-11, 6 if left
 /// out), `dac off` stops it; nothing is keyed and no pin is changed.
 fn dac(t: &mut Toks) -> Result<Done, No> {
@@ -2142,7 +2172,7 @@ fn dac(t: &mut Toks) -> Result<Done, No> {
     Ok(Done::Debug(Job::new(Kind::Dac { hz, level })))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// TERM-45 (decision 318, a bench test): `synthfsk cal MS SHIFT DEV` holds tone 1's gain at 0 to 127 in nine steps;
 /// `synthfsk MS SUB SHIFT DEV G0 G1 G2 G3` sends 4FSK (M17's symbols, PRBS9) by stepping the gain, SUB steps a
 /// symbol. MS the run (100-5000), SHIFT the carrier moved down (Hz, 0-9990), DEV REG_40's scale (0-4095), Gn the gains
@@ -2178,7 +2208,7 @@ fn synthfsk(t: &mut Toks) -> Result<Done, No> {
     Ok(Done::Debug(Job::new(Kind::SynthFsk(cfg))))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// TERM-44 (decision 315, a bench test): `meter` shows the receive level meter's bins, `meter on` zeroes and starts
 /// it, `meter off` stops it.
 fn meter(t: &mut Toks) -> Result<Done, No> {
@@ -2195,7 +2225,7 @@ fn meter(t: &mut Toks) -> Result<Done, No> {
     Ok(Done::Debug(Job::new(Kind::Meter(set))))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// TERM-43 (decision 305, a bench test): the BK4829's FSK modem. `fsk` shows the counts and the last frame, `fsk off`
 /// ends it, `fsk rx SPEED [nocrc]` receives on the active slot's chip, `fsk tx SPEED N [nocrc]` arms N frames (1 to
 /// 999) for the next PTT key-up. SPEED: `1200`, `2400` (any plain FSK rate 300 to 9600), `ffsk1800`, `ffsk2400`;
@@ -2240,7 +2270,7 @@ fn fsk(t: &mut Toks) -> Result<Done, No> {
     Ok(Done::Debug(Job::new(Kind::Fsk(ask))))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// TERM-33 (decision 132, a bench test): `txtest` asks what is armed, `txtest off` disarms, `txtest MODE [FILTERS]
 /// [LEVEL]` arms MODE (4fsk, sweep, afsk) for the next PTT key-up with the BK4829's TX audio `voice`, `flat` or
 /// `data` (the default, as an APRS burst goes out) at LEVEL percent of the mode's nominal (10 to 150,
@@ -2302,7 +2332,7 @@ fn txtest(t: &mut Toks) -> Result<Done, No> {
     Ok(Done::Debug(Job::new(Kind::TxTest(ask))))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// TERM-41 (a bench test, the power bench): `bk save` shows Battery Save's cycle; `bk save lp` puts Low Power Mode's
 /// in place of the level's, `bk save ON OFF [HOLD_S [RECENT_S]]` any (ms, then seconds; hold and recent default
 /// 0), `bk save normal` gives the level back. RAM only.
@@ -2343,7 +2373,7 @@ fn bk_save(t: &mut Toks) -> Result<Done, No> {
     Ok(Done::Debug(Job::new(Kind::Save(set))))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// TERM-40 (a bench test, the power bench): `lcd` shows the display's bench state; `lcd idle|partial|sleep on|off`,
 /// `lcd fps N` (1-20, 0 normal), `lcd bl N|normal`, `lcd keys N|normal` (percent) change one thing; `lcd reset`;
 /// `lcd bus` times a whole-screen fill; `lcd hz N|normal` (2000-60000) and `lcd dither N|normal` (tenths of a
@@ -2411,7 +2441,7 @@ fn lcd(t: &mut Toks) -> Result<Done, No> {
     Ok(Done::Debug(Job::new(Kind::Lcd(set))))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// WATCH-17.1 (decision 262, a bench measure): `bk turns` shows each slot's whole turns on a chip and their total ms
 /// since boot or the last reset; `bk turns reset` shows them, then zeroes them.
 fn turns(t: &mut Toks) -> Result<Done, No> {
@@ -2427,7 +2457,7 @@ fn turns(t: &mut Toks) -> Result<Done, No> {
     Ok(Done::Debug(Job::new(Kind::Turns { reset })))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// "2.5" as 25, "3" as 30: a decimal with at most one digit after the point, in tenths.
 fn tenths(w: &[u8]) -> Option<u32> {
     match w.iter().position(|&c| c == b'.') {
@@ -2437,7 +2467,7 @@ fn tenths(w: &[u8]) -> Option<u32> {
     }
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// TERM-53 (a bench test): `bk spi` shows the BK4829 bus's read and write half SCK periods; `bk spi use RD WR` sets
 /// them (RAM only; 1-5 us in tenths, as 2.5); `bk spi HALF [READS]` runs READS rounds on each chip at HALF for both
 /// (default 2000, at most 5000: a round on both chips at stock's speed is about 1.6 ms, and the Radio task does
@@ -2471,7 +2501,7 @@ fn spi(t: &mut Toks) -> Result<Done, No> {
     Ok(Done::Debug(Job::new(Kind::Spi { half, reads, set })))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// TERM-31 (decision 119, a bench test): `bk settle` says the BK4829 settle waits in force, `bk settle N` sets both
 /// to N ms, `bk settle W S` the wake and the sleep wait apart; 0 to 20 ms, decimal; 0 is stock's (no wait).
 fn settle(t: &mut Toks) -> Result<Done, No> {
@@ -2491,7 +2521,7 @@ fn settle(t: &mut Toks) -> Result<Done, No> {
     Ok(Done::Debug(Job::new(Kind::Settle(set))))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// TERM-29 (decision 114, a bench test): `rx both` holds both band receive selects on, `rx one` goes back to
 /// the normal one, `rx` alone says which. The Radio task refuses it while keyed, in HF mode and in crossband.
 fn rx(t: &mut Toks) -> Result<Done, No> {
@@ -2510,7 +2540,7 @@ fn rx(t: &mut Toks) -> Result<Done, No> {
 
 /// SAFE-8.1 (decision 364, a bench test): `crash fault` or `crash hang` in the Radio task, to watch the radio
 /// restart and the next start report it.
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 fn crash(t: &mut Toks) -> Result<Done, No> {
     const USAGE: Txt = txt!("crash fault or crash hang: the radio restarts (a bench test of SAFE-8.1)");
     let f = match t.next()? {
@@ -2525,7 +2555,7 @@ fn crash(t: &mut Toks) -> Result<Done, No> {
 }
 
 /// TERM-30, TERM-38: a user build's `gps`, the last GGA; the module's CASIC sends (TERM-36) are a bench build's.
-#[cfg(not(feature = "bench"))]
+#[cfg(not(feature = "dev-cmds"))]
 fn gps(t: &mut Toks) -> Result<Done, No> {
     match t.next()? {
         None => Ok(Done::Debug(Job::new(Kind::Gga))),
@@ -2537,7 +2567,7 @@ fn gps(t: &mut Toks) -> Result<Done, No> {
 /// TERM-30, TERM-36: `gps` (the last GGA), `gps query [0|1|2|4|6]` (CAS06, the module's answer), `gps nmea off`
 /// (CAS03, all NMEA off) and `gps nmea on` (Ferrite's NMEA set, GPS-34), `gps standby N [quiet]` (CAS12 for N s; quiet: NMEA off
 /// first, not on after): nothing else goes to the module ([`ferrite_core::gpspower::casic_refused`]).
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 fn gps(t: &mut Toks) -> Result<Done, No> {
     use ferrite_core::gpspower::{casic_refused, CAS_NMEA, CAS_QUERY, CAS_STANDBY};
     const USAGE: Txt = txt!("gps, gps query [0|1|2|4|6] (CAS06), gps nmea off|on (CAS03), gps standby N [quiet] (1-65535 s)");
@@ -2577,7 +2607,7 @@ fn gps(t: &mut Toks) -> Result<Done, No> {
     Ok(Done::Debug(Job::new(Kind::Gps { id, arg, quiet })))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 /// TERM-27: `bt AT+VERS?`, one read-only query to the Bluetooth module.
 fn bt(t: &mut Toks) -> Result<Done, No> {
     const USAGE: Txt = txt!("bt AT, bt AT+HELP or bt AT+WORD? (queries only); bt stat; bt baud 9600; bt pace 20 50");
@@ -2621,7 +2651,7 @@ fn bt(t: &mut Toks) -> Result<Done, No> {
     Ok(Done::Debug(Job::new(Kind::Bt { text, n: w.len() as u8 })))
 }
 
-#[cfg(feature = "bench")]
+#[cfg(feature = "dev-cmds")]
 fn si(t: &mut Toks) -> Result<Done, No> {
     const USAGE: Txt = txt!("si BYTES... [reply N], si prop P [V]: hex; the reply starts with the status byte");
     let mut cmd = [0u8; 8];
@@ -2729,13 +2759,13 @@ pub fn dump_line<S: ChannelStore>(app: &App, st: &S, dev: &Device, p: &mut DumpP
                 return true;
             }
             4 if i <= st.count() => {
-                if let Some(c) = st.by_number(i - 1) {
+                if let Some(c) = st.by_number(i - 1).filter(|c| !st.nearby_protects(c.num)) {
                     ch_line(&c, st, out);
                     return true;
                 }
             }
             5 if i == 0 => {
-                if let Some(h) = app.set.home_ch.filter(|&h| st.get(h).is_some()) {
+                if let Some(h) = app.set.home_ch.filter(|&h| !st.nearby_protects(h) && st.get(h).is_some()) {
                     num(out, b"home ", h as u32 + 1);
                     return true;
                 }
@@ -2840,8 +2870,8 @@ static HELP: [Txt; 22] = [
     txt!("  xb   xb start  xb stop the crossband repeater: its state; start it as its # does; stop it"),
 ];
 /// TERM-38: the bench commands' help in a bench build, or where they are in a user build.
-#[cfg(feature = "bench")]
-static HELP_BENCH: [Txt; 35] = [
+#[cfg(feature = "dev-cmds")]
+static HELP_BENCH: [Txt; 34] = [
     txt!(""),
     txt!("Bench builds only (bring-up, tx-bench; hex addresses, registers and values; Esc stops):"),
     txt!("  mem 20000000 64        bytes of MCU memory (flash, RAM)"),
@@ -2857,7 +2887,7 @@ static HELP_BENCH: [Txt; 35] = [
     txt!("  crash fault|hang       bench test: the radio restarts and says so (SAFE-8.1)"),
     txt!("  bk settle 2 1          bench test: BK4829 wake and sleep waits, ms (0 stock's)"),
     txt!("  gps query [0|1|2|4|6]  ask the GPS module (CAS06: 0 firmware, 1 hardware, 6 chip)"),
-    txt!("  gps nmea off   on      bench test: CAS03, all NMEA off (RAM only); on: Ferrite's set"),
+    txt!("  gps nmea off   on      bench test: CAS03, all NMEA off (RAM only); on: the firmware's set"),
     txt!("  gps standby 60         bench test: CAS12, the module asleep 60 s (cable log)"),
     txt!("  gps standby 60 quiet   bench test: NMEA off, CAS12; NMEA on after the wake or 63 s"),
     txt!("  mic                    bench test: 32 ms of the mic tap (PA0) at 8 kHz, summed up"),
@@ -2875,10 +2905,9 @@ static HELP_BENCH: [Txt; 35] = [
     txt!("  synthfsk 3000 4 2400 1290 10 40 70 100   bench test while keyed: 4FSK from tone 1's gain"),
     txt!("  fsk rx 2400 [nocrc]    bench test: the BK4829's FSK modem on the active slot; fsk, fsk off"),
     txt!("  fsk tx 2400 20         20 test frames at the next PTT key-up (Dry TX only; ffsk1800 ...)"),
-    txt!("  acars feed [N]         the ACARS list: N sample messages heard now; acars clear; acars"),
     txt!("  The radio's own logic may rewrite a register you set (a tune, Battery Save)."),
 ];
-#[cfg(not(feature = "bench"))]
+#[cfg(not(feature = "dev-cmds"))]
 static HELP_BENCH: [Txt; 3] = [
     txt!(""),
     txt!("Bench commands: mem mem32 gpio bk si bt rx mic txtest fsk, gps query|nmea|standby:"),
@@ -2964,7 +2993,18 @@ pub fn slot_line<S: ChannelStore>(app: &App, st: &S, s: u8, out: &mut Line) {
 
 #[cfg(test)]
 mod tests {
+    /// TERM-38: the debug commands are in `help` only in a dev build (bench or bringup), never a release build.
+    #[test]
+    fn debug_commands_are_dev_only() {
+        let has = |n: &str| super::CMDS.iter().any(|(c, _)| *c == n);
+        assert_eq!(has("mem"), cfg!(feature = "dev-cmds"), "mem is a debug command");
+        assert_eq!(has("txtest"), cfg!(feature = "dev-cmds"), "txtest is a debug command");
+        assert!(has("gps"), "gps stays in every build");
+        assert_eq!(super::HELP_BENCH.len() > 3, cfg!(feature = "dev-cmds"), "the bench help is dev-only");
+    }
+
     /// SAT-3: a TLE's catalogue number, five digits or alpha-5 (a letter for the ten-thousands, I and O unused).
+    #[cfg(feature = "sat-predict")]
     #[test]
     fn tle_catalogue_numbers() {
         let l1 = |id: &str| std::format!("1 {id}U 02058C   26304.82911449");

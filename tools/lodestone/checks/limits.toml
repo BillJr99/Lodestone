@@ -1,0 +1,4 @@
+flash_bytes = 970752
+flash_percent = 100
+ram_bytes = 98304
+reader_stack_bytes = 20480

@@ -23,11 +23,12 @@ pub const CH_ZONE_LO: usize = 18;
 pub const CH_ZONE_HI: usize = 61;
 /// Flag bits the UI's `Channel::flags` carries (0-2 skip, APRS, RX-only; 5-6 talkaround, hidden); 3-4 are
 /// busy lockout (bit 3; a nonzero bit 4 from the old three-way setting reads as on), 7 "has position" (kept), 9 reverse, 10 split (TX at bytes 4-7 is the
-/// transmit frequency itself, not RX plus a shift: CHAN-2); 8 and 11-15 are kept as they were. A record from
+/// transmit frequency itself, not RX plus a shift: CHAN-2); 11 marks an offline import, and 12-15 are kept as they were. A record from
 /// before split has bit 10 clear and reads as a shift, as it always did.
 const UI_FLAGS: u16 = 0x0067;
 /// The UI's priority flag (`FLAG_PRIORITY`, 0x80 in `Channel::flags`) lives in record bit 8.
 const PRIORITY: u16 = 1 << 8;
+const IMPORTED: u16 = 1 << 11;
 const BUSY_SHIFT: u16 = 3;
 const REVERSE: u16 = 1 << 9;
 const SPLIT: u16 = 1 << 10;
@@ -125,7 +126,9 @@ pub fn ch_decode(num: u16, b: &[u8; CH_LEN]) -> Option<Channel> {
         0 => SQ_GLOBAL,
         s => (s - 1).min(9),
     };
-    let ui = (flags & UI_FLAGS) as u8 | if flags & PRIORITY != 0 { ferrite_app::chan::FLAG_PRIORITY } else { 0 };
+    let ui = (flags & UI_FLAGS) as u8
+        | if flags & PRIORITY != 0 { ferrite_app::chan::FLAG_PRIORITY } else { 0 }
+        | if flags & IMPORTED != 0 { ferrite_app::chan::FLAG_IMPORTED } else { 0 };
     // Byte 31 (decision 86): end tone bits 0-2, tail bits 3-4; 0 (every record before it) is Global for both,
     // and so is a value out of range.
     let mut c = Channel { num, zone: ch_zone(b), rx, name: [0; 16], cfg, flags: ui, tones: b[31] & 0x1F };
@@ -167,9 +170,10 @@ pub fn ch_encode(ch: &Channel, old: &[u8; CH_LEN]) -> [u8; CH_LEN] {
     b[12..14].copy_from_slice(&c.rx_tone.to_le_bytes());
     b[14..16].copy_from_slice(&c.tx_tone.to_le_bytes());
     let old_flags = if keep { u16_at(old, 16) } else { 0 };
-    let flags = (old_flags & !(UI_FLAGS | 3 << BUSY_SHIFT | REVERSE | SPLIT | PRIORITY))
+    let flags = (old_flags & !(UI_FLAGS | 3 << BUSY_SHIFT | REVERSE | SPLIT | PRIORITY | IMPORTED))
         | (ch.flags as u16 & UI_FLAGS)
         | if ch.flags & ferrite_app::chan::FLAG_PRIORITY != 0 { PRIORITY } else { 0 }
+        | if ch.flags & ferrite_app::chan::FLAG_IMPORTED != 0 { IMPORTED } else { 0 }
         | ((c.busy.min(1) as u16) << BUSY_SHIFT)
         | if c.reverse { REVERSE } else { 0 }
         | if c.split { SPLIT } else { 0 };
@@ -235,7 +239,7 @@ pub const ZONE_LEN: usize = 32;
 pub const ZONES_PER_SECTOR: u32 = 127;
 /// Zones 0 to `MAX_ZONES` - 1 (CHAN-6; 0xFFFF is "no zone").
 pub use ferrite_app::chan::MAX_ZONES;
-const _: () = assert!(MAX_ZONES < NO_ZONE && MAX_ZONES < ferrite_app::local::LOCAL);
+const _: () = assert!(MAX_ZONES < NO_ZONE);
 const _: () = assert!(MAX_ZONES as u32 <= (ZONES.end - ZONES.start) / SECTOR * ZONES_PER_SECTOR);
 
 /// Zone `z`'s record: sector z / 127, slot z % 127.
@@ -575,5 +579,15 @@ mod tests {
         let crc = crc16(&old[..62]);
         old[62..64].copy_from_slice(&crc.to_le_bytes());
         assert_eq!(ch_decode(4, &old).map(|c| (c.end_tone(), c.tail())), Some((0, 0)), "out of range: Global");
+    }
+
+    #[test]
+    fn offline_import_provenance_survives_a_record_round_trip() {
+        use ferrite_app::chan::{FLAG_IMPORTED, FLAG_RX_ONLY};
+        let c = Channel { num: 3, zone: 0, rx: 14_652_000, name: [0; 16], cfg: DEFAULT_CFG, flags: FLAG_IMPORTED | FLAG_RX_ONLY, tones: 0 };
+        let record = ch_encode(&c, &[0xFF; CH_LEN]);
+        assert_eq!(ch_decode(3, &record), Some(c));
+        let edited = Channel { flags: FLAG_RX_ONLY, ..c };
+        assert_eq!(ch_decode(3, &ch_encode(&edited, &record)), Some(edited));
     }
 }

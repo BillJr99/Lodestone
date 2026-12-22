@@ -41,6 +41,7 @@ impl App {
     /// from another), remembering this one for BACK as [`App::open`] does.
     pub(crate) fn open_screen(&mut self, s: crate::Screen) {
         self.push_back();
+        self.aprs_call = Default::default();
         self.screen = s;
         self.reconcile_mode(); // MODE-2
     }
@@ -85,33 +86,11 @@ impl App {
         }
     }
 
-    /// "Go" (INBOX-10, MENU-26): the active slot to a VFO on that frequency, then home.
-    pub(crate) fn go_freq(&mut self, f: ferrite_core::freq::Freq10) {
-        use crate::slot::{band_near, band_step};
-        let a = self.active as usize;
-        let region = self.set.region();
-        let s = &mut self.slots[a];
-        let b = band_near(f);
-        if band_near(s.vfo) != b || !s.vfo_mode {
-            s.cfg.mode = crate::slot::band_mode(b, region);
-                s.cfg.narrow = crate::slot::mode_narrow(s.cfg.mode);
-            s.cfg.step = band_step(b, region);
-            (s.cfg.offset, s.cfg.split) = (0, false);
-        }
-        (s.vfo_mode, s.vfo, s.mem[b]) = (true, f, f);
-        self.send_slot(a as u8);
-        self.go_home();
-        let mut t = Buf::<16>::new();
-        mhz_text(f, &mut t);
-        let mut h = Buf::<20>::new();
-        let _ = uwrite!(h, "Go: {}", w::LETTERS[a] as char);
-        self.show_toast(h.as_bytes(), t.as_bytes(), false);
-    }
-
     /// False while the page shows exactly what `key` says (state, the store's version, the minute): the
     /// screen then reads nothing from the store and draws nothing.
-    pub(crate) fn gate<K: Hash>(&mut self, key: K) -> bool {
-        self.dirty(R_GATE, Mix::new().any(&key).get())
+    #[inline(always)]
+    pub(crate) fn gate<K: MixIn>(&mut self, key: K) -> bool {
+        self.dirty(R_GATE, Mix::new().h(&key).get())
     }
 }
 
@@ -123,9 +102,11 @@ pub struct Cursor {
     pub top: u16,
 }
 
+crate::screens::shared::mix_fields!(Cursor { sel, top });
+
 impl Cursor {
     /// The next shown index after (d > 0) or before `from`, if any.
-    fn next(from: u16, d: i32, n: u16, keep: &impl Fn(u16) -> bool) -> Option<u16> {
+    fn next(from: u16, d: i32, n: u16, keep: &dyn Fn(u16) -> bool) -> Option<u16> {
         if d > 0 {
             (from + 1..n).find(|&i| keep(i))
         } else {
@@ -134,7 +115,7 @@ impl Cursor {
     }
 
     /// The first shown index.
-    pub fn first(n: u16, keep: &impl Fn(u16) -> bool) -> Cursor {
+    pub fn first(n: u16, keep: &dyn Fn(u16) -> bool) -> Cursor {
         let i = (0..n).find(|&i| keep(i)).unwrap_or(0);
         Cursor { sel: i, top: i }
     }
@@ -144,7 +125,7 @@ impl Cursor {
     /// Once round the list, the steps left are taken modulo the shown items it found: a fast turn over a sparse
     /// view (a band view on a full radio: a few channels among 4000 records) went round it again for each, a pass
     /// over the records each time (sim/tests/limits.rs, Nov 17, 2026).
-    pub fn step(self, d: i32, n: u16, vis: u16, keep: &impl Fn(u16) -> bool) -> Cursor {
+    pub fn step(self, d: i32, n: u16, vis: u16, keep: &dyn Fn(u16) -> bool) -> Cursor {
         let mut sel = self.sel;
         let mut left = d.unsigned_abs().min(n as u32);
         let mut taken = 0u32;
@@ -170,7 +151,7 @@ impl Cursor {
     }
 
     /// Scrolls so `sel` is on the page.
-    pub fn shown(self, n: u16, vis: u16, keep: &impl Fn(u16) -> bool) -> Cursor {
+    pub fn shown(self, n: u16, vis: u16, keep: &dyn Fn(u16) -> bool) -> Cursor {
         let (sel, mut top) = (self.sel, self.top);
         if sel < top || !keep(top) {
             top = sel;
@@ -193,7 +174,7 @@ impl Cursor {
 
     /// DISP-24: whether there are shown items above the page or below its `rows` (a full page of `vis`).
     /// Cheap for a dense filter: each side stops at the first kept item found.
-    pub fn more(self, n: u16, vis: u16, rows: usize, keep: &impl Fn(u16) -> bool) -> bool {
+    pub fn more(self, n: u16, vis: u16, rows: usize, keep: &dyn Fn(u16) -> bool) -> bool {
         if (0..self.top.min(n)).any(keep) {
             return true;
         }
@@ -216,7 +197,7 @@ impl Cursor {
     }
 
     /// The indexes on the page, top first, through `f(row, index)`.
-    pub fn rows(self, n: u16, vis: u16, keep: &impl Fn(u16) -> bool, mut f: impl FnMut(usize, u16)) -> usize {
+    pub fn rows(self, n: u16, vis: u16, keep: &dyn Fn(u16) -> bool, mut f: impl FnMut(usize, u16)) -> usize {
         let mut row = 0;
         let mut i = self.top;
         while row < vis as usize && i < n {
@@ -251,6 +232,8 @@ pub struct Row2<'a> {
     /// [`ROW2C_H`] tall, the title in the 12 px bold font (`big` is ignored): Traffic's ten to a page.
     pub compact: bool,
 }
+
+crate::screens::shared::mix_fields!(Row2<'_> { tag, title, big, right, arrow, sub, sub_right, sub_c, tag_w, dot, selected, compact });
 
 /// Where a two-line row's parts go, from its top: the tag's box (top, height) and the label's baseline and painted
 /// rows, the arrow's centre, the first line's baseline and painted rows, the second line's baseline and first
@@ -343,7 +326,7 @@ fn row2_now(lcd: &mut impl Panel, y: i32, r: &Row2) {
 impl App {
     /// Two-line row `i` of a list page, drawn when it changed.
     pub(crate) fn row2(&mut self, lcd: &mut impl Panel, i: usize, r: &Row2) {
-        if self.dirty(R_ROW + i, hash(r)) {
+        if self.dirty(R_ROW + i, Mix::new().h(r).get()) {
             row2(lcd, LIST_Y + i as i32 * r.h(), r, self.cue());
         }
     }
@@ -355,18 +338,27 @@ impl App {
     }
 
     /// Rows `from..` of a page that has fewer rows than before: cleared.
+    /// An empty page's blank rows are marked apart (2): [`App::empty`]'s note is drawn over them, so the first rows
+    /// to come clear the rest again, and the note, gone with them, is drawn again when the list empties (Discord
+    /// report, Dec 9, 2026: "No stations heard yet" stayed under the heard list's first stations).
     pub(crate) fn rows_end(&mut self, lcd: &mut impl Panel, from: usize, rows: u16, h: i32) {
+        let blank = if from == 0 { 2 } else { 1 };
+        let mut noted = false;
         for i in from..rows as usize {
-            if self.dirty(R_ROW + i, 1) {
+            noted |= self.drawn.hash[R_ROW + i] == 2;
+            if self.dirty(R_ROW + i, blank) {
                 lcd.fill(0, LIST_Y + i as i32 * h, 240, h, BG);
             }
+        }
+        if noted && from > 0 {
+            self.drawn.hash[R_NOTE] = 0;
         }
     }
 
     /// DISP-24: the scroll cue beside a list page drawn by [`Cursor::rows`] (`rows` of `vis`, `h` each, from
     /// [`LIST_Y`]); the thumb's place is the top index's share of `n` (for a filtered list, of the whole store).
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn list_cue(&mut self, lcd: &mut impl Panel, cur: Cursor, n: u16, vis: u16, h: i32, rows: usize, keep: &impl Fn(u16) -> bool) {
+    pub(crate) fn list_cue(&mut self, lcd: &mut impl Panel, cur: Cursor, n: u16, vis: u16, h: i32, rows: usize, keep: &dyn Fn(u16) -> bool) {
         let more = cur.more(n, vis, rows, keep);
         self.scroll_cue(lcd, (0, vis as usize), LIST_Y, vis as i32 * h, more, cur.top as u32, vis as u32, n as u32);
     }
@@ -569,7 +561,7 @@ fn atan2_deg(x: i64, y: i64) -> u16 {
 
 /// "N", "NE" ... for a bearing: eight 45-degree sectors centred on the points (N is 338-22).
 pub fn compass_name(deg: u16) -> &'static str {
-    ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][((deg as u32 * 2 + 45) / 90 % 8) as usize]
+    ferrite_core::sat::look::point8(deg as f32)
 }
 
 /// "850 m", "4.2 km", "23 km".
@@ -770,6 +762,19 @@ pub fn mhz_text(f: u32, b: &mut Buf<16>) {
 
 #[cfg(test)]
 mod tests {
+    /// The channel bearing uses the same eight compass points as the satellite plot.
+    #[test]
+    fn every_compass_point_is_unchanged() {
+        const POINTS: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+        for deg in 0..360u16 {
+            assert_eq!(compass_name(deg), POINTS[(deg as usize + 22) / 45 % 8], "{deg} degrees");
+        }
+        assert_eq!(compass_name(22), "N");
+        assert_eq!(compass_name(23), "NE");
+        assert_eq!(compass_name(337), "NW");
+        assert_eq!(compass_name(338), "N");
+    }
+
     /// GPS-3.2 (ferrite#149): a position off the globe (a damaged record, the link) gives the edge's square, never
     /// a panic or letters past R; the poles and the date line fall in the last square.
     #[test]
@@ -828,7 +833,7 @@ mod tests {
     /// GPS-15.5: 0 6 3's four names, and a list row's one-line position in its format with the GPS page's symbols.
     #[test]
     fn texts() {
-        assert_eq!(crate::settings::COORD_FORMATS, ["Decimal", "DDM", "DMS", "Grid square"], "GPS-15.5");
+        assert_eq!(crate::settings::COORD_FORMATS.iter().collect::<std::vec::Vec<_>>(), ["Decimal", "DDM", "DMS", "Grid square"], "GPS-15.5");
         let mut b = Buf::<12>::new();
         let s = |b: &Buf<12>| std::string::String::from_utf8(b.as_bytes().to_vec()).unwrap();
         dist_text(4200, &mut b);

@@ -15,9 +15,12 @@ fn main() {
     println!("cargo:rerun-if-changed=src/term/pages.vt");
     println!("cargo:rerun-if-changed=build.rs");
     texts();
-    if std::env::var_os("CARGO_FEATURE_VT100").is_none() {
+    // `pages`: the terminal's pages are in this build (the `vt100` feature, and not the `slim-image` image).
+    println!("cargo:rustc-check-cfg=cfg(pages)");
+    if std::env::var_os("CARGO_FEATURE_VT100").is_none() || std::env::var_os("CARGO_FEATURE_SLIM_IMAGE").is_some() {
         return;
     }
+    println!("cargo:rustc-cfg=pages");
     let src = std::fs::read_to_string("src/term/pages.vt").expect("src/term/pages.vt");
     let (pack, ids) = compile(&src).unwrap_or_else(|e| panic!("pages.vt: {e}"));
     let mut rs = String::new();

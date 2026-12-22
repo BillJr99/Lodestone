@@ -56,20 +56,24 @@ fn compose_typing() {
     let _ = Event::Message;
 }
 
-/// Without a verified SSB patch, USB, LSB and CW are hidden: * cycles AM only below 18 MHz, and About says
-/// the patch isn't installed (HF-20).
+/// Without a verified SSB patch, USB, LSB and CW are disabled in the Modulation picker: only AM is selectable
+/// below 18 MHz, and the SSB patch page says the patch isn't installed (HF-20).
 #[test]
 fn no_ssb_patch() {
     let mut r = Radio::new();
     r.sim.device_mut().selftest.ssb_patch = false;
     r.run("menu 0 9; expect text \"SSB patch Not installed\"");
     r.run("menu 0 3 3; wait 3s; expect screen \"HF mode\"");
-    for _ in 0..4 {
-        r.press(Key::Side(2)); // HF-12: SIDE2 the mode (decision 349)
-        // the recent line may name an earlier frequency's mode; the badge and SIDE2's row may not
-        let t: String = r.text().lines().filter(|l| !l.contains("Recent")).collect::<Vec<_>>().join("\n");
-        assert!(!t.contains("USB") && !t.contains("LSB") && !t.contains(" CW"), "an SSB mode without the patch:\n{t}");
+    r.press(Key::Side(2));
+    r.expect_text("Modulation").expect_text("Patch needed");
+    for row in [3u8, 4, 5] {
+        r.press(Key::Digit(row));
+        r.press(Key::Menu);
+        assert_eq!(r.sim.app().settings().hf.mode, 2, "row {row} refused without patch");
     }
+    r.press(Key::Exit);
+    let t: String = r.text().lines().filter(|l| !l.contains("Recent")).collect::<Vec<_>>().join("\n");
+    assert!(!t.contains("USB") && !t.contains("LSB") && !t.contains(" CW"), "an SSB mode without the patch:\n{t}");
 }
 
 /// While the crossband repeater runs, watch and scans pause (WATCH-9, SCAN-8).
@@ -161,18 +165,6 @@ fn gps_power_backoff_and_beacon_wake() {
     assert!(standby_text);
     let s = r.sim.gps().unwrap().standbys();
     assert!(s[n..].iter().all(|x| x.1 <= 60), "the minute wakes go on between beacons: {:?}", &s[n..]);
-    // Status (# on home) names the standby while the module sleeps.
-    r.home();
-    let mut seen = false;
-    for _ in 0..120 {
-        coarse(&mut r, 500, |_| {});
-        if matches!(r.sim.device().gps_phase, GpsPhase::Standby(_)) {
-            r.run("hold MENU; press 0; wait 300ms"); // the Status page (MENU 0 0)
-            seen = r.text().contains("sleep");
-            break;
-        }
-    }
-    assert!(seen, "Status: {}", r.text());
 }
 
 /// GPS-34.1, GPS-34.2, GPS-34.3, GPS-34.6: the fake module gets Ferrite's NMEA set once heard after power-on and after
@@ -298,4 +290,32 @@ fn a_range_preset_scans_its_range() {
         assert_eq!((f - 11_800_000) % 2_500, 0, "on its 25 kHz step: {f}");
         assert!(![11_802_500, 11_805_000, 11_807_500].contains(&f), "a skipped frequency: {f}");
     }
+}
+
+/// APRS-21.2.1 (ferrite#487): a scan that stops on the APRS slot's frequency while that slot listens there has no
+/// chip, and steps on as a quiet stop instead of stalling (the radio task's rule; the simulator mirrors it).
+#[test]
+fn scan_steps_past_the_aprs_slots_frequency() {
+    use ferrite_core::msg::RadioCmd;
+    use ferrite_sim::fake::FakeRadio;
+    let fc = 14_850_000; // 148.500 MHz, where the simulator's scan finds a carrier and stops
+    let mut f = FakeRadio::new();
+    f.cmd(RadioCmd::Scan { slot: 2, on: false });
+    f.live.slots[2].freq = fc;
+    // As the app's APRS mode sends them: all three watched, C awake and the APRS slot.
+    for c in [RadioCmd::Watch(7), RadioCmd::Awake(4), RadioCmd::AprsSlot(4), RadioCmd::Scan { slot: 0, on: true }] {
+        f.cmd(c);
+    }
+    let (mut at_c, mut past, mut dwell) = (false, false, 0);
+    for n in 1..=2000 {
+        f.step(n as f32 * 0.02, 1);
+        let s = &f.live.slots[0];
+        at_c |= s.freq == fc;
+        dwell += (s.freq == fc) as u32;
+        past |= at_c && s.freq > fc;
+    }
+    assert!(at_c, "the scan reached C's APRS frequency");
+    assert!(past, "and stepped on past it");
+    assert_ne!(f.live.slots[0].last_hit, fc, "a quiet step: C hears it, so the scan takes no hit there");
+    assert!(dwell <= 3, "the scan does not wait on C's frequency: {dwell} frames");
 }

@@ -1,14 +1,14 @@
 //! The audio converters, each paced by a timer and fed by DMA into a ping-pong buffer (roadmap 2f, 5b, 5c):
 //!
 //! - **Capture:** ADC1 channel 2 (PA2, the BK4829s' EARO), triggered by TMR4 channel 4 at
-//!   [`ferrite_core::audio::ADC_HZ`], DMA1 channel 1 into [`ADC_BUF`]; each half done raises DMA1 channel 1's
+//!   [`ferrite_core::audio::ADC_HZ`], DMA1 channel 1 into [`AUDIO_BUF`]; each half done raises DMA1 channel 1's
 //!   interrupt, which signals [`ADC_HALF`]. Stock's path, at 48 kHz instead of 9.6 (`analysis/audio_path.md`:
 //!   stock triggers on TMR2 CH2, DMA1 ch1). Ferrite's TMR2 dims the keypad light ([`super::backlight`], DISP-22),
 //!   so the trigger is TMR4 CH4, the other timer compare ADC1's ordinary group takes. Only its internal compare
 //!   event is used: TMR4 CH4's pin, PB9 (Bluetooth power), stays a general-purpose output, so the channel's
 //!   output never reaches it.
 //! - **Playback:** DAC1 (PA4, output buffer off as stock), triggered by TMR6's update at
-//!   [`ferrite_core::audio::DAC_HZ`], DMA2 channel 3 from [`DAC_BUF`]; each half played signals [`DAC_HALF`] for
+//!   [`ferrite_core::audio::DAC_HZ`], DMA2 channel 3 from [`AUDIO_BUF`]; each half played signals [`DAC_HALF`] for
 //!   the DSP task to refill. PC12 high routes DAC1 into the BK4829's microphone input while it plays, low after
 //!   (stock: set at 0x080064EA, cleared at 0x08006578).
 //!
@@ -19,10 +19,10 @@
 use super::gpio::{pin, Mode, Pin, GPIOA, GPIOC};
 use super::regs::*;
 use super::{clock, irq, modify, rd, wr};
-use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU8, Ordering::Relaxed};
+use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU8, Ordering::Relaxed};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex as M;
 use embassy_sync::signal::Signal;
-use ferrite_core::audio::{ADC_HZ, BLOCK_DAC, BLOCK_IN, DAC_HZ};
+use ferrite_core::audio::{ADC_HZ, BLOCK_DAC, BLOCK_IN, DAC_HZ, DmaArbiter, DmaOwner, DmaStopOutcome, stop_dma_with_recovery};
 
 pub(super) const CRM_AHBEN: u32 = 0x4002_1014;
 const CRM_AHB_DMA1: u32 = 1 << 0;
@@ -91,10 +91,96 @@ const PRIO: u8 = 5;
 /// PC12: DAC1 into the transmitting BK4829's microphone input (stock's APRS switch; in `board::SAFE_LOW`).
 pub const MIC_INJECT: Pin = pin(GPIOC, 12);
 
-/// The capture buffer: two halves of [`BLOCK_IN`] samples, written by DMA (an AtomicU16 is a u16 in memory).
-pub static ADC_BUF: [AtomicU16; 2 * BLOCK_IN] = [const { AtomicU16::new(0) }; 2 * BLOCK_IN];
-/// The playback buffer: two halves of [`BLOCK_DAC`] DAC codes, read by DMA.
-pub static DAC_BUF: [AtomicU16; 2 * BLOCK_DAC] = [const { AtomicU16::new(0) }; 2 * BLOCK_DAC];
+// DMA1 CH1 writes both RX halves (`2 * BLOCK_IN`); DMA2 CH3 reads only the `2 * BLOCK_DAC` prefix during TX.
+static AUDIO_BUF: [AtomicU16; 2 * BLOCK_IN] = [const { AtomicU16::new(0) }; 2 * BLOCK_IN];
+const _: () = assert!(BLOCK_DAC <= BLOCK_IN);
+static OWNER: DmaArbiter = DmaArbiter::new();
+
+/// Capture slice for the signaled DMA half; `None` if Capture no longer owns [`AUDIO_BUF`].
+pub fn captured_half(half: u8) -> Option<&'static [AtomicU16]> {
+    if half > 1 || !OWNER.owns(DmaOwner::Capture) {
+        return None;
+    }
+    let start = half as usize * BLOCK_IN;
+    Some(&AUDIO_BUF[start..start + BLOCK_IN])
+}
+
+/// Stop-timeout window per phase (~500 us; circular DMA normally stops in a few bus cycles).
+const STOP_TIMEOUT_US: u32 = 500;
+
+pub static DMA_STOP_FAILS: AtomicU16 = AtomicU16::new(0);
+pub static DMA_RECOVERED: AtomicU16 = AtomicU16::new(0);
+pub static DMA_WEDGED: AtomicU8 = AtomicU8::new(0);
+pub static DMA_CAPTURE_STOP_UNOWNED: AtomicU16 = AtomicU16::new(0);
+
+fn bump_u16(a: &AtomicU16) {
+    loop {
+        let cur = a.load(Relaxed);
+        let next = cur.saturating_add(1);
+        if next == cur || a.compare_exchange_weak(cur, next, Relaxed, Relaxed).is_ok() {
+            break;
+        }
+    }
+}
+
+/// Disable only the selected DMA channel with a bounded cycle-counter wait; if `EN` stays set,
+/// issue a channel-only safe reset and wait again before deciding whether ownership can release.
+fn stop_dma(dma: u32, channel: u32, line: u16) -> DmaStopOutcome {
+    let base = ch(dma, channel);
+    let ctrl = base + CH_CTRL;
+    let timeout_ticks = STOP_TIMEOUT_US.saturating_mul(clock::mhz().max(1));
+    let outcome = stop_dma_with_recovery(
+        timeout_ticks,
+        timeout_ticks,
+        || {
+            irq::disable(line);
+            modify(ctrl, DMA_EN, 0);
+        },
+        || {
+            if rd(ctrl) & DMA_EN == 0 {
+                true
+            } else {
+                cortex_m::asm::nop();
+                false
+            }
+        },
+        || {
+            // Channel-only reset so sibling DMA channels (e.g. DMA2 CH1 backlight) stay untouched.
+            irq::disable(line);
+            wr(ctrl, 0);
+            wr(base + CH_DTCNT, 0);
+            wr(dma + DMA_CLR, flags(channel));
+            cortex_m::asm::dsb();
+            wr(NVIC_ICPR + 4 * (line as u32 / 32), 1 << (line % 32));
+            cortex_m::asm::dsb();
+        },
+        super::time::cycles,
+    );
+    match outcome {
+        DmaStopOutcome::Clean => {
+            wr(dma + DMA_CLR, flags(channel));
+            cortex_m::asm::dsb();
+            wr(NVIC_ICPR + 4 * (line as u32 / 32), 1 << (line % 32));
+            cortex_m::asm::dsb();
+            DMA_WEDGED.store(0, Relaxed);
+        }
+        DmaStopOutcome::Recovered => {
+            bump_u16(&DMA_STOP_FAILS);
+            bump_u16(&DMA_RECOVERED);
+            wr(dma + DMA_CLR, flags(channel));
+            cortex_m::asm::dsb();
+            wr(NVIC_ICPR + 4 * (line as u32 / 32), 1 << (line % 32));
+            cortex_m::asm::dsb();
+            DMA_WEDGED.store(0, Relaxed);
+        }
+        DmaStopOutcome::Wedged => {
+            bump_u16(&DMA_STOP_FAILS);
+            DMA_WEDGED.store(1, Relaxed);
+        }
+    }
+    outcome
+}
+
 /// Which half is ready (0 first, 1 second): captured, or played and free to refill.
 pub static ADC_HALF: Signal<M, u8> = Signal::new();
 pub static DAC_HALF: Signal<M, u8> = Signal::new();
@@ -103,8 +189,11 @@ pub static DAC_HALF: Signal<M, u8> = Signal::new();
 pub static ADC_LATE: AtomicU32 = AtomicU32::new(0);
 /// The cycle count when the last capture half was announced: the DSP task's wake-up delay (APRS-56.4).
 pub static ADC_AT: AtomicU32 = AtomicU32::new(0);
-/// The capture runs (between [`capture_start`] and [`capture_stop`]).
-pub static CAPTURING: AtomicBool = AtomicBool::new(false);
+/// True while capture owns the shared DMA buffer.
+#[cfg(feature = "bench-core")]
+pub fn capturing() -> bool {
+    OWNER.owns(DmaOwner::Capture)
+}
 
 /// A timer's reload for `hz` from its clock (TMR4 and TMR6 are on APB1; with APB1 /2 they run at twice it, 120 MHz;
 /// stock's 9599.2 Hz is 120 MHz / 12501). Fits 16 bits down to 1.9 kHz.
@@ -114,24 +203,27 @@ fn reload(hz: u32) -> u32 {
 
 /// Capture on: PA2 analog, TMR4 at the ADC rate, ADC1 on its trigger, DMA1 channel 1 circular. ADC1 must have
 /// been through [`super::adc::init`].
-pub fn capture_start() {
-    CAPTURING.store(true, Relaxed);
+pub fn capture_start() -> bool {
+    if !OWNER.capture_begin() {
+        return false;
+    }
+    ADC_HALF.reset();
     pin(GPIOA, 2).config(Mode::Analog);
     critical_section::with(|_| modify(CRM_AHBEN, 0, CRM_AHB_DMA1)); // beside DMA2's users (`dma2_use`)
-    modify(CRM_APB1EN, 0, CRM_APB1_TMR4);
+    super::modify_shared(CRM_APB1EN, 0, CRM_APB1_TMR4);
     let c = ch(DMA1, 1);
     wr(c + CH_CTRL, 0);
     wr(DMA1 + DMA_CLR, flags(1));
     wr(c + CH_PADDR, ADC_ODT);
-    wr(c + CH_MADDR, ADC_BUF.as_ptr() as u32);
-    wr(c + CH_DTCNT, ADC_BUF.len() as u32);
+    wr(c + CH_MADDR, AUDIO_BUF.as_ptr() as u32);
+    wr(c + CH_DTCNT, AUDIO_BUF.len() as u32);
     wr(c + CH_CTRL, DMA_MINCM | DMA_LM | DMA_PWIDTH_16 | DMA_MWIDTH_16 | DMA_CHPL_HIGH | DMA_HDTIEN | DMA_FDTIEN);
     modify(c + CH_CTRL, 0, DMA_EN);
     // ADC1: channel 2 alone in the ordinary group, short sample time, each conversion on TMR4 CH4, to DMA.
     modify(ADC_SPT2, SPT2_CH2_MASK, SPT2_CH2_28);
     wr(ADC_OSQ1, 0);
     wr(ADC_OSQ3, 2);
-    modify(ADC_CTRL2, ADC_CTRL2_OCTESEL_MASK, ADC_CTRL2_OCTESEL_TMR4CH4 | ADC_CTRL2_OCTEN | ADC_CTRL2_DMAEN);
+    super::modify_shared(ADC_CTRL2, ADC_CTRL2_OCTESEL_MASK, ADC_CTRL2_OCTESEL_TMR4CH4 | ADC_CTRL2_OCTEN | ADC_CTRL2_DMAEN);
     // TMR4 CH4: PWM at the ADC rate, its compare edge the trigger (channel enabled as stock's TMR2 CH2 was; PB9
     // is a GPIO output, `board::BT_PWR`, so nothing reaches the pin).
     let pr = reload(ADC_HZ);
@@ -142,26 +234,50 @@ pub fn capture_start() {
     wr(TMR4 + TMR_CM2, TMR_CM2_C4_PWM1);
     wr(TMR4 + TMR_CCTRL, TMR_CCTRL_C4EN);
     wr(TMR4 + TMR_SWEVT, 1);
+    cortex_m::asm::dsb();
+    wr(NVIC_ICPR + 4 * (IRQ_ADC_DMA as u32 / 32), 1 << (IRQ_ADC_DMA % 32));
     irq::enable(IRQ_ADC_DMA, PRIO);
     wr(TMR4 + TMR_CTRL1, TMR_CTRL1_CNTEN);
+    true
 }
 
 /// Capture off: the timer stopped, ADC1 back to software triggers, DMA off.
 pub fn capture_stop() {
-    CAPTURING.store(false, Relaxed);
+    if !OWNER.check_capture_stop_owner(&DMA_CAPTURE_STOP_UNOWNED) {
+        // Callers track ownership via `capturing`; count stray unowned stops and skip peripheral writes.
+        return;
+    }
     wr(TMR4 + TMR_CTRL1, 0);
-    irq::disable(IRQ_ADC_DMA);
-    modify(ch(DMA1, 1) + CH_CTRL, DMA_EN, 0);
-    modify(ADC_CTRL2, ADC_CTRL2_OCTESEL_MASK | ADC_CTRL2_DMAEN, super::regs::ADC_CTRL2_OCTESEL_SW);
+    super::modify_shared(ADC_CTRL2, ADC_CTRL2_OCTESEL_MASK | ADC_CTRL2_DMAEN, super::regs::ADC_CTRL2_OCTESEL_SW);
+    let outcome = stop_dma(DMA1, 1, IRQ_ADC_DMA);
+    if outcome == DmaStopOutcome::Wedged {
+        return;
+    }
+    ADC_HALF.reset();
     // PWR-23: the capture's timer and DMA unclocked until the next start (DMA1 serves only the capture).
-    modify(CRM_APB1EN, CRM_APB1_TMR4, 0);
+    super::modify_shared(CRM_APB1EN, CRM_APB1_TMR4, 0);
     critical_section::with(|_| modify(CRM_AHBEN, CRM_AHB_DMA1, 0));
+    match outcome {
+        DmaStopOutcome::Clean => {
+            OWNER.capture_end(true);
+        }
+        DmaStopOutcome::Recovered => {
+            OWNER.force_release(DmaOwner::Capture, true);
+        }
+        DmaStopOutcome::Wedged => {}
+    }
 }
 
 /// DMA1 channel 1: a capture half is full.
 pub fn adc_isr() {
+    if !OWNER.owns(DmaOwner::Capture) {
+        return;
+    }
     let sts = rd(DMA1 + DMA_STS);
     wr(DMA1 + DMA_CLR, flags(1));
+    if sts & (half_flag(1) | (half_flag(1) >> 1)) == 0 {
+        return;
+    }
     if ADC_HALF.signaled() {
         ADC_LATE.fetch_add(1, Relaxed);
     }
@@ -189,51 +305,106 @@ pub(super) fn dma2_use(user: u8, on: bool) {
     });
 }
 
-/// Playback on: PA4 analog, DAC1 on TMR6's update at the DAC rate, DMA2 channel 3 circular from [`DAC_BUF`]
-/// (the caller has filled both halves), PC12 high.
-pub fn play_start() {
+/// Exclusive playback lease over [`AUDIO_BUF`] from prefill until confirmed DMA stop on drop.
+pub struct Playback(());
+
+impl Playback {
+    pub fn reserve() -> Option<Self> {
+        OWNER.reserve_playback().then_some(Self(()))
+    }
+
+    /// Caller holds the non-Clone [`Playback`] lease, so [`OWNER`] owns Prefill or Playback here.
+    pub fn half(&self, half: usize) -> &[AtomicU16] {
+        debug_assert!(half < 2 && (OWNER.owns(DmaOwner::Prefill) || OWNER.owns(DmaOwner::Playback)));
+        let start = half * BLOCK_DAC;
+        &AUDIO_BUF[..2 * BLOCK_DAC][start..start + BLOCK_DAC]
+    }
+
+    pub fn start(&mut self) -> bool {
+        if !OWNER.start_playback() {
+            return false;
+        }
+        DAC_HALF.reset();
+        play_start();
+        true
+    }
+}
+
+impl Drop for Playback {
+    fn drop(&mut self) {
+        if OWNER.owns(DmaOwner::Playback) {
+            play_stop();
+        } else {
+            OWNER.end_playback(false);
+        }
+    }
+}
+
+/// Playback on: PA4 analog, DAC1 on TMR6's update at the DAC rate, DMA2 channel 3 circular from [`AUDIO_BUF`]
+/// (the lease holder has filled both halves), PC12 high.
+fn play_start() {
     pin(GPIOA, 4).config(Mode::Analog);
     dma2_use(DMA2_PLAY, true);
-    modify(CRM_APB1EN, 0, CRM_APB1_TMR6 | CRM_APB1_DAC);
+    super::modify_shared(CRM_APB1EN, 0, CRM_APB1_TMR6 | CRM_APB1_DAC);
     modify(CRM_APB1RST, CRM_APB1_DAC, 0);
     let c = ch(DMA2, 3);
     wr(c + CH_CTRL, 0);
     wr(DMA2 + DMA_CLR, flags(3));
     wr(c + CH_PADDR, DAC_DHR12R1);
-    wr(c + CH_MADDR, DAC_BUF.as_ptr() as u32);
-    wr(c + CH_DTCNT, DAC_BUF.len() as u32);
+    wr(c + CH_MADDR, AUDIO_BUF.as_ptr() as u32);
+    wr(c + CH_DTCNT, (2 * BLOCK_DAC) as u32);
     wr(c + CH_CTRL, DMA_DTD_M2P | DMA_MINCM | DMA_LM | DMA_PWIDTH_16 | DMA_MWIDTH_16 | DMA_CHPL_HIGH | DMA_HDTIEN | DMA_FDTIEN);
     modify(c + CH_CTRL, 0, DMA_EN);
     // DAC1: channel 2 (the PA drive, `hal::pa`) left exactly as it is.
-    modify(DAC_CTRL, !DAC_CTRL_CH2_MASK, DAC_CTRL_EN1 | DAC_CTRL_TEN1 | DAC_CTRL_TSEL1_TMR6 | DAC_CTRL_D1OBDIS | DAC_CTRL_D1DMAEN);
+    super::modify_shared(DAC_CTRL, !DAC_CTRL_CH2_MASK, DAC_CTRL_EN1 | DAC_CTRL_TEN1 | DAC_CTRL_TSEL1_TMR6 | DAC_CTRL_D1OBDIS | DAC_CTRL_D1DMAEN);
     wr(TMR6 + TMR_CTRL1, 0);
     wr(TMR6 + TMR_DIV, 0);
     wr(TMR6 + TMR_PR, reload(DAC_HZ) - 1);
     wr(TMR6 + TMR_CTRL2, TMR_CTRL2_PTOS_OVF);
     wr(TMR6 + TMR_SWEVT, 1);
     MIC_INJECT.output(true, Mode::OutPp);
+    cortex_m::asm::dsb();
+    wr(NVIC_ICPR + 4 * (IRQ_DAC_DMA as u32 / 32), 1 << (IRQ_DAC_DMA % 32));
     irq::enable(IRQ_DAC_DMA, PRIO);
     wr(TMR6 + TMR_CTRL1, TMR_CTRL1_CNTEN);
 }
 
 /// Playback off: PC12 low first, then the timer, DMA and DAC1's channel.
-pub fn play_stop() {
+fn play_stop() {
     MIC_INJECT.write(false);
     wr(TMR6 + TMR_CTRL1, 0);
-    irq::disable(IRQ_DAC_DMA);
-    modify(ch(DMA2, 3) + CH_CTRL, DMA_EN, 0);
     // PWR-23: DAC channel 1 off (it was left on at mid-scale); channel 2, the PA drive (`hal::pa`), untouched.
     // DMA2 off unless the screen light's dither still uses it; TMR6 was stopped above (a beep starts it, clock
     // included, again).
-    modify(DAC_CTRL, DAC_CTRL_D1DMAEN | DAC_CTRL_TEN1 | DAC_CTRL_EN1, 0);
+    super::modify_shared(DAC_CTRL, DAC_CTRL_D1DMAEN | DAC_CTRL_TEN1 | DAC_CTRL_EN1, 0);
+    let outcome = stop_dma(DMA2, 3, IRQ_DAC_DMA);
+    if outcome == DmaStopOutcome::Wedged {
+        return;
+    }
+    DAC_HALF.reset();
     dma2_use(DMA2_PLAY, false);
-    modify(CRM_APB1EN, CRM_APB1_TMR6, 0);
+    super::modify_shared(CRM_APB1EN, CRM_APB1_TMR6, 0);
+    match outcome {
+        DmaStopOutcome::Clean => {
+            OWNER.end_playback(true);
+        }
+        DmaStopOutcome::Recovered => {
+            OWNER.force_release(DmaOwner::Playback, true);
+        }
+        DmaStopOutcome::Wedged => {}
+    }
 }
 
 /// DMA2 channel 3: a playback half has gone out and may be refilled.
 pub fn dac_isr() {
+    if !OWNER.owns(DmaOwner::Playback) {
+        return;
+    }
     let sts = rd(DMA2 + DMA_STS);
     wr(DMA2 + DMA_CLR, flags(3));
+    if sts & (half_flag(3) | (half_flag(3) >> 1)) == 0 {
+        return;
+    }
     DAC_HALF.signal(if sts & half_flag(3) != 0 { 0 } else { 1 });
 }
 
@@ -241,9 +412,9 @@ pub fn dac_isr() {
 /// doesn't answer within about 1 s.
 pub fn read_preempted(chan: u32) -> u16 {
     wr(ADC_PSQ, (chan & 0x1F) << 15);
-    modify(ADC_CTRL2, 7 << 12, ADC_CTRL2_PCTESEL_SW | ADC_CTRL2_PCTEN);
+    super::modify_shared(ADC_CTRL2, 7 << 12, ADC_CTRL2_PCTESEL_SW | ADC_CTRL2_PCTEN);
     modify(ADC_STS, ADC_STS_PCCE, 0);
-    modify(ADC_CTRL2, 0, ADC_CTRL2_PCSWTRG);
+    super::modify_shared(ADC_CTRL2, 0, ADC_CTRL2_PCSWTRG);
     let start = super::time::cycles();
     while rd(ADC_STS) & ADC_STS_PCCE == 0 {
         if super::time::cycles().wrapping_sub(start) > super::clock::sysclk_hz() {
@@ -252,6 +423,11 @@ pub fn read_preempted(chan: u32) -> u16 {
     }
     modify(ADC_STS, ADC_STS_PCCE, 0);
     (rd(ADC_PDT1) & 0xFFF) as u16
+}
+
+/// Whether a playback currently owns DAC1 (and TMR6): a tone must not take them.
+pub fn playback_busy() -> bool {
+    OWNER.owns(DmaOwner::Playback)
 }
 
 /// PWR-24.9: the capture's and the playback's sample timers for the new tree, those that are running (interrupts

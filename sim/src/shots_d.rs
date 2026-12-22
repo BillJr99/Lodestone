@@ -1,5 +1,5 @@
 //! Renders of group D's screens (system and modes) into `target/sim/`: setup's eight pages, the Extend TX
-//! warning, the PIN, About and its pages, the key test, the link screens, FM broadcast, HF mode, the alert and
+//! warning, the PIN, the read-only pages, the link screens, FM broadcast, HF mode, the alert and
 //! the menu's groups. Each is reached the way the radio reaches it (keys, or the hook the firmware calls).
 
 use ferrite_sim::fake;
@@ -149,11 +149,7 @@ pub fn run(scale: u32) {
     s.keys(&[D(1), D(9), D(5), D(0), Key::Menu]);
     (s.app.settings_mut().owner, s.app.settings_mut().boot_card) = keep;
 
-    // About and the read-only pages.
-    s.menu0(&[9, 8]);
-    s.save("about");
-    s.press(Key::Right, 80);
-    s.save("about-selftest");
+    // The read-only pages.
     for (d, name) in [
         (Dest::Calibration, "calibration"),
         (Dest::AdvSquelch, "adv-squelch"),
@@ -193,7 +189,7 @@ pub fn run(scale: u32) {
     s.keys(&[D(4), D(5), D(2), D(5)]);
     s.save("position-entry");
     s.home();
-    s.menu0(&[4, 5, 2]);
+    s.menu0(&[4, 4, 2]);
     s.keys(&[Key::Down, Key::Menu, D(0), D(5), D(3)]);
     s.save("location-codes");
     s.home();
@@ -205,20 +201,12 @@ pub fn run(scale: u32) {
     s.save("dtmf-memories");
     s.home();
 
-    // The key test after a few keys; MENU 0 9 1 2.
-    s.menu0(&[9, 1, 2]);
-    s.keys(&[Key::Up, D(5), Key::Exit]);
-    s.app.knob(1, s.t, &store);
-    s.press(Key::Star, 900);
-    s.save("key-test");
-    s.home();
-
-    // FM broadcast's settings (MENU 0 2 6; decision 352: a slot in the band is the receiver).
-    s.menu0(&[2, 6]);
+    // FM broadcast's settings (MENU 0 2 5; decision 352: a slot in the band is the receiver).
+    s.menu0(&[2, 5]);
     s.save("fm-menu");
     s.home();
 
-    // HF mode: the patch loading, the screen, its options, the recent list; and the Status page meanwhile.
+    // HF mode: the patch loading, the screen, its options, the recent list.
     s.menu0(&[3, 3]);
     s.run(700); // the fake radio streams the patch in about 2 s
     s.save("hf-loading");
@@ -232,9 +220,6 @@ pub fn run(scale: u32) {
     s.press(Key::Exit, 80);
     s.press(Key::Hash, 80); // the recent list (C18): group C's shot is "hf-recent"
     s.press(Key::Exit, 80);
-    s.press(Key::Menu, 800);
-    s.keys(&[D(0), D(0)]); // the full menu from HF options, then Status: HF keeps running underneath
-    s.save("status-hf");
     s.home();
 
     // A weather alert as in the Alert mock-up.

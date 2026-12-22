@@ -72,8 +72,6 @@ enum Fake {
     XbStopped(u8),
     /// Satellite mode (SAT-1): the downlink heard, and the uplink a key-up goes out on.
     Sat { up: Freq10 },
-    /// ACARS (ACARS-11): the VHF chip on this frequency.
-    Acars(Freq10),
 }
 
 /// Carriers the scope and counter "hear": frequency and level (dBm).
@@ -103,11 +101,16 @@ pub const STATIONS: [Station; 6] = [
 /// Three slots: A has a signal 3 s in every 10, B one for 2 s in every 25 (a watched slot opening), C scans.
 pub struct FakeRadio {
     pub live: LiveAll,
+    pub nearby_lease: u32,
+    managed_slots: u8,
+    managed_plan: Option<(Freq10, Region)>,
     /// No stations on the air (the simulators' LED demo: a dark screen stays dark).
     pub quiet: bool,
     /// The tone hint the fake reports (TSRCH-13): a slot and the tone word heard there, until that slot retunes
     /// or gets a new receive tone.
     pub hint: Option<(u8, u16)>,
+    /// Test-only per-slot receiver override `(rssi_dbm, squelch_open)` for host simulation fixtures.
+    pub test_rx: [Option<(i16, bool)>; 3],
     /// Beeps asked for (SND-3, SND-6): how many, the last one's tone and length, and the volume (0 7 5 2).
     pub beeps: u32,
     pub last_beep: (u16, u16),
@@ -157,6 +160,8 @@ pub struct FakeRadio {
     prio: u8,
     /// The APRS slot ([`RadioCmd::AprsSlot`]): other slots on its frequency defer to it (APRS-21.2).
     aprs_slot: u8,
+    /// APRS-21.2.1: the slots that deferred to the APRS slot in the last watch turn; a scan on one steps on, quiet.
+    deferred: u8,
     /// Quick mute (HOME-15): slots still received, never heard.
     mute: u8,
     /// Slots turned off (HOME-15.1): no chip, never heard.
@@ -173,14 +178,13 @@ pub struct FakeRadio {
     /// A slot on a NOAA / Weatheradio channel since this time (s): the fake decoder hears a SAME warning there.
     wx_since: Option<f32>,
     same: Option<SameDecoded>,
-    /// When the fake pager system last sent (seconds of fake time).
-    paged_at: f32,
     /// An APRS packet going out on this slot until this time (s): the TX LED and keyed state for a moment.
     burst: Option<(u8, f32)>,
     /// DTMF-3's timing ([`RadioCmd::DtmfTiming`]: ms, delay in 10 ms) and a dialled sequence being sent until this
     /// time (s), as the Radio task plays it.
     dtmf: (u8, u8),
     dialling: Option<f32>,
+    pub ssb_patch_ok: bool,
 }
 
 /// The fake decoder's warning, heard 8 s after a slot settles on a weather channel (162.400-162.550 MHz).
@@ -202,9 +206,12 @@ impl FakeRadio {
         path.rx(Rx::Bk(Sel::rx(live.slots[0].freq)), Cause::ActiveSlot, 0, &mut Steps::default()).ok();
         FakeRadio {
             live,
-            paged_at: 0.0,
+            nearby_lease: 0,
+            managed_slots: 0,
+            managed_plan: None,
             quiet: false,
             hint: None,
+            test_rx: [None; 3],
             beeps: 0,
             last_beep: (0, 0),
             last_chime: 0,
@@ -236,6 +243,7 @@ impl FakeRadio {
             monitor: 0,
             prio: 0,
             aprs_slot: 0,
+            deferred: 0,
             mute: 0,
             slot_off: 0,
             fm: 9_810,
@@ -248,6 +256,7 @@ impl FakeRadio {
             burst: None,
             dtmf: (100, 30),
             dialling: None,
+            ssb_patch_ok: true,
         }
     }
 
@@ -265,13 +274,30 @@ impl FakeRadio {
     /// Key up through the sequencer (TX-17): the app has checked already, so the fake keys wherever the
     /// hardware could (Extend TX, calibrated), with the sequencer's own refusals (the relay, the duty limit).
     fn key(&mut self, slot: u8, kind: Kind) {
+        let managed = slot < 3 && self.managed_slots & (1 << slot) != 0;
+        let plan = self.managed_plan.take();
+        if self.nearby_lease & ferrite_core::link::nearby::LEASE_GRANTED != 0
+            || managed != plan.is_some()
+            || managed && (kind != Kind::Voice || self.power[slot as usize] != 0)
+        {
+            self.live.tx.keyed = false;
+            self.live.tx.refused = Some(ferrite_core::txplan::Refusal::Locked);
+            self.live.tx.refusals = self.live.tx.refusals.wrapping_add(1);
+            return;
+        }
         let f = match self.mode {
             Fake::Hf { freq, .. } if slot == 3 => freq,
             Fake::Sat { up } if slot == 4 => up,
             _ => self.live.slots[slot as usize % 3].freq,
         };
+        let (tx, region) = plan.unwrap_or((f, Region::Us));
+        if managed && !ferrite_core::txplan::nearby_pair(f, tx, 0, region) {
+            self.live.tx.refused = Some(ferrite_core::txplan::Refusal::Locked);
+            self.live.tx.refusals = self.live.tx.refusals.wrapping_add(1);
+            return;
+        }
         let req = Req {
-            tx: f,
+            tx,
             rx: f,
             kind,
             person: kind == Kind::Voice,
@@ -281,8 +307,8 @@ impl FakeRadio {
             busy: false,
             hf_si: false,
             si_on: false,
-            region: Region::Us,
-            extend: true,
+            region,
+            extend: !managed,
             cal_ok: true,
             cal_window: true,
             batt_ok: true,
@@ -310,7 +336,12 @@ impl FakeRadio {
                 let s = &mut self.live.slots[slot as usize % 3];
                 (s.scanning, s.hits, s.skips) = (true, 0, 0);
             }
-            RadioCmd::TuneSlot { slot, freq } => {
+            RadioCmd::TuneSlot { slot, freq } | RadioCmd::TuneManaged { slot, freq } => {
+                if matches!(c, RadioCmd::TuneManaged { .. }) {
+                    self.managed_slots |= 1 << slot;
+                } else {
+                    self.managed_slots &= !(1 << slot);
+                }
                 self.hint = self.hint.filter(|h| h.0 != slot); // TSRCH-14
                 let s = &mut self.live.slots[slot as usize % 3];
                 s.freq = freq;
@@ -319,6 +350,13 @@ impl FakeRadio {
                 self.scans[slot as usize % 3].stop();
                 self.rx_path();
             }
+            RadioCmd::NearbyCheck { freq, token } if self.nearby_lease == 0 => {
+                let valid = !self.live.tx.keyed
+                    && ferrite_core::txplan::check(freq, ferrite_core::txplan::Region::Us, false).is_ok();
+                self.nearby_lease = u32::from(token)
+                    | if valid { ferrite_core::link::nearby::LEASE_GRANTED } else { 0 };
+            }
+            RadioCmd::NearbyRelease(token) if self.nearby_lease as u16 == token => self.nearby_lease = 0,
             RadioCmd::Active(a) => {
                 self.active = a % 3;
                 self.rx_path();
@@ -371,7 +409,12 @@ impl FakeRadio {
             RadioCmd::SlotParam { slot, param: ferrite_core::msg::Param::Power, value } => self.power[slot as usize % 4] = value.clamp(0, 2) as u8,
             RadioCmd::PauseWatch(secs) => {
                 let now = self.ms();
-                self.watcher.pause(now, secs);
+                self.watcher.pause(now, secs, 1 << (self.live.tx.slot as usize % 3)); // WATCH-16.3 (upstream `d2f54150`)
+            }
+            RadioCmd::TxPlan { tx, region, .. } => {
+                self.managed_plan = (region & 0x80 != 0).then(|| {
+                    (tx, Region::ALL.get((region & 0x7f) as usize).copied().unwrap_or(Region::Other))
+                });
             }
             RadioCmd::Transmit { slot, on: true } => self.key(slot, Kind::Voice),
             RadioCmd::Transmit { on: false, .. } | RadioCmd::TxCut { .. } => self.unkey(),
@@ -468,8 +511,7 @@ impl FakeRadio {
                 }
             }
             RadioCmd::Crossband(None) => self.set(Fake::Off),
-            RadioCmd::SatRx(0) | RadioCmd::AcarsRx(0) => self.set(Fake::Off),
-            RadioCmd::AcarsRx(f) => self.set(Fake::Acars(f)),
+            RadioCmd::SatRx(0) => self.set(Fake::Off),
             RadioCmd::SatRx(_) if !matches!(self.mode, Fake::Sat { .. }) => self.set(Fake::Sat { up: 0 }),
             RadioCmd::SatUp(f) => {
                 if let Fake::Sat { up } = &mut self.mode {
@@ -481,7 +523,9 @@ impl FakeRadio {
                 self.beeps += 1;
                 self.last_beep = (hz, ms);
             }
-            RadioCmd::Chime { sound, .. } if !self.live.tx.keyed => self.last_chime = sound,
+            RadioCmd::Chime { sound, .. } if !self.live.tx.keyed => {
+                self.last_chime = sound;
+            }
             RadioCmd::BeepVol(v) => self.beep_vol = v,
             RadioCmd::Vox { level, tail } => self.vox = (level, tail),
             RadioCmd::VoxScreen(_) => {}
@@ -497,26 +541,6 @@ impl FakeRadio {
     /// UI task gets the same from the DSP task over a channel).
     pub fn take_same(&mut self) -> Option<SameDecoded> {
         self.same.take()
-    }
-
-    /// The fake pager system (DEC-4): while the pager decoder is wanted, a page every 20 s, in turn from a
-    /// short list (text, numeric, tone only), as the DSP task's decoder would hand them to the UI task.
-    pub fn take_page(&mut self, wanted: bool) -> Option<ferrite_core::decoders::Page> {
-        use ferrite_core::decoders::{Page, PAGE_TEXT};
-        const PAGES: [(u32, u16, u8, &[u8]); 3] =
-            [(1_234_567, 1200, 3, b"STN 4 RESPOND MVC HWY 417 EB AT KM 120"), (1_234_570, 512, 0, b"5551234"), (1_234_571, 2400, 2, b"")];
-        if !wanted {
-            self.paged_at = self.now;
-            return None;
-        }
-        if self.now - self.paged_at < 20.0 {
-            return None;
-        }
-        self.paged_at = self.now;
-        let (capcode, baud, function, text) = PAGES[(self.now / 20.0) as usize % PAGES.len()];
-        let mut p = Page { capcode, baud, function, numeric: function == 0, len: text.len() as u8, text: [0; PAGE_TEXT] };
-        p.text[..text.len()].copy_from_slice(text);
-        Some(p)
     }
 
     /// While a slot sits on a weather channel, a warning comes 8 s in (once per visit).
@@ -629,7 +653,6 @@ impl FakeRadio {
                 let rssi = -97 + ((t * 0.9).sin() * 9.0) as i16;
                 ModeLive::Sat { rssi, open: rssi > -100 }
             }
-            Fake::Acars(freq) => ModeLive::Acars { freq, rssi: -110, open: false },
         };
         // Transmit: speech, the mic level wandering 30-85%.
         if self.live.tx.keyed {
@@ -708,7 +731,7 @@ impl FakeRadio {
                 return (false, 0.0);
             }
             if s.scanning {
-                return (scan_carrier(s.freq), -79.0 + (t * 3.1).sin() * 5.0);
+                return (scan_carrier(s.freq, t), -79.0 + (t * 3.1).sin() * 5.0);
             }
             if sq0 & 1 << i != 0 {
                 return (true, -121.0 + (t * 0.9 + i as f32).sin() * 2.0);
@@ -738,11 +761,13 @@ impl FakeRadio {
         if let ModeLive::Fm { heard, .. } = &mut self.live.mode {
             *heard = turn && !bmuted;
         }
-        self.live.bcast_heard = self.fm_t0.is_some() && turn && !bmuted;
-        // Scans step only while their slot has a chip.
+        self.live.set_bcast_heard(self.fm_t0.is_some() && turn && !bmuted);
+        // Scans step only while their slot has a chip, or deferred to the APRS slot in the last turn (APRS-21.2.1,
+        // ferrite#487): that one steps on as a quiet stop, like the radio task.
         for i in 0..3 {
-            if self.live.slots[i].scanning && out.chip.contains(&Some(i as u8)) {
-                let open = self.on_chip.contains(&Some(i as u8)) && carrier(i, &self.live.slots[i]).0;
+            let deferred = self.deferred & 1 << i != 0;
+            if self.live.slots[i].scanning && (deferred || out.chip.contains(&Some(i as u8))) {
+                let open = !deferred && self.on_chip.contains(&Some(i as u8)) && carrier(i, &self.live.slots[i]).0;
                 let o = if self.chans.is_on(i) {
                     self.chans.tick(i, &mut self.scans[i], now, open)
                 } else {
@@ -752,6 +777,7 @@ impl FakeRadio {
             }
         }
         self.live.set_want(self.chans.want(&self.scans));
+        self.deferred = out.defer;
         self.on_chip = out.chip;
         let relay = |f: Freq10| Sel::rx(f).relay();
         let active_relay = relay(self.live.slots[self.active as usize].freq);
@@ -763,6 +789,12 @@ impl FakeRadio {
             s.rssi_raw = if on { level as i16 } else { s.rssi }; // SQL-12.1
             s.relay = out.cancelled && self.watch & 1 << i != 0 && relay(s.freq) != active_relay; // WATCH-11
             s.heard_tone = self.hint.filter(|h| h.0 as usize == i).map_or(0, |h| h.1);
+            if let Some((rssi, open)) = self.test_rx[i] {
+                s.rssi = rssi;
+                s.rssi_raw = rssi;
+                s.squelch_open = open;
+                s.carrier = open;
+            }
         }
     }
 }
@@ -793,9 +825,11 @@ fn scan_pos(f: Freq10) -> u16 {
     (f.saturating_sub(r.lo) / SCAN_STEP) as u16
 }
 
-/// Scanned carriers: one every 40 steps of a band (a stop every few seconds of scanning).
-fn scan_carrier(f: Freq10) -> bool {
-    scan_pos(f) % 40 == 20
+/// Scanned carriers: one every 40 steps of a band (a stop every few seconds of scanning), each on 4 s in every 16
+/// (its own phase), so the carrier drops and a timed resume of up to 10 s goes on before it comes back (SCAN-5.1).
+fn scan_carrier(f: Freq10, t: f32) -> bool {
+    let p = scan_pos(f);
+    p % 40 == 20 && (t + (p / 40) as f32 * 5.3) % 16.0 < 4.0
 }
 
 /// The crossband repeater's past in the simulators (shown as 1 h 12 m in): the strip's earlier columns.
@@ -827,13 +861,15 @@ pub fn device_at(secs: u64) -> Device {
         // SBAR-23, SELF-9.1, SELF-9.2: sample numbers, as the radio's (the simulator has no stack to paint or idle to count)
         stack_free: 52_000,
         ram_statics: 30_272,
+        decoder_gap_ms: 0,
         cpu_pct: Some(6),
         cpu_speeds: [None; 3],
         audio: [0; 6],
-        decode: [0; 18],
+        decode: [0; 19],
         restart: [0; 2],
         spkmic: false,
         tx_built: true, // the fake radio transmits (into nothing)
+        nearby_lease: 0,
         bench: cfg!(feature = "bench"),
         selftest: SelfTest {
             uid: [0x3F2A_91C0, 0x7D44_0E18, 0xA2B6_5C93], // SELF-8: a sample
@@ -851,8 +887,11 @@ pub fn device_at(secs: u64) -> Device {
             battery_trim: 0,
             store: 1, // LINK-19.6: mounted
         },
-        link: LinkLive { cable: true, baud_100: 9216, write_pct: None },
+        link: LinkLive { cable: true, baud_100: 9216, write_pct: None, cat_rem_s: 0 },
         mcu: Default::default(), // PWR-26.6: no MCU clock in the simulator ("Not measured", `mcu=0`)
+        audio_dma_fails: 0,
+        audio_dma_recovered: 0,
+        audio_dma_wedged: false,
     }
 }
 

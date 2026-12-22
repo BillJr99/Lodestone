@@ -19,6 +19,7 @@
 //!   nothing about connects (it is a transparent bridge, LINK-25), so silence is the only sign the phone left.
 //!   Its terminal closes, its link session starts over, and the PIN it gave ends with it.
 
+use crate::cat::{CatPort, CatSession, CAT_BUSY_BT, CAT_BUSY_CABLE};
 use crate::chan::ChannelStore;
 use crate::link::{self, Route, Session};
 use crate::term::{Sink, Term};
@@ -57,6 +58,8 @@ pub enum To {
     Link(Port),
     /// The KISS TNC has this port (KISS-6): the caller's KISS decoder.
     Kiss,
+    /// Dedicated FT-817 CAT stream on this port.
+    Cat(Port),
     /// The cable holds the terminal: a Bluetooth terminal byte, dropped.
     Drop,
 }
@@ -89,11 +92,14 @@ pub struct Ports {
     ui: ferrite_core::liveview::Track,
     ui_owner: Option<usize>,
     /// LINK-51: the one compression block, for the first session that asks (2.6 KB of windows, 0.5 KB of frames).
+    #[cfg(not(feature = "compact-link"))]
     z: link::z::Zip,
     /// LINK-13.4: when the last receive-audio frame (a block or a keep-alive) went, and blocks not sent for want of
     /// room in the cable's send ring.
     audio_at: u32,
     audio_noroom: u32,
+    /// Dedicated single-port FT-817 CAT session.
+    cat: CatSession,
 }
 
 /// LINK-13.4: a keep-alive this often while nothing is heard (the PC knows the stream is still there).
@@ -109,7 +115,10 @@ impl Ports {
     pub const fn new() -> Self {
         let mut bt = Session::new(false);
         bt.set_max_baud(0); // LINK-15.1: Bluetooth's `BAUD` takes only the module's two rates
-        Ports { term: Term::new(), links: [Session::new(true), bt], owner: Port::Cable, bt_last: 0, bt_seen: false, cable_last: None, dropped: 0, dbg: None, now: 0, ui: ferrite_core::liveview::Track::new(), ui_owner: None, z: link::z::Zip::new(), audio_at: 0, audio_noroom: 0 }
+        Ports { term: Term::new(), links: [Session::new(true), bt], owner: Port::Cable, bt_last: 0, bt_seen: false, cable_last: None, dropped: 0, dbg: None, now: 0, ui: ferrite_core::liveview::Track::new(), ui_owner: None,
+            #[cfg(not(feature = "compact-link"))]
+            z: link::z::Zip::new(),
+            audio_at: 0, audio_noroom: 0, cat: CatSession::new() }
     }
 
     /// LINK-13.4: blocks not sent for want of room in the cable's send ring (the bench's readback).
@@ -168,17 +177,62 @@ impl Ports {
 
     /// `port` takes another byte now (TERM-4, TERM-13: a whole line or frame waits for the store).
     pub fn ready_for(&self, port: Port) -> bool {
-        self.links[port.i()].ready() && (self.owner != port || self.term.ready())
+        self.cat.ready_for(port == Port::Bt)
+            && self.links[port.i()].ready()
+            && (self.owner != port || self.term.ready())
     }
 
     /// Both ports take another byte now.
     pub fn ready(&self) -> bool {
-        self.term.ready() && self.links.iter().all(|l| l.ready())
+        !self.cat.has_reply() && self.term.ready() && self.links.iter().all(|l| l.ready())
     }
 
     /// The terminal or a session has work waiting: poll again soon.
     pub fn busy(&self) -> bool {
-        self.term.busy() || !self.ready() || self.links.iter().any(|l| l.events_waiting())
+        self.cat.has_reply() || self.term.busy() || !self.ready() || self.links.iter().any(|l| l.events_waiting())
+    }
+
+    /// Include zero-record write sessions and fragmented requests, independent of visible progress.
+    pub fn programming_active(&self) -> bool {
+        self.links.iter().any(Session::writing)
+    }
+
+    fn port_busy(&self, now: u32) -> u8 {
+        let cable = self.links[0].active(now) || (self.term.on() && self.owner == Port::Cable);
+        let bt = self.links[1].active(now) || (self.term.on() && self.owner == Port::Bt);
+        (if cable { CAT_BUSY_CABLE } else { 0 }) | (if bt { CAT_BUSY_BT } else { 0 })
+    }
+
+    /// Remaining seconds before CAT inactivity release (0 when inactive).
+    pub fn cat_remaining_s(&self, app: &App, now: u32) -> u16 {
+        self.cat.remaining_s(app, now)
+    }
+
+    /// Pending partial CAT frame bytes in the parser (for host tests).
+    pub fn cat_pending_bytes(&self) -> usize {
+        self.cat.pending_bytes()
+    }
+
+    /// True while the CAT parser is latched in framing-loss desync waiting for idle timeout.
+    pub const fn cat_desynced(&self) -> bool {
+        self.cat.is_desynced()
+    }
+
+    /// Clears partial CAT state when `port` suffers a framing/overrun error or transport power-off.
+    pub fn cat_transport_error(&mut self, app: &App, port: Port) {
+        let match_app = match port {
+            Port::Cable => app.cat_port() == CatPort::Cable,
+            Port::Bt => app.cat_port() == CatPort::Bt,
+        };
+        if match_app || self.cat.owns(port == Port::Bt) {
+            self.cat.reset();
+        }
+    }
+
+    /// Synchronizes CAT ownership with current lock, PIN, Bluetooth, KISS, and inactivity state.
+    pub fn sync_cat(&mut self, app: &mut App, now: u32) {
+        let busy = self.port_busy(now);
+        self.cat.sync(app, busy, now);
     }
 
     /// The terminal moves to `port`: a fresh one (the other port's closes).
@@ -204,6 +258,11 @@ impl Ports {
         if kiss {
             return To::Kiss;
         }
+        let cat_match = matches!((app.cat_port(), port), (CatPort::Cable, Port::Cable) | (CatPort::Bt, Port::Bt));
+        if cat_match {
+            let valid = !app.locked() && (port != Port::Bt || (app.bt_on() && !app.pin_required()));
+            return if valid { To::Cat(port) } else { To::Drop };
+        }
         let mode = if port == Port::Cable { app.set.cable_port } else { 0 };
         match link::route(mode, self.links[port.i()].active(now), b) {
             Route::Link => To::Link(port),
@@ -225,11 +284,21 @@ impl Ports {
     pub fn feed<S: ChannelStore>(&mut self, app: &mut App, store: &S, dev: &Device, live: &LiveAll, to: To, b: u8, now: u32) {
         match to {
             To::Term => self.term.feed(app, b, now, store, dev, live),
+            #[cfg(not(feature = "compact-link"))]
             To::Link(p) if self.z.owner == Some(p.i()) => {
                 let s = &mut self.links[p.i()];
                 self.z.take(b, &mut |c| s.feed(c, now)); // LINK-51: decoded, then the session's as ever
             }
             To::Link(p) => self.links[p.i()].feed(b, now),
+            To::Cat(p) => {
+                let busy = self.port_busy(now);
+                self.cat.sync(app, busy, now);
+                let owns = matches!((app.cat_port(), p), (CatPort::Cable, Port::Cable) | (CatPort::Bt, Port::Bt));
+                if owns {
+                    let other_writing = self.links[0].writing() || self.links[1].writing();
+                    self.cat.feed(app, store, live, other_writing, b, now);
+                }
+            }
             To::Kiss | To::Drop => {}
         }
     }
@@ -239,12 +308,19 @@ impl Ports {
     #[allow(clippy::too_many_arguments)]
     pub fn poll<S: ChannelStore>(&mut self, app: &mut App, store: &S, dev: &Device, live: &LiveAll, now: u32, cable: &mut impl Sink, bt: &mut impl Sink) {
         self.now = now;
-        if self.bt_seen && (now.wrapping_sub(self.bt_last) >= BT_IDLE_MS || !app.set.bt) {
+        if self.bt_seen && (now.wrapping_sub(self.bt_last) >= BT_IDLE_MS || !app.bt_on()) {
             self.bt_seen = false;
             if self.owner == Port::Bt {
                 self.switch(Port::Cable);
             }
             self.links[1].set_port(false, 0); // LINK-29: the next connection starts over (its PIN too)
+        }
+        let busy = self.port_busy(now);
+        self.cat.sync(app, busy, now);
+        match app.cat_port() {
+            CatPort::Cable => self.cat.poll(cable, now),
+            CatPort::Bt => self.cat.poll(bt, now),
+            CatPort::Off => {}
         }
         self.term.set_pin_needed(self.owner == Port::Bt && app.pin_required());
         match self.owner {
@@ -255,32 +331,40 @@ impl Ports {
         let writing = [self.links[0].writing(), self.links[1].writing()];
         self.links[0].set_other_writing(writing[1]);
         self.links[1].set_other_writing(writing[0]);
-        // LINK-51: the block's owner gives it back when its session ends or goes quiet; it is free for whoever asks.
-        if let Some(o) = self.z.owner.filter(|&o| !self.links[o].lz || !self.links[o].active(now)) {
-            self.links[o].lz = false;
-            self.z.owner = None;
-            self.z.reset();
-        }
-        for i in 0..2 {
-            self.links[i].lz_free = self.z.owner.is_none_or(|o| o == i);
-        }
-        let z = &mut self.z;
-        if z.owner == Some(0) {
-            self.links[0].poll(app, store, dev, live, now, &mut link::z::ZOut { z, inner: cable });
-        } else {
-            self.links[0].poll(app, store, dev, live, now, cable);
-        }
-        let z = &mut self.z;
-        if z.owner == Some(1) {
-            self.links[1].poll(app, store, dev, live, now, &mut link::z::ZOut { z, inner: bt });
-        } else {
-            self.links[1].poll(app, store, dev, live, now, bt);
-        }
-        for i in 0..2 {
-            if self.links[i].lz && self.z.owner.is_none() {
-                self.z.owner = Some(i); // its HELLO answer has gone, plain: both ends start from here
+        #[cfg(not(feature = "compact-link"))]
+        {
+            // LINK-51: the block's owner gives it back when its session ends or goes quiet; it is free for whoever asks.
+            if let Some(o) = self.z.owner.filter(|&o| !self.links[o].lz || !self.links[o].active(now)) {
+                self.links[o].lz = false;
+                self.z.owner = None;
                 self.z.reset();
             }
+            for i in 0..2 {
+                self.links[i].lz_free = self.z.owner.is_none_or(|o| o == i);
+            }
+            let z = &mut self.z;
+            if z.owner == Some(0) {
+                self.links[0].poll(app, store, dev, live, now, &mut link::z::ZOut { z, inner: cable });
+            } else {
+                self.links[0].poll(app, store, dev, live, now, cable);
+            }
+            let z = &mut self.z;
+            if z.owner == Some(1) {
+                self.links[1].poll(app, store, dev, live, now, &mut link::z::ZOut { z, inner: bt });
+            } else {
+                self.links[1].poll(app, store, dev, live, now, bt);
+            }
+            for i in 0..2 {
+                if self.links[i].lz && self.z.owner.is_none() {
+                    self.z.owner = Some(i); // its HELLO answer has gone, plain: both ends start from here
+                    self.z.reset();
+                }
+            }
+        }
+        #[cfg(feature = "compact-link")]
+        {
+            self.links[0].poll(app, store, dev, live, now, cable);
+            self.links[1].poll(app, store, dev, live, now, bt);
         }
         // LINK-46, LINK-47: events for subscribed sessions; the Live View to the newest subscription's port.
         for i in 0..2 {
@@ -297,17 +381,25 @@ impl Ports {
         let ui = &mut self.ui;
         let owner = self.ui_owner;
         let [c, b] = &mut self.links;
-        let z = &mut self.z;
-        let zo = z.owner;
-        if zo == Some(0) {
-            c.events(app, store, dev, live, now, if owner == Some(0) { Some(&mut *ui) } else { None }, &mut link::z::ZOut { z, inner: cable });
-        } else {
-            c.events(app, store, dev, live, now, if owner == Some(0) { Some(&mut *ui) } else { None }, cable);
+        #[cfg(not(feature = "compact-link"))]
+        {
+            let z = &mut self.z;
+            let zo = z.owner;
+            if zo == Some(0) {
+                c.events(app, store, dev, live, now, if owner == Some(0) { Some(&mut *ui) } else { None }, &mut link::z::ZOut { z, inner: cable });
+            } else {
+                c.events(app, store, dev, live, now, if owner == Some(0) { Some(&mut *ui) } else { None }, cable);
+            }
+            let z = &mut self.z;
+            if zo == Some(1) {
+                b.events(app, store, dev, live, now, if owner == Some(1) { Some(ui) } else { None }, &mut link::z::ZOut { z, inner: bt });
+            } else {
+                b.events(app, store, dev, live, now, if owner == Some(1) { Some(ui) } else { None }, bt);
+            }
         }
-        let z = &mut self.z;
-        if zo == Some(1) {
-            b.events(app, store, dev, live, now, if owner == Some(1) { Some(ui) } else { None }, &mut link::z::ZOut { z, inner: bt });
-        } else {
+        #[cfg(feature = "compact-link")]
+        {
+            c.events(app, store, dev, live, now, if owner == Some(0) { Some(&mut *ui) } else { None }, cable);
             b.events(app, store, dev, live, now, if owner == Some(1) { Some(ui) } else { None }, bt);
         }
     }
@@ -381,18 +473,30 @@ impl Ports {
         self.links[port.i()].active(now)
     }
 
+    /// The port carries binary bytes now, a link session's frames or KISS (KISS-6.2, decision 517): no XON/XOFF
+    /// goes into it (TERM-13.1, LINK-23), and a 0x11 or 0x13 from it is data.
+    pub fn binary(&self, app: &App, port: Port, now: u32) -> bool {
+        let kiss = match port {
+            Port::Cable => app.set.kiss_on_cable(),
+            Port::Bt => app.set.kiss_on_bt(),
+        };
+        kiss || self.link_on(port, now)
+    }
+
     /// A Bluetooth device is connected, as far as the radio can tell: Bluetooth is on and the device has sent
     /// something within [`BT_IDLE_MS`] (the status bar's icon, SBAR).
     pub fn bt_connected(&self, app: &App, now: u32) -> bool {
-        app.set.bt && self.bt_seen && now.wrapping_sub(self.bt_last) < BT_IDLE_MS
+        app.bt_on() && self.bt_seen && now.wrapping_sub(self.bt_last) < BT_IDLE_MS
     }
 
     /// PWR-26.2: a live session, for the MCU clock: a link session active on either port (a frame within
-    /// `link::ACTIVE_MS`), or a byte (terminal, link or KISS) from the cable, or from a connected Bluetooth device,
+    /// `link::ACTIVE_MS`), an active CAT port, or a byte (terminal, link or KISS) from the cable, or from a connected Bluetooth device,
     /// within `clocktree::LINK_MS`.
     pub fn live(&self, app: &App, now: u32) -> bool {
         use ferrite_core::clocktree::LINK_MS;
-        self.links.iter().any(|l| l.active(now))
+        app.cat_port() != CatPort::Off
+            || self.cat.active()
+            || self.links.iter().any(|l| l.active(now))
             || self.cable_last.is_some_and(|t| now.wrapping_sub(t) < LINK_MS)
             || self.bt_connected(app, now) && now.wrapping_sub(self.bt_last) < LINK_MS
     }

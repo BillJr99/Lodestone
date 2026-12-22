@@ -214,23 +214,35 @@ def bt_text(port, send, wait=0.6):
 ESC_SEQ = re.compile(r"\x1b(\[[0-9;?]*[A-Za-z]|[78()=>][0-9A-Za-z]?)")
 
 
-def bt_until(port, send, want, wait=4.0):
-    """Send, then read until every string in `want` shows in the text with the VT100 escapes taken out (Bluetooth
-    sends in paced bursts, so a whole terminal screen takes a few seconds); returns that plain text."""
+def terminal_opened(text):
+    """The terminal's first screen, as either kind of build draws it: with the full-screen pages (bench, bring-up and the
+    simulator) the top line names the version and the port and the banner offers the menu (TERM-11, TERM-20); without
+    them (tx-bench and the release images, crates/ferrite-app/src/term/line.rs) one banner line names the version and
+    asks for a command. Both strings are the radio's own: tools/tests/test_uitest_bluetooth.py checks them there."""
+    return f"Ferrite {VERSION}" in text and (all(w in text for w in PAGES_BANNER) or LINE_BANNER in text)
+
+
+PAGES_BANNER = ("bluetooth", "Press Enter for the menu")
+LINE_BANNER = "type a command and Enter"
+
+
+def bt_until(port, send, done, wait=4.0):
+    """Send, then read until `done` takes the text with the VT100 escapes taken out (Bluetooth sends in paced bursts,
+    so a whole terminal screen takes a few seconds); returns that plain text."""
     port.write(send)
     end, out = time.time() + wait, b""
     while time.time() < end:
         out += port.read()
         plain = ESC_SEQ.sub("", out.decode("ascii", "replace"))
-        if all(w in plain for w in want):
+        if done(plain):
             break
     return ESC_SEQ.sub("", out.decode("ascii", "replace"))
 
 
 @test("LINK-25", "TERM-4.3", needs=("bt",), pages=("Home", "Scan"))
 def bt_terminal_and_link(t):
-    """HELLO and INFO answer over Bluetooth; Enter there opens the terminal (its header says bluetooth), which
-    runs commands; a scan keeps stepping while the terminal is open (the cable's readback shows the slot moving).
+    """HELLO and INFO answer over Bluetooth; Enter there opens the terminal (its pages, or the plain
+    command line where a build leaves them out), which runs commands; a scan keeps stepping while the terminal is open (the cable's readback shows the slot moving).
     On a bench build `bt stat` shows bytes both ways and no framing errors."""
     t.need(t.get("0 9 3 1") == "Off", "a PIN lock is on")
     raw = t.bt_port()
@@ -240,9 +252,8 @@ def bt_terminal_and_link(t):
         t.keys("SIDE2")
         t.home()  # the scan goes on; home's card shows where it is
     try:
-        want = (f"Ferrite {VERSION}", "bluetooth", "Press Enter for the menu")
-        head = bt_until(raw, b"\x03\r", want)  # the top line names the port; the banner under it (TERM-11, TERM-20)
-        t.check(all(w in head for w in want), "Enter on Bluetooth: the terminal's top line and banner", head[-300:])
+        head = bt_until(raw, b"\x03\r", terminal_opened)
+        t.check(terminal_opened(head), "Enter on Bluetooth: the terminal's first screen", head[-300:])
         steps = set()
         end = time.time() + 4
         while time.time() < end:

@@ -1,6 +1,6 @@
 //! The settings and slots: two copies, A and B, one sector each. Each save is added after the last record in the
 //! sector in use; when it has no room, the other sector is erased and the record starts it (decision 377: six
-//! saves to an erase at today's 586-byte payload, against one before). Mount uses the newest valid record of either. A power cut at any
+//! saves to an erase at today's 610-byte payload, against one before). Mount uses the newest valid record of either. A power cut at any
 //! byte leaves the record before it whole: a cut append is a record whose CRC fails, read past; a cut erase leaves
 //! the other sector, which holds the newest.
 //!
@@ -15,11 +15,20 @@ use ferrite_core::layout::SETTINGS;
 
 const MAGIC: u16 = 0x4153; // "SA"
 const HEAD: u32 = 8;
-/// The largest payload: the settings' length (2), the settings and the slots (586 bytes now). 1 KB of each 4 KB
+/// The largest payload: the settings' length (2), the settings and the slots (610 bytes now). 1 KB of each 4 KB
 /// copy's sector, so settings can grow for a long while; the RAM it costs is the store's one save buffer (the
 /// Storage task writes straight from it). A record over 532 bytes is refused by firmware from before Oct 7, 2026,
 /// which then starts from defaults: a downgrade only.
 pub const MAX_PAYLOAD: usize = 1024;
+/// ferrite#521: the payload this firmware writes, exactly: the settings and slots (608 bytes) plus the Nearby
+/// ownership trailer a save appends when it owns channels (`nearby::LEN`, 20 bytes). Every field is a fixed width,
+/// so the length never depends on the values. The store's save buffer is this long, not [`MAX_PAYLOAD`], which
+/// stays the most a read accepts (records from other versions; the format is unchanged). A field added to the
+/// settings or the slots fails `save_buffer_fits_the_payload` (store.rs) until this grows with it.
+pub const SAVE_LEN: usize = 628;
+const _: () = assert!(SAVE_LEN <= MAX_PAYLOAD);
+/// The same buffer carries a Nearby apply's two channel records (`nearby_apply`).
+const _: () = assert!(SAVE_LEN >= 2 * crate::records::CH_LEN);
 const COPIES: [u32; 2] = [SETTINGS.start, SETTINGS.start + crate::SECTOR];
 
 /// The copy in use: where its payload is, how long it is, its counter.
@@ -93,9 +102,45 @@ pub async fn save<N: Nor>(f: &Flash<N>, payload: &[u8]) -> Result {
     save_to(f, COPIES, payload).await
 }
 
+/// Latest valid payload in each physical settings sector, for ownership records.
+pub(crate) fn latest_copies<N: Nor>(f: &Flash<N>) -> Result<[Option<Saved>; 2]> {
+    Ok([
+        read_copy(f, COPIES[0], MAX_PAYLOAD)?.newest,
+        read_copy(f, COPIES[1], MAX_PAYLOAD)?.newest,
+    ])
+}
+
+/// Recognizes an ownership trailer even when its enclosing record failed CRC validation.
+pub(crate) fn has_trailer<N: Nor>(f: &Flash<N>, magic: [u8; 4], trailer_len: u32) -> Result<bool> {
+    for base in COPIES {
+        let mut off = 0;
+        while off + HEAD + TAIL <= crate::SECTOR {
+            let mut header = [0; HEAD as usize];
+            f.raw_read(base + off, &mut header)?;
+            let len = u32::from(u16_at(&header, 2));
+            if u16_at(&header, 0) != MAGIC || len > MAX_PAYLOAD as u32 || off + HEAD + len + TAIL > crate::SECTOR {
+                break;
+            }
+            if len >= trailer_len {
+                let mut prefix = [0; 4];
+                f.raw_read(base + off + HEAD + len - trailer_len, &mut prefix)?;
+                if prefix == magic {
+                    return Ok(true);
+                }
+            }
+            off += HEAD + len + TAIL;
+        }
+    }
+    Ok(false)
+}
+
 /// Saves `payload` as the newest record in `copies`: after the last one in the sector in use, or at the start of
 /// the other sector, erased first, when it doesn't fit (or the rest of the sector isn't blank).
 pub async fn save_to<N: Nor>(f: &Flash<N>, copies: [u32; 2], payload: &[u8]) -> Result {
+    save_record(f, copies, payload).await
+}
+
+async fn save_record<N: Nor>(f: &Flash<N>, copies: [u32; 2], payload: &[u8]) -> Result {
     let max = payload.len().max(MAX_PAYLOAD);
     let (a, b) = (read_copy(f, copies[0], max)?, read_copy(f, copies[1], max)?);
     // The sector in use holds the newest record (B on a tie never happens: counts only grow).

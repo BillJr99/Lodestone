@@ -133,7 +133,7 @@ fn aprs_settings_record() {
     new[fx] = 64;
     // Protocol 4 (decision 347): every MENU 0 5 value is in the record, read and written.
     let v2 = super::APRS_V1;
-    (new[v2], new[v2 + 1], new[v2 + 2], new[v2 + 3]) = (2, 3, 50, 1); // sound, symbol, TX delay, TX level
+    (new[v2], new[v2 + 1], new[v2 + 2], new[v2 + 3]) = (2, 3, 50, 1); // sound, symbol, TX delay, Deviation
     new[v2 + 4..v2 + 4 + 9].copy_from_slice(b"Ferrite!!");
     let end = v2 + 4 + crate::aprs::COMMENT_LEN;
     (new[end], new[end + 1], new[end + 2]) = (2, 3, 1); // ambiguity, Mic-E, telemetry
@@ -179,9 +179,11 @@ fn aprs_settings_record() {
     b[t] = 4;
     assert_eq!(pc.aprs_write(&b).0, Status::Invalid as u8, "text rate past every 8th");
     b[t] = 2;
-    // APRS-13.6 (0.9.6): message retries, the record's last byte; a record without it (0.9.5's Console) keeps them
+    // APRS-13.6 (0.9.6): message retries, after the text rate since 0.9.7's position format; a record without
+    // it (0.9.5's Console) keeps them
     let r = crate::link::APRS_RETRIES_AT;
-    assert_eq!((r, b.len()), (t + 1, r + 1));
+    assert_eq!((r, b.len()), (t + 1, r + 2));
+    assert_eq!(b[r + 1], 0, "0.9.7's position format, uncompressed by default");
     assert_eq!(b[r], crate::aprs::RETRIES_DEFAULT, "four by default");
     b[r] = 0; // off: sent once
     assert_eq!(pc.aprs_write(&b).0, 0);
@@ -192,6 +194,52 @@ fn aprs_settings_record() {
     assert_eq!((pc.app.aprs_cfg().text_every, pc.app.aprs_cfg().retries), (1, 0), "its text rate taken, the retries kept");
     b[r] = 5;
     assert_eq!(pc.aprs_write(&b).0, Status::Invalid as u8, "retries past 4");
+}
+
+/// 0 5 5 7 (0.9.7): the position format at the record's end. A record from 0.9.6 (without it) keeps the radio's
+/// format; Mic-E on (`mic_e > 0`) still reads as Mic-E. Compressed needs an exact position and Mic-E a status.
+#[test]
+fn aprs_record_carries_position_format() {
+    let mut pc = Pc::new(true);
+    let f = super::APRS_FMT_AT;
+    let mic = super::APRS_V1 + 4 + crate::aprs::COMMENT_LEN + 1;
+    let amb = mic - 1;
+    let mut b = pc.aprs_rec();
+    assert_eq!((f, b.len()), (crate::link::APRS_REC - 1, crate::link::APRS_REC));
+    assert_eq!(b[f], 0, "uncompressed by default");
+    b[amb] = 2;
+    b[f] = 1;
+    assert_eq!(pc.aprs_write(&b).0, Status::Invalid as u8, "compressed cannot carry ambiguity");
+    b[amb] = 0;
+    assert_eq!(pc.aprs_write(&b).0, 0);
+    assert_eq!((pc.app.aprs_cfg().position_format, pc.app.aprs_cfg().position_format()), (1, 1));
+    assert_eq!(pc.aprs_rec()[f], 1);
+    b[mic] = 0;
+    b[f] = 2;
+    assert_eq!(pc.aprs_write(&b).0, Status::Invalid as u8, "Mic-E needs a status");
+    b[mic] = 2;
+    assert_eq!(pc.aprs_write(&b).0, 0);
+    assert_eq!(pc.app.aprs_cfg().position_format(), 2);
+    assert_eq!(pc.aprs_rec()[f], 2);
+    b[f] = 3;
+    assert_eq!(pc.aprs_write(&b).0, Status::Invalid as u8, "format past Mic-E");
+    // 0.9.6's record: no format byte, so the stored radio keeps 2; a fresh radio reads Mic-E from mic_e > 0.
+    b[f] = 0;
+    assert_eq!(pc.aprs_write(&b[..f]).0, 0);
+    assert_eq!(pc.app.aprs_cfg().position_format(), 2, "Mic-E status still reads as Mic-E");
+    let mut fresh = Pc::new(true);
+    let mut old = fresh.aprs_rec();
+    old[mic] = 2;
+    old[amb] = 0;
+    assert_eq!(fresh.aprs_write(&old[..f]).0, 0);
+    assert_eq!(fresh.app.aprs_cfg().position_format(), 2, "a 0.9.6 record with a status reads as Mic-E");
+    // The same old record with the status off is uncompressed, and stays that way.
+    let mut off = Pc::new(true);
+    let mut old = off.aprs_rec();
+    old[mic] = 0;
+    old[amb] = 0;
+    assert_eq!(off.aprs_write(&old[..f]).0, 0);
+    assert_eq!((off.app.aprs_cfg().position_format, off.app.aprs_cfg().position_format()), (0, 0));
 }
 
 /// LINK-44: the heard list and the messages read in answers that hold whole records, from any index.
@@ -585,4 +633,35 @@ fn phone_position_message() {
     assert_eq!(pc.ask(msg::PHONE_POS, &p[..13]).0, Status::BadArg as u8);
     p[..4].copy_from_slice(&910_000_000i32.to_le_bytes());
     assert_eq!(pc.ask(msg::PHONE_POS, &p).0, Status::Invalid as u8);
+}
+
+#[test]
+fn full_digi_record_is_atomic_and_unarmed() {
+    use crate::aprs::{DIGI_FULL, DIGI_ON, DIGI_VISCOUS};
+    let mut pc = Pc::new(true);
+    let write = |pc: &mut Pc, old, next| {
+        pc.ask(msg::WRITE, &[what::APRS, 1, 0, 0, 0, 3, 0, 1, old, next]).0
+    };
+    let read = |pc: &mut Pc| pc.ask(msg::READ, &[what::APRS, 1, 0, 0, 0, 4]);
+    assert_eq!(read(&mut pc), (0, std::vec![4, 0, 1, 0, 0, 1]));
+    let full = DIGI_ON | DIGI_FULL | DIGI_VISCOUS;
+    assert_eq!(write(&mut pc, 0, full), Status::Refused as u8);
+    assert_eq!(pc.app.aprs_cfg().digi, 0);
+    pc.app.radio.tx_built = true;
+    pc.app.set_full_digi_available(true);
+    assert_eq!(write(&mut pc, 0, full), Status::Ok as u8);
+    let stored = full | 2 << 4;
+    assert_eq!(read(&mut pc), (0, std::vec![4, 0, 1, stored, 0, 0]));
+    assert!(!pc.app.aprs_cfg().digi_fill_in());
+    assert_eq!(write(&mut pc, 0, DIGI_ON), Status::Invalid as u8);
+    assert_eq!(write(&mut pc, stored, full | 6 << 4), Status::Invalid as u8);
+
+    let mut legacy = pc.aprs_rec();
+    legacy[3] = 2;
+    assert_eq!(pc.aprs_write(&legacy).0, Status::Ok as u8);
+    legacy[5] = 0;
+    assert_eq!(pc.aprs_write(&legacy).0, Status::Invalid as u8);
+    assert_eq!(pc.app.aprs_cfg().digi, stored);
+    assert_eq!(write(&mut pc, stored, 0), Status::Ok as u8);
+    assert_eq!(pc.app.aprs_cfg().digi, 0);
 }

@@ -378,3 +378,101 @@ fn agc_override_by_mode() {
     assert_eq!(w[2], vec![0x28, 0, 0], "FM AGC on");
     assert_eq!(w[5], vec![0x48, 1, 12], "AM_AGC_OVERRIDE, fixed index 12");
 }
+
+/// HF-19 (decision 351): the patch is the driver's to track, not the mode's. On a radio the SSB patch streamed, then
+/// AM, chip 1 (28.4 MHz, the SI4732 powered down) and back to USB at 28.4 ran with no load. Every power-up or
+/// power-down clears it; only a whole patch after an SSB power-up sets it.
+#[test]
+fn patch_gone_with_every_power_up() {
+    let mut si = Si4732::new(chip(0, 0, None), ADDR);
+    let mut d = MockDelay::default();
+    assert!(!si.patched(), "new: no patch");
+    si.power_up_start(Mode::Ssb).unwrap();
+    assert!(!si.patched(), "up in SSB, the patch not sent yet");
+    si.patch_done();
+    assert!(si.patched(), "SSB with the patch in");
+    // SSB to AM (HF-19: a change to AM powers the chip up again without it)
+    si.power_down(&mut d).unwrap();
+    si.power_up_start(Mode::Am).unwrap();
+    assert!(!si.patched(), "AM: no patch");
+    si.patch_done();
+    assert!(!si.patched(), "a patch can't be marked in AM");
+    // chip 1 (the SI4732 down), then back to USB on it: a load
+    si.power_down(&mut d).unwrap();
+    assert!(!si.patched());
+    si.power_up_start(Mode::Ssb).unwrap();
+    assert!(!si.patched(), "back on a sideband: the patch to stream again");
+    // a power-up in SSB straight over SSB (no power-down first) clears it too
+    si.patch_done();
+    si.power_up_start(Mode::Ssb).unwrap();
+    assert!(!si.patched());
+}
+
+/// One HF entry on a sideband as the Radio task makes it (`Radio::si_ssb_for`, `ssb_patch`), up to the first tune:
+/// nothing when the patch is in, else the chip reset, powered up and sent every record. Its waits are polls here.
+fn enter_ssb<B: uradio_bus::I2c>(si: &mut Si4732<B>, records: &[[u8; 8]], d: &mut MockDelay) -> Result<bool, Error> {
+    if si.patched() {
+        return Ok(false);
+    }
+    if si.mode().is_some() {
+        let _ = si.power_down(d);
+    }
+    si.power_up_start(Mode::Ssb)?;
+    let mut polls = 0;
+    while !si.ready()? {
+        polls += 1;
+        if polls > 100 {
+            return Err(Error::Timeout); // SI_TUNE_MAX_MS at 5 ms a poll
+        }
+    }
+    for r in records {
+        si.patch_record(r, d)?;
+    }
+    si.patch_done();
+    Ok(true)
+}
+
+/// A load refused at any record is made again, whole, by the next entry; the one after keeps it.
+#[test]
+fn hf_19_a_load_that_failed_part_way_is_made_again() {
+    let records: Vec<[u8; 8]> = (0..40).map(|i| [0x15, 0, 0, 0, 0, 0, 0, i]).collect();
+    for bad in [0, 1, 17, 39] {
+        // The chip refuses record `bad` the first time it comes, then takes everything.
+        let mut refused = false;
+        let bus = MockI2c::new(move |txns: &[I2cTxn], buf: &mut [u8]| {
+            let last = txns.iter().rev().find_map(|t| if let I2cTxn::Write(_, w) = t { Some(w) } else { None }).unwrap();
+            let err = !refused && last[0] == 0x15 && last[7] == bad;
+            refused |= err;
+            buf.fill(if err { 0xC0 } else { 0x80 });
+            Ok(())
+        });
+        let mut si = Si4732::new(bus, ADDR);
+        let mut d = MockDelay::default();
+        assert_eq!(enter_ssb(&mut si, &records, &mut d), Err(Error::Rejected), "record {bad} refused");
+        let sent = |si: &mut Si4732<MockI2c<_>>| writes(&si.bus_mut().txns).iter().filter(|w| w[0] == 0x15).count();
+        let before = sent(&mut si);
+        assert_eq!(enter_ssb(&mut si, &records, &mut d), Ok(true), "record {bad}: the next entry ran unpatched");
+        assert_eq!(sent(&mut si) - before, records.len(), "the whole patch, from its first record");
+        assert_eq!(enter_ssb(&mut si, &records, &mut d), Ok(false), "in: kept");
+    }
+}
+
+/// A chip that never gives clear-to-send: each entry ends with an error, and the first after it answers again loads.
+#[test]
+fn hf_19_a_silent_chip_ends_each_entry() {
+    use std::{cell::Cell, rc::Rc};
+    let silent = Rc::new(Cell::new(false));
+    let s = silent.clone();
+    let bus = MockI2c::new(move |_: &[I2cTxn], buf: &mut [u8]| {
+        buf.fill(if s.get() { 0 } else { 0x80 });
+        Ok(())
+    });
+    let mut si = Si4732::new(bus, ADDR);
+    let mut d = MockDelay::default();
+    silent.set(true);
+    for _ in 0..3 {
+        assert_eq!(enter_ssb(&mut si, &[[0x15; 8]], &mut d), Err(Error::Timeout));
+    }
+    silent.set(false);
+    assert_eq!(enter_ssb(&mut si, &[[0x15; 8]], &mut d), Ok(true), "answers again: the first entry loads");
+}

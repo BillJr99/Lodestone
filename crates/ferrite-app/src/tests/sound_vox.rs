@@ -173,3 +173,18 @@ fn vox_never_on_an_emergency_frequency() {
     assert!(!matches!(t.app.screen(), crate::Screen::Emergency(_)), "no prompt for VOX to answer");
 }
 
+
+#[test]
+fn settings_undo_shares_the_compact_option_layout() {
+    use crate::SetUndo;
+    assert_eq!(core::mem::size_of::<Option<SetUndo>>(), 12);
+    for len in 0..=3 {
+        for direction in [-9_i32, 0, 8] {
+            let path = &[1, 7, 0][..len];
+            let undo = SetUndo::new(path, direction, 0xabcd);
+            assert_eq!(undo.path(), path);
+            assert_eq!(undo.direction(), direction.signum());
+            assert_eq!(undo.was, 0xabcd);
+        }
+    }
+}

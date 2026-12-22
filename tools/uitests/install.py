@@ -187,7 +187,7 @@ def readings(t):
     u = t.keys("MENU 0 9 8")
     about = dict(zip(u.names(), (r["value"] for r in u.rows)))  # "Version" whether official or not (SELF-5.1)
     t.home()
-    u = t.keys("MENU 0 9 9 2 MENU")
+    u = t.keys("MENU 0 9 8 2 MENU")
     cal = {r["name"]: r["value"] for r in u.rows}
     t.home()
     return dict(dump=[x for x in t.cmd("dump").splitlines() if not x.startswith("#")],

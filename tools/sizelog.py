@@ -29,9 +29,13 @@ def rows():
 def main():
     name = sys.argv[1]
     m = elf_sizes()
-    commit = run("git", "rev-parse", "--short", "HEAD").stdout.strip()
-    branch = run("git", "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
-    dirty = bool(run("git", "status", "--porcelain", "--untracked-files=no", "--", ".", ":!tools/size-history.tsv").stdout.strip())
+    if os.environ.get("FERRITE_COMMIT") and not os.path.exists(os.path.join(ROOT, ".git")):
+        # A source copy without .git (tools/remote.sh, a container copy): compare, but record nothing.
+        commit, branch, dirty = os.environ["FERRITE_COMMIT"], "", True
+    else:
+        commit = run("git", "rev-parse", "--short", "HEAD").stdout.strip()
+        branch = run("git", "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+        dirty = bool(run("git", "status", "--porcelain", "--untracked-files=no", "--", ".", ":!tools/size-history.tsv").stdout.strip())
     last = next((r for r in reversed(rows()) if r["image"] == name and r["commit"] != commit), None)
     line = f"size: {name} {kb(m['image'])} (fast {kb(m['fast'])}, slow {kb(m['slow'])})"
     if last:

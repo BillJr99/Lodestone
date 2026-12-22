@@ -20,6 +20,7 @@
 pub mod io;
 pub mod logs;
 pub mod members;
+mod nearby;
 pub mod records;
 pub mod restore;
 pub mod sats;
@@ -83,46 +84,22 @@ pub fn block<F: Future>(f: F) -> F::Output {
     }
 }
 
-/// CRC-32 (IEEE 802.3, reflected), fed in pieces.
+/// CRC-32 (IEEE 802.3, reflected), fed in pieces. The table and the step live in
+/// `ferrite_core::reader`, so the store and the reader share one copy.
 #[derive(Clone, Copy)]
 pub struct Crc32(u32);
 
-/// One step of the reflected CRC-32 per bit of a byte, eight at a time: entry `b` is `b` shifted through all eight.
-const fn crc32_table() -> [u32; 256] {
-    let mut t = [0u32; 256];
-    let mut i = 0;
-    while i < 256 {
-        let mut c = i as u32;
-        let mut k = 0;
-        while k < 8 {
-            c = if c & 1 != 0 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
-            k += 1;
-        }
-        t[i] = c;
-        i += 1;
-    }
-    t
-}
-
-/// PWR-26.14: a byte a lookup, not eight steps (the settings' change check runs it over the whole state every UI
-/// pass); a named `static`, so it stays in the fast flash.
-static CRC32_TABLE: [u32; 256] = crc32_table();
-
 impl Crc32 {
     pub fn new() -> Self {
-        Crc32(0xFFFF_FFFF)
+        Crc32(0)
     }
 
     pub fn update(&mut self, data: &[u8]) {
-        let mut c = self.0;
-        for &b in data {
-            c = CRC32_TABLE[((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8);
-        }
-        self.0 = c;
+        self.0 = ferrite_core::reader::crc32(self.0, data);
     }
 
     pub fn get(self) -> u32 {
-        !self.0
+        self.0
     }
 }
 

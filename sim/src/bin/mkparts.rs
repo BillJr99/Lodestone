@@ -1,6 +1,5 @@
 //! Writes the SPI parts (decision 335, UPD-20) for a firmware build: the text pack, the boot logo and the terminal's
-//! templates, each with its header (`ferrite_core::part`), and `parts.json` naming each part's place and maximum
-//! size, for `tools/ffw.py` to pack into the `.ffw`.
+//! templates, each with its header (`ferrite_core::part`), and `parts.json` naming each part's place and maximum size, for `tools/ffw.py` to pack into the `.ffw`.
 //!
 //!     cargo run -q -p ferrite-sim --bin ferrite-mkparts -- --build ID OUT_DIR
 //!
@@ -23,11 +22,13 @@ fn main() {
     let mut json = String::from("[\n");
     let written = ferrite_sim::parts::write_all(&out, &build);
     for (i, (k, n, body)) in written.iter().enumerate() {
+        if i > 0 {
+            json.push_str(",\n");
+        }
         let magic = std::str::from_utf8(&k.magic).unwrap();
         let _ = write!(json, "  {{\"file\": \"{}\", \"magic\": \"{magic}\", \"addr\": {}, \"max\": {}}}", k.file, k.slot.start, k.slot.len());
-        json.push_str(if i + 1 < written.len() { ",\n" } else { "\n" });
         println!("{}: {n} bytes (body {body}), at 0x{:06X}, {} KB slot", k.file, k.slot.start, k.slot.len() >> 10);
     }
-    json.push_str("]\n");
+    json.push_str("\n]\n");
     std::fs::write(out.join("parts.json"), json).unwrap();
 }

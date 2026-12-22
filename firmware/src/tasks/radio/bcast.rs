@@ -8,7 +8,7 @@ impl Radio {
     /// broadcast slot muted with \* stays muted (HOME-15). Then the speaker for whichever plays. Without this the
     /// amp stayed off in FM broadcast on the radio (Oct 12, 2026): only the BK4829s were ever counted as a source.
     /// Also run while Battery Save has the BK4829s asleep (BCR-19), so the broadcast comes back on time.
-    pub(super) fn bcast_audio(&mut self, now: u32, slot_heard: bool) {
+    pub(super) fn bcast_audio(&mut self, now: u32, slot_heard: bool, slot: Option<u8>) {
         let broadcast = self.si.mode().is_some() && self.hf.is_none();
         if !broadcast && self.ldo_kept != 0 {
             self.ldo_release(); // PWR-21.6: the supplies kept on for the broadcast go off with it
@@ -21,9 +21,15 @@ impl Radio {
                 let _ = self.si.mute(!si_heard, &mut BusyDelay);
             }
             self.si_heard = si_heard;
-            self.live.bcast_heard = si_heard;
+            self.live.set_bcast_heard(si_heard);
         }
-        speaker((slot_heard || si_heard) && !self.muted);
+        // When `slot_heard && slot.is_none()` (full band scope SCOPE-11 listen without a home strip), keep
+        // `on == true` and tag `Why::Off`; full band scope is classified as `ModeLive::Scope`.
+        self.speaker((slot_heard || si_heard) && !self.muted, match (slot.filter(|_| !self.muted), si_heard && !self.muted) {
+            (Some(s), _) => Why::Slot(s),
+            (None, true) => Why::Bcast,
+            (None, false) => Why::Off,
+        });
     }
 
     /// HF mode's report: frequency, signal and which receiver (ModeLive::Hf).

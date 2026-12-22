@@ -115,8 +115,10 @@ fn aprs_heard_in_and_out() {
 #[test]
 fn menu_paths_reach_the_lists() {
     // MENU 0 5 2 from home: advanced, group 5, then 2 (MENU-5)
-    for (path, name) in [([5, 2], "APRS messages"), ([4, 1], "Event log"), ([2, 1], "Channel browser"), ([2, 3], "Zones"), ([1, 4], "Range presets"), ([1, 5], "Skip list"), ([6, 2], "GPS position"), ([6, 7], "Waypoints"), ([5, 1], "APRS heard")] {
+    for (path, name) in [([5, 2], "APRS messages"), ([4, 4], "Settings group"), ([2, 1], "Channel browser"), ([2, 3], "Zones"), ([1, 4], "Range presets"), ([1, 5], "Skip list"), ([6, 2], "GPS position"), ([6, 7], "Waypoints"), ([5, 1], "APRS heard")] {
         let mut t = T::new();
+        // 0 4 4 (weather alerts) is US/CA only (WX-3); the test's default region is unset, so pick one.
+        t.app.settings_mut().set_region(Some(ferrite_core::txplan::Region::Us));
         t.hold(Key::Menu);
         t.tap(Key::Digit(path[0]));
         t.tap(Key::Digit(path[1]));
@@ -124,62 +126,13 @@ fn menu_paths_reach_the_lists() {
         t.tap(Key::Exit);
         assert!(t.name().starts_with("Settings") || t.name() == "Settings group", "{path:?}: BACK returns to the group, not {}", t.name());
     }
-    // MENU 0 2 6 1: the broadcast's step (BCR-3; decision 352: 0 2 6 is its settings group, no screen)
+    // MENU 0 2 5 1: the broadcast's step (BCR-3; decision 352: 0 2 5 is its settings group, no screen)
     let mut t = T::new();
     t.hold(Key::Menu);
-    t.tap(Key::Digit(3));
+    t.tap(Key::Digit(2));
+    t.tap(Key::Digit(5));
     t.tap(Key::Digit(1));
-    t.tap(Key::Digit(1));
-    assert_eq!(t.name(), "Settings group", "MENU 0 2 6 1");
-}
-
-#[test]
-fn event_log_reads_filters_and_goes() {
-    let mut t = T::new();
-    t.app.log_unread = 3;
-    t.open(Dest::EventLog);
-    let unread = |s: &Sample| (0..s.events()).filter(|&i| s.event(i).unwrap().unread).count();
-    assert_eq!(unread(&t.s), 3);
-    t.tap(Key::Down); // the pager message
-    t.tap(Key::Menu);
-    assert_eq!(t.name(), "Event detail");
-    assert_eq!(unread(&t.s), 2, "opening it reads it");
-    assert_eq!(t.app.log_unread, 2);
-    t.tap(Key::Exit);
-    assert_eq!(t.name(), "Event log");
-    // INBOX-9: filter by source; ▲▼ stay inside it
-    for _ in 0..3 {
-        t.tap(Key::Right); // APRS, Pager, SAME
-    }
-    let Screen::Log(l) = t.app.screen() else { panic!() };
-    assert_eq!(t.s.event(l.cur.sel).unwrap().src, crate::data::Src::Same);
-    t.tap(Key::Down);
-    let Screen::Log(l) = t.app.screen() else { panic!() };
-    assert_eq!(t.s.event(l.cur.sel).unwrap().src, crate::data::Src::Same, "only one SAME event: it stays");
-    // INBOX-10: # Go tunes the active slot to it, and home
-    t.cmds();
-    t.tap(Key::Hash);
-    assert!(matches!(t.app.screen(), Screen::Home));
-    let f = t.s.event(l.cur.sel).unwrap().freq;
-    assert_eq!(t.app.slot(0).freq(), f);
-    assert!(t.cmds().contains(&RadioCmd::TuneSlot { slot: 0, freq: f }));
-}
-
-#[test]
-fn log_options_clear_after_asking() {
-    let mut t = T::new();
-    t.open(Dest::EventLog);
-    t.hold(Key::Menu);
-    assert_eq!(t.name(), "Options");
-    t.tap(Key::Down);
-    t.tap(Key::Menu); // "Clear the log": asks
-    assert_eq!(t.s.events(), 6);
-    t.tap(Key::Exit); // keeps it
-    assert_eq!(t.s.events(), 6);
-    t.tap(Key::Menu);
-    t.tap(Key::Menu);
-    assert_eq!(t.s.events(), 0);
-    assert_eq!(t.name(), "Event log", "back on the log");
+    assert_eq!(t.name(), "Settings group", "MENU 0 2 5 1");
 }
 
 /// CHAN-13, MENU-23: deleting a channel asks first and names it; BACK keeps it.
@@ -499,7 +452,7 @@ fn saved_station_without_a_broadcast_slot() {
 #[test]
 fn ptt_and_hold_back_from_every_list() {
     // Compose is the exception: PTT sends the message there (APRS-18; tests/aprs.rs).
-    for d in [Dest::EventLog, Dest::AprsHeard, Dest::AprsMessages, Dest::Browse, Dest::Zones, Dest::RangePresets, Dest::SkipList, Dest::Waypoints, Dest::GpsPosition, Dest::HfRecent] {
+    for d in [Dest::AprsHeard, Dest::AprsMessages, Dest::Browse, Dest::Zones, Dest::RangePresets, Dest::SkipList, Dest::Waypoints, Dest::GpsPosition, Dest::HfRecent] {
         let mut t = T::new();
         t.open(d);
         t.hold(Key::Exit);
@@ -552,14 +505,25 @@ fn every_hint_bar_fits() {
     }
     // Option pages and the lock.
     let mut t = T::new();
-    for d in [Dest::HfMode, Dest::EventLog] {
-        t.open(d);
-        t.wait(3000);
-        t.hold(Key::Menu);
-        hint_fits(&mut t);
-        t.hold(Key::Exit);
-    }
+    t.open(Dest::HfMode);
+    t.wait(3000);
+    t.hold(Key::Menu);
+    hint_fits(&mut t);
+    t.hold(Key::Exit);
     assert!(bad.is_empty(), "hint bars that overflow:\n{}", bad.into_iter().collect::<Vec<_>>().join("\n"));
+}
+
+/// KEY-9 (ferrite#470): a packed hint set gives back its pairs as written, the common pairs (one byte each) and the
+/// arrow keys among them.
+#[test]
+fn packed_hints_read_back_as_written() {
+    let h = crate::hints!("BACK" "Back", LR "Freq", "OK" "Save").list();
+    assert_eq!(h.as_slice(), [("BACK", "Back"), ("\x1b\x1a", "Freq"), ("OK", "Save")]);
+    let h = crate::hints!(UD "Move", "Hold MENU" "More").list();
+    assert_eq!(h.as_slice(), [("\x18\x19", "Move"), ("Hold MENU", "More")]);
+    let h = crate::hints!("0-9 * #" "Type", ARROWS "Pick", "PTT" "Talk").list();
+    assert_eq!(h.as_slice(), [("0-9 * #", "Type"), ("\x1b\x18\x19\x1a", "Pick"), ("PTT", "Talk")]);
+    assert!(crate::screens::Hints::NONE.list().as_slice().is_empty());
 }
 
 #[test]
@@ -567,7 +531,6 @@ fn hints_fit() {
     let mut t = T::new();
     let check = |t: &mut T| hint_fits(t);
     let walks: &[(Dest, &[(Key, u32)])] = &[
-        (Dest::EventLog, &[(Key::Menu, 100), (Key::Exit, 100), (Key::Menu, 800), (Key::Down, 100), (Key::Menu, 100)]),
         (Dest::AprsHeard, &[(Key::Menu, 100), (Key::Menu, 800)]),
         (Dest::AprsMessages, &[(Key::Menu, 100), (Key::Menu, 100), (Key::Menu, 100)]),
         (Dest::Browse, &[(Key::Menu, 100), (Key::Menu, 100), (Key::Down, 100), (Key::Down, 100), (Key::Menu, 100), (Key::Exit, 100), (Key::Down, 100), (Key::Menu, 100), (Key::Exit, 100), (Key::Up, 100), (Key::Up, 100), (Key::Up, 100), (Key::Menu, 100)]),
@@ -595,7 +558,6 @@ fn states_are_small() {
     use core::mem::size_of;
     use crate::screens::*;
     let sizes = [
-        ("log", size_of::<log::Log>()),
         ("aprs", size_of::<aprs::Aprs>()),
         ("msgs", size_of::<msgs::Msgs>()),
         ("compose", size_of::<msgs::Compose>()),
@@ -611,7 +573,8 @@ fn states_are_small() {
         // compose keeps multi-tap timing, predictive entry's pick, case, mark and quick list (TEXT-2) and the
         // cursor (TEXT-12): 14 bytes, still inside the 16 of a Screen
         // browse: 10 since zone numbers are 2 bytes (decision 333)
-        assert!(n <= match name { "compose" => 14, "browse" => 10, _ => 8 }, "{name}: {n} bytes");
+        // msgs: 10 since the open thread's number is 2 bytes (a ring of 496 messages can hold more than 255 callsigns)
+        assert!(n <= match name { "compose" => 14, "browse" | "msgs" => 10, _ => 8 }, "{name}: {n} bytes");
     }
 }
 
@@ -664,7 +627,7 @@ fn rename_goes_to_its_own_record() {
 fn hold_menu_is_options_everywhere() {
     use crate::screens::opts::Of;
     let mut t = T::new();
-    for (d, of) in [(Dest::EventLog, Of::Log), (Dest::AprsHeard, Of::Heard), (Dest::AprsMessages, Of::Msg), (Dest::GpsPosition, Of::Gps), (Dest::Waypoints, Of::Waypoints), (Dest::BandScope, Of::Scope), (Dest::Browse, Of::Channels)] {
+    for (d, of) in [(Dest::AprsHeard, Of::Heard), (Dest::AprsMessages, Of::Msg), (Dest::GpsPosition, Of::Gps), (Dest::Waypoints, Of::Waypoints), (Dest::BandScope, Of::Scope), (Dest::Browse, Of::Channels)] {
         t.open(d);
         let under = t.app.screen();
         t.hold(Key::Menu);
@@ -677,7 +640,7 @@ fn hold_menu_is_options_everywhere() {
         assert_eq!(t.app.screen(), under, "BACK returns to the screen");
         t.hold(Key::Exit);
     }
-    for d in [Dest::Zones, Dest::RangePresets, Dest::SkipList, Dest::Quick, Dest::Status] {
+    for d in [Dest::Zones, Dest::RangePresets, Dest::SkipList] {
         t.open(d);
         let s = t.app.screen();
         t.hold(Key::Menu);
@@ -1043,23 +1006,74 @@ fn ambiguity_steps() {
     assert_eq!(t.app.aprs_cfg().ambiguity, 0);
 }
 
-/// APRS-52.4: 0 5 5 7 steps Off, then Off duty to Priority (no Emergency), stopping at the ends; # resets it.
+/// APRS-52.4: 0 5 5 8 (Mic-E status) steps Off, then Off duty to Priority (no Emergency), stopping at the ends;
+/// # resets it.
 #[test]
 fn mic_e_steps() {
     use crate::screens::groups::{change, reset, wired};
     let mut t = T::new();
     let dev = Device::default();
     let mut b = ferrite_ui::text::Buf::<24>::new();
-    assert_eq!(wired(&t.app, &dev, &[5, 5, 7], &mut b), Some(false));
+    assert_eq!(wired(&t.app, &dev, &[5, 5, 8], &mut b), Some(false));
     assert_eq!(b.as_bytes(), b"Off");
-    change(&mut t.app, &[5, 5, 7], 2);
-    assert_eq!(wired(&t.app, &dev, &[5, 5, 7], &mut b), Some(true));
+    change(&mut t.app, &[5, 5, 8], 2);
+    assert_eq!(wired(&t.app, &dev, &[5, 5, 8], &mut b), Some(true));
     assert_eq!(b.as_bytes(), b"En route");
-    change(&mut t.app, &[5, 5, 7], 20);
-    wired(&t.app, &dev, &[5, 5, 7], &mut b);
+    change(&mut t.app, &[5, 5, 8], 20);
+    wired(&t.app, &dev, &[5, 5, 8], &mut b);
     assert_eq!((t.app.aprs_cfg().mic_e, b.as_bytes()), (7, &b"Priority"[..]));
-    reset(&mut t.app, &[5, 5, 7]);
+    reset(&mut t.app, &[5, 5, 8]);
     assert_eq!(t.app.aprs_cfg().mic_e, 0);
+}
+
+/// 0 5 5 7: Uncompressed, Compressed, Mic-E. Compressed needs an exact position and Mic-E a status, so a step
+/// past one it cannot take lands on the next it can; the status is its own setting, kept while the format is not
+/// Mic-E and never Off inside it; # resets the format alone.
+#[test]
+fn position_format_steps() {
+    use crate::screens::groups::{change, reset, wired};
+    let mut t = T::new();
+    let dev = Device::default();
+    let mut b = ferrite_ui::text::Buf::<24>::new();
+    assert_eq!(wired(&t.app, &dev, &[5, 5, 7], &mut b), Some(false));
+    assert_eq!(b.as_bytes(), b"Uncompressed");
+    // With ambiguity set, compressed is skipped: up goes to Mic-E, which takes Off duty as its status
+    change(&mut t.app, &[5, 5, 6], 2);
+    change(&mut t.app, &[5, 5, 7], 1);
+    assert_eq!((t.app.aprs_cfg().position_format(), t.app.aprs_cfg().mic_e), (2, 1));
+    assert_eq!(wired(&t.app, &dev, &[5, 5, 7], &mut b), Some(true));
+    assert_eq!(b.as_bytes(), b"Mic-E");
+    // Leaving Mic-E keeps the status dormant; a dormant status is not Mic-E
+    change(&mut t.app, &[5, 5, 7], -1);
+    assert_eq!((t.app.aprs_cfg().position_format(), t.app.aprs_cfg().mic_e), (0, 1), "down skips compressed too");
+    assert_eq!(wired(&t.app, &dev, &[5, 5, 7], &mut b), Some(false));
+    assert_eq!(b.as_bytes(), b"Uncompressed");
+    // Exact: compressed is reachable, and keeps the status without sending it
+    change(&mut t.app, &[5, 5, 6], -2);
+    change(&mut t.app, &[5, 5, 7], 1);
+    assert_eq!((t.app.aprs_cfg().position_format(), t.app.aprs_cfg().mic_e), (1, 1));
+    assert_eq!(wired(&t.app, &dev, &[5, 5, 7], &mut b), Some(true));
+    assert_eq!(b.as_bytes(), b"Compressed");
+    // Ambiguity cannot be added while compressed
+    change(&mut t.app, &[5, 5, 6], 1);
+    assert_eq!(t.app.aprs_cfg().ambiguity, 0);
+    // Mic-E, where the status row stops at Off duty: Off would leave no status to send
+    change(&mut t.app, &[5, 5, 7], 1);
+    assert_eq!((t.app.aprs_cfg().position_format(), t.app.aprs_cfg().mic_e), (2, 1));
+    change(&mut t.app, &[5, 5, 8], -2);
+    assert_eq!((t.app.aprs_cfg().position_format(), t.app.aprs_cfg().mic_e), (2, 1), "Mic-E keeps a status");
+    // Outside Mic-E a status waits for Mic-E instead of selecting it
+    change(&mut t.app, &[5, 5, 7], -2);
+    assert_eq!((t.app.aprs_cfg().position_format(), t.app.aprs_cfg().mic_e), (0, 1));
+    change(&mut t.app, &[5, 5, 8], 1);
+    assert_eq!((t.app.aprs_cfg().position_format(), t.app.aprs_cfg().mic_e), (0, 2), "a status alone is not Mic-E");
+    // Mic-E takes the status it finds; # on the format keeps it, # on the status drops Mic-E with it
+    change(&mut t.app, &[5, 5, 7], 2);
+    assert_eq!((t.app.aprs_cfg().position_format(), t.app.aprs_cfg().mic_e), (2, 2));
+    reset(&mut t.app, &[5, 5, 7]);
+    assert_eq!((t.app.aprs_cfg().position_format(), t.app.aprs_cfg().mic_e), (0, 2), "the status is its own setting");
+    reset(&mut t.app, &[5, 5, 8]);
+    assert_eq!((t.app.aprs_cfg().position_format(), t.app.aprs_cfg().mic_e), (0, 0));
 }
 
 /// SCAN-14: the range preset editor refuses an edge that would make the span cross 64 MHz (the band relay),
@@ -1107,6 +1121,30 @@ fn recent_channels() {
     assert_eq!(t.s.recent(10), None);
 }
 
+/// CHAN-11 (ferrite#494): ◀▶ on home passes over a zone not shown on home (the sample's zone 6), and stops on it
+/// again once it is shown.
+#[test]
+fn hidden_zone_left_out_of_left_and_right() {
+    use crate::data::{Data, Op};
+    let mut t = T::new();
+
+    t.tap(Key::VfoMem);
+    let hidden = 5;
+    assert!(!t.s.zone_cfg(hidden).shown && t.s.zone_len(hidden) > 0, "the sample's zone 6: hidden, with channels");
+    let visit = |t: &mut T, key| {
+        (0..20).any(|_| {
+            t.tap(key);
+            t.app.slot(0).zone == hidden
+        })
+    };
+    assert!(!visit(&mut t, Key::Right));
+    assert!(!visit(&mut t, Key::Left));
+    let cfg = crate::data::ZoneCfg { shown: true, ..t.s.zone_cfg(hidden) };
+    assert!(t.s.request(Op::Zone(hidden, cfg)));
+    assert!(visit(&mut t, Key::Right));
+    assert!(visit(&mut t, Key::Left));
+}
+
 /// DTMF-12: # names a DTMF memory (up to 10 characters); clearing the memory clears its name.
 #[test]
 fn dtmf_memory_names() {
@@ -1127,6 +1165,36 @@ fn dtmf_memory_names() {
     assert!(t.s.dtmf(1).is_none() && t.s.dtmf_name(1).is_empty(), "the name goes with the memory");
     t.tap(Key::Hash);
     assert_eq!(t.name(), "DTMF memories", "an empty memory has nothing to name");
+}
+
+/// DTMF-14 (ferrite#486): a number picks a memory in the list, 0 the 10th, 1 then 0-6 the 10th to 16th
+/// (typed at any speed, MENU-5); OK opens the one picked.
+#[test]
+fn dtmf_memories_picked_by_number() {
+    let mut t = T::new();
+    t.open(Dest::DtmfMemories);
+    let cur = |t: &T| match t.app.screen() {
+        Screen::Dtmf(d) => d.cur,
+        s => panic!("{}", s.name()),
+    };
+    t.tap(Key::Digit(5));
+    assert_eq!(cur(&t), 4, "5: the 5th");
+    t.tap(Key::Digit(0));
+    assert_eq!(cur(&t), 9, "0: the 10th");
+    t.tap(Key::Digit(1));
+    assert_eq!(cur(&t), 0, "1: the 1st");
+    t.tap(Key::Digit(6));
+    assert_eq!(cur(&t), 15, "1 6: the 16th");
+    t.tap(Key::Digit(1));
+    t.tap(Key::Digit(7));
+    assert_eq!(cur(&t), 6, "1 7: no 17th, so the 7th");
+    t.tap(Key::Digit(1));
+    t.tap(Key::Down);
+    t.tap(Key::Digit(2));
+    assert_eq!(cur(&t), 1, "an arrow between: 2 is the 2nd");
+    t.tap(Key::Menu);
+    assert_eq!(t.name(), "DTMF dialer");
+    assert!(matches!(t.app.screen(), Screen::Dtmf(d) if d.cur == 1), "the one picked opens");
 }
 
 /// GPS-21: the waypoints' options add one from a grid square, typed as a callsign is (capitals, * for digits).
@@ -1202,6 +1270,28 @@ fn fixed_position_from_the_gps_fix() {
     assert_eq!((b.pos, b.age_s), (was, crate::gpsdata::FIXED_AGE), "Fixed: the fixed position, even with a fix");
     t.app.set.fixed_on = false;
     assert_eq!(t.app.beacon_fix(gps).unwrap().pos, crate::data::Pos { lat: 5, lon: 6 }, "no fixed position: the fix");
+    // APRS-31 (decision 581, upstream `704547fb`): the source GPS with the receiver on waits for a real fix: the
+    // fixed position standing in for one (GPS-3) isn't beaconed; with the receiver off it is. RED: the stand-in
+    // is sent with the receiver on.
+    t.app.set.aprs_fixed = false;
+    t.app.set.fixed_on = true;
+    let standin = Some(crate::data::Fix { age_s: crate::gpsdata::FIXED_AGE, pos: was, ..f });
+    t.app.set.gps = crate::settings::GPS_ON;
+    assert!(t.app.beacon_fix(standin).is_none(), "GPS on, no fix yet: nothing to send");
+    t.app.set.gps = crate::settings::GPS_AUTO;
+    // Auto with the receiver powered (the clock wants a fix) and no fix yet: nothing to send.
+    t.app.set.clock_gps = true;
+    crate::gpsdata::auto_step(&mut t.app, &t.s, false, t.t);
+    assert!(t.app.gps_cfg().on, "Auto has the module powered for the clock");
+    assert!(t.app.beacon_fix(standin).is_none(), "Auto, powered, no fix yet: nothing to send");
+    // Auto with nothing needing the receiver: the module is off, and the fixed position stands in.
+    t.app.set.clock_gps = false;
+    t.t += 61_000;
+    crate::gpsdata::auto_step(&mut t.app, &t.s, false, t.t);
+    assert!(!t.app.gps_cfg().on, "Auto, no need: the module off");
+    assert_eq!(t.app.beacon_fix(standin).map(|b| b.pos), Some(was), "Auto, unpowered: the fixed position stands in");
+    t.app.set.gps = crate::settings::GPS_OFF;
+    assert_eq!(t.app.beacon_fix(standin).map(|b| b.pos), Some(was), "GPS off: the fixed position stands in");
     assert_eq!(crate::screens::nav::menu0(&[5, 5, 5]), Some(Dest::PositionEntry));
 }
 
@@ -1361,17 +1451,9 @@ fn contact_names_in_rows() {
     assert!(d.contact_of(b"VE3JLH").is_none());
 }
 
-/// SELF-10: About names the licence and the copyright holder.
-#[test]
-fn about_names_the_licence() {
-    let n = crate::screens::info::note_text(crate::screens::info::Page::About, crate::screens::info::def(crate::screens::info::Page::About).note);
-    let n = n.as_str();
-    assert!(n.contains("Copyright 2026 Alex Harvey") && n.contains("PolyForm Noncommercial 1.0.0"), "{n}");
-}
-
 /// MENU-33, MENU-6.1 (decisions 256, 259): no row says only "setting comes next": Background job, Scan target and the
 /// Nearby sort are out of the menu, and the rows after them closed up (0 1 2 Resume, 0 1 6 Advanced, 0 2 4
-/// Channel shows); the FM presets row went too (decision 258: 0 2 6 1 is the step).
+/// Channel shows); the FM presets row went too (decision 258: 0 2 5 1 is the step).
 #[test]
 fn stub_rows_are_out_of_the_menu() {
     use crate::screens::groups::{items, GROUP_ITEMS, SUBS};
@@ -1379,11 +1461,11 @@ fn stub_rows_are_out_of_the_menu() {
     for e in all {
         assert!(!["Background job", "Scan target", "Nearby", "Presets"].contains(&e.name()), "{} is still a row", e.name());
     }
-    assert_eq!(items(1, 0)[1].name(), "Resume");
-    assert_eq!(items(1, 0)[5].name(), "Advanced");
-    assert_eq!(items(1, 6)[0].name(), "Pause time");
-    assert_eq!(items(2, 0)[3].name(), "Channel shows");
-    assert_eq!(items(2, 6)[0].name(), "Step");
+    assert_eq!(items(1, 0).at(1).name(), "Resume");
+    assert_eq!(items(1, 0).at(5).name(), "Advanced");
+    assert_eq!(items(1, 6).at(0).name(), "Pause time");
+    assert_eq!(items(2, 0).at(3).name(), "Channel shows");
+    assert_eq!(items(2, 5).at(0).name(), "Step");
     assert_eq!(crate::screens::nav::menu0(&[1, 4]), Some(Dest::RangePresets));
     assert_eq!(crate::screens::nav::menu0(&[1, 5]), Some(Dest::SkipList));
 }
@@ -1597,7 +1679,8 @@ fn night_red_quick_list_shows_the_selection() {
 }
 
 /// WATCH-6: the watch-pause toast says the time 0 1 6 1 set (it always said 1 min); TX-20: the refusals' fixes
-/// name the right place: Status is MENU 0 0 (# is the quick help, decision 376), Extend TX is 0 8 8 4.
+/// name the right place: a low battery has no settings page any more (slice 9 dropped Status), Extend TX is
+/// 0 8 8 4.
 #[test]
 fn pause_toast_and_refusal_fixes_say_the_truth() {
     use crate::screens::transmit::fix;
@@ -1605,10 +1688,10 @@ fn pause_toast_and_refusal_fixes_say_the_truth() {
     let mut t = T::new();
     for (i, name) in crate::settings::PAUSE_TIME_NAMES.iter().enumerate() {
         t.app.set.pause_time = i as u8;
-        assert_eq!(t.app.set.pause_name(), *name);
+        assert_eq!(t.app.set.pause_name(), name);
         assert_eq!(t.app.set.pause_s(), crate::settings::PAUSE_TIMES_S[i]);
     }
-    assert_eq!(fix(&t.app, Refusal::Battery).map(|f| (f.0, f.1)), Some(("MENU 0 0", "Status page")));
+    assert_eq!(fix(&t.app, Refusal::Battery), None);
     t.app.settings_mut().set_region(Some(ferrite_core::txplan::Region::Us));
     assert_eq!(fix(&t.app, Refusal::OutOfBand).map(|f| (f.0, f.1)), Some(("MENU 0 8 8 4", "Extend TX")));
 }
@@ -1665,7 +1748,7 @@ fn group_rows_show_live_values() {
         let d = wired(&t.app, &dev, p, &mut b);
         (d, b.as_bytes().to_vec())
     };
-    for (g, item) in [([3u8, 1], [3u8, 1, 1]), ([4, 5], [4, 5, 1]), ([7, 3], [7, 3, 1]), ([7, 5], [7, 5, 1]), ([8, 5], [8, 5, 3])] {
+    for (g, item) in [([3u8, 1], [3u8, 1, 1]), ([4, 4], [4, 4, 1]), ([7, 3], [7, 3, 1]), ([7, 5], [7, 5, 1]), ([8, 5], [8, 5, 3])] {
         let (d, before) = val(&t, &g);
         assert_eq!(d, Some(false), "{g:?} at its default");
         change(&mut t.app, &item, 1);

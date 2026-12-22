@@ -274,10 +274,10 @@ fn auto_starts_on_enter_with_the_banner() {
     assert_eq!(r.term.page(), Page::Splash);
     assert!(r.vt.asked_size, "asks the terminal's size (TERM-15)");
     let top = r.vt.line(0);
-    assert!(top.starts_with(" Ferrite 0.9.8") && top.contains("RT-950 Pro") && top.contains("cable 115200"), "{top}");
+    assert!(top.starts_with(" Lodestone ") && top.contains("RT-950 Pro") && top.contains("cable 115200"), "{top}");
     assert!(top.ends_with("14:32"), "the clock at the far right: {top}");
     assert!(r.vt.rev[0].iter().all(|&v| v), "the top line is reverse video, full width");
-    assert!(r.vt.has("FERRITE 0.9.8 - free firmware for the RT-950 Pro"));
+    assert!(r.vt.has("LODESTONE - unofficial build based on Ferrite 0.9.8"));
     assert!(r.vt.has("Press Enter for the menu, ? for help"));
     assert!(r.vt.line(23).contains("Enter Menu"), "keys on the bottom line");
     // No ASCII art: nothing but the banner's three lines in the body.
@@ -304,7 +304,7 @@ fn cable_port_setting_decides() {
 #[test]
 fn main_menu_and_leaving() {
     let mut r = Rig::main();
-    assert!(r.vt.has("Ferrite terminal"));
+    assert!(r.vt.has("Lodestone terminal"));
     let n = r.store.count();
     assert!(r.vt.has(&std::format!("2  Channels      {n} used of 4000")), "{}", r.vt.text());
     assert!(r.vt.has("8  About"));
@@ -325,7 +325,7 @@ fn main_menu_and_leaving() {
     assert_eq!(r.term.page(), Page::Main);
     r.send(b"\x03");
     assert_eq!(r.term.page(), Page::Off);
-    assert!(r.vt.has("Ferrite terminal closed"));
+    assert!(r.vt.has("Lodestone terminal closed"));
     r.send(b"\r");
     assert_eq!(r.term.page(), Page::Splash);
 }
@@ -767,7 +767,7 @@ fn command_line_set_and_get() {
     r.poll();
     assert!(!r.term.cmd);
     // Third-level numbers and values with spaces.
-    r.cmd("set 0 2 6 1 200 kHz");
+    r.cmd("set 0 2 5 1 200 kHz");
     assert_eq!(r.app.set.fm_step, 2);
     r.cmd("set 0 1 1 off");
     assert_eq!(r.app.watch, 0);
@@ -776,13 +776,7 @@ fn command_line_set_and_get() {
     assert_eq!(r.app.settings().aprs_share, 1, "{}", r.bottom());
     r.cmd("set 0 5 9 7 APRS first");
     assert_eq!(r.app.settings().aprs_share, 0, "{}", r.bottom());
-    // Typed values: the pager capcode (DEC-4), the custom APRS path (APRS-26), Popups (DEC-7).
-    r.cmd("set 0 4 2 4 1234567");
-    assert_eq!(r.app.set.pocsag_cap, 1_234_567);
-    r.cmd("set 0 4 2 4 none");
-    assert_eq!(r.app.set.pocsag_cap, 0);
-    r.cmd("set 0 4 2 4 9999999");
-    assert!(r.bottom().contains("a capcode up to 2097151"), "{}", r.bottom());
+    // Typed values: the custom APRS path (APRS-26), Popups (DEC-7).
     r.cmd("set 0 5 9 2 wide2-2");
     assert_eq!(r.app.aprs_cfg().custom_text(), b"WIDE2-2");
     assert_eq!(r.app.aprs_cfg().path, crate::aprs::PATH_CUSTOM);
@@ -790,7 +784,7 @@ fn command_line_set_and_get() {
     assert!(r.bottom().contains("one or two entries"), "{}", r.bottom());
     r.cmd("set 0 5 9 2 None");
     assert!(r.app.aprs_cfg().custom_text().is_empty());
-    r.cmd("set 0 4 4 off");
+    r.cmd("set 0 4 3 off");
     assert!(!r.app.set.popups);
     // A wired value (the backlight timeout) is matched too, and a wrong one lists the choices and changes
     // nothing (on the radio, Oct 12, 2026, it listed them run together and left the timeout one step on).
@@ -856,7 +850,8 @@ fn set_short_forms() {
     assert_eq!(r.app.set.brightness_night, 1, "Night red has its own level");
     let (theme, bs) = (r.app.set.theme, r.app.bsave);
     for (cmd, says) in [
-        ("set 0 7 1 d", "Theme: one of Night red, Cyberpunk, Dark, Daylight"),
+        // The terminal row can clip the choice list. command_answers_golden checks the full response.
+        ("set 0 7 1 d", "Theme: one of Night red, Cyberpunk, Green phosphor, Amber, Oldtimer"),
         ("set 0 7 7 1 level", "Battery Save: one of"),
         ("set 0 7 7 1 4", "Battery Save: one of"),
         ("set 0 7 4 1 7", "Timeout: one of"),
@@ -873,6 +868,11 @@ fn set_short_forms() {
 fn dry_tx_on_from_the_pc_never_off() {
     let mut r = Rig::main();
     r.app.radio.tx_built = true;
+    for c in ["get 0 8 8", "set 0 8 8 On"] {
+        r.cmd(c);
+        assert!(r.bottom().contains("a menu number from MENU"), "{c}: {}", r.bottom());
+        assert!(!r.app.dry_tx() && !r.app.set.extend_tx, "{c}");
+    }
     for c in ["set 0 8 8 5 Off", "set 0 8 8 4 On"] {
         r.cmd(c);
         assert!(r.bottom().contains("only on the radio"), "{c}: {}", r.bottom());
@@ -927,6 +927,18 @@ fn command_errors() {
     assert_eq!(r.store.count(), 21);
 }
 
+#[test]
+fn cat_terminal_blocks_set() {
+    let mut r = Rig::main();
+    for c in ["set 0 9 2 4 Cable", "set 0 9 2 4 Bluetooth", "set 0 9 2 4 Off"] {
+        r.cmd(c);
+        assert!(r.bottom().contains("changes only on the radio"), "{c}: {}", r.bottom());
+        assert_eq!(r.app.cat_port(), crate::cat::CatPort::Off);
+    }
+    r.cmd("get 0 9 2 4");
+    assert!(r.bottom().contains("0 9 2 4 CAT control: Off"), "{}", r.bottom());
+}
+
 /// `ch`: one field at a time, a whole channel, show, delete; 1.25 m takes any power (TERM-7, TX-9).
 #[test]
 fn command_channels() {
@@ -951,7 +963,7 @@ fn command_channels() {
     assert!(r.raw().contains("ch 300 \"Test\" 146.60000 offset=-0.60000 mode=NFM tone=100.0 power=mid zone=1 squelch=6 skip"), "{}", r.raw());
     r.send(b"\r");
     assert_eq!(r.term.con, Con::Off);
-    assert!(r.vt.has("Ferrite terminal"), "the page again");
+    assert!(r.vt.has("Lodestone terminal"), "the page again");
     r.cmd("ch 300 delete");
     assert!(r.store.by_num(299).is_none());
     // Clearing every channel needs their count typed.
@@ -976,6 +988,17 @@ fn command_lists() {
     assert!(r.raw().contains("set 0 7 1 Daylight"), "{}", r.raw());
 }
 
+/// Group 4 keeps six rows: the SSTV capture profile at 0 4 1, then DTMF decode at 0 4 2.
+#[test]
+fn dump_lists_the_sstv_profile_at_0_4_1() {
+    let r = Rig::main();
+    let d = dump(&r.app, &r.store, &r.dev);
+    assert!(d.iter().any(|l| l.starts_with("set 0 4 1 ")), "the SSTV capture row: {d:?}");
+    assert!(d.iter().any(|l| l.starts_with("set 0 4 2 ")), "the DTMF decode row: {d:?}");
+    assert!(!d.iter().any(|l| l.starts_with("set 0 4 8 ")), "the old row is gone: {d:?}");
+    assert!(!d.iter().any(|l| l.starts_with("set 0 4 9 ")), "the old row is gone: {d:?}");
+}
+
 /// TERM-13: the dump starts with its version, has every section, and ends with `end`.
 #[test]
 fn dump_format() {
@@ -984,7 +1007,7 @@ fn dump_format() {
     assert_eq!(d[0], "# Ferrite dump v1, firmware 0.9.8");
     for l in [
         "set 0 7 1 Dark                    # Theme",
-        "set 0 6 6 24 h, GPS               # Clock",
+        "set 0 6 6 1 24 h, GPS             # Clock",
         "zone 2 \"Repeaters\" scan=on shown=on distance=off resume=radio dwell=radio pri1=12",
         "preset 3 \"Airband\" 118.00000 137.00000 step=25kHz mode=AM resume=carrier",
         "ch 12 \"Club repeater\" 443.47500 offset=+5.00000 mode=NFM txtone=100.0 rxtone=off power=low zone=2 pos=45.4075605,-75.6628014",
@@ -1077,6 +1100,17 @@ fn dump_load_1000_channels() {
     assert!(b.raw().contains(" 0 refused."), "{}", &b.raw()[b.raw().len().saturating_sub(400)..]);
     assert_eq!(dump(&b.app, &b.store, &b.dev), d);
     assert_eq!(DEFAULT_CFG.squelch, 4);
+}
+
+#[test]
+fn offline_repeater_load_keeps_explicit_provenance_in_the_dump() {
+    let mut r = Rig::main();
+    r.load("ch 20 \"Imported test\" 146.88 offset=-0.6 tone=88.5 rxonly imported\nend");
+    let c = r.store.get(19).unwrap();
+    assert_ne!(c.flags & crate::chan::FLAG_IMPORTED, 0);
+    assert_ne!(c.flags & crate::chan::FLAG_RX_ONLY, 0);
+    assert_eq!(c.cfg.offset, -60_000);
+    assert!(dump(&r.app, &r.store, &r.dev).iter().any(|l| l.starts_with("ch 20 ") && l.ends_with(" rxonly imported")));
 }
 
 /// TERM-13: a bad line is named and skipped whole; the rest goes in; region holds, 1.25 m power goes in (TERM-7).
@@ -2314,12 +2348,12 @@ fn debug_no_answer_and_stop() {
 #[test]
 fn user_build_refuses_bench_commands() {
     let mut r = Rig::main();
-    for c in ["mem 20000000 16", "mem32 40010808", "gpio", "bk 0 30", "bk 1 47 6142", "bk 0 dump", "bk settle 2", "si 10 00", "bt AT+VERS?", "rx both", "rx", "mic", "af", "meter", "meter on", "synthfsk cal 1000 0 0", "pin pa15 0", "pin pc9 u", "txtest suite", "txtest", "TXTEST 4fsk", "gps query 1", "gps nmea off", "gps standby 60 quiet", "lcd bl 30", "bk rxaf 700", "fsk", "fsk rx 2400", "fsk tx ffsk1800 5", "crash fault", "crash hang", "acars feed 3", "dac 1000"] {
+    for c in ["mem 20000000 16", "mem32 40010808", "gpio", "bk 0 30", "bk 1 47 6142", "bk 0 dump", "bk settle 2", "si 10 00", "bt AT+VERS?", "rx both", "rx", "mic", "af", "meter", "meter on", "synthfsk cal 1000 0 0", "pin pa15 0", "pin pc9 u", "txtest suite", "txtest", "TXTEST 4fsk", "gps query 1", "gps nmea off", "gps standby 60 quiet", "lcd bl 30", "bk rxaf 700", "fsk", "fsk rx 2400", "fsk tx ffsk1800 5", "crash fault", "crash hang", "dac 1000"] {
         r.cmd(c);
         assert!(r.bottom().contains("not in this build: a bench build has it"), "{c}: {}", r.bottom());
         assert_eq!(r.term.debug_req(), None, "{c}: nothing sent");
     }
-    assert_eq!(super::cmd::BENCH_ONLY.len(), 18);
+    assert_eq!(super::cmd::BENCH_ONLY.len(), 17);
     r.cmd("gps");
     assert_eq!(r.serve(4, regs), vec![DebugReq::Gga], "gps alone is every build's");
     r.send(b"\r");
@@ -2545,12 +2579,12 @@ fn radio_editor_wins() {
     assert!(r.bottom().contains("open on the radio's menu"), "{}", r.bottom());
 }
 
-/// TERM-18: colour is off by default (reverse video and bold only); 0 9 9 3 turns it on.
+/// TERM-18: colour is off by default (reverse video and bold only); 0 9 8 3 turns it on.
 #[test]
 fn colour_is_optional() {
     let mut r = Rig::main();
     assert!(!r.raw().contains("\x1b[0;97;44m"));
-    r.cmd("set 0 9 9 3 On");
+    r.cmd("set 0 9 8 3 On");
     assert!(r.app.set.term_colour);
     r.send(b"\x0c");
     r.poll();
@@ -2626,7 +2660,14 @@ fn settings_golden() {
         match pass {
             1 => {
                 // A changed radio: every settable path stepped a few times, a few fields set directly.
-                for (k, p) in groups::settable().enumerate() {
+                // Preserve the seeded values of the existing settings when adding SSTV watch and the
+                // SSTV watch and the SSTV capture profile, chained at the end so older paths keep
+                // their k and the changed-radio seed.
+                let paths = groups::settable();
+                let established = paths.clone().filter(|&p| p != [4, 6] && p != [4, 1]);
+                let watch = paths.clone().filter(|&p| p == [4, 6]);
+                let profile = paths.filter(|&p| p == [4, 1]);
+                for (k, p) in established.chain(watch).chain(profile).enumerate() {
                     for d in [1, 1, -1, (k % 3) as i32 + 1] {
                         groups::change(&mut r.app, p, d);
                     }
@@ -2783,11 +2824,25 @@ fn set_frequency_settings() {
     r.cmd("set 0 5 4 446.000");
     assert!(r.bottom().contains("APRS takes 64-300 MHz"), "{}", r.bottom());
     assert_eq!(r.app.aprs_freq(), ferrite_core::freq::mhz(145) + 49_500, "a refusal changes nothing");
-    r.cmd("set 0 4 2 3 439.9875");
-    assert!(r.bottom().contains("0 4 2 3 Frequency: 439.987"), "{}", r.bottom());
-    assert_eq!(r.app.set.pocsag_freq, ferrite_core::freq::mhz(439) + 98_750);
-    r.cmd("set 0 4 2 3 439.987"); // as `get` and `dump` show it: kept, not cut to 439.98700
-    assert_eq!(r.app.set.pocsag_freq, ferrite_core::freq::mhz(439) + 98_750);
+}
+
+#[test]
+fn digipeater_terminal_policy_validates_before_edit_and_normalizes_wait() {
+    use crate::aprs::{DIGI_CAP1, DIGI_VISCOUS};
+    let mut rig = Rig::main();
+    assert_eq!(rig.app.aprs_cfg().digi_wait_s(), 0);
+    rig.cmd("set 0 5 7 5 Off 2147483647");
+    assert!(rig.bottom().contains("Viscous: one of Off, On"));
+    assert_eq!(rig.app.aprs_cfg().digi, 0);
+    rig.cmd("set 0 5 7 4 1 dollar");
+    assert!(rig.bottom().contains("Max path hops: one of 1, 2"));
+    assert_eq!(rig.app.aprs_cfg().digi, 0);
+    rig.cmd("set 0 5 7 5 On");
+    assert_ne!(rig.app.aprs_cfg().digi & DIGI_VISCOUS, 0);
+    assert_eq!(rig.app.aprs_cfg().digi_wait_s(), 2);
+    rig.cmd("set 0 5 7 4 1");
+    assert_ne!(rig.app.aprs_cfg().digi & DIGI_CAP1, 0);
+    assert!(!rig.app.full_digi_armed());
 }
 
 /// SQL-18.3, SQL-18.7: 0 9 5 says who decides the squelch, the chip by default; `set 0 9 5 software` and
@@ -2802,17 +2857,17 @@ fn squelch_decided_by_0_9_5() {
     assert!(!r.app.settings().sq_soft, "{}", r.bottom());
 }
 
-/// APRS-52.4: 0 5 5 7 set and read by name from the terminal, two-word names included.
+/// APRS-52.4: 0 5 5 8 (Mic-E status) set and read by name from the terminal, two-word names included.
 #[test]
 fn mic_e_by_name() {
     let mut r = Rig::main();
-    r.cmd("set 0 5 5 7 en route");
+    r.cmd("set 0 5 5 8 en route");
     assert_eq!(r.app.aprs_cfg().mic_e, 2, "{}", r.bottom());
-    r.cmd("set 0 5 5 7 Priority");
+    r.cmd("set 0 5 5 8 Priority");
     assert_eq!(r.app.aprs_cfg().mic_e, 7);
-    r.cmd("get 0 5 5 7");
-    assert!(r.bottom().contains("Mic-E: Priority"), "{}", r.bottom());
-    r.cmd("set 0 5 5 7 off");
+    r.cmd("get 0 5 5 8");
+    assert!(r.bottom().contains("Mic-E status: Priority"), "{}", r.bottom());
+    r.cmd("set 0 5 5 8 off");
     assert_eq!(r.app.aprs_cfg().mic_e, 0);
 }
 
@@ -2876,11 +2931,11 @@ fn quick_messages_in_the_terminal() {
 fn command_answers_golden() {
     const LINES: &[&str] = &[
         "", "# a note", "\"quoted\"", "frob", "help", "?", "HELP", "Get 0 7 1",
-        "get", "get 0 7 1", "get 0 5 1", "get 0 4 2 4", "get 0 5 4", "get 0 6 9", "get 9 9 9", "get x", "get 0", "get 0 7 1 1 1",
+        "get", "get 0 7 1", "get 0 5 1", "get 0 5 4", "get 0 6 9", "get 9 9 9", "get x", "get 0", "get 0 7 1 1 1",
         "set 0 7 1 Daylight", "set 0 7 1 night", "set 0 7 1 purple", "set 0 7 1", "set 7 1 Dark", "set 0 9 4 EU",
-        "set 0 9 3 1 Off", "set 0 8 8 5 off", "set 0 8 8 5 on", "set 0 4 2 4 1234", "set 0 4 2 4 99999999",
-        "set 0 4 2 4 none", "set 0 5 5 3 Hello there", "set 0 5 5 3 none", "set 0 5 4 144.390", "set 0 5 4 abc",
-        "set 0 4 2 3 439.9875", "set 0 5 9 2 wide1-1,wide2-1", "set 0 5 9 2 bad,,bad,,", "set 0 5 9 2 none",
+        "set 0 5 7 1 on", "get 0 5 7 1", "set 0 5 7 1 Full", "get 0 5 7 1", "set 0 5 7 1 off",
+        "set 0 9 3 1 Off", "set 0 8 8 5 off", "set 0 8 8 5 on", "set 0 5 5 3 Hello there", "set 0 5 5 3 none", "set 0 5 4 144.390", "set 0 5 4 abc",
+        "set 0 5 9 2 wide1-1,wide2-1", "set 0 5 9 2 bad,,bad,,", "set 0 5 9 2 none",
         "set 0 6 9 FN25", "set 0 6 9 45.5 -75.6", "set 0 6 9 north", "set 0 6 9 none", "set 0 7 7 1", "set 0 7 7 x",
         "set 0 7 2 10", "set 0 1 1 Off", "set", "set x",
         "ch", "ch 12", "ch 999", "ch 4001", "ch x", "ch 12 power high", "ch 12 power ultra", "ch 12 tone 100.0",
@@ -2980,21 +3035,3 @@ fn command_answers_golden() {
     }
 }
 
-/// ACARS-11.1: the bench's `acars tune FREQ` has the ACARS screen listen there instead (RAM only), `acars tune off`
-/// gives it back its own; a bad frequency is refused.
-#[cfg(feature = "bench")]
-#[test]
-fn acars_tune_overrides_the_frequency() {
-    let mut r = Rig::main();
-    let own = r.app.acars_freq();
-    r.cmd("acars tune 446.475");
-    assert!(r.raw().contains("the screen listens on 446475 kHz (bench)"), "{}", r.raw());
-    assert_eq!(r.app.acars_freq(), 44_647_500);
-    r.send(b"\r");
-    r.cmd("acars tune off");
-    assert!(r.raw().contains("back on the screen's frequency"), "{}", r.raw());
-    assert_eq!(r.app.acars_freq(), own);
-    r.send(b"\r");
-    r.cmd("acars tune");
-    assert!(r.bottom().contains("acars tune FREQ"), "{}", r.bottom());
-}

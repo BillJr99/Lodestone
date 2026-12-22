@@ -45,7 +45,6 @@ fn on_and_off_restore_everything() {
     assert!(c.contains(&RadioCmd::LowPower(true)), "{c:?}");
     assert!(c.contains(&RadioCmd::Watch(0)), "the active slot alone: {c:?}");
     assert!(!t.app.aprs_on() && !t.app.aprs_c() && !t.app.bt_on() && !t.app.gps_cfg().on && !t.app.kiss_on());
-    assert_eq!(t.app.pager_slot(&t.live), None);
     assert_eq!(t.app.backlight_duty(), LPM_BACKLIGHT, "at most 25 %");
     assert_eq!(t.app.keypad_duty(), 0);
     assert!(t.app.status_bar(&t.live, &Device::default()).lpm, "SBAR-24");
@@ -77,6 +76,29 @@ fn on_and_off_restore_everything() {
     assert!(t.app.aprs_on() && t.app.bt_on() && t.app.gps_cfg().on);
     assert_eq!(t.app.backlight_duty(), 1000);
     assert_eq!(*t.app.set, before, "every setting as it was");
+}
+
+#[test]
+fn identical_toast_redraws_after_low_power_home_restores_its_band() {
+    let mut t = T::new();
+    t.app.set.backlight = 0;
+    t.app.set_lpm_mode(1);
+    let mut fb = FrameBuffer::new();
+
+    t.app.show_toast(b"Repeated toast", b"Same text", false);
+    t.render(&mut fb);
+    let y = ferrite_ui::widgets::HINT_Y + 1;
+    let toast_bg = fb.at(0, y);
+    let low_power_bg = crate::screens::lowpower::LP_AMBER;
+    assert_ne!(toast_bg, low_power_bg);
+
+    t.wait(TOAST_MS + 100);
+    t.render(&mut fb);
+    assert_eq!(fb.at(0, y), low_power_bg);
+
+    t.app.show_toast(b"Repeated toast", b"Same text", false);
+    t.render(&mut fb);
+    assert_eq!(fb.at(0, y), toast_bg, "same toast repaints over the restored amber band");
 }
 
 /// PWR-24.4: SIDE1 + SIDE2 held 1 s leaves (On becomes Off); shorter does nothing; out of the mode the combo does

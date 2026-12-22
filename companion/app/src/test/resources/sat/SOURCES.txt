@@ -1,0 +1,18 @@
+Test fixtures for the Companion's satellite code. Public data only; no secrets, no personal data.
+
+amateur.json, amateur.tle
+  CelesTrak (https://celestrak.org/, Dr. T.S. Kelso), amateur group, JSON (OMM) and TLE forms:
+  https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=json and FORMAT=tle, retrieved 2026-12-05.
+  Unchanged copies. 97 objects in JSON, 94 in TLE (catalogue numbers above 99999 do not fit TLE columns).
+
+satnogs-transmitters.json
+  SatNOGS DB (https://db.satnogs.org/), https://db.satnogs.org/api/transmitters/?format=json&alive=true,
+  retrieved 2026-12-05. By the Libre Space Foundation and SatNOGS DB contributors, licensed CC BY-SA 4.0
+  (https://creativecommons.org/licenses/by-sa/4.0/). Adapted: only the entries for NORAD 25544, 27607, 43017,
+  43678, 40908 and 22825 are kept, and each entry is reduced to the fields the app reads. This adapted file is
+  shared under the same licence.
+
+reference.json
+  Made by gen_reference.py in a throwaway container with sgp4 2.24 and skyfield 1.53 (both MIT) from
+  amateur.json and Vallado's verification element set 00005 (SGP4-VER.TLE). Holds reference states, look
+  angles and passes for fixed times; nothing in it depends on the clock or the network.

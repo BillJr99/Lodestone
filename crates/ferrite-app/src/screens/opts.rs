@@ -1,4 +1,4 @@
-//! A screen's own options (MENU-25; D4): hold MENU on the event log, APRS heard, the station, messages, the GPS
+//! A screen's own options (MENU-25; D4): hold MENU on APRS heard, the station, messages, the GPS
 //! screens or the band scope. Each list of options is a table of rows: a label and what OK does (a request to
 //! the record's owner, the same after a confirm (MENU-23), or a screen). One style for every options page (FM
 //! broadcast and HF mode draw theirs the same way): numbered rows, digits jump, "0 Full menu" opens advanced
@@ -6,7 +6,7 @@
 //! ([`crate::screens::View::options`]).
 
 use super::nav::Dest;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use super::contacts::Sel;
 use crate::data::Op;
@@ -20,7 +20,6 @@ use ferrite_ui::widgets::Row;
 /// Whose options.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Of {
-    Log,
     Heard,
     Messages,
     Gps,
@@ -31,8 +30,6 @@ pub enum Of {
     Channels,
     /// Home's APRS card (APRS-17).
     AprsCard,
-    /// Home's pager card (DEC-21).
-    PagerCard,
     /// A station's page (APRS-41) and the Contacts screen (APRS-40).
     Station,
     Contacts,
@@ -43,6 +40,8 @@ pub enum Of {
     Msg,
 }
 
+crate::screens::shared::mix_enum!(Of);
+
 impl Of {
     pub fn screen(self) -> Screen {
         Screen::Options(Options { of: self, row: 0, confirm: false })
@@ -51,8 +50,6 @@ impl Of {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Simple {
-    ReadAll,
-    ClearLog,
     MessagesReadAll,
     ClearMessages,
     MarkHere,
@@ -63,8 +60,6 @@ pub(crate) enum Simple {
 impl Simple {
     fn op(self) -> Op {
         match self {
-            Simple::ReadAll => Op::ReadAll,
-            Simple::ClearLog => Op::ClearLog,
             Simple::MessagesReadAll => Op::MessagesReadAll,
             Simple::ClearMessages => Op::ClearMessages,
             Simple::MarkHere => Op::MarkHere,
@@ -102,11 +97,6 @@ pub(crate) enum Act {
 pub(crate) type Opt = (&'static str, Act, crate::text::Txt);
 
 /// The rows: label, action, help line.
-const LOG: [Opt; 3] = [
-    ("Mark all read", Act::Do(Simple::ReadAll), txt!("Clears the log's new count")),
-    ("Clear the log", Act::Confirm(Simple::ClearLog), txt!("All events, unread ones too")),
-    ("Decoder settings", Act::Open(Dest::Group(4)), txt!("Pagers, DTMF, popups, weather")),
-];
 const MESSAGES: [Opt; 7] = [
     ("Write a message", Act::Open(Dest::Compose), txt!("Recipient, then the text")),
     ("Quick messages", Act::Open(Dest::QuickMessages), txt!("The nine shown on an empty message")),
@@ -153,23 +143,19 @@ const SCOPE: [Opt; 1] = [("Scope settings", Act::Open(Dest::Sub(3, 1)), txt!("Ba
 /// row (beacons alone hold C); a digit opens a row that opens a screen (MENU-25), so OK 1 reads the messages.
 pub(crate) const APRS_ROW_HEARD: u8 = 1;
 pub(crate) const APRS_ROW_BEACON_NOW: u8 = 3;
-const APRS: [Opt; 8] = [
+const APRS: [Opt; 9] = [
     ("Messages", Act::Open(Dest::AprsMessages), txt!("Inbox, sent and compose")),
     ("Heard", Act::Open(Dest::AprsHeard), txt!("Stations heard, newest first")),
     ("Sent", Act::Open(Dest::AprsSent), txt!("Your beacons and who repeated them")),
     ("Beacon now", Act::Do(Simple::BeaconNow), txt!("Sends your position once (needs a callsign)")),
-    ("Event log", Act::Open(Dest::EventLog), txt!("Everything decoded and logged")),
     ("Clear the heard list", Act::Confirm(Simple::ClearHeard), txt!("Stations return when heard")),
     ("APRS settings", Act::Open(Dest::Group(5)), txt!("Beacon, path, symbol, frequency")),
     // APRS-59: at the end, so the rows before keep their numbers (MENU-6.1)
     ("Traffic", Act::Open(Dest::AprsTraffic), txt!("Every packet heard lately, newest first")),
-];
-/// DEC-21: the pager list, from C's pager card (OK or hold MENU), opened on Pages.
-const PAGER: [Opt; 4] = [
-    ("Pages", Act::Open(Dest::Pages), txt!("Pages heard, newest first")),
-    ("Event log", Act::Open(Dest::EventLog), txt!("Everything decoded and logged")),
-    ("Capcode filter", Act::Open(Dest::Text(super::text::TextFor::Capcode)), txt!("Only this capcode; # in it clears")),
-    ("Pager settings", Act::Open(Dest::Sub(4, 2)), txt!("Decode, frequency, capcode")),
+    // Last for the same reason: the ISS packet channel profile on C.
+    ("ARISS", Act::Open(Dest::Ariss), txt!("Listen on 145.825 MHz, path ARISS")),
+    // C3d: after ARISS, last, so the rows before keep their numbers (MENU-6.1)
+    ("Car", Act::Open(Dest::AprsCar), txt!("Nearest station and a radar, receive only")),
 ];
 const CHANNELS: [Opt; 1] = [("Show hidden channels", Act::ShowHidden, txt!("Hidden channels stay reachable by number"))];
 const WAYPOINTS: [Opt; 6] = [
@@ -193,9 +179,7 @@ const CONTACTS: [Opt; 3] = [
 
 pub(crate) fn rows(of: Of) -> &'static [Opt] {
     match of {
-        Of::Log => &LOG,
         Of::Heard | Of::AprsCard => &APRS,
-        Of::PagerCard => &PAGER,
         Of::Messages => &MESSAGES,
         Of::MsgSending => &MSG_SENDING,
         Of::MsgEnded => &MSG_ENDED,
@@ -209,10 +193,9 @@ pub(crate) fn rows(of: Of) -> &'static [Opt] {
     }
 }
 
-/// The page's name, for the help box ("Event log MENU").
+/// The page's name, for the help box ("APRS heard MENU").
 pub(crate) fn title(of: Of) -> &'static [u8] {
     match of {
-        Of::Log => b"Event log",
         Of::Heard => b"APRS heard",
         Of::Messages => b"APRS messages",
         Of::MsgSending | Of::MsgEnded | Of::Msg => b"APRS message",
@@ -221,7 +204,6 @@ pub(crate) fn title(of: Of) -> &'static [u8] {
         Of::Scope => b"Scope",
         Of::Channels => b"Channels",
         Of::AprsCard => b"APRS slot",
-        Of::PagerCard => b"Pager slot",
         Of::Station => b"APRS station",
         Of::Contacts => b"Contacts",
     }
@@ -289,8 +271,6 @@ impl View for Options {
                     app.back();
                     if store.data().request(op) {
                         match op {
-                            // the log's: the mail badge counts messages (INBOX-3.1); an emptied log has none new (INBOX-3.2)
-                            Op::ReadAll | Op::ClearLog => (app.log_unread, app.pages_unread) = (0, 0), // DEC-22: pages are log entries
                             // INBOX-3.2: each message read takes its log entry with it (INBOX-7.1), as one read does
                             // DEC-22: and the pages among them
                             Op::MessagesReadAll => (app.log_unread, app.inbox, app.pages_unread) = (app.log_unread.saturating_sub(app.badge()), 0, 0),
@@ -389,11 +369,11 @@ impl View for Options {
         }
     }
 
-    fn hints(self, _: &App) -> Hints {
+    fn hints(self, _: &App) -> HintList {
         if self.confirm {
-            Hints::new(&[("OK", "Confirm"), ("BACK", "Keep")])
+            crate::hints!("OK" "Confirm", "BACK" "Keep").list()
         } else {
-            Hints::new(&[("OK", "Do it"), ("0", "Full menu"), ("BACK", "Back")])
+            crate::hints!("OK" "Do it", "0" "Full menu", "BACK" "Back").list()
         }
     }
 }
@@ -446,6 +426,9 @@ pub(crate) fn beacon_now(app: &mut App, store: &impl ChannelStore) {
 /// A beacon now (APRS-17.8), from the radio's keys or the link's `BEACON` (LINK-69): asked of the APRS task and
 /// "Beacon now / done" shown, or refused with the toast's two lines and nothing asked.
 pub(crate) fn send_beacon(app: &mut App, store: &impl ChannelStore) -> Result<(), (&'static str, &'static str)> {
+    if app.aprs_holder() == Some(crate::aprs::Holder::Ariss) {
+        return Err(("Not sent", "ARISS listening"));
+    }
     if let Some(why) = app.kiss_holds_aprs() {
         return Err(("Not sent", why));
     }

@@ -88,6 +88,9 @@ pub mod build {
 /// Answers carry the request's type with this bit set.
 pub const ANSWER: u8 = 0x80;
 
+/// The last byte of an `INFO` answer (after the key layouts): flags. Bit 0 is set while Remote keys (0 9 2 5) is on.
+pub const INFO_FLAG_REMOTE_KEYS: u8 = 0x01;
+
 /// Requests, PC to radio. The numbers are part of the published protocol: never reuse one.
 pub mod msg {
     /// Start a session: protocol version, then the client's name. The answer's third byte says whether the session
@@ -227,6 +230,19 @@ pub mod msg {
     /// The SI4732's SSB patch into a radio already on Ferrite (HF-18, LINK-8, LINK-73; [`super::ssb`]): Console takes
     /// it from the owner's stock .BTF and sends it in records; only the Storage task writes it, to its own region.
     pub const SSB_WRITE: u8 = 0x64;
+    /// Scoped Nearby ownership and compare-and-replace. The radio owns reservation.
+    pub const NEARBY: u8 = 0x68;
+}
+
+pub mod nearby {
+    pub const VERSION: u8 = 1;
+    pub const INFO: u8 = 0;
+    pub const READ: u8 = 1;
+    pub const APPLY: u8 = 2;
+    pub const CAN_WRITE: u8 = 1;
+    pub const RAW_LEN: usize = 64;
+    pub const RECORD_LEN: usize = 29;
+    pub const LEASE_GRANTED: u32 = 1 << 16;
 }
 
 /// `DATA_READ` and `DATA_WRITE` (LINK-59 – LINK-62, decision 333): their ops and limits. Both refuse calibration
@@ -324,6 +340,8 @@ pub mod caps {
     /// The line commands answer: `CMD` (LINK-34) and the terminal's command line. Without it (a user build,
     /// decision 347) `CMD` is refused and Console uses the records alone.
     pub const LINE_CMDS: u8 = 4;
+    /// Versioned APRS digipeater compare-and-set record.
+    pub const DIGI: u8 = 8;
 }
 
 /// `SUBSCRIBE`'s mask and `EVENT`'s kinds (LINK-46, LINK-48).

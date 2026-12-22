@@ -33,6 +33,20 @@ const REC_MAX: usize = 3 + 2 * (1 + CALL_MAX) + 1 + TEXT_MAX;
 /// The count saturates here (shown as "x8").
 pub const COUNT_MAX: u8 = 8;
 
+/// What an age reads as on the Traffic page (APRS-59.6): seconds, minutes, hours and minutes, hours, days. Ages
+/// in the same bucket show the same text, so the bucket tells [`Ring::set_now`] when a row needs redrawing.
+fn age_bucket(units: u16) -> u32 {
+    let s = units as u32 * UNIT_S;
+    let m = s / 60;
+    match s {
+        0..=59 => s,
+        60..=3599 => 60 + m,
+        _ if m < 10 * 60 => 120 + m,
+        _ if m < 24 * 60 => 720 + m / 60,
+        _ => 2160 + m / 1440,
+    }
+}
+
 /// What a packet was (APRS-59.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -200,11 +214,22 @@ impl Ring {
         self.n -= 1;
     }
 
-    fn set_now(&mut self, now: u16) {
-        self.now = now;
-        while self.n > 0 && now.wrapping_sub(self.time(self.start as usize)) > MAX_AGE_U {
+    /// The clock moved on: records past [`MAX_AGE_U`] go. True when a kept record's shown age changed or one
+    /// was dropped, so the Traffic page redraws (APRS-59.6).
+    fn set_now(&mut self, now_u: u16) -> bool {
+        let (old, mut changed) = (self.now, false);
+        let mut off = self.start as usize;
+        for _ in 0..self.n {
+            let t = self.time(off);
+            changed |= age_bucket(old.wrapping_sub(t)) != age_bucket(now_u.wrapping_sub(t));
+            off += self.rec_len(off);
+        }
+        self.now = now_u;
+        let n = self.n;
+        while self.n > 0 && now_u.wrapping_sub(self.time(self.start as usize)) > MAX_AGE_U {
             self.drop_oldest();
         }
+        changed || self.n != n
     }
 
     /// The record `r` (its first `len` bytes), heard now: the newest bumped when it is the same packet again,
@@ -318,9 +343,11 @@ impl Traffic {
         Traffic { ring: RefCell::new(Ring { b: [0; TRAFFIC_BYTES], start: 0, used: 0, n: 0, last: 0, now: 0 }) }
     }
 
-    /// The clock moved on (seconds since power-on): records past [`MAX_AGE_U`] go.
-    pub fn set_now(&self, now_s: u32) {
-        self.ring.borrow_mut().set_now((now_s / UNIT_S) as u16);
+    /// The clock moved on (seconds since power-on): records past [`MAX_AGE_U`] go. True when a row's shown age
+    /// changed or one was dropped, so the caller bumps the store's version and the Traffic page redraws
+    /// (APRS-59.6).
+    pub fn set_now(&self, now_s: u32) -> bool {
+        self.ring.borrow_mut().set_now((now_s / UNIT_S) as u16)
     }
 
     /// A packet heard now (APRS-59.2): `to` and `text` are kept for the kinds that have them, cut to their
@@ -521,6 +548,19 @@ mod tests {
         assert_eq!(all(&t).len(), 1);
         t.clear();
         assert!(t.is_empty());
+    }
+
+    /// APRS-59.6: a row's shown age text changes at the 4 to 5 minute mark, so [`Ring::set_now`] reports a
+    /// change there and not on a second that shows the same text.
+    #[test]
+    fn age_crossing_reports() {
+        let t = Traffic::new();
+        t.set_now(4_000);
+        t.push(Kind::Message, true, b"VE7GPL-9", b"VA7FER-9", b"hi");
+        assert!(!t.set_now(4_000), "no move");
+        t.set_now(4_240); // 4 min
+        assert!(t.set_now(4_300), "4 min to 5 min");
+        assert!(!t.set_now(4_304), "still 5 min");
     }
 
     /// APRS-28: the newest message from a station, to anyone, among those kept: an ack or a beacon after it

@@ -7,7 +7,7 @@
 
 use super::forms::picker;
 use super::shared::*;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
 use crate::slot::{band_near, Item, QUICK};
@@ -167,7 +167,7 @@ impl View for Value {
             _ if app.slots[a as usize].on_channel() => b"channel",
             _ => b"VFO",
         });
-        if app.dirty(R_NOTE, Mix::new().any(&item).h(&def).get()) {
+        if app.dirty(R_NOTE, Mix::new().h(&item).h(&def).get()) {
             ferrite_ui::canvas::banded(lcd, 0, 41, 240, BOX_H + 6, BG, |b| {
                 b.frame_r(6, BOX_Y, 228, BOX_H, 3, BLUE);
                 let mut h = Buf::<24>::new();
@@ -247,12 +247,12 @@ impl View for Value {
         }
     }
 
-    fn hints(self, app: &App) -> Hints {
+    fn hints(self, app: &App) -> HintList {
         // Four pairs don't fit at 12 px (see edit.rs); # Default still works.
         if app.undo.is_some() && cur(app, self.item).0 == self.old {
-            Hints::new(&[("Knob", "Change"), ("*", "Undo"), ("BACK", "Back")])
+            crate::hints!("Knob" "Change", "*" "Undo", "BACK" "Back").list()
         } else {
-            Hints::new(&[("Knob", "Change"), ("OK", "Keep"), ("BACK", "Undo")])
+            crate::hints!("Knob" "Change", "OK" "Keep", "BACK" "Undo").list()
         }
     }
 }

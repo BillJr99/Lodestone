@@ -16,9 +16,9 @@
 #   tools/mkbtf.sh restorer   # target/ferrite-restorer.btf: Back to stock for a radio not running Ferrite
 #                             #   (restorer/, BACKUP-13): writes the backup back inside WRITABLE only.
 #
-# The bench commands are the `bench` cargo feature (decision 151, TERM-38): the firmware's `bringup` and `tx-bench`
-# features turn it on (firmware/Cargo.toml). The receive and tx images leave them out; their terminal says "not in
-# this build: a bench build has it".
+# The bench commands are the `bench-core` cargo feature (decision 151, TERM-38): the firmware's `bringup` turns it
+# on, and so do `bench` and `tx-bench` (firmware/Cargo.toml). The receive and tx images leave
+# them out; their terminal says "not in this build: a bench build has it".
 #
 # Each Ferrite build also packs target/NAME.ffw (decision 335): the .btf and its SPI parts (text pack, logo, terminal
 # templates), unsigned. Flash with: python3 tools/flash.py PORT target/ferrite-tx.ffw --backup flash.bin --dev-unsigned
@@ -32,7 +32,7 @@ case "$1" in
     "") ;;
     bringup) name=ferrite-bringup build="fw-bringup" ;;
     tx) name=ferrite-tx build="fw --features tx" ;;
-    tx-bench) name=ferrite-txbench build="fw --features tx-bench" ;; # tx + bench, Dry TX on at power-on
+    tx-bench) name=ferrite-txbench build="fw --features tx-bench" ;; # tx + the bench commands, Dry TX on at power-on
     reader) name=ferrite-reader build="fw-reader" elf=ferrite-reader ;;
     restorer) name=ferrite-restorer build="fw-restorer" elf=ferrite-restorer ;; # Back to stock without Ferrite (BACKUP-13)
     *) echo "usage: $0 [bringup | tx | tx-bench | reader | restorer] [clock-24 | clock-48 | clock-96 | clock-144 | clock-192 | clock-240 | no-vt100]" >&2; exit 2 ;;
@@ -44,8 +44,11 @@ case "$2" in
         case "$build" in *--features*) build="$build,$2" ;; *) build="$build --features $2" ;; esac ;;
     no-vt100)
         # decision 342: without the terminal's full-screen pages (the command line stays), to compare sizes
+        # The bench commands bring the pages back (bench-core): that image would be named novt100 and still have them.
+        # tx-bench never has them (its slim-image feature), so there is nothing to compare.
+        case "$1" in tx-bench|bringup) echo "no-vt100 is for the receive and tx builds: it changes nothing in $1" >&2; exit 2 ;; esac
         name="$name-novt100"
-        case "$build" in *--features*) build="$build,sat-predict --no-default-features" ;; *) build="$build --features sat-predict --no-default-features" ;; esac ;;
+        build="$build --no-default-features" ;;
     *) echo "unknown clock or variant: $2" >&2; exit 2 ;;
 esac
 [ "$elf" != ferrite ] && [ -n "$2" ] && { echo "the reader and the restorer have no clock builds" >&2; exit 2; }
@@ -54,6 +57,10 @@ if [ "$elf" = ferrite ]; then
     # The fast-flash audit must pass: its last line, or the whole report and a stop when it fails.
     check=$(python3 tools/slowcheck.py) || { echo "$check"; exit 1; }
     echo "$check" | tail -1
+    # APRS-56.7 (Ferrite 92ea0e65): registers changed at more than one priority go through hal::modify_shared.
+    python3 tools/regcheck.py
+    # DEC-7.2 (Ferrite 6c6bf290): no wait in the Radio task keeps the chip decoders waiting unseen.
+    python3 tools/stallcheck.py
 fi
 bin=$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/host: //p')/bin
 if [ "$elf" != ferrite ]; then
@@ -66,6 +73,9 @@ if [ "$elf" != ferrite ]; then
 fi
 "$bin/llvm-objcopy" -O binary "target/thumbv7em-none-eabihf/release/$elf" "target/$name.bin"
 python3 tools/btf.py pack "target/$name.bin" "target/$name.btf"
+if [ "$elf" = ferrite-reader ]; then
+    PYTHONPATH=tools python3 tools/lodestone/restorable_backup.py "target/$name.btf"
+fi
 python3 tools/flash.py --dry-run - "target/$name.btf"
 shasum -a 256 "target/$name.btf"
 # The update file (decision 335, UPD-20): the image and its SPI parts in one .ffw beside the .btf, unsigned (CI

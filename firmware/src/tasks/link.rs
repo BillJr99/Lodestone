@@ -10,11 +10,11 @@ use crate::board::BT_PWR;
 use ferrite_radio::bt::BtPower;
 use ferrite_radio::cable::Flow;
 use ferrite_core::link::{bt_other_rate, BtPace, BtPacer, BT_BAUD, BT_FAST};
-use crate::chan::{BT_HELLOS, BT_IN, BT_LINK_BAUD, BT_LINK_ON, BT_ON, BT_OUT, BT_PACE, BT_PACE_FAST, BT_RATE, CABLE_BAUD, DRY_TX, LINK_BAUD, LINK_HELLOS, LINK_ON, RF_BUSY_KEYED, RF_STATE, TERM_IN, TERM_OUT, TERM_WAKE};
+use crate::chan::{BT_CAT, BT_CAT_ACK, BT_CAT_ERRS, BT_CAT_ERRS_ACK, BT_HELLOS, BT_IN, BT_LINK_BAUD, BT_LINK_ON, BT_ON, BT_OUT, BT_PACE, BT_PACE_FAST, BT_RATE, CABLE_BAUD, CABLE_CAT, CABLE_CAT_ACK, CABLE_CAT_ERRS, CABLE_CAT_ERRS_ACK, DRY_TX, LINK_BAUD, LINK_HELLOS, LINK_ON, RF_BUSY_KEYED, RF_STATE, TERM_IN, TERM_OUT, TERM_WAKE};
 use crate::hal::uart;
 use crate::report::{UART_BT, UART_CPS};
 use crate::ring::Ring;
-use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, Ordering::{Acquire, Relaxed, Release}};
 use crate::report::UartStats;
 use embassy_time::{Duration, Instant, Timer};
 
@@ -42,7 +42,7 @@ struct Port {
     uart: usize,
     rx: &'static Ring<'static>,
     tx: &'static Ring<'static>,
-    /// The link holds the port: its binary frames can't carry XON/XOFF.
+    /// Link, CAT or KISS holds this port. Never insert XON/XOFF into a binary stream.
     link: &'static AtomicBool,
     /// XON/XOFF for the terminal (TERM-13).
     flow: Flow,
@@ -55,10 +55,9 @@ struct Port {
 }
 
 impl Port {
-    /// Whether a byte may go now (TX-43: never on the cable while keyed, but with Dry TX on; SND-14: never
-    /// on the cable with a speaker mic connected).
+    /// Whether a byte may go now (TX-43: the cable waits while keyed, except in Dry TX).
     fn may_send(&self) -> bool {
-        !self.cable || ferrite_radio::cable::may_send(RF_STATE.load(Relaxed) & RF_BUSY_KEYED != 0, DRY_TX.load(Relaxed), spkmic())
+        !self.cable || ferrite_radio::cable::may_send(RF_STATE.load(Relaxed) & RF_BUSY_KEYED != 0, DRY_TX.load(Relaxed))
     }
 
     /// Received bytes into the UI's ring (only what it has room for: the rest waits in the UART's ring, never
@@ -97,7 +96,7 @@ impl Port {
     /// Up to [`CHUNK`] bytes out. True if any went. Bluetooth sends no more than its burst has left, and nothing
     /// in a gap (LINK-36): the gap is waited out by the loop's 1 ms turns, never in here. The cable's bytes go from
     /// the transmit interrupt (decision 290), so they keep going while this executor is busy (a long redraw):
-    /// here it is only held or let go (TX-43, SND-14) and armed; false, as nothing went from here.
+    /// here it is only held or let go (TX-43) and armed; false, as nothing went from here.
     fn send(&mut self) -> bool {
         if self.cable {
             let may = self.may_send();
@@ -132,28 +131,6 @@ impl Port {
             TERM_WAKE.signal(()); // room again: the terminal may have rows waiting
         }
         n > 0
-    }
-}
-
-/// A speaker mic is in the side connector (SND-12, the input task's debounced state), or PC15 reads low (connected)
-/// while that is still being decided (the boot check, a change): the cable goes quiet at the first sign of one.
-fn spkmic() -> bool {
-    use ferrite_core::acc::{CHANGING, ON};
-    let a = crate::chan::ACCESSORY.load(Relaxed);
-    a & ON != 0 || a & CHANGING != 0 && !crate::board::ACC_DET.read()
-}
-
-/// SND-14 (decision 146): with a speaker mic, PC10 (UART4 TX) held high as a GPIO, as stock; back on the UART
-/// without. Whatever was being sent has left first; what waits for the cable is dropped.
-fn cable_quiet(quiet: bool) {
-    if quiet {
-        uart::tx_hold(UART_CPS, uart::HOLD_LINK, true);
-        uart::flush(UART_CPS);
-        uart::tx_pin_quiet(UART_CPS);
-        TERM_OUT.clear();
-    } else {
-        uart::tx_pin_live(UART_CPS);
-        crate::bringup::line(b"cable: live (speaker mic removed)");
     }
 }
 
@@ -201,7 +178,8 @@ pub async fn task() {
     // LINK-15.1: Bluetooth's new rate on probation (deadline, `HELLO`s then); LINK-25.2: its framing errors, and
     // when USART1 last swapped rates for them.
     let mut bt_probation: Option<(Instant, u16)> = None;
-    let mut bt_framing = uart::errors(UART_BT).0;
+    let (mut bt_framing, mut bt_ov) = uart::errors(UART_BT);
+    let mut bt_dropped = uart::stats(UART_BT).dropped;
     let mut bt_swapped = Instant::now();
     // 0 9 2 1 and PB9 (`ferrite_radio::bt`, host-tested).
     let mut bt_pw = BtPower::default();
@@ -209,23 +187,24 @@ pub async fn task() {
     let mut bt_turn = false;
     // A rate change on probation: its deadline and the HELLO count when it was made.
     let mut probation: Option<(Instant, u16)> = None;
-    // The cable's framing errors when last looked at (LINK-11.1).
-    let mut framing = uart::errors(UART_CPS).0;
-    // SND-14: PC10 held high while a speaker mic is connected.
-    let mut quiet = false;
+    // The cable's framing/overrun/drop errors when last looked at (LINK-11.1, CAT framing reset).
+    let (mut framing, mut cable_ov) = uart::errors(UART_CPS);
+    let mut cable_dropped = uart::stats(UART_CPS).dropped;
     // The cable log's Bluetooth counters: when last looked at, and what they were.
     let mut bt_log = (Instant::now(), uart::stats(UART_BT));
     // Decision 362: the clock switches when last looked at.
     let mut switches = crate::hal::clock::SWITCHES.load(Relaxed);
+    // Dedicated cable CAT framing state (9600 8N2 while active, restored to 115200 8N1 on exit).
+    let mut cable_cat = false;
+    CABLE_CAT_ACK.store(false, Release);
+    // Dedicated Bluetooth CAT ownership state (flushed and acknowledged on every transition).
+    let mut bt_cat = false;
+    BT_CAT_ACK.store(false, Release);
     loop {
         // A framing error that came with a speed switch is the switch's byte, not the other end's rate: neither port
         // moves for it (LINK-11.1, LINK-25.2).
         let switched = crate::hal::clock::SWITCHES.load(Relaxed) != switches;
         switches = crate::hal::clock::SWITCHES.load(Relaxed);
-        if spkmic() != quiet {
-            quiet = !quiet;
-            cable_quiet(quiet);
-        }
         // 0 9 2 1 as the UI last set it.
         let out = bt_pw.step(BT_ON.load(Relaxed), RF_STATE.load(Relaxed) & RF_BUSY_KEYED != 0);
         if let Some(want) = out.power {
@@ -234,18 +213,59 @@ pub async fn task() {
                 Timer::after_millis(BT_POWER_MS).await;
             }
             bt_power(want);
+            if !want {
+                BT_CAT_ERRS.fetch_add(1, Release);
+                TERM_WAKE.signal(());
+            }
             // LINK-25.2: a module powering up may garble a byte; no swap for it
-            (bt_swapped, bt_framing, bt_probation) = (Instant::now(), uart::errors(UART_BT).0, None);
+            let (bf, bov) = uart::errors(UART_BT);
+            (bt_swapped, bt_framing, bt_ov, bt_dropped, bt_probation) = (Instant::now(), bf, bov, uart::stats(UART_BT).dropped, None);
         }
         // Decision 76: stock sets PB9 again after each transmission while Bluetooth is on.
         if out.reassert {
             BT_PWR.write(true);
         }
         let bt_on = bt_pw.on;
-        // A bench `bt baud N`: USART1 restarted at the new rate (the MCU's side only).
-        if bt_on && uart::rate(UART_BT) != BT_RATE.load(Relaxed) {
-            uart::flush(UART_BT);
-            uart::init(UART_BT, BT_RATE.load(Relaxed));
+        // Dedicated cable FT-817 CAT framing: flush and synchronize before any RX/TX byte movement.
+        let want_cat = CABLE_CAT.load(Acquire);
+        if want_cat != cable_cat {
+            uart::tx_hold(UART_CPS, uart::HOLD_LINK, true);
+            TERM_OUT.clear();
+            let _ = uart::flush(UART_CPS); // bounded (SAFE-8.5); a port that stalls must not stall the link
+            uart::clear_rx(UART_CPS);
+            TERM_IN.clear();
+            if want_cat {
+                uart::init(UART_CPS, ferrite_core::cat::CAT_BAUD);
+                uart::set_stop2(UART_CPS, true);
+                CABLE_BAUD.store(ferrite_core::cat::CAT_BAUD, Relaxed);
+            } else {
+                uart::init(UART_CPS, BAUD);
+                uart::set_stop2(UART_CPS, false);
+                CABLE_BAUD.store(BAUD, Relaxed);
+            }
+            uart::tx_hold(UART_CPS, uart::HOLD_LINK, false);
+            cable_cat = want_cat;
+            probation = None;
+            (framing, cable_ov) = uart::errors(UART_CPS);
+            cable_dropped = uart::stats(UART_CPS).dropped;
+            CABLE_CAT_ACK.store(cable_cat, Release);
+            TERM_WAKE.signal(());
+        }
+        // Dedicated Bluetooth FT-817 CAT ownership fence: flush old-owner RX/TX queues before acknowledging.
+        let want_bt_cat = BT_CAT.load(Acquire);
+        if want_bt_cat != bt_cat {
+            BT_OUT.clear();
+            if bt_on {
+                let _ = uart::flush(UART_BT); // bounded (SAFE-8.5)
+            }
+            uart::clear_rx(UART_BT);
+            BT_IN.clear();
+            bt_cat = want_bt_cat;
+            bt_probation = None;
+            let (bf, bov) = uart::errors(UART_BT);
+            (bt_framing, bt_ov, bt_dropped) = (bf, bov, uart::stats(UART_BT).dropped);
+            BT_CAT_ACK.store(bt_cat, Release);
+            TERM_WAKE.signal(());
         }
         // TERM-28: Bluetooth's byte counts on the cable log every 5 s while they move.
         if bt_log.0.elapsed() >= Duration::from_millis(BT_LOG_MS) {
@@ -255,63 +275,28 @@ pub async fn task() {
             }
             bt_log = (Instant::now(), now);
         }
-        let mut got = cable.receive();
-        if bt_on {
-            got |= bt.receive();
-        }
-        if got {
-            TERM_WAKE.signal(());
-        }
-        // One port's chunk per turn, alternating when both have bytes waiting.
-        if bt_on && bt_turn {
-            if !bt.send() {
-                cable.send();
-            }
-        } else if !cable.send() && bt_on {
-            bt.send();
-        }
-        bt_turn = !bt_turn;
-        // LINK-11: switch once everything before (the BAUD answer) has left; back to 115200 without a HELLO.
-        if TERM_OUT.count() == 0 && LINK_BAUD.signaled() {
-            if let Some(rate) = LINK_BAUD.try_take() {
-                uart::flush(UART_CPS);
-                uart::init(UART_CPS, rate);
-                if quiet {
-                    uart::tx_pin_quiet(UART_CPS); // init gave the pin back to the UART
-                }
-                CABLE_BAUD.store(rate, Relaxed);
-                probation = Some((Instant::now() + BAUD_PROOF, LINK_HELLOS.load(Relaxed)));
-            }
-        }
-        // LINK-11.1: above 115200, a framing error means the other end talks another rate (a PC opening the cable
-        // at 115200 after a session that didn't put the rate back): back to 115200 at once.
-        let f = uart::errors(UART_CPS).0;
-        if f != framing {
-            framing = f;
-            if !switched && CABLE_BAUD.load(Relaxed) != BAUD {
+        // Sample framing/overrun/drop errors and apply BT baud changes BEFORE pumping UART RX into UI rings.
+        let (f, ov) = uart::errors(UART_CPS);
+        let dr = uart::stats(UART_CPS).dropped;
+        let f_changed = f != framing;
+        let ov_changed = ov != cable_ov || dr != cable_dropped;
+        if f_changed || ov_changed {
+            (framing, cable_ov, cable_dropped) = (f, ov, dr);
+            if cable_cat {
+                uart::clear_rx(UART_CPS);
+                TERM_IN.clear();
+                CABLE_CAT_ERRS.fetch_add(1, Release);
+                TERM_WAKE.signal(());
+            } else if !switched && f_changed && CABLE_BAUD.load(Relaxed) != BAUD {
                 uart::init(UART_CPS, BAUD);
-                if quiet {
-                    uart::tx_pin_quiet(UART_CPS);
-                }
                 CABLE_BAUD.store(BAUD, Relaxed);
-                probation = None;
-            }
-        }
-        if let Some((until, hellos)) = probation {
-            if LINK_HELLOS.load(Relaxed) != hellos {
-                probation = None;
-            } else if Instant::now() >= until {
-                uart::init(UART_CPS, BAUD);
-                if quiet {
-                    uart::tx_pin_quiet(UART_CPS);
-                }
-                CABLE_BAUD.store(BAUD, Relaxed);
+                cable_dropped = uart::stats(UART_CPS).dropped;
                 probation = None;
             }
         }
         if bt_on {
-            // LINK-15.1: Bluetooth's `BAUD`, once its answer has left USART1; back to 9600 without a `HELLO` at it.
-            if BT_OUT.count() == 0 && BT_LINK_BAUD.signaled() {
+            // LINK-15.1: Bluetooth's `BAUD`, once its answer has gone; back to 9600 without a `HELLO` at it.
+            if !bt_cat && BT_OUT.count() == 0 && BT_LINK_BAUD.signaled() {
                 if let Some(rate) = BT_LINK_BAUD.try_take() {
                     uart::flush(UART_BT);
                     BT_RATE.store(rate, Relaxed);
@@ -327,19 +312,128 @@ pub async fn task() {
                     bt_probation = None;
                 }
             }
-            // LINK-25.2: a framing error says the module talks the other rate (an unlock that didn't take, a radio
-            // restarted while the module kept its rate): swap, at most once in a burst of errors.
-            let f = uart::errors(UART_BT).0;
-            if f != bt_framing {
-                bt_framing = f;
-                if !switched && bt_swapped.elapsed() >= Duration::from_millis(BT_SWAP_MS) {
+            // LINK-25.2: a framing error swaps USART1 to the other rate; in BT CAT mode, discard both RX queues before UI sees them.
+            let (f, ov) = uart::errors(UART_BT);
+            let dr = uart::stats(UART_BT).dropped;
+            let f_changed = f != bt_framing;
+            let ov_changed = ov != bt_ov || dr != bt_dropped;
+            let mut bt_cat_fault = false;
+            if f_changed || ov_changed {
+                (bt_framing, bt_ov, bt_dropped) = (f, ov, dr);
+                if !switched && f_changed && bt_swapped.elapsed() >= Duration::from_millis(BT_SWAP_MS) {
                     BT_RATE.store(bt_other_rate(uart::rate(UART_BT)), Relaxed);
                     bt_probation = None;
                     bt_swapped = Instant::now();
                 }
+                if bt_cat {
+                    bt_cat_fault = true;
+                }
+            }
+            // A bench `bt baud N` or framing-triggered baud swap: restart USART1 and discard old-speed bytes.
+            if uart::rate(UART_BT) != BT_RATE.load(Relaxed) {
+                uart::flush(UART_BT);
+                uart::init(UART_BT, BT_RATE.load(Relaxed));
+                BT_IN.clear();
+                let (bf, bov) = uart::errors(UART_BT);
+                (bt_framing, bt_ov, bt_dropped) = (bf, bov, uart::stats(UART_BT).dropped);
+                if bt_cat {
+                    bt_cat_fault = true;
+                }
+            }
+            if bt_cat_fault {
+                uart::clear_rx(UART_BT);
+                BT_IN.clear();
+                BT_OUT.clear();
+                BT_CAT_ERRS.fetch_add(1, Release);
+                TERM_WAKE.signal(());
             }
         }
-        let busy = TERM_OUT.count() > 0 && cable.may_send() || bt_on && BT_OUT.count() > 0;
+        // Gate RX pumping across CAT error recovery until UI resets the parser and ACKs the fault epoch.
+        let cable_recovering = cable_cat && CABLE_CAT_ERRS.load(Acquire) != CABLE_CAT_ERRS_ACK.load(Acquire);
+        let bt_recovering = bt_on && bt_cat && BT_CAT_ERRS.load(Acquire) != BT_CAT_ERRS_ACK.load(Acquire);
+        if cable_recovering {
+            uart::clear_rx(UART_CPS);
+            TERM_IN.clear();
+        }
+        if bt_recovering {
+            uart::clear_rx(UART_BT);
+            BT_IN.clear();
+        }
+        let mut got = if cable_recovering { false } else { cable.receive() };
+        if bt_on && !bt_recovering {
+            got |= bt.receive();
+        }
+        // Re-check for ISR-latched errors during receive so damaged bytes never sit in UI rings unflagged.
+        if cable_cat && !cable_recovering {
+            let (f, ov) = uart::errors(UART_CPS);
+            let dr = uart::stats(UART_CPS).dropped;
+            if f != framing || ov != cable_ov || dr != cable_dropped {
+                (framing, cable_ov, cable_dropped) = (f, ov, dr);
+                uart::clear_rx(UART_CPS);
+                TERM_IN.clear();
+                CABLE_CAT_ERRS.fetch_add(1, Release);
+                got = true;
+            }
+        }
+        if bt_on && bt_cat && !bt_recovering {
+            let (f, ov) = uart::errors(UART_BT);
+            let dr = uart::stats(UART_BT).dropped;
+            let f_changed = f != bt_framing;
+            let ov_changed = ov != bt_ov || dr != bt_dropped;
+            if f_changed || ov_changed {
+                (bt_framing, bt_ov, bt_dropped) = (f, ov, dr);
+                if !switched && f_changed && bt_swapped.elapsed() >= Duration::from_millis(BT_SWAP_MS) {
+                    BT_RATE.store(bt_other_rate(uart::rate(UART_BT)), Relaxed);
+                    bt_probation = None;
+                    bt_swapped = Instant::now();
+                    uart::flush(UART_BT);
+                    uart::init(UART_BT, BT_RATE.load(Relaxed));
+                    let (bf, bov) = uart::errors(UART_BT);
+                    (bt_framing, bt_ov, bt_dropped) = (bf, bov, uart::stats(UART_BT).dropped);
+                }
+                uart::clear_rx(UART_BT);
+                BT_IN.clear();
+                BT_OUT.clear();
+                BT_CAT_ERRS.fetch_add(1, Release);
+                got = true;
+            }
+        }
+        if got {
+            TERM_WAKE.signal(());
+        }
+        // One port's chunk per turn, alternating when both have bytes waiting.
+        let bt_send = bt_on && !bt_recovering;
+        if bt_send && bt_turn {
+            if !bt.send() {
+                cable.send();
+            }
+        } else if !cable.send() && bt_send {
+            bt.send();
+        }
+        bt_turn = !bt_turn;
+        // LINK-11: switch once everything before (the BAUD answer) has left; back to 115200 without a HELLO.
+        if !cable_cat && TERM_OUT.count() == 0 && LINK_BAUD.signaled() {
+            if let Some(rate) = LINK_BAUD.try_take() {
+                uart::flush(UART_CPS);
+                uart::init(UART_CPS, rate);
+                CABLE_BAUD.store(rate, Relaxed);
+                cable_dropped = uart::stats(UART_CPS).dropped;
+                probation = Some((Instant::now() + BAUD_PROOF, LINK_HELLOS.load(Relaxed)));
+            }
+        }
+        if !cable_cat {
+            if let Some((until, hellos)) = probation {
+                if LINK_HELLOS.load(Relaxed) != hellos {
+                    probation = None;
+                } else if Instant::now() >= until {
+                    uart::init(UART_CPS, BAUD);
+                    CABLE_BAUD.store(BAUD, Relaxed);
+                    cable_dropped = uart::stats(UART_CPS).dropped;
+                    probation = None;
+                }
+            }
+        }
+        let busy = TERM_OUT.count() > 0 && cable.may_send() || bt_send && BT_OUT.count() > 0;
         Timer::after_millis(if busy { 1 } else { 10 }).await;
     }
 }

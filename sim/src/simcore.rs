@@ -25,7 +25,6 @@ use ferrite_app::{App, Screen as AppScreen};
 use ferrite_core::freq;
 use ferrite_core::keys::Key;
 use ferrite_core::msg::{Device, GpsState};
-use ferrite_core::VERSION;
 use ferrite_ui::boot::{self, BootInfo, Check, State};
 use ferrite_ui::fb::FrameBuffer;
 use ferrite_app::term::{cmd, Sink};
@@ -162,7 +161,7 @@ pub enum Event {
     /// R: the active slot's VFO to 100.5 MHz, a broadcast FM station with the full RDS radio text, so the slot plays
     /// broadcast (BCR-21); R again: 99.1, a station with only its name (BCR-26).
     FmStation,
-    /// K: a speaker mic plugged into the side connector, or taken out (SND-12): the Status page's row.
+    /// K: a speaker mic plugged into the side connector, or taken out (SND-12): the status bar's SPK mark.
     SpeakerMic,
 }
 
@@ -205,6 +204,9 @@ pub struct SimCore {
     /// radio codes the BK4829s' audio (only while a slot's squelch is open), and the time its samples are made to.
     audio: ferrite_core::rxaudio::Packer,
     audio_ms: u32,
+    /// M8 slice 4: host-only voice bridge, driven by scripted squelch and phone key. Not part of the firmware.
+    voice: ferrite_core::voicebridge::VoiceBridge,
+    voice_ms: u32,
     app: App,
     /// Boxed so it stays put: the App's satellite source reads it (SAT-2, [`power_on`]).
     store: Box<Store>,
@@ -215,8 +217,10 @@ pub struct SimCore {
     scale: usize,
     out: Vec<u32>,
     now: u32,
-    /// UTC seconds at `now` = 0, for the status bar clock.
-    clock0: u64,
+    /// UTC seconds at `now` = 0 for hand-set clock (`set_clock` / `0 6 6 3`).
+    clock0: Option<u64>,
+    /// UTC seconds at `now` = 0 for simulated GPS receiver time (`set_gps_time`).
+    gps_time: Option<u64>,
     // The power switch: booting until `boot_end`; `off_at` while the app saves before going dark.
     booting: bool,
     boot_end: u32,
@@ -269,6 +273,30 @@ pub struct SimCore {
     /// `--cut-restart` (decision 339): the store's writes queued as on the radio, and the next restart after a raw
     /// write is a power cut: what the Storage task hadn't done yet is lost (the stamp, when Console sent it last).
     cut_restart: bool,
+    /// Simulated Link-task handshake for Cable/BT CAT framing/flush and effective BT power/recovery state.
+    cable_cat_ack: bool,
+    cable_cat_hold_ack: bool,
+    bt_cat_ack: bool,
+    bt_cat_hold_ack: bool,
+    bt_was_on: bool,
+    cable_uart_rx: std::collections::VecDeque<u8>,
+    bt_uart_rx: std::collections::VecDeque<u8>,
+    cable_cat_errs: u32,
+    cable_cat_errs_seen: u32,
+    cable_cat_errs_ack: u32,
+    bt_cat_errs: u32,
+    bt_cat_errs_seen: u32,
+    bt_cat_errs_ack: u32,
+    bt_rate: u32,
+    bt_target_rate: u32,
+    bt_framing_pending: bool,
+    bt_overrun_pending: bool,
+    cable_err_pending: bool,
+    bt_recovery_hold_ack: bool,
+    decoder: Box<ferrite_core::decoders::Decoder>,
+    /// Packed RX route word and freeze flag for fabricated RX diagnostics testing in simulator.
+    rx_route: u32,
+    freeze_live: bool,
 }
 
 /// One render whose screen differed from a fresh repaint of the same state ([`SimCore::check_repaint`]).
@@ -294,18 +322,23 @@ pub struct PassHit {
     pub report: ferrite_ui::fb::PassReport,
 }
 
-/// The terminal's bytes waiting for the cable: room up to [`TERM_BUF`].
-struct TermBuf<'a>(&'a mut Vec<u8>);
+/// The terminal's bytes waiting for the cable: room up to [`TERM_BUF`] when the UART is ready.
+struct TermBuf<'a>(&'a mut Vec<u8>, bool);
 
 /// How much drawn output the simulator holds for a slow reader (about two full 80 x 24 screens).
 pub const TERM_BUF: usize = 8192;
 
 impl Sink for TermBuf<'_> {
     fn room(&self) -> usize {
+        if !self.1 {
+            return 0;
+        }
         TERM_BUF.saturating_sub(self.0.len())
     }
     fn put(&mut self, b: &[u8]) {
-        self.0.extend_from_slice(b);
+        if self.1 {
+            self.0.extend_from_slice(b);
+        }
     }
 }
 
@@ -374,18 +407,13 @@ impl SimCore {
     /// A radio switched on now with the flash holding `stored` (see [`Stored`]).
     pub fn with_flash(scale: usize, owner_card: bool, stored: Stored) -> Self {
         let scale = scale.clamp(1, MAX_SCALE);
-        let mut nor = match &stored {
+        let nor = match &stored {
             Stored::Image(img) if img.len() == ferrite_store::sim::IMAGE_LEN => SimFlash::from_image(img),
             _ => SimFlash::new(),
         };
         // a kept image from another layout (its length): the sample, as if none was kept
         let sample = matches!(&stored, Stored::Sample) || matches!(&stored, Stored::Image(img) if !img.is_empty() && img.len() != ferrite_store::sim::IMAGE_LEN);
         let stored = if sample { Stored::Sample } else { stored };
-        // ACARS-6: the airline table's test fixture, as Console would write it (the kept image doesn't hold it)
-        let mut air = [0u8; ferrite_core::airlines::HEADER + ferrite_core::airlines::FIXTURE.len() * ferrite_core::airlines::ROW];
-        ferrite_core::airlines::fixture(&mut air);
-        let at = SimFlash::at(ferrite_core::layout::AIRLINES.start);
-        nor.mem[at..at + air.len()].copy_from_slice(&air);
         let store = Box::new(FlashStore::mount(nor, Sample::new()));
         if matches!(stored, Stored::Sample) && store.first_boot() {
             seed(&store);
@@ -402,6 +430,8 @@ impl SimCore {
         let mut s = SimCore {
             audio: ferrite_core::rxaudio::Packer::new(),
             audio_ms: 0,
+            voice: ferrite_core::voicebridge::VoiceBridge::new(500, 30_000),
+            voice_ms: 0,
             app,
             store,
             radio,
@@ -411,7 +441,8 @@ impl SimCore {
             scale,
             out,
             now: 0,
-            clock0: 0,
+            clock0: None,
+            gps_time: None,
             booting: true,
             boot_end: BOOT_MS,
             boot_anim: false,
@@ -449,6 +480,28 @@ impl SimCore {
             gps: None,
             gps_off: false,
             cut_restart: false,
+            cable_cat_ack: false,
+            cable_cat_hold_ack: false,
+            bt_cat_ack: false,
+            bt_cat_hold_ack: false,
+            bt_was_on: false,
+            cable_uart_rx: std::collections::VecDeque::new(),
+            bt_uart_rx: std::collections::VecDeque::new(),
+            cable_cat_errs: 0,
+            cable_cat_errs_seen: 0,
+            cable_cat_errs_ack: 0,
+            bt_cat_errs: 0,
+            bt_cat_errs_seen: 0,
+            bt_cat_errs_ack: 0,
+            bt_rate: ferrite_core::link::BT_BAUD,
+            bt_target_rate: ferrite_core::link::BT_BAUD,
+            bt_framing_pending: false,
+            bt_overrun_pending: false,
+            cable_err_pending: false,
+            bt_recovery_hold_ack: false,
+            decoder: Box::new(ferrite_core::decoders::Decoder::Off),
+            rx_route: 0,
+            freeze_live: false,
         };
         if owner_card {
             ferrite_app::sample::owner_card(s.app.settings_mut());
@@ -479,7 +532,8 @@ impl SimCore {
     fn draw_boot(&mut self) {
         let set = *self.app.settings();
         ferrite_ui::theme::set(set.theme); // the boot screen in the saved theme (0 7 1)
-        let info = BootInfo { version: VERSION, callsign: set.boot_callsign(), line: set.boot_line(), owner: set.boot_owner(), checks: &CHECKS, note: None };
+        ferrite_ui::theme::set_hue(set.theme_hue);
+        let info = BootInfo { version: ferrite_core::LODESTONE_VERSION, callsign: set.boot_callsign(), line: set.boot_line(), owner: set.boot_owner(), checks: &CHECKS, note: None };
         // BOOT-18: the logo screen animates as on the radio (no sound: the simulator has no DAC).
         self.boot_anim = !boot::shows_card(&info);
         if self.boot_anim {
@@ -493,15 +547,25 @@ impl SimCore {
     fn boot_frame(&mut self) {
         let t = self.now.saturating_sub(self.boot_end.saturating_sub(BOOT_MS));
         let set = *self.app.settings();
-        let info = BootInfo { version: VERSION, callsign: set.boot_callsign(), line: set.boot_line(), owner: set.boot_owner(), checks: &CHECKS, note: None };
+        let info = BootInfo { version: ferrite_core::LODESTONE_VERSION, callsign: set.boot_callsign(), line: set.boot_line(), owner: set.boot_owner(), checks: &CHECKS, note: None };
         boot::frame(&mut self.lcd, &info, t);
-        self.boot_anim = t < boot::ANIM_MS;
+        self.boot_anim = false;
     }
 
-    /// The status bar clock: `utc_secs` is UTC now (seconds since 1970).
+    /// The status bar clock (hand-set): `utc_secs` is UTC now (seconds since 1970).
     pub fn set_clock(&mut self, utc_secs: u64) {
-        self.clock0 = utc_secs.saturating_sub(self.now as u64 / 1000);
+        self.clock0 = Some(utc_secs.saturating_sub(self.now as u64 / 1000));
         self.store.set_time(utc_secs as u32); // the log's and messages' times in UTC from now
+    }
+
+    /// Simulated GPS receiver time (`utc` in seconds since 1970, or `None` when GPS time is absent).
+    pub fn set_gps_time(&mut self, utc: Option<u64>) {
+        self.gps_time = utc.map(|u| u.saturating_sub(self.now as u64 / 1000));
+        if self.app.settings().clock_gps {
+            if let Some(u) = utc {
+                self.store.set_time(u as u32);
+            }
+        }
     }
 
     pub fn scale(&self) -> usize {
@@ -544,6 +608,7 @@ impl SimCore {
     pub fn step(&mut self, now_ms: u32) {
         self.now = now_ms;
         ferrite_core::watch::set_aprs_first(self.app.settings().aprs_share == 0); // WATCH-17.3, as the UI task
+        ferrite_core::watch::set_roles(self.app.settings().roles); // Lodestone M1, as the UI task
         let now = now_ms;
         self.lcd.rects.clear();
         self.lcd.pixels = 0;
@@ -582,18 +647,15 @@ impl SimCore {
             while let Some(w) = app.pop_write() {
                 store.apply(w);
             }
-            radio.step(now as f32 / 1000.0, app.active());
+            if !self.freeze_live {
+                radio.step(now as f32 / 1000.0, app.active());
+            }
             if let Some(a) = radio.take_same() {
                 app.same_alert(&a.header, a.slot, a.freq); // WX-4: the decoder's alert, over any screen
                 let name = ferrite_core::same::event_name(&a.header.event).unwrap_or("Alert");
                 store.log(&log_event(Src::Same, a.slot, a.freq, name.as_bytes(), &a.header.event)); // INBOX-6
             }
-            // The pager decoder (DEC-4, DEC-18): the fake system's pages while a slot sits on 0 4 2's frequency.
-            if let Some(p) = radio.take_page(app.pager_wanted(&radio.live)) {
-                if let Some(e) = app.pager_hit(&p, &radio.live) {
-                    store.log(&e);
-                }
-            }
+
             // The fake link (the LinkWrite event): a write session, 2 % a step, then ends; BACK cancels it (LINK-9).
             if dev.link.write_pct.is_some() && app.take_link_answer().is_some() {
                 dev.link.write_pct = None;
@@ -627,12 +689,11 @@ impl SimCore {
                     }
                 }
             }
-            // GPS-23: a clock set by hand at 0 6 6 (the sim has no GPS time to take over)
+            // GPS-23: a clock set by hand at 0 6 6 3.
             if let Some(u) = app.take_clock_set() {
-                self.clock0 = (u as u64).saturating_sub(now as u64 / 1000);
+                self.clock0 = Some((u as u64).saturating_sub(now as u64 / 1000));
                 store.set_time(u);
             }
-            let secs = self.clock0 + now as u64 / 1000;
             // GPS-3 as on the radio: the sample's fix while the GPS is on (0 6 1, or Auto while something needs it); off, the fixed position stands in
             // (0 6 9), else there is none. So a test gives the simulator a place with `set 0 6 1 Off`, `set 0 6 9`.
             // (A fix a test set itself is left alone while the GPS is on.)
@@ -650,18 +711,34 @@ impl SimCore {
                 store.extra.fix.set(Sample::sample_fix());
                 self.gps_off = false;
             }
-            // As the firmware's GPS task: local time by 0 6 3's zone, `Z` when that is UTC (SBAR-2, GPS-8).
-            let (min, utc) = ferrite_app::gpsdata::local_clock(secs as u32, app.settings().tz);
-            (dev.clock_min, dev.utc) = (Some(min), utc);
+            // As the firmware's GPS task: GPS time seeds/updates the running clock anchor while clock_gps
+            // and gps_time are present; otherwise self.clock0 continues running with by_gps = false.
+            let elapsed = now as u64 / 1000;
+            let by_gps = if app.settings().clock_gps {
+                if let Some(g) = self.gps_time {
+                    self.clock0 = Some(g);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            let selected_utc = self.clock0.map(|c0| (c0 + elapsed) as u32);
+            if let Some(u) = selected_utc {
+                let (min, is_utc) = ferrite_app::gpsdata::local_clock(u, app.settings().tz);
+                (dev.clock_min, dev.utc) = (Some(min), is_utc);
+            } else {
+                (dev.clock_min, dev.utc) = (None, false);
+            }
             // As the firmware's UI task: Low Power Mode's Auto (PWR-24.3) gets the battery once there is a reading.
             if dev.battery_mv != 0 {
                 app.battery(dev.battery_pct);
             }
-            // Satellite mode (SAT-5): the clock (a fixed day when the simulator's isn't set) and the fix or fixed position.
-            let sat_t = if secs < 1_700_000_000 { ferrite_app::sat::SIM_T0 + now / 1000 } else { secs as u32 };
+            // Satellite mode (SAT-5): feeds the same selected clock.
             let here = store.extra.fix.get().map(|f| (f.pos.lat, f.pos.lon, f.alt_m));
-            app.sat_clock(Some(sat_t), true, here);
-            app.tick(now, &radio.live, store);
+            app.sat_clock(selected_utc, by_gps, here);
+            app.tick_with_route(now, &radio.live, store, self.rx_route);
             while let Some(c) = app.pop_cmd() {
                 send(radio, c);
             }
@@ -679,12 +756,12 @@ impl SimCore {
             if self.watch {
                 self.lcd.fb.begin_pass();
             }
-            app.render(&mut self.lcd, &radio.live, dev, store);
+            app.render_with_route(&mut self.lcd, &radio.live, dev, store, self.rx_route);
             if self.repaint && !app.redraw_deferred() {
                 // DISP-31: the same state drawn from scratch must give the same screen.
                 let before: Vec<u16> = (0..H).flat_map(|y| (0..W).map(move |x| (x, y))).map(|(x, y)| self.lcd.fb.at(x, y)).collect();
                 app.redraw_all();
-                app.render(&mut self.lcd, &radio.live, dev, store);
+                app.render_with_route(&mut self.lcd, &radio.live, dev, store, self.rx_route);
                 let (mut n, mut b) = (0u32, (u16::MAX, u16::MAX, 0u16, 0u16));
                 for y in 0..H {
                     for x in 0..W {
@@ -714,7 +791,13 @@ impl SimCore {
                 (self.last_screen, self.last_page, self.last_theme) = (screen, page, theme);
             }
             dev.bt = self.ports.bt_connected(app, now);
-            self.ports.poll(app, store, dev, &radio.live, now, &mut TermBuf(&mut self.term_out), &mut TermBuf(&mut self.bt_out));
+            self.ports.sync_cat(&mut self.app, now);
+            let (cable_ready, bt_ready) = self.sync_transports();
+            let bt_on = self.app.bt_on();
+            self.dev.nearby_lease = self.radio.nearby_lease;
+            self.ports.poll(&mut self.app, &*self.store, &self.dev, &self.radio.live, now, &mut TermBuf(&mut self.term_out, cable_ready), &mut TermBuf(&mut self.bt_out, bt_on && bt_ready));
+            let (app, radio, store, dev) = (&mut self.app, &mut self.radio, &*self.store, &mut self.dev);
+            dev.link.cat_rem_s = self.ports.cat_remaining_s(app, now);
             // LINK-13.4: receive audio while the cable's session listens (the fake radio's: a tone)
             if self.ports.audio_wanted(now) != 0 {
                 let mut blocks = std::vec::Vec::new();
@@ -727,7 +810,7 @@ impl SimCore {
                     self.audio_ms += 1;
                 }
                 for b in &blocks {
-                    self.ports.audio(b, &radio.live, now, &mut TermBuf(&mut self.term_out));
+                    self.ports.audio(b, &radio.live, now, &mut TermBuf(&mut self.term_out, cable_ready));
                 }
             } else {
                 self.audio_ms = now;
@@ -743,7 +826,7 @@ impl SimCore {
                 store.apply(w);
             }
         }
-        if self.live() && (!self.term_in.is_empty() || !self.bt_in.is_empty() || self.ports.busy()) {
+        if self.live() && (!self.cable_uart_rx.is_empty() || !self.bt_uart_rx.is_empty() || !self.term_in.is_empty() || !self.bt_in.is_empty() || self.ports.busy()) {
             self.term_pump(); // a load or a dump goes on between frames
         }
         if self.ports.take_reboot() {
@@ -875,10 +958,151 @@ impl SimCore {
 
     /// Feeds the waiting bytes while the terminal takes them, running each whole line as it comes (a load runs
     /// line by line); stops when the output is full or after a few hundred lines, to go on next frame.
+    fn sync_transports(&mut self) -> (bool, bool) {
+        use ferrite_app::cat::CatPort;
+        use ferrite_core::link::{bt_other_rate, BT_BAUD};
+
+        let want_cable_cat = self.app.cat_port() == CatPort::Cable;
+        let cable_cat_changed = want_cable_cat != self.cable_cat_ack;
+        if cable_cat_changed && !self.cable_cat_hold_ack {
+            self.cable_uart_rx.clear();
+            self.term_in.clear();
+            self.term_out.clear();
+            self.cable_cat_ack = want_cable_cat;
+            self.cable_err_pending = false;
+        }
+        let cable_switched_clean = !cable_cat_changed || !self.cable_cat_hold_ack;
+        if cable_switched_clean && self.cable_err_pending {
+            self.cable_err_pending = false;
+            if self.cable_cat_ack {
+                self.cable_uart_rx.clear();
+                self.term_in.clear();
+                self.cable_cat_errs = self.cable_cat_errs.wrapping_add(1);
+            }
+        }
+
+        let bt_on = self.app.bt_on();
+        let want_bt_cat = self.app.cat_port() == CatPort::Bt;
+        if self.bt_was_on && !bt_on {
+            self.bt_uart_rx.clear();
+            self.bt_in.clear();
+            self.bt_out.clear();
+            self.bt_rate = BT_BAUD;
+            self.bt_target_rate = BT_BAUD;
+            self.bt_framing_pending = false;
+            self.bt_overrun_pending = false;
+            self.bt_cat_errs = self.bt_cat_errs.wrapping_add(1);
+        }
+        self.bt_was_on = bt_on;
+
+        let bt_cat_changed = want_bt_cat != self.bt_cat_ack;
+        if bt_cat_changed && !self.bt_cat_hold_ack {
+            self.bt_uart_rx.clear();
+            self.bt_in.clear();
+            self.bt_out.clear();
+            self.bt_cat_ack = want_bt_cat;
+            self.bt_framing_pending = false;
+            self.bt_overrun_pending = false;
+        }
+        let bt_switched_clean = !bt_cat_changed || !self.bt_cat_hold_ack;
+        let bt_cat = self.bt_cat_ack;
+
+        if bt_on && bt_switched_clean {
+            let mut bt_cat_fault = false;
+            if self.bt_framing_pending || self.bt_overrun_pending {
+                if self.bt_framing_pending {
+                    self.bt_target_rate = bt_other_rate(self.bt_rate);
+                }
+                self.bt_framing_pending = false;
+                self.bt_overrun_pending = false;
+                if bt_cat {
+                    bt_cat_fault = true;
+                }
+            }
+            if self.bt_rate != self.bt_target_rate {
+                self.bt_rate = self.bt_target_rate;
+                self.bt_uart_rx.clear();
+                self.bt_in.clear();
+                if bt_cat {
+                    bt_cat_fault = true;
+                }
+            }
+            if bt_cat_fault {
+                self.bt_uart_rx.clear();
+                self.bt_in.clear();
+                self.bt_out.clear();
+                self.bt_cat_errs = self.bt_cat_errs.wrapping_add(1);
+            }
+        }
+
+        let cable_switching = self.cable_cat_ack != want_cable_cat;
+        let cable_recovering = self.cable_cat_ack && self.cable_cat_errs != self.cable_cat_errs_ack;
+        if cable_recovering {
+            self.cable_uart_rx.clear();
+            self.term_in.clear();
+        } else if !cable_switching {
+            while self.term_in.len() < 64 {
+                let Some(b) = self.cable_uart_rx.pop_front() else { break };
+                self.term_in.push_back(b);
+            }
+        }
+
+        let bt_switching = self.bt_cat_ack != want_bt_cat;
+        let bt_recovering = bt_on && self.bt_cat_ack && self.bt_cat_errs != self.bt_cat_errs_ack;
+        if bt_recovering {
+            self.bt_uart_rx.clear();
+            self.bt_in.clear();
+        } else if bt_on && !bt_switching {
+            while self.bt_in.len() < 64 {
+                let Some(b) = self.bt_uart_rx.pop_front() else { break };
+                self.bt_in.push_back(b);
+            }
+        }
+
+        if self.cable_cat_errs != self.cable_cat_errs_seen {
+            self.cable_cat_errs_seen = self.cable_cat_errs;
+            self.ports.cat_transport_error(&self.app, Port::Cable);
+            self.term_in.clear();
+            self.cable_cat_errs_ack = self.cable_cat_errs;
+        }
+        if self.bt_cat_errs != self.bt_cat_errs_seen && !self.bt_recovery_hold_ack {
+            self.bt_cat_errs_seen = self.bt_cat_errs;
+            self.ports.cat_transport_error(&self.app, Port::Bt);
+            self.bt_in.clear();
+            self.bt_cat_errs_ack = self.bt_cat_errs;
+        }
+
+        let cable_ready = self.cable_cat_ack == want_cable_cat;
+        let bt_ready = self.bt_cat_ack == want_bt_cat && !(want_bt_cat && self.bt_cat_errs != self.bt_cat_errs_seen);
+        (cable_ready, bt_ready)
+    }
+
     fn term_pump(&mut self) {
+        self.term_pump_inner(None);
+    }
+
+    fn term_pump_inner(&mut self, mut mid_drain_now: Option<u32>) {
+        use ferrite_app::cat::CatPort;
+
         for _ in 0..400 {
+            self.ports.sync_cat(&mut self.app, self.now);
+            let (cable_ready, bt_ready) = self.sync_transports();
+            let bt_on = self.app.bt_on();
+            let mut want_cable_cat = self.app.cat_port() == CatPort::Cable;
+            let mut want_bt_cat = self.app.cat_port() == CatPort::Bt;
+            if let Some(drain_now) = mid_drain_now.take() {
+                self.now = drain_now;
+            }
             for port in [Port::Cable, Port::Bt] {
+                if (port == Port::Cable && !cable_ready) || (port == Port::Bt && (!bt_on || !bt_ready)) {
+                    continue;
+                }
                 while self.ports.ready_for(port) {
+                    if (port == Port::Cable && self.cable_cat_errs != self.cable_cat_errs_seen)
+                        || (port == Port::Bt && self.bt_cat_errs != self.bt_cat_errs_seen)
+                    {
+                        break;
+                    }
                     let q = if port == Port::Cable { &mut self.term_in } else { &mut self.bt_in };
                     let Some(b) = q.pop_front() else { break };
                     match self.ports.route(&self.app, port, b, self.now) {
@@ -889,16 +1113,44 @@ impl SimCore {
                     while let Some(w) = self.app.pop_write() {
                         self.store.apply(w); // one channel write per key
                     }
+                    let cur_cable_cat = self.app.cat_port() == CatPort::Cable;
+                    let cur_bt_cat = self.app.cat_port() == CatPort::Bt;
+                    if cur_cable_cat != want_cable_cat {
+                        want_cable_cat = cur_cable_cat;
+                        if port == Port::Cable {
+                            break;
+                        }
+                    }
+                    if cur_bt_cat != want_bt_cat {
+                        want_bt_cat = cur_bt_cat;
+                        if port == Port::Bt {
+                            break;
+                        }
+                    }
+                    if (port == Port::Cable && self.cable_cat_ack != want_cable_cat)
+                        || (port == Port::Bt && self.bt_cat_ack != want_bt_cat)
+                    {
+                        break;
+                    }
                 }
             }
-            self.ports.poll(&mut self.app, &*self.store, &self.dev, &self.radio.live, self.now, &mut TermBuf(&mut self.term_out), &mut TermBuf(&mut self.bt_out));
+            self.ports.sync_cat(&mut self.app, self.now);
+            let (cable_ready, bt_ready) = self.sync_transports();
+            let bt_on = self.app.bt_on();
+            self.dev.nearby_lease = self.radio.nearby_lease;
+            self.ports.poll(&mut self.app, &*self.store, &self.dev, &self.radio.live, self.now, &mut TermBuf(&mut self.term_out, cable_ready), &mut TermBuf(&mut self.bt_out, bt_on && bt_ready));
             if let Some(r) = self.ports.debug_req() {
                 self.ports.debug_answer(self.radio.debug(r));
             }
             while let Some(w) = self.app.pop_write() {
                 self.store.apply(w);
             }
-            if self.term_in.is_empty() && self.bt_in.is_empty() && self.ports.ready() || self.term_out.len() >= TERM_BUF / 2 || self.bt_out.len() >= TERM_BUF / 2 {
+            if ((!cable_ready || (self.term_in.is_empty() && self.cable_uart_rx.is_empty()))
+                && (!bt_on || !bt_ready || (self.bt_in.is_empty() && self.bt_uart_rx.is_empty()))
+                && self.ports.ready())
+                || self.term_out.len() >= TERM_BUF / 2
+                || self.bt_out.len() >= TERM_BUF / 2
+            {
                 break;
             }
         }
@@ -993,6 +1245,7 @@ impl SimCore {
             let flash = std::mem::replace(&mut *self.store, FlashStore::mount(SimFlash::new(), Sample::new())).into_parts().0;
             *self.store = FlashStore::mount(flash, Sample::new()); // the same place: the App's satellite source reads it
             self.radio = FakeRadio::new();
+            *self.decoder = ferrite_core::decoders::Decoder::Off;
             self.app = power_on(&self.store, &mut self.radio);
             (self.off, self.boot_end) = (false, self.now + BOOT_MS);
             self.ports = Ports::new(); // the cable and Bluetooth start over too: Enter opens the terminal again
@@ -1001,6 +1254,25 @@ impl SimCore {
             self.term_in.clear();
             self.bt_in.clear();
             self.bt_out.clear();
+            self.cable_cat_ack = false;
+            self.cable_cat_hold_ack = false;
+            self.bt_cat_ack = false;
+            self.bt_cat_hold_ack = false;
+            self.bt_was_on = false;
+            self.cable_uart_rx.clear();
+            self.bt_uart_rx.clear();
+            self.cable_cat_errs = 0;
+            self.cable_cat_errs_seen = 0;
+            self.cable_cat_errs_ack = 0;
+            self.bt_cat_errs = 0;
+            self.bt_cat_errs_seen = 0;
+            self.bt_cat_errs_ack = 0;
+            self.bt_rate = ferrite_core::link::BT_BAUD;
+            self.bt_target_rate = ferrite_core::link::BT_BAUD;
+            self.bt_framing_pending = false;
+            self.bt_overrun_pending = false;
+            self.cable_err_pending = false;
+            self.bt_recovery_hold_ack = false;
             self.draw_boot();
             self.last_key = String::from("power on");
         } else if self.booting {
@@ -1034,12 +1306,32 @@ impl SimCore {
         let flash = std::mem::replace(&mut *self.store, FlashStore::mount(SimFlash::new(), Sample::new())).into_parts().0;
         *self.store = FlashStore::mount(flash, Sample::new()); // the same place: the App's satellite source reads it
         self.radio = FakeRadio::new();
+        *self.decoder = ferrite_core::decoders::Decoder::Off;
         self.app = power_on(&self.store, &mut self.radio);
         (self.off, self.off_at, self.booting, self.boot_end) = (false, None, true, self.now + BOOT_MS);
         self.ports = Ports::new();
         self.ports.set_cable_max_baud(921_600);
         self.term_in.clear();
         self.bt_in.clear();
+        self.cable_cat_ack = false;
+        self.cable_cat_hold_ack = false;
+        self.bt_cat_ack = false;
+        self.bt_cat_hold_ack = false;
+        self.bt_was_on = false;
+        self.cable_uart_rx.clear();
+        self.bt_uart_rx.clear();
+        self.cable_cat_errs = 0;
+        self.cable_cat_errs_seen = 0;
+        self.cable_cat_errs_ack = 0;
+        self.bt_cat_errs = 0;
+        self.bt_cat_errs_seen = 0;
+        self.bt_cat_errs_ack = 0;
+        self.bt_rate = ferrite_core::link::BT_BAUD;
+        self.bt_target_rate = ferrite_core::link::BT_BAUD;
+        self.bt_framing_pending = false;
+        self.bt_overrun_pending = false;
+        self.cable_err_pending = false;
+        self.bt_recovery_hold_ack = false;
         self.draw_boot();
         self.last_key = String::from(if cut { "power cut" } else { "restart" });
     }
@@ -1192,12 +1484,230 @@ impl SimCore {
     pub fn app_mut(&mut self) -> &mut App {
         &mut self.app
     }
+
+    /// Current simulation clock in milliseconds.
+    pub fn now_ms(&self) -> u32 {
+        self.now
+    }
+
+    /// Host-test-only entry to finish boot, seed A/B VFO frequencies in FM, and enable CAT on `port`.
+    pub fn enable_test_cat(
+        &mut self,
+        port: ferrite_app::cat::CatPort,
+        freq_a: freq::Freq10,
+        freq_b: freq::Freq10,
+    ) -> Result<(), &'static str> {
+        let mut t = self.now;
+        while self.booting {
+            t += 20;
+            self.step(t);
+        }
+        t += 20;
+        self.step(t);
+        if port == ferrite_app::cat::CatPort::Bt {
+            self.app.settings_mut().bt = true;
+        }
+        let ch_b = ferrite_app::slotctl::SlotChange {
+            freq: Some(freq_b),
+            mode: Some(0),
+            vfo: true,
+            ..Default::default()
+        };
+        let _ = self.app.slot_apply(1, &ch_b, &*self.store);
+        let ch_a = ferrite_app::slotctl::SlotChange {
+            freq: Some(freq_a),
+            mode: Some(0),
+            vfo: true,
+            active: true,
+            ..Default::default()
+        };
+        let _ = self.app.slot_apply(0, &ch_a, &*self.store);
+        while let Some(c) = self.app.pop_cmd() {
+            self.radio.cmd(c);
+        }
+        self.app.set_cat_port(port)?;
+        t += 20;
+        self.step(t);
+        Ok(())
+    }
+
+    /// Host-test-only receiver level and squelch override on `slot` (0..3).
+    pub fn set_test_rx(&mut self, slot: u8, rssi: i16, squelch_open: bool) {
+        let idx = slot as usize % 3;
+        self.radio.test_rx[idx] = Some((rssi, squelch_open));
+        let s = &mut self.radio.live.slots[idx];
+        s.rssi = rssi;
+        s.rssi_raw = rssi;
+        s.squelch_open = squelch_open;
+        s.carrier = squelch_open;
+    }
+
+    /// Host-test-only simulated local PTT key down/up event.
+    pub fn set_test_ptt(&mut self, down: bool) {
+        self.dev.tx_built = true;
+        self.key(Key::Ptt(0), down);
+        let next = self.now + 20;
+        self.step(next);
+    }
+
+    /// Host-test-only: hold or release simulated Link-task Cable CAT framing acknowledgment.
+    pub fn set_test_cable_ack_hold(&mut self, hold: bool) {
+        self.cable_cat_hold_ack = hold;
+    }
+
+    /// Host-test-only: release the Cable CAT ack hold and execute the UART flush + mode ack.
+    pub fn ack_test_cable_cat(&mut self) {
+        self.cable_cat_hold_ack = false;
+        let _ = self.sync_transports();
+    }
+
+    /// Host-test-only: queue raw bytes into Cable RX or TX rings without pumping.
+    pub fn queue_test_cable_io(&mut self, rx: &[u8], tx: &[u8]) {
+        self.term_in.extend(rx);
+        self.term_out.extend(tx);
+    }
+
+    /// Host-test-only: set the simulation clock without advancing `step` (to test mid-drain expiry).
+    pub fn set_test_clock(&mut self, now_ms: u32) {
+        self.now = now_ms;
+    }
+
+    /// Host-test-only: hold or release simulated Link-task Bluetooth CAT framing acknowledgment.
+    pub fn set_test_bt_ack_hold(&mut self, hold: bool) {
+        self.bt_cat_hold_ack = hold;
+    }
+
+    /// Host-test-only: release the Bluetooth CAT ack hold and execute the UART flush + mode ack.
+    pub fn ack_test_bt_cat(&mut self) {
+        self.bt_cat_hold_ack = false;
+        let _ = self.sync_transports();
+    }
+
+    /// Host-test-only: inspect remaining un-drained Bluetooth TX ring bytes.
+    pub fn bt_pending(&self) -> Vec<u8> {
+        self.bt_out.clone()
+    }
+
+    /// Host-test-only: queue raw bytes into Bluetooth USART1 RX, `BT_IN`, and `BT_OUT` without pumping.
+    pub fn queue_test_bt_io(&mut self, uart_rx: &[u8], ui_ring: &[u8], tx: &[u8]) {
+        self.bt_uart_rx.extend(uart_rx);
+        self.bt_in.extend(ui_ring);
+        self.bt_out.extend(tx);
+    }
+
+    /// Host-test-only: run `term_pump` directly against already-queued transport bytes.
+    pub fn pump_test_ports(&mut self) {
+        self.term_pump();
+    }
+
+    /// Host-test-only: run `term_pump` with `self.now` advancing to `drain_now_ms` between pre-RX sync and draining.
+    pub fn pump_test_ports_mid_drain(&mut self, drain_now_ms: u32) {
+        self.term_pump_inner(Some(drain_now_ms));
+    }
+
+    /// Host-test-only: inspect remaining un-drained Cable UI RX ring bytes.
+    pub fn term_in_pending(&self) -> Vec<u8> {
+        self.term_in.iter().copied().collect()
+    }
+
+    /// Host-test-only: inspect remaining un-drained Bluetooth UI RX ring bytes.
+    pub fn bt_in_pending(&self) -> Vec<u8> {
+        self.bt_in.iter().copied().collect()
+    }
+
+    /// Host-test-only: inspect remaining un-pumped USART1 hardware RX bytes.
+    pub fn bt_uart_rx_pending(&self) -> Vec<u8> {
+        self.bt_uart_rx.iter().copied().collect()
+    }
+
+    /// Host-test-only: simulated USART1 rate for Bluetooth.
+    pub fn bt_rate(&self) -> u32 {
+        self.bt_rate
+    }
+
+    /// Host-test-only: queue damaged/old-speed bytes into USART1 RX and `BT_IN` without pumping.
+    pub fn queue_test_bt_rx(&mut self, uart_rx: &[u8], ui_ring: &[u8]) {
+        self.bt_uart_rx.extend(uart_rx);
+        self.bt_in.extend(ui_ring);
+    }
+
+    /// Host-test-only: hold or release UI error recovery acknowledgment for Bluetooth.
+    pub fn set_test_bt_recovery_hold(&mut self, hold: bool) {
+        self.bt_recovery_hold_ack = hold;
+    }
+
+    /// Host-test-only: inject a USART1 framing error (swaps BT baud rate and triggers recovery).
+    pub fn inject_test_bt_framing_error(&mut self) {
+        self.bt_framing_pending = true;
+        let _ = self.sync_transports();
+    }
+
+    /// Host-test-only: inject a USART1 overrun error (triggers recovery without swapping baud).
+    pub fn inject_test_bt_overrun_error(&mut self) {
+        self.bt_overrun_pending = true;
+        let _ = self.sync_transports();
+    }
+
+    /// Host-test-only: simulate a UART framing/overrun error on `port` clearing partial CAT state.
+    pub fn inject_test_uart_error(&mut self, port: Port) {
+        match port {
+            Port::Cable => self.cable_err_pending = true,
+            Port::Bt => self.bt_overrun_pending = true,
+        }
+        let _ = self.sync_transports();
+    }
+
+    pub fn cat_pending_bytes(&self) -> usize {
+        self.ports.cat_pending_bytes()
+    }
+
+    pub fn cat_desynced(&self) -> bool {
+        self.ports.cat_desynced()
+    }
+
+    /// Host-test-only: enter (`1`) or leave (`0`) Low Power Mode and advance one step.
+    pub fn set_test_lpm(&mut self, on: bool) {
+        let m = if on { 1 } else { 0 };
+        self.app.settings_mut().lpm = m;
+        let next = self.now + 20;
+        self.step(next);
+    }
+
+    /// Host-test-only: apply a slot mode change directly against the sim store.
+    pub fn set_test_slot_mode(&mut self, slot: u8, mode: u8) {
+        let ch = ferrite_app::slotctl::SlotChange { mode: Some(mode), ..Default::default() };
+        let _ = self.app.slot_apply(slot, &ch, &*self.store);
+        while let Some(c) = self.app.pop_cmd() {
+            self.radio.cmd(c);
+        }
+    }
+    /// SSTV (Lodestone's screenshots): an event from the decoder as the UI task passes it on, with a row of the
+    /// picture for [`ferrite_core::sstv::Event::Line`]. The simulator has no SSTV decoder of its own.
+    pub fn sstv_event(&mut self, ev: ferrite_core::sstv::Event, row: &[u16; ferrite_core::sstv::WIDTH]) {
+        self.app.sstv_event(ev, row, &*self.store);
+    }
+
+    /// SSTV (Lodestone's screenshots): the picture asked for with OK on the Send page handed over as the firmware's
+    /// SSTV task does once the slot is keyed (the simulator keys nothing), `frame` lines already sent.
+    pub fn sstv_sending(&mut self, frame: u16) {
+        if let Some(s) = self.app.sstv.send.take() {
+            self.app.sstv_sending(&s);
+            self.app.sstv.frame = frame;
+        }
+    }
+
     /// The fake radio (its live snapshot, traffic switch).
     pub fn radio(&self) -> &FakeRadio {
         &self.radio
     }
     pub fn radio_mut(&mut self) -> &mut FakeRadio {
         &mut self.radio
+    }
+    /// Inject a fabricated `LiveAll` snapshot and `rx_route` word for simulator RX diagnostics tests.
+    pub fn set_rx_diagnostics(&mut self, live: ferrite_core::msg::LiveAll, word: u32) {
+        self.freeze_live = true;
+        self.radio.live = live;
+        self.rx_route = word;
     }
     /// The store on the simulated SPI flash.
     pub fn store(&self) -> &FlashStore<SimFlash, Sample> {
@@ -1279,6 +1789,52 @@ impl SimCore {
         out
     }
 
+    /// M8 slice 4: the simulator's voice line, `voice state=... keyed=0|1 overrun=N underrun=N`. It is not part of
+    /// [`Self::readback`], which mirrors what the radio's link sends: the firmware has no voice caller.
+    pub fn voice_line(&self) -> String {
+        use ferrite_core::voicebridge::State;
+        let st = match self.voice.state() {
+            State::Idle => "idle",
+            State::RadioToPhone => "radio-to-phone",
+            State::PhoneToRadio => "phone-to-radio",
+            State::Fault => "fault",
+        };
+        format!("voice state={st} keyed={} overrun={} underrun={}\n", self.voice.keyed() as u8, self.voice.overrun(), self.voice.underrun())
+    }
+
+    /// Scripted squelch: opening it starts radio-to-phone (refused in a fault or during the hang). Closing it is
+    /// ignored on purpose: `VoiceBridge` has no end call for radio-to-phone yet, so the direction ends when the
+    /// phone keys, the bridge faults, or the next step in the script changes it.
+    pub fn voice_squelch(&mut self, open: bool) {
+        if open {
+            self.voice.begin_radio_to_phone(self.voice_ms);
+        }
+    }
+
+    /// Scripted phone key: down starts phone-to-radio, up releases it.
+    pub fn voice_phone_key(&mut self, down: bool) {
+        if down {
+            self.voice.begin_phone_to_radio(self.voice_ms);
+        } else {
+            self.voice.release_phone(self.voice_ms);
+        }
+    }
+
+    /// Move the voice clock on and let the key time limit act.
+    pub fn voice_advance(&mut self, ms: u32) {
+        self.voice_ms = self.voice_ms.wrapping_add(ms);
+        self.voice.tick(self.voice_ms);
+    }
+
+    /// Inject a DMA wedge: the bridge faults and stays unkeyed.
+    pub fn voice_wedge(&mut self) {
+        self.voice.note_dma_wedge();
+    }
+
+    pub fn voice_clear(&mut self) {
+        self.voice.clear_fault();
+    }
+
     /// Bluetooth as if at its unlocked rate (LINK-25.1): the Live View's faster cap (LINK-19.5).
     pub fn set_bt_fast(&mut self, fast: bool) {
         self.ports.set_bt_fast(fast);
@@ -1315,7 +1871,39 @@ impl SimCore {
     pub fn dark(&self) -> bool {
         self.live() && self.app.dark()
     }
+
+    /// Configure whether the fake radio and self-test report the SI4732 SSB patch present.
+    pub fn set_ssb_patch_ok(&mut self, ok: bool) {
+        self.dev.selftest.ssb_patch = ok;
+        self.radio.ssb_patch_ok = ok;
+    }
+
+    /// Current DSP decoder ownership claim in the simulator.
+    pub fn decoder_claim(&self) -> ferrite_core::decoders::Claim {
+        self.decoder.claim()
+    }
+
+    /// Directly assign the DSP decoder slot to another exclusive owner (for contention tests).
+    pub fn claim_decoder(&mut self, claim: ferrite_core::decoders::Claim) {
+        self.decoder.set(claim, ferrite_core::msg::DecoderKind::Off);
+    }
+
+
+    /// Save the current 240x320 LCD screen (scaled) as a PNG image.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn save_screen_png(&self, path: &std::path::Path, scale: usize) {
+        let s = scale.max(1);
+        let (w, h) = (W as usize * s, H as usize * s);
+        let mut px = Vec::with_capacity(w * h);
+        for y in 0..h {
+            for x in 0..w {
+                px.push(rgb565_to_rgb(self.lcd.fb.at(x as i32 / s as i32, y as i32 / s as i32)));
+            }
+        }
+        crate::save_rgb(&px, w, h, path);
+    }
 }
+
 
 /// The settings from the flash (the defaults on a first boot), kept for the program's life as the firmware keeps
 /// its own; the App on them with its slots restored, and its start-up commands sent to the fake radio.

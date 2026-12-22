@@ -5,7 +5,7 @@
 //! between a station and the noise shows where to set the level.
 
 use super::shared::*;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
 use crate::{App, Screen};
@@ -124,12 +124,12 @@ impl View for Squelch {
         }
         if app.dirty(3, 1) {
             let mut b = Buf::<40>::new();
-            b.push(b"Per band: MENU 0 9 9 1");
+            b.push(b"Per band: MENU 0 9 8 1");
             parts::wrap(lcd, 8, 224, 240, 17, 1, b.as_bytes(), &UI_12, DIM, BG);
         }
     }
 
-    fn hints(self, _: &App) -> Hints {
-        Hints::new(&[("Knob", "Level"), ("SIDE1", "Release: done")])
+    fn hints(self, _: &App) -> HintList {
+        crate::hints!("Knob" "Level", "SIDE1" "Release: done").list()
     }
 }

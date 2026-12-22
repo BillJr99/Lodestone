@@ -14,7 +14,7 @@ use super::nav::Dest;
 use super::opts::Of;
 use super::shared::*;
 use super::table::{Table, Val};
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::data::{Data, Draft, Op, SentBeacon, Station};
 use crate::keys::{KeyEvent, Press};
@@ -23,7 +23,7 @@ use ferrite_core::keys::Key;
 use ferrite_ui::assets::*;
 use ferrite_ui::gfx::*;
 use ferrite_ui::panel::Panel;
-use ferrite_core::msg::{Device, LiveAll};
+use ferrite_core::msg::Device;
 use ferrite_ui::text::Buf;
 use ferrite_ui::widgets as w;
 use ufmt::uwrite;
@@ -43,6 +43,63 @@ pub struct Aprs {
     pub cur: Cursor,
     /// The selected station's page (C4).
     pub station: bool,
+}
+
+crate::screens::shared::mix_fields!(Aprs { cur, station });
+
+impl Cursor {
+    /// APRS-3.1, APRS-59.9: the selection moved to `sel` by the list changing under it (not by a key), the row
+    /// kept where it was on the page as far as it can be.
+    pub(crate) fn follow_to(self, sel: u16) -> Cursor {
+        Cursor { sel, top: sel.saturating_sub(self.sel.saturating_sub(self.top)) }
+    }
+
+    /// APRS-3.2: the heard list's selection moved to `sel` by stations heard (`n` now, `vis` a page). A page at the
+    /// list's top stays there while the station picked is still on it, so the stations heard show above it (the
+    /// row picked moves down); further down the row is kept where it was ([`Cursor::follow_to`]). Either way the
+    /// page never scrolls past a full one (Discord report, Dec 9, 2026: new stations went above a half-empty page).
+    pub(crate) fn heard_to(self, sel: u16, n: u16, vis: u16) -> Cursor {
+        let top = if self.top == 0 && sel < vis { 0 } else { self.follow_to(sel).top };
+        Cursor { sel, top: top.min(n.saturating_sub(vis)) }
+    }
+}
+
+impl Aprs {
+    /// Open station `i` of the heard list, `call`, on its page (C4).
+    pub fn open_station(app: &mut App, i: u16, call: &[u8]) {
+        app.open_screen(Screen::Aprs(Aprs { cur: Cursor { sel: i, top: i }, station: true }));
+        app.aprs_call = Buf::from(call);
+    }
+
+    #[inline(never)]
+    fn station_call(d: &dyn Data, i: u16) -> Option<Buf<10>> {
+        d.station_ram(i).map(|s| s.call)
+    }
+
+    /// APRS-3.1: the selection follows its station when a station heard moves to the top of the list: the
+    /// station shown is the one picked, not whichever is at its old place now. One no longer listed (dropped
+    /// for a new one) leaves the place as it was.
+    #[inline(never)]
+    fn follow(&mut self, call: &mut Buf<10>, d: &dyn Data) -> bool {
+        let cur_call = Self::station_call(d, self.cur.sel);
+        if call.is_empty() {
+            if let Some(c) = cur_call {
+                *call = c;
+            }
+            return false;
+        }
+        if cur_call == Some(*call) {
+            return false;
+        }
+        let n = d.stations();
+        for i in 0..n {
+            if Self::station_call(d, i) == Some(*call) {
+                self.cur = self.cur.heard_to(i, n, ROWS2);
+                return true;
+            }
+        }
+        false
+    }
 }
 
 const ALL: fn(u16) -> bool = |_| true;
@@ -65,13 +122,19 @@ impl View for Aprs {
         b.set(if self.station { b"APRS" } else { b"Heard" });
     }
 
-    fn key(self, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
+    fn key(mut self, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
         use Press::*;
         let d = store.data();
+        if self.follow(&mut app.aprs_call, d) {
+            app.screen = Screen::Aprs(self);
+        }
         let st = d.station(self.cur.sel);
         match (e.key, e.press) {
             (Key::Up | Key::Down, Short | Repeat) => self.knob(app, if e.key == Key::Up { -1 } else { 1 }, store),
-            (Key::Menu, Short) if !self.station && st.is_some() => app.screen = Screen::Aprs(Aprs { station: true, ..self }),
+            (Key::Menu, Short) if !self.station && st.is_some() => {
+                self.station = true;
+                app.screen = Screen::Aprs(self);
+            }
             // OK on the station: a message to it (A16).
             (Key::Menu, Short) => {
                 if let Some(s) = st {
@@ -82,28 +145,58 @@ impl View for Aprs {
                 }
             }
             (Key::Hash, Short) if self.station => save_waypoint(app, d, self.cur.sel),
-            (Key::Exit, Short) if self.station => app.screen = Screen::Aprs(Aprs { station: false, ..self }),
+            (Key::Exit, Short) if self.station => {
+                self.station = false;
+                app.screen = Screen::Aprs(self);
+            }
             (Key::Exit, Short) => app.back(),
             _ => {}
         }
     }
 
-    fn knob(self, app: &mut App, d: i32, store: &impl ChannelStore) {
-        let cur = self.cur.step(d, store.data().stations(), ROWS2, &ALL);
-        app.screen = Screen::Aprs(Aprs { cur, ..self });
+    fn knob(mut self, app: &mut App, d: i32, store: &impl ChannelStore) {
+        let data = store.data();
+        self.follow(&mut app.aprs_call, data);
+        self.cur = self.cur.step(d, data.stations(), ROWS2, &ALL);
+        app.aprs_call = Self::station_call(data, self.cur.sel).unwrap_or_default();
+        app.screen = Screen::Aprs(self);
     }
 
-    fn render(self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
+    fn render(mut self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
         let data = cx.store.data();
-        app.page(lcd, self.station);
-        if !app.gate((self, data.version(), cx.dev.clock_min)) {
+        // APRS-3.1: the station picked stays picked when the list reorders under it
+        if self.follow(&mut app.aprs_call, data) && matches!(app.screen, Screen::Aprs(_)) {
+            app.screen = Screen::Aprs(self);
+        }
+        self.draw(app, lcd, cx);
+    }
+
+    fn hints(self, _: &App) -> HintList {
+        if self.station {
+            crate::hints!("OK" "Msg", "#" "Wpt", "Hold MENU" "Contact").list() // APRS-41: hold MENU: Save contact
+        } else {
+            crate::hints!(UD "Move", "OK" "Open", "Hold MENU" "More").list()
+        }
+    }
+}
+
+impl Aprs {
+    fn draw(self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
+        let data = cx.store.data();
+        let selected_station = if self.station { data.station(self.cur.sel) } else { None };
+        let station_age = selected_station.as_ref().map(|s| if s.ago_s < 60 { s.ago_s } else { s.ago_s / 60 });
+        // A different station may draw fewer rows, so give its detail view a fresh page.
+        app.page(lcd, (self.station, selected_station.as_ref().map(|s| s.call.as_bytes())));
+        // Each heard-list row formats its own station age. The row hash limits the repaint to changed text.
+        let age_key = if self.station { station_age } else { Some(app.now / 1000) };
+        if !app.gate((self, data.version(), cx.dev.clock_min, age_key)) {
             return;
         }
         if self.station {
-            match data.station(self.cur.sel) {
+            match selected_station {
                 Some(mut s) => {
                     last_message(&mut s, data, cx.dev.clock_min);
-                    station(app, lcd, &s, data, cx.live, cx.dev)
+                    station(app, lcd, &s, data, cx.dev)
                 }
                 None => app.empty(lcd, b"No such station", b"The heard list changed"),
             }
@@ -165,14 +258,6 @@ impl View for Aprs {
             app.empty(lcd, b"No stations heard yet", b"APRS listens on the APRS frequency");
         }
     }
-
-    fn hints(self, _: &App) -> Hints {
-        if self.station {
-            Hints::new(&[("OK", "Msg"), ("#", "Wpt"), ("Hold MENU", "Contact")]) // APRS-41: hold MENU: Save contact
-        } else {
-            Hints::new(&[(ARROWS_UD, "Move"), ("OK", "Open"), ("Hold MENU", "More")])
-        }
-    }
 }
 
 /// C3a: our beacons (APRS-53).
@@ -180,6 +265,8 @@ impl View for Aprs {
 pub struct Sent {
     pub cur: Cursor,
 }
+
+crate::screens::shared::mix_fields!(Sent { cur });
 
 /// APRS-53: a Sent row's text: the age ("4 min ago"), who repeated it ("by VE3RSB-1, VE3OTW-10", or "not heard
 /// back"), and whether anyone did. The screen and the readback both say it this way.
@@ -246,8 +333,8 @@ impl View for Sent {
         }
     }
 
-    fn hints(self, _: &App) -> Hints {
-        Hints::new(&[(ARROWS_UD, "Move"), ("BACK", "Back")])
+    fn hints(self, _: &App) -> HintList {
+        crate::hints!(UD "Move", "BACK" "Back").list()
     }
 }
 
@@ -255,6 +342,18 @@ impl View for Sent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Traffic {
     pub cur: Cursor,
+}
+
+crate::screens::shared::mix_fields!(Traffic { cur });
+
+/// APRS-59.7, APRS-58.1 (ferrite#577, upstream `7e525e32`): the station a Traffic row's OK opens: a third-party
+/// packet's own sender when it is in the heard list (it is heard with its own position since APRS-58.1), else the
+/// one heard on air.
+fn row_station(r: &crate::aprs_traffic::Rec, heard: impl Fn(&[u8]) -> bool) -> Buf<10> {
+    match r.kind {
+        crate::aprs_traffic::Kind::ThirdParty if heard(r.to.as_bytes()) => r.to,
+        _ => r.src,
+    }
 }
 
 /// The heard list's index of `call` (RAM only, PWR-26.13: the heard list's own fields).
@@ -323,8 +422,9 @@ impl View for Traffic {
             // APRS-59.7: OK opens the station when it is in the heard list; else a message shows whole in a toast
             (Key::Menu, Short) => {
                 let Some(r) = d.traffic().and_then(|t| t.get(self.cur.sel)) else { return };
-                if let Some((i, _)) = heard_index(d, r.src.as_bytes()) {
-                    app.open_screen(Screen::Aprs(Aprs { cur: Cursor { sel: i, top: i }, station: true }));
+                let who = row_station(&r, |c| heard_index(d, c).is_some());
+                if let Some((i, _)) = heard_index(d, who.as_bytes()) {
+                    Aprs::open_station(app, i, who.as_bytes());
                 } else if !r.text.is_empty() {
                     let mut b = Buf::<48>::new();
                     let _ = uwrite!(b, "to {}: {}", Txt(r.to.as_bytes()), Txt(r.text.as_bytes()));
@@ -369,8 +469,103 @@ impl View for Traffic {
         }
     }
 
-    fn hints(self, _: &App) -> Hints {
-        Hints::new(&[(ARROWS_UD, "Move"), ("OK", "Open"), ("BACK", "Back")])
+    fn hints(self, _: &App) -> HintList {
+        crate::hints!(UD "Move", "OK" "Open", "BACK" "Back").list()
+    }
+}
+
+/// The ARISS profile (the APRS list's last row): a volatile listen on the ISS packet channel. The screen
+/// state is the profile's only state: `listening` puts [`crate::aprs::Holder::Ariss`] on C, and leaving
+/// the screen (Back, or anything replacing it) ends it. `confirm` is the one-shot send's second OK.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Ariss {
+    pub listening: bool,
+    pub confirm: bool,
+}
+
+crate::screens::shared::mix_fields!(Ariss { listening, confirm });
+
+impl Ariss {
+    fn set(app: &mut App, listening: bool, confirm: bool) {
+        app.screen = Screen::Ariss(Ariss { listening, confirm });
+    }
+}
+
+impl View for Ariss {
+    fn name(self) -> &'static str {
+        "ARISS"
+    }
+
+    fn title(self, _: &App, b: &mut Buf<10>) {
+        b.set(b"ARISS");
+    }
+
+    fn key(self, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
+        use Press::*;
+        match (e.key, e.press) {
+            (Key::Menu, Short) if !self.listening => {
+                if let Some(why) = app.ariss_blocked() {
+                    app.show_toast(b"ARISS unavailable", why.as_bytes(), false);
+                } else {
+                    store.data().request(Op::ArissCancel);
+                    Self::set(app, true, false);
+                    app.show_toast(b"ARISS listening", b"145.825 MHz", false);
+                }
+            }
+            (Key::Menu, Short) if !self.confirm => Self::set(app, true, true),
+            (Key::Menu, Short) => {
+                Self::set(app, true, false);
+                if app.remote_tx_refused() {
+                    app.show_toast(b"Not sent", b"link may not transmit", false);
+                } else if let Some(why) = app.ariss_blocked() {
+                    app.show_toast(b"Not sent", why.as_bytes(), false);
+                } else if store.data().request(Op::ArissNow) {
+                    app.show_toast(b"ARISS position", b"sends once", false);
+                } else {
+                    app.show_toast(b"Not sent", if app.set.callsign.as_bytes().is_empty() { b"set a callsign first".as_slice() } else { b"callsign over 6" }, false);
+                }
+            }
+            (Key::Exit, Short) if self.confirm => Self::set(app, true, false),
+            (Key::Exit, Short) => {
+                store.data().request(Op::ArissCancel);
+                Self::set(app, false, false);
+                app.back();
+            }
+            _ => {}
+        }
+    }
+
+    fn render(self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
+        let data = cx.store.data();
+        app.page(lcd, ());
+        let blocked = app.ariss_blocked();
+        if !app.gate((self, data.version(), cx.dev.clock_min, app.now / 1000, blocked)) {
+            return;
+        }
+        app.list_head(lcd, b"ARISS", b"145.825 MHz, ARISS");
+        let (head, sub): (&[u8], &[u8]) = if self.confirm {
+            (b"Send one position?", b"OK sends once, path ARISS")
+        } else if self.listening && app.aprs_holder() == Some(crate::aprs::Holder::Ariss) {
+            (b"Listening on C", b"Packets go to Heard")
+        } else if self.listening {
+            (b"Profile stopped", app.ariss_blocked().unwrap_or("C was taken").as_bytes())
+        } else {
+            match app.ariss_blocked() {
+                Some(why) => (b"Unavailable", why.as_bytes()),
+                None => (b"Not listening", b"OK listens; BACK leaves"),
+            }
+        };
+        app.empty(lcd, head, sub);
+    }
+
+    fn hints(self, _: &App) -> HintList {
+        if self.confirm {
+            crate::hints!("OK" "Send", "BACK" "No").list()
+        } else if self.listening {
+            crate::hints!("OK" "Send once", "BACK" "End").list()
+        } else {
+            crate::hints!("OK" "Listen", "BACK" "Back").list()
+        }
     }
 }
 
@@ -537,17 +732,17 @@ fn weather(units: u8, w: &crate::aprs::Wx, b: &mut Buf<40>) {
     }
 }
 
-const STATION: Table<Station> = Table { rows: &ROWS, go: &[], y: 122, h: 0, style: w::KV_DETAIL };
+const STATION: Table<Station> = Table { rows: &ROWS, y: 122, h: 0, style: w::KV_DETAIL };
 
 /// C4: one station.
-fn station(app: &mut App, lcd: &mut impl Panel, s: &Station, data: &dyn Data, live: &LiveAll, dev: &Device) {
+fn station(app: &mut App, lcd: &mut impl Panel, s: &Station, data: &dyn Data, dev: &Device) {
     let fix = data.fix();
     let where_ = match (s.pos, fix) {
         (Some(p), Some(f)) => Some(dist_bearing(f.pos, p)),
         _ => None,
     };
     let moving = s.course.is_some_and(|c| c.1 > 0);
-    if app.dirty(R_TOP, Mix::new().h(&s.call).any(&s.sym).h(&moving).h(&where_).get()) {
+    if app.dirty(R_TOP, Mix::new().h(&s.call).h(&s.sym).h(&moving).h(&where_).get()) {
         ferrite_ui::canvas::banded(lcd, 0, 20, 156, 102, BG, |lcd| {
             lcd.text4(8, 42, s.call.as_bytes(), &UI_15B, TEXT, BG);
             let mut t = Buf::<24>::new();
@@ -580,8 +775,54 @@ fn station(app: &mut App, lcd: &mut impl Panel, s: &Station, data: &dyn Data, li
     if app.dirty(R_NOTE, Mix::new().h(&where_.map(|w| w.1)).get()) {
         compass(lcd, 194, 71, 33, where_.map(|w| w.1));
     }
-    app.table(lcd, &STATION, live, dev, s, None);
+    app.table(lcd, &STATION, dev, s, None);
     if app.dirty(R_HELP, 1) {
         lcd.fill(156, 121, 84, 1, LINE); // the line's right part, beside the compass (nothing else paints y 121 there)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::Sym;
+    use std::vec::Vec;
+
+    struct D(Vec<Station>);
+    impl Data for D {
+        fn stations(&self) -> u16 {
+            self.0.len() as u16
+        }
+        fn station(&self, i: u16) -> Option<Station> {
+            self.0.get(i as usize).copied()
+        }
+    }
+
+    fn st(call: &[u8]) -> Station {
+        Station { call: Buf::from(call), sym: Sym::Car, pos: None, ago_s: 5, via: Buf::new(), course: None,
+                 alt_m: None, times: 1, device: None, comment: Buf::new(), msg: Buf::new(), msg_min: None,
+                 msg_to: Default::default(), fx25: None }
+    }
+
+    /// APRS-3.1: the heard list follows the station it picked by its full callsign. `K1AQS-1` and `K1ATW-1`
+    /// compress to the same 16-bit key, so a key would follow the wrong station after a list reorder.
+    #[test]
+    fn a_colliding_callsign_follows_its_own_station() {
+        let mut picked = Aprs { cur: Cursor { sel: 0, top: 0 }, station: true };
+        let mut call = Buf::from(b"K1AQS-1");
+        let reordered = D(std::vec![st(b"K1ATW-1"), st(b"K1AQS-1")]);
+        assert!(picked.follow(&mut call, &reordered));
+        assert_eq!(picked.cur.sel, 1, "the picked station moved to row 1");
+    }
+
+    /// APRS-59.7, APRS-58.1 (ferrite#577, upstream `7e525e32`): OK on a third-party row opens the station inside
+    /// (`row_station`) when it is heard, else the IGate; other kinds always their sender.
+    #[test]
+    fn a_third_party_row_opens_the_station_inside() {
+        use crate::aprs_traffic::{Kind, Rec};
+        let r = Rec { kind: Kind::ThirdParty, count: 1, via: false, ago_s: 0, src: Buf::from(b"IR3UGD-15"), to: Buf::from(b"IN3XXX-11"), text: Buf::new() };
+        assert_eq!(row_station(&r, |c| c == b"IN3XXX-11").as_bytes(), b"IN3XXX-11");
+        assert_eq!(row_station(&r, |_| false).as_bytes(), b"IR3UGD-15", "not heard: the IGate");
+        let m = Rec { kind: Kind::Message, ..r };
+        assert_eq!(row_station(&m, |_| true).as_bytes(), b"IR3UGD-15", "a message: its sender");
     }
 }

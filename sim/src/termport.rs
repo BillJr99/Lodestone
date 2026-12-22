@@ -54,6 +54,22 @@ impl Port {
         Ok(Port::Tcp { listener, client: None, port, pending: Vec::new(), bt })
     }
 
+    /// Returns the pseudo-terminal device path when backed by a PTY.
+    pub fn pty_path(&self) -> Option<&str> {
+        match self {
+            Port::Pty { name, .. } => Some(name.as_str()),
+            Port::Tcp { .. } => None,
+        }
+    }
+
+    /// Returns the bound TCP port when backed by TCP.
+    pub fn tcp_port(&self) -> Option<u16> {
+        match self {
+            Port::Tcp { port, .. } => Some(*port),
+            Port::Pty { .. } => None,
+        }
+    }
+
     /// How to connect, for the console.
     pub fn describe(&self) -> String {
         match self {

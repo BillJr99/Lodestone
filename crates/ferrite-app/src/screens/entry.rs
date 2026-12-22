@@ -10,13 +10,14 @@
 
 use super::forms::para;
 use super::shared::*;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::{ChannelStore, MAX_CHANNELS};
 use crate::keys::{KeyEvent, Press};
 use crate::slot::{band_name, band_of, band_near, chan_label, STEPS};
 use crate::{App, Screen, MENU_TIMEOUT_MS};
 use ferrite_core::freq::{mhz, Freq10};
 use ferrite_core::keys::Key;
+use ferrite_core::strtab;
 use ferrite_ui::assets::*;
 use ferrite_ui::gfx::*;
 use ferrite_ui::panel::Panel;
@@ -45,30 +46,26 @@ pub enum EntryFor {
     OffsetAmount,
 }
 
+crate::screens::shared::mix_variants!(EntryFor { Vfo, Channel, ChannelFreq, Repeater, SplitTx, ScopeCentre, Setting(f), OffsetAmount });
+
 /// The settings that hold a frequency, each typed in this one entry box (MENU-31), and by the terminal's `set`
 /// with the same checks (TERM-12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FreqSet {
     /// 0 5 4, the APRS frequency (64-300 MHz, 5 kHz steps).
     Aprs,
-    /// 0 4 2 2, the pager frequency (136-520 MHz).
-    Pager,
     /// A range preset's start or end (0 1 4, A11; 18-1300 MHz).
     RangeStart(u8),
     RangeEnd(u8),
 }
+
+crate::screens::shared::mix_variants!(FreqSet { Aprs, RangeStart(n), RangeEnd(n) });
 
 impl FreqSet {
     /// The settings among them (not a store's record): [`FreqSet::set`] without the store, for the terminal.
     pub fn set_setting(self, app: &mut App, f: Freq10) -> Result<(), &'static str> {
         match self {
             FreqSet::Aprs => app.set_aprs_freq(f),
-            FreqSet::Pager if !(mhz(136)..=mhz(520)).contains(&f) => Err("Out of range: pagers take 136-520 MHz"),
-            FreqSet::Pager => {
-                app.set.pocsag_freq = f; // saved with the settings, as the knob's change
-                app.pager_retune(); // DEC-20
-                Ok(())
-            }
             _ => Err("Not a setting: a range edge is in the store"),
         }
     }
@@ -106,7 +103,6 @@ impl FreqSet {
     pub fn label(self) -> &'static [u8] {
         match self {
             FreqSet::Aprs => b"APRS frequency, MHz",
-            FreqSet::Pager => b"Pager frequency, MHz",
             FreqSet::RangeStart(_) => b"Range start, MHz",
             FreqSet::RangeEnd(_) => b"Range end, MHz",
         }
@@ -116,7 +112,6 @@ impl FreqSet {
     pub fn takes(self) -> &'static str {
         match self {
             FreqSet::Aprs => "64-300 MHz, 5k",
-            FreqSet::Pager => "136-520 MHz",
             FreqSet::RangeStart(_) | FreqSet::RangeEnd(_) => "18-1300 MHz",
         }
     }
@@ -125,7 +120,6 @@ impl FreqSet {
     pub fn current(self, app: &App, store: &impl ChannelStore) -> Option<Freq10> {
         match self {
             FreqSet::Aprs => Some(app.aprs_freq()),
-            FreqSet::Pager => Some(app.set.pocsag_freq),
             FreqSet::RangeStart(i) => store.data().preset(i).map(|p| p.start),
             FreqSet::RangeEnd(i) => store.data().preset(i).map(|p| p.end),
         }
@@ -134,7 +128,7 @@ impl FreqSet {
     /// Sets it to `f`, or says why not as "head: body" (nothing changes then).
     pub fn set(self, app: &mut App, store: &impl ChannelStore, f: Freq10) -> Result<(), &'static str> {
         match self {
-            FreqSet::Aprs | FreqSet::Pager => self.set_setting(app, f),
+            FreqSet::Aprs => self.set_setting(app, f),
             FreqSet::RangeStart(i) | FreqSet::RangeEnd(i) => {
                 let data = store.data();
                 let Some(p) = data.preset(i) else { return Err("No preset: deleted meanwhile") };
@@ -158,40 +152,47 @@ pub struct Entry {
     pub sign: i8,
 }
 
-/// VFO-21: the hint after \* \* on 100-130: what the fourth MHz digit makes.
-const WIDE: [&str; 31] = [
-    "1000-1009 MHz",
-    "1010-1019 MHz",
-    "1020-1029 MHz",
-    "1030-1039 MHz",
-    "1040-1049 MHz",
-    "1050-1059 MHz",
-    "1060-1069 MHz",
-    "1070-1079 MHz",
-    "1080-1089 MHz",
-    "1090-1099 MHz",
-    "1100-1109 MHz",
-    "1110-1119 MHz",
-    "1120-1129 MHz",
-    "1130-1139 MHz",
-    "1140-1149 MHz",
-    "1150-1159 MHz",
-    "1160-1169 MHz",
-    "1170-1179 MHz",
-    "1180-1189 MHz",
-    "1190-1199 MHz",
-    "1200-1209 MHz",
-    "1210-1219 MHz",
-    "1220-1229 MHz",
-    "1230-1239 MHz",
-    "1240-1249 MHz",
-    "1250-1259 MHz",
-    "1260-1269 MHz",
-    "1270-1279 MHz",
-    "1280-1289 MHz",
-    "1290-1299 MHz",
-    "1300 MHz",
-];
+/// VFO-21: the hint after \* \* on 100-130: what the fourth MHz digit makes ("1000-1009 MHz" to "1290-1299 MHz",
+/// then "1300 MHz"). One NUL-ended string read by [`wide`] (ferrite_core::strtab), not 31 slices.
+const WIDE: &str = concat!(
+    "1000-1009 MHz\0",
+    "1010-1019 MHz\0",
+    "1020-1029 MHz\0",
+    "1030-1039 MHz\0",
+    "1040-1049 MHz\0",
+    "1050-1059 MHz\0",
+    "1060-1069 MHz\0",
+    "1070-1079 MHz\0",
+    "1080-1089 MHz\0",
+    "1090-1099 MHz\0",
+    "1100-1109 MHz\0",
+    "1110-1119 MHz\0",
+    "1120-1129 MHz\0",
+    "1130-1139 MHz\0",
+    "1140-1149 MHz\0",
+    "1150-1159 MHz\0",
+    "1160-1169 MHz\0",
+    "1170-1179 MHz\0",
+    "1180-1189 MHz\0",
+    "1190-1199 MHz\0",
+    "1200-1209 MHz\0",
+    "1210-1219 MHz\0",
+    "1220-1229 MHz\0",
+    "1230-1239 MHz\0",
+    "1240-1249 MHz\0",
+    "1250-1259 MHz\0",
+    "1260-1269 MHz\0",
+    "1270-1279 MHz\0",
+    "1280-1289 MHz\0",
+    "1290-1299 MHz\0",
+    "1300 MHz\0",
+);
+
+/// The fourth MHz digit's range for the three MHz digits `three` (VFO-21: 100-130; clamped past either end).
+fn wide(three: u32) -> &'static str {
+    let i = (three.saturating_sub(100) as usize).min(30);
+    strtab::nth(WIDE, i).unwrap_or("1300 MHz")
+}
 
 /// VFO-26: the offset amounts hold 8 takes, 10 kHz to 100 MHz (10 Hz units).
 const OFFSET_MIN: Freq10 = 1_000;
@@ -472,7 +473,7 @@ impl View for Entry {
     fn render(self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
         let a = app.active;
         // What is typed, big, with a block cursor.
-        if app.dirty(R_TOP, Mix::new().h(&a).any(&self.to).h(&self.typed()).get()) {
+        if app.dirty(R_TOP, Mix::new().h(&a).h(&self.to).h(&self.typed()).get()) {
             ferrite_ui::canvas::banded(lcd, 0, 21, 240, 92, BG, |lcd| {
                 w::badge(lcd, 8, 26, a, true, BG);
                 let what = self.what();
@@ -505,24 +506,24 @@ impl View for Entry {
         }
     }
 
-    fn hints(self, _: &App) -> Hints {
+    fn hints(self, _: &App) -> HintList {
         let back = if self.n == 0 { ("BACK", "Back") } else { ("BACK", "Delete") };
         if self.accepts_star() {
-            Hints::new(&[("*/OK", "Go"), back]) // VFO-24
+            HintList::new(&[("*/OK", "Go"), back]) // VFO-24
         } else if self.wide_next() {
-            Hints::new(&[("*", "again: 4-digit MHz"), back]) // VFO-21: "129." on 100-130
+            HintList::new(&[("*", "again: 4-digit MHz"), back]) // VFO-21: "129." on 100-130
         } else if self.freq_mode() && self.wide && self.n == 3 {
             // VFO-21: "129" after \* \*: the fourth MHz digit's range (130 has only 1300 in reach)
-            let range = WIDE[(self.three() as usize).saturating_sub(100).min(WIDE.len() - 1)];
-            Hints::new(&[(if self.three() == 130 { "0" } else { "0-9" }, range), back])
+            let range = wide(self.three());
+            HintList::new(&[(if self.three() == 130 { "0" } else { "0-9" }, range), back])
         } else if self.to == EntryFor::OffsetAmount && !self.accepts_star() {
-            Hints::new(&[("^v", "+/-"), ("OK", "Go"), back]) // VFO-26.5
+            HintList::new(&[("^v", "+/-"), ("OK", "Go"), back]) // VFO-26.5
         } else if self.n == 0 && self.to == EntryFor::Setting(FreqSet::Aprs) {
-            Hints::new(&[("#", "Region default"), ("OK", "Go"), back]) // APRS-15.1
+            HintList::new(&[("#", "Region default"), ("OK", "Go"), back]) // APRS-15.1
         } else if self.freq_mode() {
-            Hints::new(&[("*", "Point"), ("OK", "Go"), back])
+            HintList::new(&[("*", "Point"), ("OK", "Go"), back])
         } else {
-            Hints::new(&[("0-9", "Number"), ("OK", "Go"), back])
+            HintList::new(&[("0-9", "Number"), ("OK", "Go"), back])
         }
     }
 }
@@ -533,7 +534,11 @@ impl View for Entry {
 /// `f` has passed [`refuse`].
 pub(crate) fn tune_vfo(app: &mut App, slot: u8, f: Freq10) {
     let region = app.set.region();
+    let preview = if slot == crate::tracking::B { app.tracking.take_preview() } else { None };
     let s = &mut app.slots[slot as usize];
+    if let Some(base) = preview {
+        base.restore(s);
+    }
     let (old, new) = (band_near(s.vfo), band_near(f));
     s.mem[old] = s.vfo;
     if old != new {
@@ -743,5 +748,57 @@ match self.to {
             EntryFor::SplitTx => txt!("Transmit here whatever RX is on. OK or * keeps it; BACK keeps the old shift."),
             _ => txt!("* is the point, then * or OK keeps it. BACK deletes."),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// VFO-21: the hint after \* \* on 100-130, every one pinned byte for byte, and the clamp past either end.
+    /// The labels are the ones the screen has always shown; the storage behind them is free to change.
+    #[test]
+    fn wide_hints_are_unchanged() {
+        const WANT: [&str; 31] = [
+            "1000-1009 MHz",
+            "1010-1019 MHz",
+            "1020-1029 MHz",
+            "1030-1039 MHz",
+            "1040-1049 MHz",
+            "1050-1059 MHz",
+            "1060-1069 MHz",
+            "1070-1079 MHz",
+            "1080-1089 MHz",
+            "1090-1099 MHz",
+            "1100-1109 MHz",
+            "1110-1119 MHz",
+            "1120-1129 MHz",
+            "1130-1139 MHz",
+            "1140-1149 MHz",
+            "1150-1159 MHz",
+            "1160-1169 MHz",
+            "1170-1179 MHz",
+            "1180-1189 MHz",
+            "1190-1199 MHz",
+            "1200-1209 MHz",
+            "1210-1219 MHz",
+            "1220-1229 MHz",
+            "1230-1239 MHz",
+            "1240-1249 MHz",
+            "1250-1259 MHz",
+            "1260-1269 MHz",
+            "1270-1279 MHz",
+            "1280-1289 MHz",
+            "1290-1299 MHz",
+            "1300 MHz",
+        ];
+        for (i, want) in WANT.iter().enumerate() {
+            assert_eq!(wide(100 + i as u32), *want, "three = {}", 100 + i as u32);
+        }
+        // the clamp (VFO-21): under 100 is the first range, past 130 the last
+        assert_eq!(wide(0), WANT[0]);
+        assert_eq!(wide(99), WANT[0]);
+        assert_eq!(wide(130), WANT[30]);
+        assert_eq!(wide(999), WANT[30]);
     }
 }

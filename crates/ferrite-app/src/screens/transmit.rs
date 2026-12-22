@@ -10,7 +10,7 @@ use super::activity::{mmss, txt};
 use super::nav::Dest;
 use super::parts::{self, wrap};
 use super::shared::*;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
 use crate::slot::{band_name, mode_chip, tone_text, Item};
@@ -72,10 +72,31 @@ pub fn ptt_refusal(app: &App, slot: u8) -> Option<Refusal> {
     None
 }
 
+/// [`ptt_refusal`] for a person's key-up (PTT, the dialer, VOX, a remote key-up): a data key-up under way (an SSTV
+/// picture, an APRS frame) refuses it too, here, before anything is sent (TX-24.2, SSTV-5.6): the Radio task's own
+/// refusal was answered with an unkey, which cut the picture and left the SSTV screen stuck on "Sending". The
+/// automatic transmissions wait for it instead (`App::tx_busy`).
+fn key_refusal(app: &App, slot: u8) -> Option<Refusal> {
+    if app.radio.data_keyed {
+        return Some(Refusal::InProgress);
+    }
+    // TX-52: with Console connected over the cable, only a remote key-up (the link's own PTT) transmits, or any
+    // key-up with Dry TX on (the PA held at 0, the bench's setting).
+    if app.cable_ptt_refused() {
+        return Some(Refusal::Cable);
+    }
+    ptt_refusal(app, slot)
+}
+
 /// PTT down for a slot (KEY-7): home first, then refuse, prompt (emergency) or key.
 pub fn ptt(app: &mut App, slot: u8) {
     if app.qmenu.is_some() || app.remote_tx_refused() {
         return; // HOME-17 (safety): never while the quick menu is up (its PTTs never get here: the last check)
+    }
+    if slot == crate::aprs::APRS_SLOT && app.ariss_active() {
+        // The ARISS profile owns C for listening: voice there is refused outright, never queued behind it.
+        app.beep_refused();
+        return app.show_toast(b"Not sent", b"ARISS listening on C", false);
     }
     if app.radio.mode != super::activity::Mode::Xb {
         app.go_home();
@@ -83,7 +104,7 @@ pub fn ptt(app: &mut App, slot: u8) {
     if slot < SLOTS as u8 && app.off_refuse(slot) {
         return; // HOME-15.4: an off slot is turned on first (\*)
     }
-    if let Some(r) = ptt_refusal(app, slot) {
+    if let Some(r) = key_refusal(app, slot) {
         return refuse(app, slot, r);
     }
     let emergency = txplan::emergency(tx_freq(app, slot));
@@ -100,10 +121,10 @@ pub fn ptt(app: &mut App, slot: u8) {
 /// Radio task waits the first digit delay, sends each digit (DTMF-3) and says so, and the Transmit screen unkeys.
 /// Not on an emergency frequency (its second-PTT prompt is for a person talking). True when it keyed.
 pub fn dial(app: &mut App, slot: u8, keys: &[u8]) -> bool {
-    if app.remote_tx_refused() {
-        return false; // LINK-19: the dialer's Send from a remote key
+    if app.remote_tx_refused() || app.managed_tuned(slot) {
+        return false; // managed memories key only on a local PTT
     }
-    if let Some(r) = ptt_refusal(app, slot) {
+    if let Some(r) = key_refusal(app, slot) {
         refuse(app, slot, r);
         return false;
     }
@@ -150,15 +171,20 @@ fn key_as(app: &mut App, slot: u8, confirmed: bool) {
     if slot < SLOTS as u8 && app.off_refuse(slot) {
         return; // HOME-15.4: VOX, the dialer and a remote key-up too
     }
-    if let Some(r) = ptt_refusal(app, slot) {
+    if let Some(r) = key_refusal(app, slot) {
         return refuse(app, slot, r);
+    }
+    if app.managed_tuned(slot) && (app.virtual_ptt || !app.managed_tx_ready(slot)) {
+        return refuse(app, slot, Refusal::Locked);
     }
     app.radio.keyed = Some(slot);
     app.radio.refusals_at_key = app.radio.refusals_seen; // TX-50: only a refusal after this one ends it
     app.reconcile_mode(); // MODE-1: a mode that doesn't run keyed stops before the key-up (BCR-16, SCOPE-12)
     app.radio.t0 = app.now;
     let region = txplan::Region::ALL.iter().position(|&r| r == app.set.tx_region()).unwrap_or(0) as u8;
-    app.out.push(RadioCmd::TxPlan { tx: tx_freq(app, slot), region, extend: app.set.extend_tx, confirmed });
+    let managed = app.managed_tuned(slot);
+    let region = region | if managed { 0x80 } else { 0 };
+    app.out.push(RadioCmd::TxPlan { tx: tx_freq(app, slot), region, extend: app.set.extend_tx && !managed, confirmed });
     app.out.push(RadioCmd::Transmit { slot, on: true });
     app.open(Dest::Transmit);
     if let Screen::Transmit(t) = &mut app.screen {
@@ -169,7 +195,11 @@ fn key_as(app: &mut App, slot: u8, confirmed: bool) {
 /// The refused screen (TX-20) and the refusal beep (SND-4), over the screen BACK returns to: a PTT's refusal and
 /// a remote key-up's alike (LINK-20.3).
 pub fn refuse(app: &mut App, slot: u8, why: Refusal) {
-    app.beep_refused();
+    // SSTV-5.6: a PTT refused while a data transmission (an SSTV picture, an APRS frame) is under way doesn't beep:
+    // DAC1 is playing it. The screen still says why.
+    if !(why == Refusal::InProgress && app.radio.data_keyed) {
+        app.beep_refused();
+    }
     app.open(Dest::TxRefused);
     app.screen = Screen::TxRefused(TxRefused { why, slot });
 }
@@ -178,7 +208,9 @@ pub fn refuse(app: &mut App, slot: u8, why: Refusal) {
 /// with a toast saying why. Only a person pressing PTT twice transmits on an emergency frequency.
 pub fn auto_tx(app: &mut App, slot: u8, what: &[u8]) -> bool {
     let f = tx_freq(app, slot);
-    let why: &[u8] = if txplan::emergency(f) {
+    let why: &[u8] = if app.managed_tuned(slot) {
+        b"managed repeater"
+    } else if txplan::emergency(f) {
         b"emergency frequency"
     } else if app.set.callsign.as_bytes().is_empty() {
         b"no callsign set"
@@ -202,12 +234,52 @@ pub const AX25_CALL: usize = 6;
 /// [`auto_tx`]), then the plan and the data key-up at `power` (0 5 6 3). No screen opens (the card shows it).
 /// True when it was asked for; the Radio task may still refuse ([`ferrite_core::msg::TxLive`]), and the caller
 /// unkeys with [`data_unkey`] once the frame is out.
+pub fn full_digi_rf_allowed(app: &App) -> bool {
+    let slot = crate::aprs::APRS_SLOT;
+    let f = tx_freq(app, slot);
+    app.radio.tx_built && !app.radio.batt_cut && !app.dry_tx() && !app.locked()
+        && !app.auto_tx_paused() && app.aprs_on() && !app.kiss_on()
+        && app.cat_port() == crate::cat::CatPort::Off
+        && app.radio.mode != super::activity::Mode::Xb
+        && !app.rx_only(slot) && !txplan::emergency(f)
+        && f == app.tuned_cfg(slot).rx_of(app.tuned_freq(slot))
+        && txplan::check(f, app.set.tx_region(), false).is_ok()
+        && txplan::relay_ok(app.tuned_freq(app.active()), f)
+}
+
+/// A checked slot-C lease; the Radio task independently owns permit and deadline enforcement.
+pub fn full_digi_key(app: &mut App, id: u16, power: u8, now: u32) -> bool {
+    let slot = crate::aprs::APRS_SLOT;
+    if !full_digi_rf_allowed(app) || app.tx_busy() || !auto_tx(app, slot, b"Digipeat") {
+        return false;
+    }
+    let region = txplan::Region::ALL.iter().position(|&r| r == app.set.tx_region()).unwrap_or(0) as u8;
+    app.out.push(RadioCmd::TxPlan { tx: tx_freq(app, slot), region, extend: false, confirmed: false });
+    app.out.push(RadioCmd::DigiKey { id, power, requested_ms: now });
+    true
+}
+
+pub fn full_digi_unkey(app: &mut App, id: u16) {
+    app.out.push(RadioCmd::DigiUnkey(id));
+}
+
 pub fn data_key(app: &mut App, slot: u8, power: u8, what: &[u8]) -> bool {
     // APRS-10.1: a data frame keys only while APRS mode, KISS or beacons hold C, so it goes on the APRS frequency,
     // never on C's own channel given back meanwhile (refused quietly: the frame was dropped as it was let go).
     // TX-51 (HF-6, SCOPE-13, SAT-14): none while HF mode, the scope, the counter, tone search or the satellite
     // screen runs (refused quietly: the APRS task holds its frames until the mode ends).
-    if (slot == crate::aprs::APRS_SLOT && !app.aprs_c()) || app.auto_tx_paused() {
+    if slot == crate::aprs::APRS_SLOT && (!app.aprs_c() || app.ariss_active() != (what == b"ARISS position"))
+        || app.auto_tx_paused() {
+        return false;
+    }
+    // PIN-11 (ferrite#604): nothing is sent while the power-on PIN is up, KISS frames included: they wait in
+    // the APRS task's queue (the task holds its KISS branch too) and the refusal's toast says why.
+    if app.pin_locked() {
+        not_sent(app, what, b"PIN locked");
+        return false;
+    }
+    if app.cat_port() != crate::cat::CatPort::Off {
+        not_sent(app, what, b"CAT active");
         return false;
     }
     if app.remote_tx_refused() || !auto_tx(app, slot, what) {
@@ -223,7 +295,11 @@ pub fn data_key(app: &mut App, slot: u8, power: u8, what: &[u8]) -> bool {
 /// SSTV-5.2: a picture's data transmission on `slot`, any slot (no APRS gate): the automatic transmission's checks
 /// (TX-35), then the plan and the data key-up at `power`. Unkey with [`data_unkey`].
 pub fn sstv_key(app: &mut App, slot: u8, power: u8) -> bool {
-    if app.remote_tx_refused() || !auto_tx(app, slot, b"SSTV") {
+    if app.cat_port() != crate::cat::CatPort::Off {
+        not_sent(app, b"SSTV", b"CAT active");
+        return false;
+    }
+    if app.tx_busy() || app.remote_tx_refused() || !auto_tx(app, slot, b"SSTV") {
         return false;
     }
     data_begin(app); // TX-24.1: the broadcast stops first
@@ -259,6 +335,12 @@ pub fn not_sent(app: &mut App, what: &[u8], why: &[u8]) {
         }
     }
     app.show_toast(h.as_bytes(), w::fit(why, &ferrite_ui::assets::UI_12, w::toast_room(h.as_bytes(), false)), false);
+}
+
+/// TX-50: the Radio task's answer to a data key-up asked for when its refusal count was `at_key`: the refusal,
+/// once the count has moved (a refusal from before isn't this one's), else None (keyed, or no answer yet).
+pub fn data_refused(tx: &ferrite_core::msg::TxLive, at_key: u8) -> Option<Refusal> {
+    tx.refused.filter(|_| tx.refusals != at_key)
 }
 
 /// The data transmission's end (after [`data_key`]).
@@ -297,6 +379,7 @@ pub fn short(r: Refusal) -> &'static str {
         Refusal::PttAtBoot => "PTT held at power-on",
         Refusal::Hot => "transmitter cooling",
         Refusal::Broadcast => "broadcast playing",
+        Refusal::Cable => "cable connected",
     }
 }
 
@@ -305,11 +388,11 @@ pub(crate) fn fix(app: &App, r: Refusal) -> Option<(&'static str, &'static str, 
     match r {
         Refusal::OutOfBand if app.set.region().is_none() => Some(("MENU 0 9 4", "Region", Dest::Group(9))),
         Refusal::OutOfBand => Some(("MENU 0 8 8 4", "Extend TX", Dest::Sub(8, 8))), // TX-10: the row itself, not 0 8 8
-        Refusal::NotCalibrated => Some(("MENU 0 9 9 2", "Calibration", Dest::Calibration)),
+        Refusal::NotCalibrated => Some(("MENU 0 9 8 2", "Calibration", Dest::Calibration)),
         Refusal::RxOnlyChannel => Some(("MENU 8", "Channel editor", Dest::ChannelEdit)),
         Refusal::Busy => Some(("MENU 0 8 7", "Busy lockout", Dest::Group(8))),
-        Refusal::Battery => Some(("MENU 0 0", "Status page", Dest::Status)), // # is the quick help since decision 376
-        Refusal::Locked | Refusal::RxOnlyBuild => Some(("MENU 0 9 8", "About", Dest::About)),
+        Refusal::Battery => None, // a low battery has no settings page
+        Refusal::Locked | Refusal::RxOnlyBuild => None,
         Refusal::NoCallsign => Some(("MENU 0 8 6 1", "Callsign", Dest::Setup)),
         Refusal::RelayMismatch => Some(("MENU 5", "Offset", Dest::Value(Item::Offset))),
         Refusal::AmRxOnly | Refusal::WfmRxOnly => Some(("MENU 3", "Mode", Dest::Value(Item::Mode))),
@@ -320,7 +403,8 @@ pub(crate) fn fix(app: &App, r: Refusal) -> Option<(&'static str, &'static str, 
         | Refusal::ReleasePtt
         | Refusal::PttAtBoot
         | Refusal::Hot
-        | Refusal::Broadcast => None,
+        | Refusal::Broadcast
+        | Refusal::Cable => None,
     }
 }
 
@@ -355,6 +439,14 @@ pub fn tx_block(app: &App, slot: u8) -> Option<Refusal> {
     if slot < SLOTS as u8 && app.tuned_cfg(slot).mode == crate::slot::WFM {
         return Some(Refusal::WfmRxOnly); // TX-20.6: says it's broadcast FM, not HF mode's "receive only here"
     }
+    if app.managed_tuned(slot) {
+        let cfg = app.tuned_cfg(slot);
+        if !txplan::nearby_pair(cfg.rx_of(app.tuned_freq(slot)), tx_freq(app, slot), cfg.mode, app.set.tx_region())
+            || cfg.power != 0
+        {
+            return Some(Refusal::Locked);
+        }
+    }
     if let Err(r) = txplan::check(tx_freq(app, slot), app.set.tx_region(), app.set.extend_tx) {
         return Some(r);
     }
@@ -374,6 +466,32 @@ pub fn power_name(app: &App, slot: u8) -> &'static str {
     let p = if slot < SLOTS as u8 { app.tuned_cfg(slot).power } else { 0 }; // the APRS power on the APRS slot (APRS-19.1)
     // TX-9: 1.25 m keys Low whatever is chosen, and says so.
     ["LOW", "MID", "HIGH"][ferrite_core::txcal::band_power(tx_freq(app, slot), p) as usize % 3]
+}
+
+/// Lodestone M1: the power dial's box, under the transmit card and the other slots' rows.
+pub(crate) const DIAL_Y: i32 = TOP + CARD_H + GAP + 2 * (ROW_H + GAP);
+
+/// Lodestone M1: the transmit power as an analog dial (drawn in code, ferrite_ui::dial): the band's nominal watts
+/// for Low, Mid and High as the named steps, the needle on the level `power` keys (1.25 m: Low, TX-9), the name
+/// and the watts beside it. "No TX" (`block`): the needle rests at 0.
+pub(crate) fn power_dial(lcd: &mut impl Panel, f: Freq10, power: u8, block: bool) {
+    let watts = |l: u8| crate::aprs_live::beacon_watts10(f, l) as u32;
+    let max = watts(2).max(1);
+    let level = ferrite_core::txcal::band_power(f, power).min(2);
+    let steps = [(watts(0) * 1000 / max) as u16, (watts(1) * 1000 / max) as u16, 1000];
+    let value = if block { 0 } else { (watts(level) * 1000 / max) as u16 };
+    let fill = [GREEN, AMBER, RED][level as usize];
+    let look = ferrite_ui::dial::Look { bg: BG, track: DIM, fill: if block { DIM } else { fill }, tick: TEXT, needle: TEXT };
+    lcd.fill(6, DIAL_Y, 228, 300 - DIAL_Y, BG);
+    ferrite_ui::dial::draw(lcd, 120, 296, 40, value, &steps, &look);
+    let name: &[u8] = if block { b"No TX" } else { [&b"LOW"[..], b"MID", b"HIGH"][level as usize] };
+    w::field(lcd, 12, 62, DIAL_Y + 8, DIAL_Y + 24, DIAL_Y + 20, b"Power", const { &w::st(&UI_12, SUB, BG, Align::Left) });
+    w::field(lcd, 12, 62, DIAL_Y + 26, DIAL_Y + 42, DIAL_Y + 38, name, const { &w::st(&UI_12B, TEXT, BG, Align::Left) });
+    let mut b = Buf::<16>::new();
+    let wv = if block { 0 } else { watts(level) };
+    let _ = uwrite!(b, "{}.{} W", wv / 10, wv % 10);
+    w::field(lcd, 166, 62, DIAL_Y + 8, DIAL_Y + 24, DIAL_Y + 20, b.as_bytes(), const { &w::st(&UI_12B, TEXT, BG, Align::Right) });
+    w::field(lcd, 166, 62, DIAL_Y + 26, DIAL_Y + 42, DIAL_Y + 38, b"nominal", const { &w::st(&UI_12, SUB, BG, Align::Right) });
 }
 
 /// TX-12: the mic meter's segments (10, leaving room at the right for the mic in use, TX-12.4).
@@ -572,9 +690,16 @@ impl View for Transmit {
         }
         // The other slots, one row each in their fixed places: watched ones pause while transmitting (TX-34).
         // Each row's text in the key too: a slot can retune while another transmits (broadcast FM's station).
+        // C held by APRS mode, KISS or Tracker shows what holds it, as home does (APRS-15.3, ferrite#431).
         fn row(app: &App, o: u8) -> Buf<40> {
-            let sl = app.slot(o);
             let mut t = Buf::<40>::new();
+            if let Some(h) = app.aprs_holder().filter(|_| o == crate::aprs::APRS_SLOT) {
+                t.push(w::freq3(app.c_freq()).as_bytes());
+                t.push(" \u{b7} ".as_bytes());
+                t.push(h.name().as_bytes());
+                return t;
+            }
+            let sl = app.slot(o);
             t.push(w::freq3(sl.freq()).as_bytes());
             t.push(" \u{b7} ".as_bytes());
             match sl.ch.filter(|_| sl.on_channel()) {
@@ -603,13 +728,23 @@ impl View for Transmit {
                 });
             }
         }
+        // Lodestone M1: the power dial under the slots, the named steps LOW, MID and HIGH on its arc and the needle
+        // on the level this key-up uses. Nominal watts for the band (the radio cannot measure its output, TX-12).
+        if s != HF_SLOT {
+            let f = tx_freq(app, s);
+            let p = if s < SLOTS as u8 { app.tuned_cfg(s).power } else { 0 };
+            let block = tx_block(app, s).is_some();
+            if app.dirty(10, Mix::new().h(&f).h(&p).h(&block).get()) {
+                power_dial(lcd, f, p, block);
+            }
+        }
     }
 
-    fn hints(self, app: &App) -> Hints {
+    fn hints(self, app: &App) -> HintList {
         if app.remote_keyed() {
-            return Hints::new(&[("PTT", "Stop remote")]); // LINK-20: a press on the radio ends it
+            return crate::hints!("PTT" "Stop remote").list(); // LINK-20: a press on the radio ends it
         }
-        Hints::new(&[("PTT", "Release to stop")])
+        crate::hints!("PTT" "Release to stop").list()
     }
 }
 
@@ -636,6 +771,9 @@ pub struct TxRefused {
     pub why: Refusal,
     pub slot: u8,
 }
+
+crate::screens::shared::mix_fields!(TxRefused { why, slot });
+crate::screens::shared::mix_enum!(Refusal);
 
 impl View for TxRefused {
     fn name(self) -> &'static str {
@@ -711,7 +849,8 @@ impl View for TxRefused {
                 a.set(b"The battery is below the transmit cut-off.");
                 more = b"Charge it or fit a fresh one. Its level:";
             }
-            // CAL-20 (issue #40): which check, so the owner isn't told "Ready" on About and "locked" here
+            // CAL-20 (issue #40): which check, so the owner isn't told "Ready" on the calibration page and
+            // "locked" here
             Refusal::Locked => {
                 use ferrite_core::msg::CalState;
                 let t = &cx.dev.selftest;
@@ -739,8 +878,8 @@ impl View for TxRefused {
                         b"Turn the radio off and on. The check:".as_slice(),
                     ),
                     (_, CalState::CrcMismatch) => (
-                        Buf::from(b"Transmit is locked: the calibration changed since Ferrite first read it.".as_slice()),
-                        b"OK on About uses it as it is, if it checks out:".as_slice(),
+                        Buf::from(b"Transmit is locked: the calibration changed since Lodestone first read it.".as_slice()),
+                        b"OK on Calibration uses it as it is, if it checks out:".as_slice(),
                     ),
                     _ => (Buf::from(b"Transmit is locked: a calibration or hardware check failed.".as_slice()), b"Which check failed:".as_slice()),
                 };
@@ -751,7 +890,7 @@ impl View for TxRefused {
                 more = b"OK sets it, on its own page:";
             }
             Refusal::RxOnlyBuild => {
-                a.set(b"This build of Ferrite has no transmit code.");
+                a.set(b"This build of Lodestone has no transmit code.");
                 more = b"Flash a transmit build. The version:";
             }
             Refusal::ReceiveOnlyHere => {
@@ -767,6 +906,7 @@ impl View for TxRefused {
             Refusal::Emergency => a.set(b"An emergency frequency: only a person pressing PTT twice transmits here."),
             Refusal::ReleasePtt => a.set(b"The timeout ended the last transmission. Release PTT, then press it again."),
             Refusal::Broadcast => a.set(b"The broadcast receiver was still playing at key-up. Release PTT, then press it again. (TX-24)"),
+            Refusal::Cable => a.set(b"Console is connected over the cable: PTT is off until it disconnects. (TX-52)"),
             Refusal::PttAtBoot => a.set(b"PTT was held at power-on. Release every PTT, then press it again. (SAFE-14)"),
             Refusal::Hot => {
                 a.set(b"The transmitter is cooling after a long time keyed.");
@@ -776,7 +916,7 @@ impl View for TxRefused {
         // Keyed on its text, not only the refusal: the frequency can move while it's up (broadcast FM's station).
         let fx = fix(app, self.why);
         let (path, name) = fx.map_or(("", ""), |(p, n, _)| (p, n));
-        if !app.dirty(1, Mix::new().any(&self).b(a.as_bytes()).b(more).b(path.as_bytes()).b(name.as_bytes()).get()) {
+        if !app.dirty(1, Mix::new().h(&self).b(a.as_bytes()).b(more).b(path.as_bytes()).b(name.as_bytes()).get()) {
             return;
         }
         lcd.fill(0, w::SBAR_H, 240, w::HINT_Y - w::SBAR_H, BG);
@@ -799,11 +939,11 @@ impl View for TxRefused {
         }
     }
 
-    fn hints(self, app: &App) -> Hints {
+    fn hints(self, app: &App) -> HintList {
         if fix(app, self.why).is_some() {
-            Hints::new(&[("OK", "Go there"), ("BACK", "Close")])
+            crate::hints!("OK" "Go there", "BACK" "Close").list()
         } else {
-            Hints::new(&[("BACK", "Close")])
+            crate::hints!("BACK" "Close").list()
         }
     }
 }
@@ -882,7 +1022,7 @@ impl View for Emergency {
         }
     }
 
-    fn hints(self, _: &App) -> Hints {
-        Hints::new(&[("PTT", "Transmit"), ("BACK", "Cancel")])
+    fn hints(self, _: &App) -> HintList {
+        crate::hints!("PTT" "Transmit", "BACK" "Cancel").list()
     }
 }

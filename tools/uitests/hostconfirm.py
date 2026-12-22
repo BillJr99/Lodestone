@@ -325,9 +325,9 @@ def channel_squelch_override(t):
 
 
 @test("TSRCH-8", "DEC-1", "SAFE-16", pages=("Counter", "Home"))
-def counter_and_decoders_never_key(t):
-    """The frequency counter (hold SIDE2) and a decoder running (the pager, 0 4 2 2 Decode) only receive: the radio's own
-    keyed state stays idle throughout (`status`)."""
+def counter_never_keys(t):
+    """The frequency counter (hold SIDE2) only receives: the radio's own keyed state stays idle throughout (`status`).
+    The decoder half is gone with the pager (lode-slim-28 removed POCSAG; 0 4 2 2 now names DTMF decode)."""
     t.home()
     u = t.press("SIDE2", long=True)
     t.eq(u.id, "Counter", "hold SIDE2: the counter")
@@ -336,14 +336,6 @@ def counter_and_decoders_never_key(t):
     while time.time() < end:
         keyed.add(fl.parse_status(t.r.status_text())["keyed"])
     t.eq(keyed, {None}, "the counter: never keyed")
-    t.home()
-    t.set("0 4 2 2", "On")
-    end = time.time() + 3
-    keyed = set()
-    while time.time() < end:
-        keyed.add(fl.parse_status(t.r.status_text())["keyed"])
-    t.set("0 4 2 2", "Off")
-    t.eq(keyed, {None}, "the pager decoding: never keyed")
 
 
 @test("TERM-36.6", needs=("bench",), where="radio", pages=("Home",))

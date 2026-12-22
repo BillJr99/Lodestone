@@ -402,14 +402,14 @@ def sleep_timer_ends_the_fm_screen_only(t):
     past it until tuned out. Radio only: half an hour of wall clock, which the simulator would spend the same way;
     the host test (ferrite-app tests::bcast::sleep_timer_leaves_a_broadcast_slot_playing) runs it on the simulated
     clock."""
-    u = t.keys("MENU 0 2 6 4")
-    t.eq(u.sel["name"], "Sleep timer", "MENU 0 2 6 4")
+    u = t.keys("MENU 0 2 5 4")
+    t.eq(u.sel["name"], "Sleep timer", "MENU 0 2 5 4")
     t.knob(1)
-    shortest = t.get("0 2 6 4")
+    shortest = t.get("0 2 5 4")
     t.note(f"sleep timer {shortest}")
     mins = float(shortest.split()[0])
     t.home()
-    u = t.keys("MENU 0 2 6")
+    u = t.keys("MENU 0 2 5")
     t.eq(u.id, "Fm", "the FM screen")
     u = t.wait(lambda u: u.id == "Home", timeout=mins * 60 + 10, what="the sleep timer ends the FM screen",
                every=2.0)

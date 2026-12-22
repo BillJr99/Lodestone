@@ -1,0 +1,51 @@
+name: gate
+# The Lodestone landing gate (tools/lodestone/gate.sh full) on GitHub Actions, as its two parts in parallel jobs:
+#   fw   : the image builds, the size limit (check.py size --min-free 2048), slowcheck, the TX stack gate, the bring-up
+#          build, just lint and the companion app unit tests
+#   host : the host tests (just test) and the bench terminal golden
+# Together the two parts check exactly the steps of gate.sh full, the same gate that runs on the build host or in a
+# codespace. Every job is skipped while the repository is private: Actions minutes are free only for public repositories.
+on:
+  push:
+    branches: ["lodestone/**", "train/**"]
+  workflow_dispatch:
+concurrency:
+  group: gate-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  gate:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [fw, host]
+    name: gate-${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the build image
+        run: docker build -q -f tools/lodestone/Dockerfile.build -t lodestone-build .
+      - name: gate.sh full --part ${{ matrix.part }}
+        run: |
+          echo "$GITHUB_SHA" > merge-revision.txt
+          docker run --rm -v "$PWD:/work" lodestone-build bash tools/lodestone/gate.sh full --part ${{ matrix.part }}
+          docker run --rm -v "$PWD:/work" lodestone-build bash tools/lodestone/gate.sh --verdict full --part ${{ matrix.part }}
+      - name: Gate evidence
+        if: always()
+        run: cat gate-evidence/status.txt 2>/dev/null >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Failure lines from the gate logs
+        if: failure()
+        run: grep -h -E "FAIL|panicked|^error|Error:|Traceback" gate-evidence/*.log target/just/test.log 2>/dev/null | tail -n 80 || true
+      - name: Upload the gate evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-evidence-${{ matrix.part }}
+          path: |
+            gate-evidence/
+            target/just/test.log
+          retention-days: 7
+          if-no-files-found: ignore

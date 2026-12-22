@@ -315,8 +315,9 @@ fn auto_tx_paused_follows_the_mode_screens() {
         t.app.key_down(Key::PTT, t.t, &s);
         t.t += 50;
         t.app.tick(t.t, &t.live, &s);
-        // The scope and HF mode stay up through the key-up (the others' screens give way to the transmit screen).
-        assert_eq!(t.app.auto_tx_paused(), paused && matches!(d, Dest::BandScope | Dest::HfMode), "{d:?}, keyed");
+        // The scope, HF mode and the satellite pass page stay up through the key-up (the others' screens give way
+        // to the transmit screen).
+        assert_eq!(t.app.auto_tx_paused(), paused && matches!(d, Dest::BandScope | Dest::HfMode | Dest::Satellites), "{d:?}, keyed");
         t.app.key_up(Key::PTT, t.t, &s);
         t.hold(Key::Exit);
         t.wait(100);

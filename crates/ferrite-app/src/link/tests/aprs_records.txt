@@ -1,0 +1,83 @@
+# APRS records (LINK-43, what::APRS) and what the radio answers: the one list both sides are tested against.
+# The firmware: `aprs_records_the_companion_is_tested_with` in crates/ferrite-app/src/link/tests.rs.
+# The companion and its test radio: `theTestRadioJudgesAprsRecordsAsTheFirmwareDoes` in SnapshotSessionTest.kt.
+#
+# base: the whole record at the radio's defaults. Every other line is that record with bytes changed:
+# ok (taken) or no (Invalid), then offset=bytes in hex, then what it is.
+base 0000000002000007000000000000000000000000000000001003001e0100000000000000000000000000000000000000000000000000000000000000000000000000000000000000002a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000400
+ok 0=0032 # 64 MHz
+no 0=ff31 # 63.995 MHz
+ok 0=60ea # 300 MHz
+no 0=61ea # 300.005 MHz
+ok 0=0000 # the region's
+ok 2=11 # the last beacon mode
+no 2=12 # past it
+ok 2=91 # with the top bit
+no 2=92 # past it, with the top bit
+ok 3=02 # power
+no 3=03 # power
+ok 4=05 # path
+no 4=06 # path
+no 4=03 # custom path, none set
+ok 4=03 8=57494445322d32 # custom path, set
+ok 5=53 # digipeater, wait 5
+no 5=63 # wait 6
+no 5=04 # an option of its own record
+ok 6=01 # beacon after voice
+no 6=02 # beacon after voice
+ok 7=0f # SSID 15
+no 7=10 # SSID 16
+ok 8=57494445312d312c57494445322d31 # custom path WIDE1-1,WIDE2-1
+ok 8=57494445322d3135 # custom path WIDE2-15
+no 8=57494445322d3136 # custom path WIDE2-16
+no 8=57494445322d30 # custom path WIDE2-0
+no 8=77696465322d32 # custom path wide2-2
+no 8=412c422c43 # custom path A,B,C
+no 8=544f4f4c4f4e47 # custom path TOOLONG
+no 8=57494445322d # custom path WIDE2-
+no 8=412c # custom path A,
+no 8=410042 # custom path with a gap
+ok 24=00 # FX.25
+ok 24=20 # FX.25
+ok 24=40 # FX.25
+no 24=01 # FX.25
+no 24=80 # FX.25
+ok 25=05 # message sound
+no 25=06 # message sound
+ok 26=09 # symbol
+no 26=0a # symbol
+ok 27=0a # TX delay
+no 27=09 # TX delay
+ok 27=64 # TX delay
+no 27=65 # TX delay
+ok 28=02 # TX level
+no 28=03 # TX level
+ok 29=7e # comment
+no 29=7f # comment
+ok 29=20 # comment
+no 29=1f # comment
+ok 69=04 # ambiguity
+no 69=05 # ambiguity
+ok 70=07 # Mic-E status
+no 70=08 # Mic-E status
+ok 71=01 # telemetry
+no 71=02 # telemetry
+ok 72=31 # auto reply
+no 72=02 # auto reply
+ok 73=5645372a # auto reply to
+no 73=7665372a # auto reply to
+ok 82=20 # auto reply text
+no 82=7f # auto reply text
+ok 127=03 # text rate
+no 127=04 # text rate
+ok 128=04 # message retries
+no 128=05 # message retries
+ok 129=01 # position format
+no 129=03 # position format
+no 72=40 # auto reply
+no 29=410042 # comment with a gap
+no 73=2a0041 # auto reply to, with a gap
+no 82=410042 # auto reply text with a gap
+no 129=02 # Mic-E format, no status
+ok 129=02 70=01 # Mic-E format, with one
+no 129=01 69=01 # compressed, with ambiguity

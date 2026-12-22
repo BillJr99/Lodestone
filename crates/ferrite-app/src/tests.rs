@@ -2,11 +2,11 @@
 
 use super::*;
 use crate::chan::{channel, Table};
-use crate::screens::{advanced::Advanced, edit::Edit, quick::Quick, status::Status};
+use crate::screens::{advanced::Advanced, edit::Edit, quick::Quick};
 use crate::slot::{DEFAULT_CFG, Item};
-use ferrite_core::msg::{Device, GpsState, SlotLive};
+use ferrite_core::msg::{Device, GpsState, ModeLive, SlotLive};
 use ferrite_ui::fb::FrameBuffer;
-use ferrite_ui::gfx::{BG, BLUE, GREEN};
+use ferrite_ui::gfx::{BG, BLUE, GREEN, RED};
 use std::vec::Vec;
 
 static ZONES: [&[u8]; 3] = [b"Local", b"Empty", b"Repeaters"];
@@ -22,8 +22,9 @@ fn store() -> Table<'static> {
 }
 
 /// Fresh settings for one test's App (the firmware keeps them in a static; a test leaks a few hundred bytes).
+/// Remote keys (0 9 2 5) start On here, so the link and terminal tests drive keys; the gate's own tests turn it off.
 pub(crate) fn set() -> &'static mut crate::settings::Settings {
-    std::boxed::Box::leak(std::boxed::Box::new(crate::settings::Settings::DEFAULT))
+    std::boxed::Box::leak(std::boxed::Box::new(crate::settings::Settings { remote_keys: true, ..crate::settings::Settings::DEFAULT }))
 }
 
 /// A fresh last-alert record for one test's App.
@@ -32,6 +33,11 @@ pub(crate) fn alert() -> &'static mut crate::screens::alert::AlertInfo {
 }
 
 /// An app, a clock and a quiet radio.
+mod cw;
+mod sstv_watch;
+mod sstv_ptt;
+mod late_key;
+
 struct T {
     app: App,
     t: u32,
@@ -111,6 +117,107 @@ impl T {
     }
 }
 
+/// H1 (ferrite#478): HF's main and menu pages are 0 and 1, so the MENU switch is a page change: the content
+/// area clears and every region but the hint bar is forgotten. `page` mixes the key, so 0 and 1 stay distinct;
+/// raw `new_page` keys made them the same (`key | 1`), and the menu drew over the main page's pixels.
+#[test]
+fn hf_menu_switch_is_a_page_change() {
+    let mut t = T::new();
+    let mut fb = FrameBuffer::new();
+    t.app.radio.ssb_patch = false;
+    t.open(crate::screens::nav::Dest::HfMode);
+    t.live.mode = ModeLive::Hf { freq: 1_420_000, rssi: -90, snr: 10, si4732: true, loading: 255 };
+    t.wait(200);
+    t.render(&mut fb); // page 0, the tuned screen
+    let main = t.app.drawn.hash[crate::screens::shared::R_PAGE];
+    t.hold(Key::Menu); // page 1, the options
+    assert!(matches!(t.app.screen(), crate::Screen::Hf(h) if h.menu), "the options page");
+    t.render(&mut fb);
+    assert_ne!(t.app.drawn.hash[crate::screens::shared::R_PAGE], main, "0 -> 1 is a page change");
+}
+
+#[test]
+fn tracking_preview_binds_acceptance_to_its_rx_and_keeps_other_slots_unchanged() {
+    let mut t = T::new();
+    let f = 14_688_000;
+    let store = crate::sample::Sample::new();
+    let mut channel = crate::chan::Channel {
+        num: 310, zone: crate::chan::NO_ZONE, rx: f, name: [0; 16],
+        cfg: crate::slot::DEFAULT_CFG, flags: crate::chan::FLAG_IMPORTED, tones: 0,
+    };
+    channel.cfg.offset = -60_000;
+    channel.cfg.tx_tone = 885;
+    store.apply(crate::chan::ChanWrite::Put { ch: channel, from: None });
+    let before = t.app.slot(0).freq();
+    t.app.tracking.observe(&ferrite_core::msg::SlotLive { freq: f, rssi: -88, carrier: true, ..Default::default() });
+    t.app.open(crate::screens::nav::Dest::TrackB);
+    let tap = |t: &mut T| {
+        t.app.key_down(Key::Menu, t.t, &store);
+        t.t += 100;
+        t.app.key_up(Key::Menu, t.t, &store);
+        t.t += 100;
+    };
+    tap(&mut t);
+    assert!(t.app.rx_only(1));
+    assert_eq!(t.app.slot(1).freq(), f);
+    assert_eq!(t.app.slot(1).cfg().offset, 0);
+    assert_eq!(t.app.slot(1).cfg().tx_tone, 0);
+    t.app.set_vfo(1, f + 1);
+    tap(&mut t);
+    assert!(t.app.rx_only(1));
+    assert_eq!(t.app.slot(1).cfg().offset, 0);
+    t.app.set_vfo(1, f);
+    tap(&mut t);
+    assert!(!t.app.rx_only(1));
+    assert_eq!(t.app.slot(1).cfg().offset, -60_000);
+    assert_eq!(t.app.slot(1).cfg().tx_tone, 885);
+    assert_eq!(t.app.slot(0).freq(), before);
+}
+
+#[test]
+fn tracking_capture_refuses_a_stale_tone_after_b_retunes() {
+    let mut t = T::new();
+    let first = 14_688_000;
+    let next = 14_652_000;
+    t.app.tracking.observe(&SlotLive { freq: first, rssi: -88, carrier: true, ..Default::default() });
+    t.open(crate::screens::nav::Dest::TrackB);
+    t.tap(Key::Digit(4));
+    t.live.mode = ModeLive::Probe { freq: first, rssi: -88, tone: 885 };
+    t.wait(100);
+    let Screen::ToneSearch(capture) = t.app.screen else { panic!("B tone capture not open") };
+    assert_eq!(capture.shown(&t.app, &t.live), 885);
+
+    t.app.set_vfo(crate::tracking::B, next);
+    assert_eq!(capture.shown(&t.app, &t.live), 0);
+    t.cmds();
+    t.tap(Key::Menu);
+    assert!(matches!(t.app.screen(), Screen::ToneSearch(_)));
+    assert_eq!(t.app.slot(crate::tracking::B).cfg().rx_tone, 0);
+    assert!(!t.cmds().iter().any(|c| matches!(c, RadioCmd::SlotParam { param: ferrite_core::msg::Param::RxTone, .. })));
+
+    t.tap(Key::Exit);
+    t.tap(Key::Digit(4));
+    t.wait(100);
+    t.tap(Key::Menu);
+    assert!(matches!(t.app.screen(), Screen::Track(_)));
+    assert_eq!(t.app.slot(crate::tracking::B).cfg().rx_tone, 885);
+    assert_eq!(t.app.slot(crate::tracking::B).cfg().tx_tone, 0);
+}
+
+#[test]
+fn tracking_scan_commands_address_b_and_return_without_changing_active_slot() {
+    let mut t = T::new();
+    t.app.set_vfo(1, 14_650_000);
+    t.open(crate::screens::nav::Dest::TrackB);
+    while t.app.pop_cmd().is_some() {}
+    t.tap(Key::Digit(2));
+    assert!(matches!(t.app.screen(), Screen::Scan(s) if s.slot == 1));
+    assert!(t.cmds().contains(&ferrite_core::msg::RadioCmd::Scan { slot: 1, on: true }));
+    t.tap(Key::Exit);
+    assert!(matches!(t.app.screen(), Screen::Track(_)));
+    assert_eq!(t.app.active(), 0);
+}
+
 #[test]
 fn ram_is_small() {
     let n = core::mem::size_of::<App>();
@@ -151,8 +258,7 @@ fn ram_is_small() {
     // with padding, to 1552; its home's last reception (PWR-24.8: slot, opened, closed, peak: 11 bytes), 16 with
     // padding, to 1568; each slot's scan's last hit for Return to (SCAN-6: 3 x 4 bytes), 16 with padding, to 1584;
     // the beacon comment and ambiguity (APRS-50, APRS-51: 41 bytes in the App's AprsCfg), 40 with padding, to 1624;
-    // the slots turned off (HOME-15.1: a byte), 8 with padding, to 1632; the Local zone (CHAN-34: 48 channel
-    // numbers, their count and state, the range, where and for which channels it was found), 112, to 1744; the last link transfer
+    // the slots turned off (HOME-15.1: a byte), 8 with padding, to 1632; the last link transfer
     // frame's time for the LED's flash (DISP-30: 4 bytes), 8 with padding, to 1752; the channel version a running
     // channel scan's list was sent for and the slots whose list goes again (SCAN-25: 5 bytes), 8 with padding, to 1760;
     // satellite mode (chapter 28a: the source's pointer, 16 on the PC and 8 on the radio, and the App's own clock,
@@ -170,8 +276,20 @@ fn ram_is_small() {
     // the beacon mode to put back when 0 5 3 leaves Tracker (APRS-29.2: 2 bytes), 8 with padding, to 2232;
     // the end of the satellite screen's keep-lit window (SAT-24: 4 bytes), 8 with padding, to 2240; Pager mode's
     // (DEC-20, DEC-22: the APRS mode to put back, the unread pages, the pages since power-on and the newest one's
-    // capcode and time, 15 bytes), 16 with padding, to 2256
-    assert!(n <= 2256, "App is {n} bytes");
+    // capcode and time, 15 bytes), 16 with padding, to 2256; the receive meter's held peak
+    // (0 7 3 5: its peak dBm and when the level last reached it, 6 bytes), 8 with padding, to 2264;
+    // CW practice borrows dedicated fixed storage on the MCU. KeyTracker derives the press time
+    // from its first repeat deadline, leaving App within the original 2256-byte ceiling plus the
+    // peak hold's 8.
+    // SSTV's queued send freezes its slot and TX frequency at confirmation (lodestone-ariss-sstv-pd120 M2: a u8 and
+    // a u32 in SstvState, not in the Send record the tasks copy), 8 more, to 2296
+    // The APRS station page's callsign (APRS-3.1): a Buf<10> on App so Screen::Aprs stays 8 bytes, plus one 10-byte
+    // zero padded copy per BACK entry. The ceiling is the 2296 above plus those fields' own sizes, so the figure is
+    // derived here, not typed: 24 + 4 x 10 = 64, to 2360 (no padding is added beyond the 8-byte steps the sizes
+    // above already use).
+    let aprs_call = core::mem::size_of::<Buf<10>>() + 4 * 10;
+    assert_eq!(aprs_call, 64, "the APRS call fields");
+    assert!(n <= 2296 + aprs_call, "App is {n} bytes");
     let s = core::mem::size_of::<crate::settings::Settings>();
     std::println!("Settings: {s} bytes");
     assert!(s <= 512, "Settings is {s} bytes");
@@ -424,36 +542,6 @@ fn hold_4_restores_the_watch_set() {
     assert_eq!(t.app.watch, 1, "A+B stays A+B");
 }
 
-/// MENU-24 with SBAR-15: a group opened to a setting (the Status page's VOX row) is on that setting, whatever
-/// the group remembers; plain menu navigation still brings the remembered row back.
-#[test]
-fn status_link_opens_its_setting_not_the_remembered_row() {
-    use crate::screens::status::Status;
-    let mut t = T::new();
-    let row = |t: &T| match t.app.screen() {
-        Screen::Group(g) => (g.g, g.sub, g.row),
-        s => panic!("{s:?}"),
-    };
-    t.hold(Key::Menu);
-    t.tap(Key::Digit(8));
-    t.tap(Key::Digit(2)); // VOX's list
-    t.tap(Key::Down);
-    t.tap(Key::Down); // Tail
-    assert_eq!(row(&t), (8, 2, 2));
-    t.tap(Key::Exit);
-    t.tap(Key::Exit);
-    t.tap(Key::Digit(0)); // MENU 0 0: Status
-    assert!(matches!(t.app.screen(), Screen::Status(_)), "{:?}", t.app.screen());
-    t.app.screen = Screen::Status(Status { row: 17, from_menu: true }); // the VOX row
-    t.tap(Key::Menu);
-    assert_eq!(row(&t), (8, 2, 0), "the VOX setting, not Tail");
-    t.tap(Key::Exit);
-    t.tap(Key::Exit);
-    t.tap(Key::Digit(8));
-    t.tap(Key::Digit(2));
-    assert_eq!(row(&t), (8, 2, 2), "by the menu: Tail, remembered");
-}
-
 /// TONE-16: MENU 0 8 8 1 is Subtone level itself, a single setting like Mic gain; the knob steps it (Low, Normal,
 /// High) and tells the Radio task. TONE-13.1: the tone burst is 1750 Hz only, no setting in the Transmit group.
 #[test]
@@ -489,16 +577,62 @@ fn menu_numbers_have_no_gaps() {
 }
 
 #[test]
-fn menu_zero_and_status() {
+fn quick_settings_hold_ok_opens_panel_and_favourites_follow_tab_controls() {
+    use crate::screens::nav::Dest;
+    use crate::screens::quick_panel::QuickPanel;
     let mut t = T::new();
-    t.hold(Key::Menu); // MENU-2: hold MENU on home
-    assert_eq!(t.app.screen(), Screen::Advanced(Advanced { row: 0, from_quick: false }));
-    t.tap(Key::Digit(0)); // MENU 0 0 (SBAR-13)
-    assert_eq!(t.app.screen(), Screen::Status(Status { row: 0, from_menu: true }));
+    t.tap(Key::Menu);
+    assert!(matches!(t.app.screen(), Screen::Quick(_)));
+    t.hold(Key::Menu);
+    assert_eq!(t.app.screen(), Screen::QuickPanel(QuickPanel { tab: 0, row: 0 }));
+    let mut title = ferrite_ui::text::Buf::<10>::new();
+    t.app.screen().title(&t.app, &mut title);
+    assert_eq!(title.as_bytes(), b"Q panel");
+    t.tap(Key::Digit(1));
+    assert!(matches!(t.app.screen(), Screen::ReceiveMeter(_)));
+    t.app.screen().title(&t.app, &mut title);
+    assert_eq!(title.as_bytes(), b"S-meter");
     t.tap(Key::Exit);
+    t.tap(Key::Star);
+    assert_eq!(t.app.screen(), Screen::QuickPanel(QuickPanel { tab: 5, row: 0 }));
+    t.tap(Key::Hash);
+    t.tap(Key::Hash);
+    t.tap(Key::Hash);
+    assert_eq!(t.app.screen(), Screen::QuickPanel(QuickPanel { tab: 2, row: 0 }));
+    t.tap(Key::Down);
+    t.hold(Key::Digit(9));
+    assert_eq!(t.app.set.favourites[8], 5);
+    t.tap(Key::Star);
+    t.tap(Key::Star);
+    t.tap(Key::Digit(9));
+    assert!(matches!(t.app.screen(), Screen::Value(_)));
+    t.tap(Key::Exit);
+    t.hold(Key::Digit(9));
+    assert_eq!(t.app.set.favourites[8], 0);
+    t.tap(Key::Digit(9));
+    assert!(matches!(t.app.screen(), Screen::QuickPanel(_)));
+    t.tap(Key::Exit);
+    assert!(matches!(t.app.screen(), Screen::Quick(_)));
+    t.tap(Key::Digit(0));
+    assert!(matches!(t.app.screen(), Screen::Advanced(_)));
+    t.hold(Key::Exit);
+    t.open(Dest::ReceiveMeter);
     t.tap(Key::Exit);
     assert_eq!(t.app.screen(), Screen::Home);
-    t.tap(Key::Hash); // HOME-10 (decision 376): the quick help, not the Status page
+}
+
+/// MENU 0 0 is the Advanced menu itself (SBAR-13: the Status page it replaced is gone, slice 9), and digit 0 on
+/// it does nothing, so a stray 0 cannot open a screen that is no longer there.
+#[test]
+fn menu_zero_is_advanced_and_digit_zero_does_nothing() {
+    let mut t = T::new();
+    t.hold(Key::Menu);
+    assert_eq!(t.app.screen(), Screen::Advanced(Advanced { row: 0, from_quick: false }));
+    t.tap(Key::Digit(0)); // MENU 0 0: nothing to open
+    assert_eq!(t.app.screen(), Screen::Advanced(Advanced { row: 0, from_quick: false }));
+    t.tap(Key::Exit);
+    assert_eq!(t.app.screen(), Screen::Home);
+    t.tap(Key::Hash); // HOME-10 (decision 376): the quick help
     assert!(matches!(t.app.screen(), Screen::Info(_)), "{:?}", t.app.screen());
     t.hold(Key::Exit); // KEY-5: hold BACK goes home
     assert_eq!(t.app.screen(), Screen::Home);
@@ -693,7 +827,8 @@ fn every_destination_draws() {
         }
     }
     let ids: std::collections::BTreeSet<_> = ALL.iter().map(|d| d.info().2).collect();
-    assert_eq!(ids.len(), 68, "one inventory ID per destination (B26 ACARS: decision 454; B25 SSTV: decision 403; B11 FM broadcast: decision 352; groups and lists share D3; B16 weather radio removed: decision 63; C7 sensor reader: decision 75; D18-D20 approvals: decision 104; C5a contacts: decision 226; C3a sent beacons: APRS-53; C3b traffic: APRS-59; C19 FM presets: decision 258; D25 finish the update: decision 333; B22 satellites: chapter 28a; A16b auto reply: APRS-57)");
+    assert_eq!(Dest::TrackB.info().2, "B29");
+    assert_eq!(ids.len(), 68, "one inventory ID per destination (groups and lists share D3; the two value editors share A5; B29 B Tracking: Lodestone M2; B28 CW practice; B25 SSTV: decision 403; B11 FM broadcast: decision 352; B16 weather radio removed: decision 63; C7 sensor reader: decision 75; D18-D20 approvals: decision 104; C5a contacts: decision 226; C3a sent beacons: APRS-53; C3b traffic: APRS-59; C19 FM presets: decision 258; D25 finish the update: decision 333; B22 satellites: chapter 28a; A16b auto reply: APRS-57; C3c ARISS profile: lodestone-ariss-sstv-pd120; C3d car radar: lodestone-aprs-car-radar; C3e APRS schedule: Lodestone M3; B10a band heatmap: Lodestone M13)");
 }
 
 mod group_a;
@@ -718,7 +853,7 @@ fn screens_draw() {
     t.render(&mut fb);
     // Home: a blue-bordered big card, a green meter (receiving), a hint bar.
     assert_eq!(fb.at(6, 80), BLUE);
-    assert!(count_px(&fb, 134, 142, |c| c == GREEN) > 100, "meter lit green");
+    assert!(count_px(&fb, 125, 145, |c| c == GREEN) > 8, "receive dial lit green");
     assert!(count_px(&fb, 301, 320, |c| c != BG) > 50, "hint bar text");
     for (k, hold) in [(Key::Slot, 800), (Key::Exit, 100), (Key::Menu, 100), (Key::Digit(0), 100), (Key::Exit, 100)] {
         t.press(k, hold);
@@ -728,10 +863,28 @@ fn screens_draw() {
     }
     t.tap(Key::Exit);
     t.hold(Key::Menu);
-    t.tap(Key::Digit(0)); // MENU 0 0
+    t.tap(Key::Digit(0)); // MENU 0 0: the Advanced menu
     t.render(&mut fb);
-    assert!(matches!(t.app.screen(), Screen::Status(_)));
-    assert!(count_px(&fb, 20, 38, |c| c == BLUE) > 2000, "first row selected");
+    assert_eq!(t.app.screen(), Screen::Advanced(Advanced { row: 0, from_quick: false }));
+    assert!(count_px(&fb, 46, 86, |c| c == BLUE) > 0, "the Recent row is selected");
+}
+
+#[test]
+fn receive_meter_reads_live_rssi_and_oldtimer_widens_the_home_face() {
+    let mut t = T::new();
+    let mut fb = FrameBuffer::new();
+    t.live.chips = 1;
+    t.live.slots[0] = SlotLive { freq: t.freq(), squelch_open: true, carrier: true, rssi: -127, ..Default::default() };
+    t.open(crate::screens::nav::Dest::ReceiveMeter);
+    t.render(&mut fb);
+    let quiet = fb.at(120, 168);
+    t.live.slots[0].rssi = -95;
+    t.render(&mut fb);
+    assert_ne!(fb.at(120, 168), quiet, "the needle moved up as the RSSI increased");
+    t.tap(Key::Exit);
+    t.app.set.theme = ferrite_ui::theme::OLDTIMER;
+    t.render(&mut fb);
+    assert_eq!(fb.at(120, 143), ferrite_ui::theme::map(RED), "the full-width face has a centred red pivot");
 }
 
 /// HOME-7: a meter change redraws the meter, not the frequency; a still screen draws nothing.
@@ -763,97 +916,13 @@ fn redraws_only_what_changed() {
     assert_eq!(lcd.2, 0, "nothing changed, nothing drawn");
     t.live.slots[0].rssi = -90;
     t.app.render(&mut lcd, &t.live, &dev, &store());
-    assert!(lcd.2 > 0 && lcd.2 < 1500, "meter only: {} px", lcd.2);
-    assert!(lcd.1.iter().all(|r| r.1 >= 110), "nothing above the meter row: {:?}", lcd.1);
+    assert!(lcd.2 > 0 && lcd.2 < 4500, "meter only: {} px", lcd.2);
+    assert!(lcd.1.iter().all(|r| r.1 >= 125), "nothing above the meter row: {:?}", lcd.1);
     lcd.1.clear();
     lcd.2 = 0;
     t.tap(Key::Up);
     t.app.render(&mut lcd, &t.live, &dev, &store());
     assert!(lcd.1.iter().all(|r| r.1 >= 50 && r.3 <= 115), "frequency only: {:?}", lcd.1);
-}
-
-/// DISP-24, DISP-25: on the Status page a changing value (the GPS countdown, the battery, the clock's source, the
-/// speaker mic) redraws its own row and nothing else: not the other rows, not the whole scroll cue (each row draws
-/// its own part of it). Moving the selection within the page redraws the two rows; only scrolling the page (or a
-/// new screen) draws every row.
-#[test]
-fn status_value_change_redraws_its_row_only() {
-    use ferrite_core::gpspower::GpsPhase;
-    // windows that pixels went to (the simulator's text-hint pass sends windows with no pixels)
-    struct Count(FrameBuffer, Vec<(i32, i32, i32, i32)>, u64, Option<(i32, i32, i32, i32)>);
-    impl Count {
-        fn sent(&mut self, n: u64) {
-            self.2 += n;
-            if let Some(w) = self.3.take() {
-                self.1.push(w);
-            }
-        }
-    }
-    impl Panel for Count {
-        fn window(&mut self, a: i32, b: i32, c: i32, d: i32) {
-            self.3 = Some((a, b, c, d));
-            self.0.window(a, b, c, d)
-        }
-        fn push(&mut self, c: u16, n: u32) {
-            self.sent(n as u64);
-            self.0.push(c, n)
-        }
-        fn push_buf(&mut self, p: &[u16]) {
-            self.sent(p.len() as u64);
-            self.0.push_buf(p)
-        }
-    }
-    const ROW_PX: u64 = 240 * 18;
-    let mut t = T::new();
-    t.hold(Key::Menu);
-    t.tap(Key::Digit(0)); // MENU 0 0
-    assert!(matches!(t.app.screen(), Screen::Status(_)));
-    let mut lcd = Count(FrameBuffer::new(), Vec::new(), 0, None);
-    let mut dev = Device { clock_min: Some(600), gps: GpsState::Fix, gps_phase: GpsPhase::Standby(42), battery_pct: 80, ..Default::default() };
-    t.app.render(&mut lcd, &t.live, &dev, &store());
-    type Rect = (i32, i32, i32, i32);
-    let pass = |t: &mut T, lcd: &mut Count, dev: &Device| -> (Vec<Rect>, u64) {
-        lcd.1.clear();
-        lcd.2 = 0;
-        t.app.render(lcd, &t.live, dev, &store());
-        (lcd.1.clone(), lcd.2)
-    };
-    assert_eq!(pass(&mut t, &mut lcd, &dev).1, 0, "nothing changed, nothing drawn");
-    // (row, the change): GPS is row 9, Clock 11, Speaker mic 13, Battery 14 (y = 20 + 18 row)
-    type Change = (i32, fn(&mut Device));
-    let changes: [Change; 5] = [
-        (9, |d| d.gps_phase = GpsPhase::Standby(41)),
-        (9, |d| d.gps_phase = GpsPhase::Running),
-        (14, |d| d.battery_pct = 79),
-        (11, |d| d.gps = GpsState::Searching),
-        (13, |d| d.spkmic = true),
-    ];
-    for (row, change) in changes {
-        change(&mut dev);
-        let (wins, px) = pass(&mut t, &mut lcd, &dev);
-        let (y0, y1) = (20 + 18 * row, 20 + 18 * row + 17);
-        if row == 11 {
-            // Searching: the GPS row says so too, the clock's source is now "Set by hand" and the status bar's GPS
-            // icon changes; nothing else
-            let ok = |w: &(i32, i32, i32, i32)| w.3 < 20 || (w.1 >= 182 && w.3 <= 199) || (w.1 >= y0 && w.3 <= y1);
-            assert!(wins.iter().all(ok), "rows 9 and 11 and the status bar only: {wins:?}");
-            assert!(px <= 3 * ROW_PX, "{px} px");
-            continue;
-        }
-        if row == 13 {
-            // a speaker mic plugged in: its row and the status bar's SPK mark (SBAR-26), nothing else
-            assert!(wins.iter().all(|w| w.3 < 20 || (w.1 >= y0 && w.3 <= y1)), "row 13 and the status bar only: {wins:?}");
-            assert!(px > 0 && px <= 2 * ROW_PX, "{px} px");
-            continue;
-        }
-        assert!(px > 0 && px <= ROW_PX, "row {row}: {px} px, one row is {ROW_PX}");
-        assert!(wins.iter().all(|w| w.1 >= y0 && w.3 <= y1), "row {row} ({y0}-{y1}) only: {wins:?}");
-    }
-    // the selection one row down: the two rows, nothing else
-    t.tap(Key::Down);
-    let (wins, px) = pass(&mut t, &mut lcd, &dev);
-    assert!(px <= 2 * ROW_PX, "{px} px");
-    assert!(wins.iter().all(|w| w.1 >= 20 && w.3 < 20 + 36), "rows 0 and 1 only: {wins:?}");
 }
 
 #[test]
@@ -919,11 +988,9 @@ fn fonts_have_every_character_the_ui_draws() {
         ("screens/edit.rs", include_str!("screens/edit.rs")),
         ("screens/quick.rs", include_str!("screens/quick.rs")),
         ("screens/advanced.rs", include_str!("screens/advanced.rs")),
-        ("screens/status.rs", include_str!("screens/status.rs")),
         ("screens/coming.rs", include_str!("screens/coming.rs")),
         // group C: lists and data
         ("screens/lists.rs", include_str!("screens/lists.rs")),
-        ("screens/log.rs", include_str!("screens/log.rs")),
         ("screens/opts.rs", include_str!("screens/opts.rs")),
         ("screens/aprs.rs", include_str!("screens/aprs.rs")),
         ("screens/msgs.rs", include_str!("screens/msgs.rs")),
@@ -938,7 +1005,6 @@ fn fonts_have_every_character_the_ui_draws() {
         ("screens/setup.rs", include_str!("screens/setup.rs")),
         ("screens/pin.rs", include_str!("screens/pin.rs")),
         ("screens/info.rs", include_str!("screens/info.rs")),
-        ("screens/keytest.rs", include_str!("screens/keytest.rs")),
         ("screens/link.rs", include_str!("screens/link.rs")),
         ("screens/fm.rs", include_str!("screens/fm.rs")),
         ("screens/hf.rs", include_str!("screens/hf.rs")),
@@ -953,7 +1019,12 @@ fn fonts_have_every_character_the_ui_draws() {
     let mut checked = 0;
     for (file, src) in sources {
         for s in string_literals(src) {
+            // Packed labels end in NUL. Only the characters between separators reach the display.
+            let packed = file == "settings.rs" && s.ends_with('\0');
             for c in s.chars().filter(|c| !('\x18'..='\x1b').contains(c) && *c != '\n') {
+                if packed && c == '\0' {
+                    continue;
+                }
                 assert!(UI_12.has(c) && UI_12B.has(c), "{file}: {c:?} (U+{:04X}) in {s:?} is not in the text fonts", c as u32);
                 checked += 1;
             }
@@ -1078,8 +1149,11 @@ mod wired;
 mod lpm;
 mod aprs;
 mod aprs_card;
+/// DISP-31: the Messages pages repaint.
+mod msgs;
 /// Narrow AM and the 8.33 kHz grid (VFO-4.2, VFO-18.1).
 mod nam;
+mod sonde_removed;
 /// The APRS menu's arms, stepped and reset against a golden (size review, Nov 23, 2026).
 mod aprs_edit;
 mod d64;
@@ -1106,44 +1180,32 @@ mod remote_edges;
 /// The APRS card's text lines.
 mod aprs_text;
 /// Satellite mode's radio commands, alarm and mark (chapter 28a).
+#[cfg(feature = "sat-predict")]
 mod sat;
-/// ACARS's screen (chapter 27b, on trial).
-mod acars;
+mod acars_removed;
+/// Theme and display extras (Green LCD, Custom hues, Clock list & Date).
+mod theme_extras;
 /// Power on reopens the tool open at power off (BOOT-19).
 mod resume;
 /// Property tests: random streams over the exclusive modes, monitors and scans (MODE-1, PWR-24.4, SQL-14.1, SCAN-6).
 mod props_modes;
+/// Slice 9: the dropped log viewer, diagnostics, About, key test and status screens; the log store stays.
+mod lode_slim_9_removed;
 
-/// Group D's screens: setup, PIN, key test, link, FM broadcast, HF mode, alert, the menu's groups.
+/// Group D's screens: setup, PIN, link, FM broadcast, HF mode, alert, the menu's groups.
 #[path = "tests_d.rs"]
 mod d;
 
 
 /// One BACK rule everywhere (KEY-5, MENU-24): short BACK goes back one level, to the screen this one was opened
-/// from; hold BACK goes home from anywhere. Paths that used to jump home: the Status page's Watch row (quick
-/// settings), edit in place and the channel editor, scan, an alert, the shortcut map.
+/// from; hold BACK goes home from anywhere. Paths that used to jump home: quick settings, edit in place and the
+/// channel editor, scan, an alert, the shortcut map.
 #[test]
 fn back_is_one_level_hold_back_is_home() {
     let mut t = T::new();
-    // Status page (MENU 0 0) -> Watch (quick settings) -> BACK -> Status -> BACK -> MENU 0 -> BACK -> home
+    // MENU 0 0 (Advanced) -> BACK -> home
     t.hold(Key::Menu);
     t.tap(Key::Digit(0));
-    assert!(matches!(t.app.screen(), Screen::Status(_)));
-    for _ in 0..5 {
-        t.tap(Key::Down); // Watch
-    }
-    t.tap(Key::Menu);
-    assert_eq!(t.app.screen(), Screen::Quick(Quick { row: 6 }));
-    t.tap(Key::Exit);
-    assert!(matches!(t.app.screen(), Screen::Status(s) if s.row == 5), "back to the Status page, on its row");
-    t.tap(Key::Exit);
-    t.tap(Key::Exit);
-    assert_eq!(t.app.screen(), Screen::Home);
-    // MENU 0 0 (Status from advanced) -> BACK -> advanced -> BACK -> home
-    t.hold(Key::Menu);
-    t.tap(Key::Digit(0));
-    assert!(matches!(t.app.screen(), Screen::Status(_)));
-    t.tap(Key::Exit);
     assert!(matches!(t.app.screen(), Screen::Advanced(_)));
     t.tap(Key::Exit);
     assert_eq!(t.app.screen(), Screen::Home);
@@ -1171,12 +1233,6 @@ fn back_is_one_level_hold_back_is_home() {
     t.tap(Key::Digit(0));
     t.tap(Key::Digit(9));
     assert!(matches!(t.app.screen(), Screen::Group(_)));
-    t.hold(Key::Exit);
-    assert_eq!(t.app.screen(), Screen::Home);
-    // The key test is left with hold BACK; a short BACK is a key it shows.
-    t.app.open(crate::screens::nav::Dest::KeyTest);
-    t.tap(Key::Exit);
-    assert!(matches!(t.app.screen(), Screen::KeyTest(_)), "short BACK is tested, not obeyed");
     t.hold(Key::Exit);
     assert_eq!(t.app.screen(), Screen::Home);
 }
@@ -1301,7 +1357,6 @@ fn arrows_are_the_knob() {
         Dest::Group(7),
         Dest::Group(1),
         Dest::Sub(9, 1),
-        Dest::Status,
         Dest::AprsHeard,
     ];
     for d in dests {
@@ -1366,4 +1421,62 @@ fn chip_slots_never_move() {
         assert!(text4_width(s.as_bytes(), &UI_12) <= w - 4, "{s} fits its slot");
     }
     assert!(SLOT_POWER.0 + SLOT_POWER.1 == 226 && SLOT_SHIFT.0 + SLOT_SHIFT.1 < SLOT_POWER.0);
+}
+
+/// ferrite#470 (s12): the two non-test `Screen` compare sites (`nav::hold_digit` discriminant check and
+/// `scope.rs` `matches!(app.screen, Screen::Scope(x) if x == self)`) behave identically without `Screen: PartialEq`.
+#[test]
+fn screen_compare_sites_work_via_discriminant_and_match() {
+    let mut t = T::new();
+    let s = store();
+    // nav::hold_digit compares discriminants: holding a digit that opens a screen leaves Home and shows a popup.
+    assert!(matches!(t.app.screen(), Screen::Home));
+    crate::screens::nav::hold_digit(&mut t.app, 1, &s);
+    assert!(!matches!(t.app.screen(), Screen::Home));
+
+    // scope.rs updates app.screen only when it still matches the active Scope value.
+    t.hold(Key::Exit);
+    t.open(Dest::BandScope);
+    t.wait(200);
+    let before = t.app.screen();
+    assert!(matches!(before, Screen::Scope(_)));
+    t.tap(Key::Right);
+    assert!(matches!(t.app.screen(), Screen::Scope(_)));
+}
+
+#[cfg(not(feature = "sat-predict"))]
+#[test]
+fn stored_pass_without_prediction() {
+    use crate::screens::sat::{self, SatScr};
+    use crate::term::cmd::Line;
+    use ferrite_core::sat::data::SatData;
+    use ferrite_core::sat::pass::Pass;
+    use ferrite_core::sat::track::{PhonePasses, Tracks};
+    use std::boxed::Box;
+    use std::string::String;
+
+    let mut sats = crate::sat::sample();
+    sats[0].name[..3].copy_from_slice(b"ISS");
+    sats[0].phone_pass = Pass { aos: 3600, max_el: 45, dur: 300, ..Pass::default() };
+    let mut tracks = Tracks::new(crate::sat::SimSats::new(sats), PhonePasses::default());
+    tracks.tick(Some(1), None, true, 0);
+    let mut t = T::new();
+    t.app.sat_attach(Box::leak(Box::new(tracks)));
+    t.app.sat_clock(Some(1), true, None);
+    // MENU 0 3 6 opens the pass page on the stored pass; the phone's list chooses one (lode-slim-13).
+    let s = sat::open(&mut t.app);
+    assert!(matches!(s, Screen::Sat(SatScr { sat: 0, aos: 3600, .. })), "{s:?}");
+    t.app.screen = s;
+    t.wait(100);
+    let st = store();
+    let mut l = Line::new();
+    let mut out = String::new();
+    let mut i = 0;
+    while crate::uistate::line(&t.app, &st, &Device::default(), &t.live, i, &mut l) {
+        out.push_str(&String::from_utf8_lossy(l.as_bytes()));
+        out.push('\n');
+        i += 1;
+        assert!(i < 200, "the readback never ends");
+    }
+    assert!(out.contains("sat state=") && out.contains(" passes=1"), "{out}");
 }

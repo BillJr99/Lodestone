@@ -52,6 +52,7 @@ pub async fn task() {
     // 20 ms debounce; press and release only: long press and repeat are the UI's (ferrite-app's KeyTracker,
     // KEY-3, KEY-4), which also handles keys held together.
     let mut keys = Keys::new(2, 0, 0);
+    let mut scan = ferrite_core::cw_input::Scan::default();
     let mut enc = Encoder::new(PER_DETENT);
     // KEY-24: A before B again (Nov 9, 2026, reversing Oct 19's B before A: Alex, "turns the wrong way").
     enc.update(ENC_A.read(), ENC_B.read());
@@ -70,16 +71,20 @@ pub async fn task() {
         let slow = SCREEN_DARK.load(Relaxed) && ms.wrapping_sub(fast_until) as i32 >= 0;
         let now_ab = (ENC_A.read(), ENC_B.read());
         let d = enc.update(now_ab.0, now_ab.1);
-        if slow {
-            if now_ab != ab {
-                let _ = INPUT.try_send(Input::Knob(1));
-                fast_until = ms.wrapping_add(FAST_AFTER_MS);
+        let keys_due = ms.wrapping_sub(keys_at) as i32 >= 0;
+        let tag = if keys_due { scan.begin() } else { scan.tag() };
+        let detent = if slow && now_ab != ab {
+            fast_until = ms.wrapping_add(FAST_AFTER_MS);
+            1
+        } else if slow { 0 } else { d };
+        if detent != 0 && INPUT.try_send(Input::Knob(detent)).is_err() {
+            scan.dropped();
+            if !keys_due {
+                crate::chan::publish_pending_loss(scan.loss);
             }
-        } else if d != 0 {
-            let _ = INPUT.try_send(Input::Knob(d));
         }
         ab = now_ab;
-        if ms.wrapping_sub(keys_at) as i32 >= 0 {
+        if keys_due {
             keys_at = ms.wrapping_add(if slow { DARK_MS } else { KEYS_MS });
             let mut raw = matrix.scan(&mut BusyDelay);
             for (p, code) in ptt {
@@ -87,9 +92,12 @@ pub async fn task() {
                     raw |= 1 << code;
                 }
             }
-            keys.tick(raw, |e| {
-                let _ = INPUT.try_send(Input::Key(e));
-            });
+            let dropped = keys.tick_queued(raw, |e| INPUT.try_send(Input::Key(e, tag)).is_ok());
+            scan.loss = scan.loss.wrapping_add(dropped);
+            scan.stable = keys.down();
+            // No await in the interrupt sampler between the first enqueue and publication:
+            // the thread-mode UI can only receive a prefix after its source scan is complete.
+            crate::chan::publish_scan(scan);
             acc_poll(&mut acc, &mut told);
         }
         let step = if slow { DARK_MS } else { KNOB_MS };

@@ -527,8 +527,8 @@ mod tests {
         let d: [u32; 7] = core::array::from_fn(|i| b"146.520"[i] as u32);
         text_like_reference(b"146.520", &d, &DIG_46, 1);
         text_like_reference(b"146.520", &d, &DIG_28, 5);
-        let wm: [u32; 7] = core::array::from_fn(|i| b"FERRITE"[i] as u32);
-        text_like_reference(b"FERRITE", &wm, &WORD_40, 30);
+        let wm: [u32; 9] = core::array::from_fn(|i| b"LODESTONE"[i] as u32);
+        text_like_reference(b"LODESTONE", &wm, &NAME_26, 30); // the boot screen's wordmark
         // past the characters that keep their place: same pixels, decoded from the top
         let long = [b'8'; RLE_CHARS + 3];
         let lc = [b'8' as u32; RLE_CHARS + 3];
@@ -569,7 +569,7 @@ mod tests {
     /// Each run-length glyph's rows end exactly where the next glyph starts: no glyph reads its neighbour's data.
     #[test]
     fn rle_glyphs_decode_whole() {
-        for f in [&NAME_26, &NAME_22, &DIG_46, &DIG_28, &WORD_40] {
+        for f in [&NAME_26, &NAME_22, &DIG_46, &DIG_28] {
             for (i, g) in f.glyphs.iter().enumerate() {
                 let end = f.glyphs.get(i + 1).map_or(f.bits.len(), |n| n.off as usize);
                 let (mut row, mut pos) = ([0u8; RLE_W], 0);
@@ -595,10 +595,10 @@ mod tests {
         assert_eq!(text4_width(b"1", &DIG_46), text4_width(b"8", &DIG_46), "digits not tabular");
         fb.text4(-30, 10, b"146.520", &DIG_46, TEXT, BG); // off the left and top edges
         fb.text4(200, 330, b"146.520", &DIG_46, TEXT, BG); // off the right and bottom edges
-        fb.text4_aligned(120, 160, Align::Center, b"FERRITE", &WORD_40, TEXT, BG);
+        fb.text4_aligned(120, 160, Align::Center, b"LODESTONE", &NAME_26, TEXT, BG);
         let (mut l, mut r) = (W, 0);
-        let top = 160 - WORD_40.ascent as i32;
-        for py in top..top + WORD_40.line_h as i32 {
+        let top = 160 - NAME_26.ascent as i32;
+        for py in top..top + NAME_26.line_h as i32 {
             for px in 0..W {
                 if fb.at(px, py) != BG && fb.at(px, py) != 0 {
                     (l, r) = (l.min(px), r.max(px));
@@ -608,40 +608,43 @@ mod tests {
         assert!(l < W && (118..=121).contains(&((l + r) / 2)), "centred text off centre ({l}..{r})");
     }
 
+    /// A run-length mask for the tests (Lodestone has no run-length artwork of its own: its boot mark is drawn in
+    /// code): 8 x 3, a row of each token kind (zeros, full, literals), then full, then empty.
+    static RLE_TEST: Mask4 = Mask4 { w: 8, h: 3, rle: true, bits: &[0x01, 0x42, 0x82, 0x7A, 0x50, 0x47, 0x07] };
+    static RLE_TEST_PX: [[u8; 8]; 3] = [[0, 0, 15, 15, 15, 7, 10, 5], [15; 8], [0; 8]];
+
     #[test]
     fn mask_layers() {
         let mut fb = FrameBuffer::new();
-        fb.mask4(10, 10, &LOGO112_RING, SUB, Some((&LOGO112_WIND, BLUE)), BG);
-        for y in 0..112 {
-            for x in 0..112 {
-                let k = (y * 112 + x) as usize;
-                let want = blend(blend(BG, SUB, nib(&LOGO112_RING_RAW, k)), BLUE, nib(&LOGO112_WIND_RAW, k));
-                assert_eq!(fb.at(10 + x, 10 + y), want);
+        fb.mask4(10, 10, &ICON_LOCK, SUB, Some((&ICON_LOCK, BLUE)), BG);
+        for y in 0..14 {
+            for x in 0..14 {
+                let a = nib(ICON_LOCK.bits, (y * 14 + x) as usize);
+                assert_eq!(fb.at(10 + x, 10 + y), blend(blend(BG, SUB, a), BLUE, a));
             }
         }
-        fb.mask4(W - 10, H - 10, &LOGO112_RING, SUB, None, BG); // mostly off screen: clipped
+        fb.mask4(W - 5, H - 5, &ICON_LOCK, SUB, None, BG); // mostly off screen: clipped
         // off the top-left: the rows and columns that show are the right ones
-        fb.mask4(-50, -60, &LOGO112_RING, SUB, None, BG);
-        for (sx, sy) in [(0, 0), (30, 20), (61, 51)] {
-            let k = ((sy + 60) * 112 + sx + 50) as usize;
-            assert_eq!(fb.at(sx, sy), blend(BG, SUB, nib(&LOGO112_RING_RAW, k)));
+        fb.mask4(-5, -6, &ICON_LOCK, SUB, None, BG);
+        for (sx, sy) in [(0, 0), (3, 2), (8, 7)] {
+            let k = ((sy + 6) * 14 + sx + 5) as usize;
+            assert_eq!(fb.at(sx, sy), blend(BG, SUB, nib(ICON_LOCK.bits, k)));
         }
-        fb.mask4(100, 100, &ICON_LOCK, TEXT, None, BG); // a plain (not run-length) mask
-        assert_eq!(fb.at(100 + 7, 100 + 10), blend(BG, TEXT, nib(ICON_LOCK.bits, 10 * 14 + 7)));
+        fb.mask4(100, 100, &RLE_TEST, TEXT, None, BG); // a run-length mask
+        for (y, row) in RLE_TEST_PX.iter().enumerate() {
+            for (x, &a) in row.iter().enumerate() {
+                assert_eq!(fb.at(100 + x as i32, 100 + y as i32), blend(BG, TEXT, a));
+            }
+        }
     }
 
     #[test]
     fn rle_masks_decode_to_the_originals() {
-        for (m, raw) in [(&LOGO112_RING, &LOGO112_RING_RAW[..]), (&LOGO112_WIND, &LOGO112_WIND_RAW[..])] {
-            assert!(m.rle && m.bits.len() * 2 < raw.len(), "compressed");
-            let mut rows = MaskRows::new(m);
-            let mut px = [0u8; 112];
-            for y in 0..m.h as usize {
-                rows.next_row(&mut px);
-                for (x, &p) in px.iter().enumerate() {
-                    assert_eq!(p, nib(raw, y * 112 + x), "pixel {x},{y}");
-                }
-            }
+        let mut rows = MaskRows::new(&RLE_TEST);
+        let mut px = [0u8; 8];
+        for want in &RLE_TEST_PX {
+            rows.next_row(&mut px);
+            assert_eq!(&px, want);
         }
         // damaged data: empty pixels, no panic
         let bad = Mask4 { w: 8, h: 2, rle: true, bits: &[0x87, 0xFF] };
@@ -693,8 +696,8 @@ mod tests {
         fb.fill(-5, -3, 10, 8, 0x1111);
         assert_eq!((fb.at(4, 4), fb.at(5, 4), fb.at(4, 5)), (0x1111, 0, 0));
         assert_eq!(fb.writes.iter().filter(|&&w| w > 0).count(), 25);
-        fb.mask4(-200, 10, &LOGO112_RING, 0xFFFF, None, 0);
-        fb.mask4(10, 400, &LOGO112_RING, 0xFFFF, None, 0);
+        fb.mask4(-200, 10, &ICON_LOCK, 0xFFFF, None, 0);
+        fb.mask4(10, 400, &ICON_LOCK, 0xFFFF, None, 0);
         assert_eq!(fb.writes.iter().filter(|&&w| w > 0).count(), 25, "masks off the panel draw nothing");
         fb.line(20, 40, 10, 35, 0x2222);
         fb.line(30, 50, 30, 40, 0x2222);

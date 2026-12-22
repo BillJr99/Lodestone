@@ -74,6 +74,21 @@ fn every_screen_matches_a_fresh_repaint() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The heard list shows station ages even when the wall-clock minute stays the same.
+#[test]
+fn aprs_heard_repaints_when_station_ages_roll_over() {
+    let mut r = Radio::new();
+    let heard = jump_names().position(|name| name == "C3 APRS heard").unwrap();
+    r.t = 59_800;
+    r.sim.jump(heard);
+    r.wait(100);
+    r.sim.check_repaint(true);
+    r.wait(200);
+    if let Some(failure) = report(&r.sim.repaint_misses, "APRS heard age rollover") {
+        panic!("{failure}");
+    }
+}
+
 /// A small seeded generator (xorshift32): the same seed walks the same way, so a failure can be replayed.
 struct Rng(u32);
 

@@ -2,7 +2,8 @@
 //! symbols (DTMF-7, DTMF-11), local beeps (SND-11), and the frequency counter's and the mic meter's readings.
 //! The Radio task times the tones; the bk4829 driver writes stock's registers.
 
-use crate::freq::Freq10;
+pub use crate::cw::dit_ms;
+use crate::{cw::morse, freq::Freq10};
 
 /// One step of a tone sequence: Hz (0 = silence) and how long, ms.
 pub type Step = (u16, u16);
@@ -20,29 +21,6 @@ pub const END_TONES: [&[Step]; 6] = [
 /// CW ID (VOX-12): 700 Hz at 20 wpm.
 pub const CW_HZ: u16 = 700;
 pub const CW_WPM: u16 = 20;
-
-/// One dit at `wpm` (PARIS: 1200 / wpm ms).
-pub const fn dit_ms(wpm: u16) -> u16 {
-    1200 / if wpm == 0 { 1 } else { wpm }
-}
-
-/// Morse for A-Z, 0-9 and / (the callsign's characters), as dits (1) and dahs (3) packed from the low bits: each
-/// element 2 bits (1 dit, 3 dah, 0 end).
-fn morse(c: u8) -> u16 {
-    const LETTERS: [&[u8]; 26] = [
-        b".-", b"-...", b"-.-.", b"-..", b".", b"..-.", b"--.", b"....", b"..", b".---", b"-.-", b".-..", b"--",
-        b"-.", b"---", b".--.", b"--.-", b".-.", b"...", b"-", b"..-", b"...-", b".--", b"-..-", b"-.--", b"--..",
-    ];
-    const DIGITS: [&[u8]; 10] =
-        [b"-----", b".----", b"..---", b"...--", b"....-", b".....", b"-....", b"--...", b"---..", b"----."];
-    let pat: &[u8] = match c.to_ascii_uppercase() {
-        b'A'..=b'Z' => LETTERS[(c.to_ascii_uppercase() - b'A') as usize],
-        b'0'..=b'9' => DIGITS[(c - b'0') as usize],
-        b'/' => b"-..-.",
-        _ => return 0,
-    };
-    pat.iter().rev().fold(0, |acc, &e| acc << 2 | if e == b'-' { 3 } else { 1 })
-}
 
 /// The CW keying of `text`: (key down?, ms) steps, gaps included, at `wpm`. Characters CW can't send are
 /// skipped; a space is a word gap.
@@ -169,7 +147,7 @@ const fn pad<const N: usize>(n: [(u16, u16); N]) -> [(u16, u16); CHIME_STEPS] {
 /// APRS-6.1: 0 7 5 6's message volumes as DAC levels (+6 dB a step; 11 is the DAC's full swing), and names. Max
 /// by default: the volume knob after the amp's input still sets how loud it is (SND-2).
 pub const CHIME_LEVELS: [u8; 4] = [8, 9, 10, 11];
-pub const CHIME_VOLUMES: [&str; 4] = ["Low", "Mid", "High", "Max"];
+pub const CHIME_VOLUMES: crate::strtab::List = crate::strtab::List("Low\x00Mid\x00High\x00Max\x00");
 
 pub const CHIME_NAMES: [&str; 6] = ["Off", "Ding", "Mail", "Packet", "Droid", "Pager"];
 /// Packet: Alex, Oct 22, 2026 ("default to packet"; decision 244, a default to review before the first release).

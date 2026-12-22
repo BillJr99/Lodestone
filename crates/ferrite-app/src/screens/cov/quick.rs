@@ -11,7 +11,8 @@ fn row(t: &T) -> u8 {
 }
 
 /// BCR-28: on a slot in the broadcast band, quick settings are FM's: the frequency and "Broadcast FM" at the
-/// top, its four options then More; \u{25c0}\u{25b6}, the knob and OK change one; 0 or OK on More go on.
+/// top, its four options, Saved stations and More. Arrows, the knob and short OK change an option.
+/// Hold OK opens Quick Panel, and 0 or short OK on More opens the full menu.
 #[test]
 fn broadcast_rows() {
     let mut t = T::ready();
@@ -29,13 +30,18 @@ fn broadcast_rows() {
     t.tap(Key::Right);
     assert_ne!(t.app.set.fm_step, step);
     t.tap(Key::Down);
-    t.reads("hints \"^v\" \"Move\" \"Knob\" \"Change\" \"BACK\" \"Back\"");
+    t.reads("hints \"^v\" \"Move\" \"Knob\" \"Change\" \"Hold OK\" \"Panel\"");
+    t.hold(Key::Menu);
+    assert!(matches!(t.screen(), Screen::QuickPanel(_)));
+    t.tap(Key::Exit);
+    assert_eq!(row(&t), 1);
     t.knob(1);
     t.tap(Key::Menu);
     t.tap(Key::Up);
     t.tap(Key::Up); // wraps to More
     assert_eq!(row(&t), 5);
     t.shows("Every setting, by group.");
+    t.reads("hints \"^v\" \"Move\" \"OK\" \"Open\" \"BACK\" \"Back\"");
     t.knob(1); // nothing on More
     t.tap(Key::Digit(2));
     assert_eq!(row(&t), 1);

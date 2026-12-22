@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Link compression (LINK-51, decisions 285 and 286): the reference codec, byte for byte ferrite_core::linkz.
+"""Link compression (LINK-51, decisions 285 and 286): the reference codec, wire-compatible with ferrite_core::linkz.
 
 LZSS over a window of what one direction of a session has carried, kept across frames: a flag byte before every 8
 tokens (bit 0 first), 1 a match (two bytes little endian: the offset back less 1 in the low log2(W) bits, the

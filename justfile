@@ -31,9 +31,13 @@ test *args:
     mkdir -p target/just; log=target/just/test.log; : > $log; bad=0
     cargo nextest run "$@" 2>&1 | tee -a $log | grep -E "^ *Summary|FAIL \[|^error" || bad=1
     if [ $# -eq 0 ]; then
+        cargo test -p ferrite-app >> $log 2>&1 && echo "ferrite-app: ok" || { echo "ferrite-app: FAILED"; bad=1; }
+        cargo test -p ferrite-app --no-default-features >> $log 2>&1 && echo "ferrite-app (features off): ok" || { echo "ferrite-app (features off): FAILED"; bad=1; }
+        cargo test -p ferrite-core >> $log 2>&1 && echo "ferrite-core: ok" || { echo "ferrite-core: FAILED"; bad=1; }
         cargo test -p uradio-bus -p bk4829 -p si4732 -p st7789 -p w25q -p keypad -p nmea --all-features >> $log 2>&1 \
             && echo "drivers: ok" || { echo "drivers: FAILED"; grep -E "FAILED|panicked|^error" $log | tail -n 20; bad=1; }
         {{py}} -m unittest -q tools/test_ffw.py >> $log 2>&1 && {{py}} -m unittest discover -q -s tools/tests >> $log 2>&1 \
+            && {{py}} -m unittest discover -q -s tools/lodestone/checks >> $log 2>&1 \
             && echo "tools: ok" || { echo "tools: FAILED"; bad=1; }
     fi
     [ $bad -eq 0 ] || echo "failed: target/just/test.log"
@@ -43,7 +47,11 @@ test *args:
 lint:
     cargo clippy -q --all-targets -- -D warnings
     cargo fw-clippy -q -- -D warnings
+    cargo fw-clippy -q --features tx -- -D warnings
+    cargo fw-clippy -q --features tx-bench -- -D warnings
+    cargo fw-clippy -q --features bench -- -D warnings
     cargo fw-reader-clippy -q -- -D warnings
+    cargo fw-restorer-clippy -q -- -D warnings
     @echo "lint: ok"
 
 # Build an image: receive, tx, tx-bench, reader (more: tools/mkbtf.sh's usage) -> target/*.btf and .ffw

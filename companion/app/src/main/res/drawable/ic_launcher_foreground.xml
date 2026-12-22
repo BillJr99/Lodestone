@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- A compass needle (a lodestone points north): the north half amber, the south half pale. -->
+    <path android:fillColor="#FFB866" android:pathData="M54,22 L64,54 L44,54 Z" />
+    <path android:fillColor="#E6F4F5" android:pathData="M54,86 L44,54 L64,54 Z" />
+    <path android:fillColor="#0B3D42" android:pathData="M54,54m-4,0a4,4 0 1,1 8,0a4,4 0 1,1 -8,0" />
+    <!-- Two signal arcs, for the radio link. -->
+    <path android:fillColor="#00000000" android:strokeColor="#4FD8E4" android:strokeWidth="3" android:strokeLineCap="round"
+        android:pathData="M78,40 A28,28 0 0 1 78,68" />
+    <path android:fillColor="#00000000" android:strokeColor="#4FD8E4" android:strokeWidth="3" android:strokeLineCap="round"
+        android:pathData="M86,34 A38,38 0 0 1 86,74" />
+</vector>

@@ -5,13 +5,16 @@
 //! them, and the satellites come from a source the platform gives it.
 
 pub mod data;
+pub mod wire;
+
 pub mod fmath;
 pub mod look;
 pub mod pass;
+#[cfg(feature = "sat-predict")]
 pub mod sgp4;
+#[cfg(feature = "sat-predict")]
 pub mod tle;
 pub mod track;
-pub mod wire;
 
 use crate::freq::Freq10;
 
@@ -157,6 +160,8 @@ pub struct Sat {
     pub name: [u8; 16],
     pub status: Status,
     pub el: Elements,
+    /// Earliest phone pass. Zero duration means none. The source supplies its satellite index.
+    pub phone_pass: pass::Pass,
     pub tps: [Transponder; TPS],
     /// How many of `tps` are used.
     pub ntp: u8,
@@ -240,5 +245,5 @@ impl SatSource for List<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "sat-predict"))]
 mod oracle;

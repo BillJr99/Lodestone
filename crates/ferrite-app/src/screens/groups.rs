@@ -12,7 +12,7 @@
 use super::nav::{self, Dest};
 use super::setup::ExtendTx;
 use super::shared::*;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
 use crate::settings::*;
@@ -74,240 +74,301 @@ impl Help {
 
 /// SND-3: the beep volume (0 7 5 2), three DAC levels (decision 100).
 const BEEP_VOLS: [&str; 3] = ["Low", "Mid", "High"];
-const G1: [Entry; 6] = [
-    Entry(concat!("Watch|A+B|", txtc!("Which slots are heard besides the active one."))),
-    Entry(concat!("Resume|5 s|", txtc!("When a stopped scan moves on."))),
-    Entry(concat!("Priority check|Every 2 s|", txtc!("Look at the priority channels."))),
-    Entry(concat!("Range presets|4 presets|", txtc!("Named ranges to scan."))),
-    Entry(concat!("Skip list|Empty|", txtc!("Frequencies * skipped in this scan."))),
-    Entry(concat!("Advanced||", txtc!("Pause time, direction, scan inputs, return to."))),
-];
-const G2: [Entry; 6] = [
-    Entry(concat!("Browse||", txtc!("Zones, all channels, nearby, recent."))),
-    Entry(concat!("Add repeater||", txtc!("Frequency, shift, tone, name."))),
-    Entry(concat!("Zones||", txtc!("Name, scan options, priority channels."))),
-    Entry(concat!("Channel shows|Name|", txtc!("Name, number or frequency on home."))),
-    Entry(concat!("Local zone|50 km|", txtc!("A zone of the channels within this range of you, nearest first. Needs a GPS fix or the fixed position (0 6 9)."))),
-    Entry(concat!("FM broadcast||", txtc!("Step, AGC, radio monitor, sleep timer."))),
-];
-const G3: [Entry; 8] = [
-    Entry(concat!("Band scope|60 bars|", txtc!("Bars, step, speed, trigger, waterfall."))),
-    Entry(concat!("Frequency counter||", txtc!("Find a nearby transmitter's frequency."))),
-    Entry(concat!("HF mode||", txtc!("Below 64 MHz. Everything else pauses."))),
-    Entry(concat!("Crossband repeater||", txtc!("Repeat one slot's band on another's."))),
-    Entry(concat!("Tone search||", txtc!("Find the CTCSS or DCS in use."))),
-    Entry(concat!("Satellites||", txtc!("Passes, pointing and Doppler for FM satellites."))),
-    Entry(concat!("SSTV||", txtc!("Receive and send pictures."))),
-    Entry(concat!("ACARS||", txtc!("Aircraft data messages (on trial)."))),
-];
-const G4: [Entry; 5] = [
-    Entry(concat!("Event log||", txtc!("Every decode and alert."))),
-    Entry(concat!("POCSAG|439.9875|", txtc!("Pager frequency and capcode filter."))),
-    Entry(concat!("DTMF decode|On|", txtc!("DTMF digits heard, on the slot's card."))),
-    Entry(concat!("Popups|On|", txtc!("A 3 s toast for each decode."))),
-    Entry(concat!("Weather alerts|On|", txtc!("SAME and your location codes."))),
-];
-const G5: [Entry; 9] = [
-    Entry(concat!("Heard||", txtc!("Stations heard, newest first."))),
-    Entry(concat!("Messages||", txtc!("Messages sent to you and by you."))),
-    Entry(concat!("APRS mode|Off|", txtc!("Off, Tracker (beacons only), On or KISS."))),
-    Entry(concat!("Frequency|144.390|", txtc!("OK types it; # the region's."))),
-    Entry(concat!("My station|SSID 9|", txtc!("SSID, symbol, comment, position."))),
-    Entry(concat!("Beacon|Off|", txtc!("When to beacon: manual, timed, smart."))),
-    Entry(concat!("Digipeat|Off|", txtc!("Relay others' packets."))),
+/// A list's items as one string, each item ended by a NUL: one 8-byte slice per list instead of one per item
+/// (about 1 KB). Each row stores the name, value and help reference.
+#[derive(Clone, Copy)]
+pub struct Items(&'static str);
+
+impl Items {
+    pub fn iter(self) -> ItemIter {
+        ferrite_core::strtab::items(self.0).map(Entry)
+    }
+
+    pub fn len(self) -> usize {
+        self.0.bytes().filter(|&b| b == 0).count()
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn get(self, i: usize) -> Option<Entry> {
+        self.iter().nth(i)
+    }
+
+    /// Item `i` (an empty one past the end).
+    pub fn at(self, i: usize) -> Entry {
+        self.get(i).unwrap_or(Entry(""))
+    }
+}
+
+pub type ItemIter = core::iter::Map<ferrite_core::strtab::Iter, fn(&'static str) -> Entry>;
+
+impl IntoIterator for Items {
+    type Item = Entry;
+    type IntoIter = ItemIter;
+    fn into_iter(self) -> ItemIter {
+        self.iter()
+    }
+}
+
+#[cfg(not(all(feature = "bringup", target_os = "none")))]
+macro_rules! capture_row {
+    () => { concat!("SSTV capture|Auto|", txtc!("Capture only this mode. Auto follows each picture."), "\0") };
+}
+#[cfg(all(feature = "bringup", target_os = "none"))]
+macro_rules! capture_row {
+    () => { "" };
+}
+
+#[cfg(feature = "bench")]
+macro_rules! log_row {
+    () => { concat!("Cable log|Off|", txtc!("Plain log on the cable at power on."), "\0") };
+}
+#[cfg(not(feature = "bench"))]
+macro_rules! log_row {
+    () => { "" };
+}
+
+const G1: Items = Items(concat!(
+    "Watch|A+B|", txtc!("Which slots are heard besides the active one."), "\0",
+    "Resume|5 s|", txtc!("When a stopped scan moves on."), "\0",
+    "Priority check|Every 2 s|", txtc!("Look at the priority channels."), "\0",
+    "Range presets|4 presets|", txtc!("Named ranges to scan."), "\0",
+    "Skip list|Empty|", txtc!("Frequencies * skipped in this scan."), "\0",
+    "Advanced||", txtc!("Pause time, direction, scan inputs, return to."), "\0",
+));
+const G2: Items = Items(concat!(
+    "Browse||", txtc!("Zones, all channels, nearby, recent."), "\0",
+    "Add repeater||", txtc!("Frequency, shift, tone, name."), "\0",
+    "Zones||", txtc!("Name, scan options, priority channels."), "\0",
+    "Channel shows|Name|", txtc!("Name, number or frequency on home."), "\0",
+    "FM broadcast||", txtc!("Step, AGC, radio monitor, sleep timer."), "\0",
+));
+const G3: Items = Items(concat!(
+    "Band scope|60 bars|", txtc!("Bars, step, speed, trigger, waterfall."), "\0",
+    "Frequency counter||", txtc!("Find a nearby transmitter's frequency."), "\0",
+    "HF mode||", txtc!("Below 64 MHz. Everything else pauses."), "\0",
+    "Crossband repeater||", txtc!("Repeat one slot's band on another's."), "\0",
+    "Tone search||", txtc!("Find the CTCSS or DCS in use."), "\0",
+    "Satellites||", txtc!("Doppler and auto-track for FM satellites."), "\0",
+    "SSTV||", txtc!("Receive and send pictures."), "\0",
+));
+const BRINGUP: bool = cfg!(all(feature = "bringup", target_os = "none"));
+
+const G4: Items = Items(concat!(
+    capture_row!(),
+    "DTMF decode|On|", txtc!("DTMF digits heard, on the slot's card."), "\0",
+    "Popups|On|", txtc!("A 3 s toast for each decode."), "\0",
+    "Weather alerts|On|", txtc!("SAME and your location codes."), "\0",
+    "CW practice||", txtc!("Key Morse and read the decoded text."), "\0",
+    "SSTV watch|Off|", txtc!("Capture pictures with the screen closed."), "\0",
+));
+const G5: Items = Items(concat!(
+    "Heard||", txtc!("Stations heard, newest first."), "\0",
+    "Messages||", txtc!("Messages sent to you and by you."), "\0",
+    "APRS mode|Off|", txtc!("Off, Tracker (beacons only), On or KISS."), "\0",
+    "Frequency|144.390|", txtc!("OK types it; # the region's."), "\0",
+    "My station|SSID 9|", txtc!("SSID, symbol, comment, position."), "\0",
+    "Beacon|Off|", txtc!("When to beacon: manual, timed, smart."), "\0",
+    "Digipeat|Off|", txtc!("Relay others' packets."), "\0",
     // The KISS TNC (the mailbox beside it waits until it is built, decision 245).
-    Entry(concat!("KISS port|Bluetooth|", txtc!("Where 0 5 3's KISS goes: cable or Bluetooth."))),
-    Entry(concat!("Advanced||", txtc!("Path, TX delay and level, FX.25."))),
-];
-const G6: [Entry; 9] = [
-    Entry(concat!("GPS|Auto|", txtc!("Off, Auto (when needed) or On."))),
-    Entry(concat!("Position||", txtc!("Fix, satellites, position, grid."))),
-    Entry(concat!("Coordinates|DDM|", txtc!("Decimal, DDM, DMS or grid square."))),
-    Entry(concat!("Units|Metric|", txtc!("Distance, altitude and speed units."))),
-    Entry(concat!("Time zone|UTC|", txtc!("The clock's offset from UTC."))),
-    Entry(concat!("Clock|24 h|", txtc!("12 or 24 h, from GPS; OK sets it by hand."))),
-    Entry(concat!("Waypoints||", txtc!("Marked places; go to one."))),
-    Entry(concat!("GPS off during|Never|", txtc!("Turn the GPS off while receiving, transmitting or both."))),
-    Entry(concat!("Fixed position|None|", txtc!("Used when there is no fix."))),
-];
-const G7: [Entry; 9] = [
-    Entry(concat!("Theme|Dark|", txtc!("Dark, daylight, night red or cyberpunk."))),
-    Entry(concat!("Layout|Watch|", txtc!("What home shows."))),
-    Entry(concat!("Display|Bars|", txtc!("S-meter, power-on message, boot screen."))),
-    Entry(concat!("Backlight|15 s|", txtc!("Timeout, brightness, wake."))),
-    Entry(concat!("Sounds|Beep on|", txtc!("Key beep, volume, alert tones."))),
-    Entry(concat!("LEDs|RX, TX, heartbeat|", txtc!("And a flash while the screen is dark."))),
-    Entry(concat!("Power saving|Level 1|", txtc!("Battery Save, Low Power Mode."))),
-    Entry(concat!("Auto power off|Off|", txtc!("Off after a time without key or signal."))),
-    Entry(concat!("Menu timeout|30 s|", txtc!("An idle menu returns home."))),
-];
-const G8: [Entry; 8] = [
-    Entry(concat!("Timeout|120 s|", txtc!("Transmit stops after this; a beep says so."))),
-    Entry(concat!("VOX|Off|", txtc!("Voice-operated transmit."))),
-    Entry(concat!("Mic gain|8|", txtc!("Higher is louder on air: 1-12. 10-12 are for quiet mics."))),
-    Entry(concat!("End tone|Off|", txtc!("A short tone as you let go of PTT."))),
-    Entry(concat!("DTMF|100 ms|", txtc!("Dialer, memories, timing."))),
-    Entry(concat!("Callsign and ID|Empty|", txtc!("Your callsign, and CW ID."))),
-    Entry(concat!("Busy lockout default|Off|", txtc!("For new channels and the VFO."))),
-    Entry(concat!("Advanced||", txtc!("Subtone level, tail, Extend TX, Dry TX."))),
-];
-const G9: [Entry; 9] = [
-    Entry(concat!("Keys and lock|Manual lock|", txtc!("Auto lock, key test, shortcuts."))),
-    Entry(concat!("Connections|BT off|", txtc!("Bluetooth, link status, cable port."))),
-    Entry(concat!("PIN and lock|Off|", txtc!("PIN lock, channel-only mode, PIN."))),
-    Entry(concat!("Region|Not set|", txtc!("Your amateur bands and defaults."))),
-    Entry(concat!("Squelch|Chip|", txtc!("Decided by the chip as stock, or in software."))),
-    Entry(concat!("SSB patch||", txtc!("USB, LSB and CW in HF mode."))),
-    Entry(concat!("Setup and reset||", txtc!("Run setup again, reset settings."))),
-    Entry(concat!("About||", txtc!("Version, identity, checks, battery."))),
-    Entry(concat!("Advanced||", txtc!("Squelch, calibration, terminal colour, MCU clock."))),
-];
+    "KISS port|Bluetooth|", txtc!("Where 0 5 3's KISS goes: cable or Bluetooth."), "\0",
+    "Advanced||", txtc!("Path, TX delay and level, FX.25."), "\0",
+));
+const G6: Items = Items(concat!(
+    "GPS|Auto|", txtc!("Off, Auto (when needed) or On."), "\0",
+    "Position||", txtc!("Fix, satellites, position, grid."), "\0",
+    "Coordinates|DDM|", txtc!("Decimal, DDM, DMS or grid square."), "\0",
+    "Units|Metric|", txtc!("Distance, altitude and speed units."), "\0",
+    "Time zone|UTC|", txtc!("The clock's offset from UTC."), "\0",
+    "Clock|24 h|", txtc!("Clock, date, or set by hand."), "\0",
+    "Waypoints||", txtc!("Marked places; go to one."), "\0",
+    "GPS off during|Never|", txtc!("Turn the GPS off while receiving, transmitting or both."), "\0",
+    "Fixed position|None|", txtc!("Used when there is no fix."), "\0",
+));
+const G7: Items = Items(concat!(
+    "Theme|Dark|", txtc!("Dark, daylight, night red, cyberpunk, LCD or custom."), "\0",
+    "Layout|Watch|", txtc!("What home shows."), "\0",
+    "Display|Bars|", txtc!("S-meter, power-on message, boot screen, theme colour."), "\0",
+    "Backlight|15 s|", txtc!("Timeout, brightness, wake."), "\0",
+    "Sounds|Beep on|", txtc!("Key beep, volume, alert tones."), "\0",
+    "LEDs|RX, TX, heartbeat|", txtc!("And a flash while the screen is dark."), "\0",
+    "Power saving|Level 1|", txtc!("Battery Save, Low Power Mode."), "\0",
+    "Auto power off|Off|", txtc!("Off after a time without key or signal."), "\0",
+    "Menu timeout|30 s|", txtc!("An idle menu returns home."), "\0",
+));
+const G8: Items = Items(concat!(
+    "Timeout|120 s|", txtc!("Transmit stops after this; a beep says so."), "\0",
+    "VOX|Off|", txtc!("Voice-operated transmit."), "\0",
+    "Mic gain|8|", txtc!("Higher is louder: 1-12. 10-12 for quiet mics."), "\0",
+    "End tone|Off|", txtc!("A short tone as you let go of PTT."), "\0",
+    "DTMF|100 ms|", txtc!("Dialer, memories, timing."), "\0",
+    "Callsign and ID|Empty|", txtc!("Your callsign, and CW ID."), "\0",
+    "Busy lockout default|Off|", txtc!("For new channels and the VFO."), "\0",
+    "Advanced||", txtc!("Subtone level, tail, Extend TX, Dry TX."), "\0",
+));
+const G9: Items = Items(concat!(
+    "Keys and lock|Manual lock|", txtc!("Auto lock, shortcuts."), "\0",
+    "Connections|BT off|", txtc!("Bluetooth, link status, cable port, CAT, remote keys."), "\0",
+    "PIN and lock|Off|", txtc!("PIN lock, channel-only mode, PIN."), "\0",
+    "Region|Not set|", txtc!("Your amateur bands and defaults."), "\0",
+    "Squelch|Chip|", txtc!("Decided by the chip as stock, or in software."), "\0",
+    "SSB patch||", txtc!("USB, LSB and CW in HF mode."), "\0",
+    "Setup and reset||", txtc!("Run setup again, reset settings."), "\0",
+    "Advanced||", txtc!("Squelch, calibration, terminal colour, MCU clock."), "\0",
+));
 /// The nine groups' items (MENU 0 1 to MENU 0 9).
-pub(crate) const GROUP_ITEMS: [&[Entry]; 9] = [&G1, &G2, &G3, &G4, &G5, &G6, &G7, &G8, &G9];
+pub(crate) const GROUP_ITEMS: [Items; 9] = [G1, G2, G3, G4, G5, G6, G7, G8, G9];
 /// Short names for the status bar (up to 10 characters).
 const SHORT: [&str; 9] = ["Scan", "Channels", "Tools", "Decoders", "APRS", "GPS", "Display", "Transmit", "System"];
 
 /// The third-level lists, by group and item.
-pub(crate) const SUBS: [((u8, u8), &[Entry]); 22] = [
-    ((1, 6), &[
-        Entry(concat!("Pause time|1 min|", txtc!("# on home pauses watch this long."))),
-        Entry(concat!("Direction|Up|", txtc!("Scan up or down."))),
-        Entry(concat!("Scan inputs|Off|", txtc!("Also a channel's TX frequency."))),
-        Entry(concat!("Return to|Last hit|", txtc!("Where a stopped scan returns."))),
-    ]),
-    ((2, 6), &[
-        Entry(concat!("Step|100 kHz|", txtc!("Tuning step."))),
-        Entry(concat!("AGC|Auto|", txtc!("Auto, or a fixed gain: 1 the most, 10 the least."))),
-        Entry(concat!("Radio monitor|On|", txtc!("A slot opening interrupts the broadcast."))),
-        Entry(concat!("Sleep timer|Off|", txtc!("End the broadcast after a time."))),
-    ]),
-    ((3, 1), &[
-        Entry(concat!("Bars|60|", txtc!("Bars across; span is bars x step."))),
-        Entry(concat!("Step|25 kHz|", txtc!("Distance between bars."))),
-        Entry(concat!("Sweep speed|10 ms|", txtc!("Time on each point."))),
-        Entry(concat!("Trigger|Off|", txtc!("Over the line: monitor or log."))),
-        Entry(concat!("Waterfall row|Off|", txtc!("History under the scope."))),
-        Entry(concat!("Open band scope||", txtc!("Sweep around the active slot. Home: hold 1."))),
-    ]),
-    ((4, 2), &[
-        Entry(concat!("Pages||", txtc!("Pages heard, newest first."))),
-        Entry(concat!("Decode|Off|", txtc!("Pager mode: takes slot C from APRS."))),
-        Entry(concat!("Frequency|439.9875|", txtc!("The pager channel, any baud; OK types it."))),
-        Entry(concat!("Capcode filter|None|", txtc!("Only this capcode: OK types it, # clears it."))),
-        Entry(concat!("Speed|1200|", txtc!("The channel's baud: ham paging is 1200."))),
-    ]),
-    ((4, 5), &[
-        Entry(concat!("SAME|On|", txtc!("Decode weather alerts."))),
-        Entry(concat!("Location codes|None|", txtc!("Up to 8 FIPS or CLC codes."))),
-    ]),
-    ((5, 5), &[
-        Entry(concat!("SSID|7 Handheld|", txtc!("0-15 after your callsign."))),
-        Entry(concat!("Symbol|Person|", txtc!("Your map symbol."))),
-        Entry(concat!("Comment|Empty|", txtc!("Up to 40 characters."))),
-        Entry(concat!("Position source|GPS|", txtc!("GPS, or always the fixed position."))),
-        Entry(concat!("Fixed position|None|", txtc!("Used without GPS."))),
-        Entry(concat!("Ambiguity|Exact|", txtc!("Digits dropped from your position."))),
-        Entry(concat!("Mic-E|Off|", txtc!("Short beacons with a status."))),
-    ]),
-    ((5, 6), &[
-        Entry(concat!("Mode|Off|", txtc!("Manual, timed or smart."))),
-        Entry(concat!("After voice TX|Off|", txtc!("Beacon after you talk."))),
-        Entry(concat!("Power|Low|", txtc!("Beacon and message power."))),
-        Entry(concat!("Telemetry|Off|", txtc!("Battery, temperature, power in the comment."))),
-        Entry(concat!("Text rate|All|", txtc!("How often timed beacons carry your beacon text."))),
-    ]),
-    ((5, 7), &[
-        Entry(concat!("Digipeat|Off|", txtc!("Relay others' packets."))),
-        Entry(concat!("Aliases|WIDE1-1|", txtc!("WIDE1-1, and your call if chosen."))),
-        Entry(concat!("Wait|0 s|", txtc!("Delay before relaying, 0-5 s."))),
-    ]),
-    ((5, 9), &[
-        Entry(concat!("Path|WIDE1-1,WIDE2-1|", txtc!("The digipeater path; most use WIDE1-1,WIDE2-1."))),
-        Entry(concat!("Custom path|None|", txtc!("Your own path, like WIDE2-2: OK types it."))),
-        Entry(concat!("TX delay|300 ms|", txtc!("Carrier before data."))),
-        Entry(concat!("TX level|Mid|", txtc!("Modulation level."))),
-        Entry(concat!("FX.25 on TX|16 bytes|", txtc!("Error correction on what you send."))),
-        Entry(concat!("Mute speaker|On|", txtc!("Mute packets on the speaker."))),
-        Entry(concat!("Shared VHF|APRS first|", txtc!("When A or B shares C's VHF chip: APRS first gives C long turns and A and B short looks; A·B first gives A and B their usual turns, and C misses more packets."))),
-        Entry(concat!("Decode log|Off|", txtc!("Packets heard but not decoded (bad checksum) go to the event log, with the sender's best guess. For finding missed packets."))),
-        Entry(concat!("Auto reply|Off|", txtc!("Answer messages while you're away: who, after how long, and what. OK opens it."))),
-    ]),
-    ((7, 3), &[
-        Entry(concat!("S-meter|Bars|", txtc!("Bars or dBm."))),
-        Entry(concat!("Power-on text|Callsign|", txtc!("Off, callsign or text."))),
-        Entry(concat!("Boot screen|Logo|", txtc!("Logo, or the owner card."))),
-    ]),
-    ((7, 4), &[
-        Entry(concat!("Timeout|1 min|", txtc!("Backlight off after this."))),
-        Entry(concat!("Brightness|7|", txtc!("1-10; night red keeps its own."))),
-        Entry(concat!("On transmit|On|", txtc!("Light up while transmitting."))),
-        Entry(concat!("Wake on|Keys and RX|", txtc!("What wakes the screen."))),
-        Entry(concat!("Key light|With screen|", txtc!("Off, with the screen, on key press, always."))),
-    ]),
-    ((7, 5), &[
-        Entry(concat!("Key beep|On|", txtc!("Beep on key presses."))),
-        Entry(concat!("Beep volume|3|", txtc!("Low, mid or high."))),
-        Entry(concat!("Alert tones|On|", txtc!("Tones for alerts."))),
-        Entry(concat!("Arrival tone|On|", txtc!("A tone on reaching a waypoint."))),
-        Entry(concat!("Message sound|Packet|", txtc!("Sound for a message to you."))),
-        Entry(concat!("Message volume|Max|", txtc!("How loud the message sound is."))),
-    ]),
-    ((7, 7), &[
-        Entry(concat!("Battery Save|Level 1|", txtc!("Receiver sleep: longer life, slower."))),
-        Entry(concat!("Low Power Mode|Off|", txtc!("One VFO, everything else off. SIDE1+SIDE2 hold: leave."))),
-        Entry(concat!("Auto below|20 %|", txtc!("Auto turns it on below this battery."))),
-    ]),
-    ((8, 2), &[
-        Entry(concat!("VOX|Off|", txtc!("Transmit when you talk."))),
-        Entry(concat!("Level|5|", txtc!("Higher needs a louder voice: 1 keys easiest."))),
-        Entry(concat!("Tail|2 s|", txtc!("Hang time after speech."))),
-    ]),
-    ((8, 5), &[
-        Entry(concat!("Dialer||", txtc!("Type and send DTMF."))),
-        Entry(concat!("Memories||", txtc!("16 stored sequences."))),
-        Entry(concat!("Speed|100 ms|", txtc!("Each tone and each gap."))),
-        Entry(concat!("Sidetone|On|", txtc!("Hear the digits you send."))),
-        Entry(concat!("Start delay|300 ms|", txtc!("Wait after key-up so a repeater opens."))),
-    ]),
-    ((8, 6), &[
-        Entry(concat!("Callsign|Empty|", txtc!("For APRS, CW ID, power-on message."))),
-        Entry(concat!("CW ID|Off|", txtc!("Send your callsign in CW."))),
-    ]),
-    ((8, 8), &[
-        Entry(concat!("Subtone level|Normal|", txtc!("CTCSS/DCS strength: raise for a deaf repeater."))),
-        Entry(concat!("Tail removal|Off|", txtc!("Receive, transmit or both."))),
-        Entry(concat!("Phase|55 Hz|", txtc!("55 Hz or a phase shift."))),
-        Entry(concat!("Extend TX|Off|", txtc!("Transmit beyond the amateur bands."))),
-        Entry(concat!("Dry TX|Off|", txtc!("Key with no RF out: bench tests."))),
-    ]),
-    ((9, 1), &[
-        Entry(concat!("Auto lock|Off|", txtc!("Lock the keys after a time."))),
-        Entry(concat!("Key test||", txtc!("Each key's code, name and press."))),
-        Entry(concat!("Shortcuts||", txtc!("What holding each digit on home does."))),
-    ]),
-    ((9, 2), &[
-        Entry(concat!("Bluetooth|Off|", txtc!("The Bluetooth link to the web app."))),
-        Entry(concat!("Link status||", txtc!("Cable and Bluetooth now."))),
-        Entry(concat!("Cable port|Auto|", txtc!("Auto, link or terminal; KISS is 0 5 8."))),
-    ]),
-    ((9, 3), &[
-        Entry(concat!("PIN lock|Off|", txtc!("Ask for the PIN at power on, or unlock too."))),
-        Entry(concat!("Channel-only mode|Off|", txtc!("Hide VFO and editing."))),
-        Entry(concat!("Change PIN|None|", txtc!("Type a new PIN; the old one first."))),
-    ]),
-    ((9, 7), &[
-        Entry(concat!("Run setup again||", txtc!("The first-boot questions."))),
-        Entry(concat!("Reset||", txtc!("Everything but calibration."))),
-    ]),
-    ((9, 9), &[
-        Entry(concat!("Advanced squelch||", txtc!("Thresholds per band."))),
-        Entry(concat!("Calibration||", txtc!("The factory calibration, read only."))),
-        Entry(concat!("Terminal colour|Off|", txtc!("ANSI colour on the cable terminal."))),
-        Entry(concat!("MCU clock|Dynamic|", txtc!("Fast only while needed, or always."))),
+pub(crate) const SUBS: [((u8, u8), Items); 22] = [
+    ((1, 6), Items(concat!(
+        "Pause time|1 min|", txtc!("# on home pauses watch this long."), "\0",
+        "Direction|Up|", txtc!("Scan up or down."), "\0",
+        "Scan inputs|Off|", txtc!("Also a channel's TX frequency."), "\0",
+        "Return to|Last hit|", txtc!("Where a stopped scan returns."), "\0",
+        "Slot roles|Off|", txtc!("A voice and PTT, B tracked (SIDE1), C APRS."), "\0",
+        "B Tracking||", txtc!("Slot B scope, scan hits and scratch memories."), "\0",
+    ))),
+    ((2, 5), Items(concat!(
+        "Step|100 kHz|", txtc!("Tuning step."), "\0",
+        "AGC|Auto|", txtc!("Auto, or a fixed gain: 1 the most, 10 the least."), "\0",
+        "Radio monitor|On|", txtc!("A slot opening interrupts the broadcast."), "\0",
+        "Sleep timer|Off|", txtc!("End the broadcast after a time."), "\0",
+    ))),
+    ((3, 1), Items(concat!(
+        "Bars|60|", txtc!("Bars across; span is bars x step."), "\0",
+        "Step|25 kHz|", txtc!("Distance between bars."), "\0",
+        "Sweep speed|10 ms|", txtc!("Time on each point."), "\0",
+        "Trigger|Off|", txtc!("Over the line: monitor or log."), "\0",
+        "Waterfall row|Off|", txtc!("History under the scope."), "\0",
+        "Open band scope||", txtc!("Sweep around the active slot. Home: hold 1."), "\0",
+    ))),
+    ((4, 4), Items(concat!(
+        "SAME|On|", txtc!("Decode weather alerts."), "\0",
+        "Location codes|None|", txtc!("Up to 8 FIPS or CLC codes."), "\0",
+    ))),
+    ((5, 5), Items(concat!(
+        "SSID|7 Handheld|", txtc!("0-15 after your callsign."), "\0",
+        "Symbol|Person|", txtc!("Your map symbol."), "\0",
+        "Comment|Empty|", txtc!("Up to 40 characters."), "\0",
+        "Position source|GPS|", txtc!("GPS, or always the fixed position."), "\0",
+        "Fixed position|None|", txtc!("Used without GPS."), "\0",
+        "Ambiguity|Exact|", txtc!("Digits dropped from your position."), "\0",
+        "Format|Uncompressed|", txtc!("Uncompressed, compressed (exact only), or Mic-E."), "\0",
+        "Mic-E status|Off|", txtc!("Status used when format is Mic-E."), "\0",
+    ))),
+    ((5, 6), Items(concat!(
+        "Mode|Off|", txtc!("Manual, timed or smart."), "\0",
+        "After voice TX|Off|", txtc!("Beacon after you talk."), "\0",
+        "Power|Low|", txtc!("Beacon and message power."), "\0",
+        "Telemetry|Off|", txtc!("Battery, temperature, power in the comment."), "\0",
+        "Text rate|All|", txtc!("How often timed beacons carry your beacon text."), "\0",
+    ))),
+    ((5, 7), Items(concat!(
+        "Digipeat|Off|", txtc!("Relay others' packets."), "\0",
+        "Aliases|WIDE1-1|", txtc!("WIDE1-1, and your call if chosen."), "\0",
+        "Wait|0 s|", txtc!("Delay before relaying, 0-5 s."), "\0",
+        "Max path hops|2|", txtc!("Total used and remaining path hops in Full."), "\0",
+        "Viscous|Off|", txtc!("Cancel if another station relays during the wait."), "\0",
+    ))),
+    ((5, 9), Items(concat!(
+        "Path|WIDE1-1,WIDE2-1|", txtc!("The digipeater path; most use WIDE1-1,WIDE2-1."), "\0",
+        "Custom path|None|", txtc!("Your own path, like WIDE2-2: OK types it."), "\0",
+        "TX delay|300 ms|", txtc!("Carrier before data."), "\0",
+        "Deviation|Mid|", txtc!("How wide your packets swing; power is 0 5 6 3."), "\0",
+        "FX.25 on TX|16 bytes|", txtc!("Error correction on what you send."), "\0",
+        "Mute speaker|On|", txtc!("Mute packets on the speaker."), "\0",
+        "Shared VHF|APRS first|", txtc!("APRS first favours C; A·B first favours A and B."), "\0",
+        "Decode log|Off|", txtc!("Log packets heard with a bad checksum, to find misses."), "\0",
+        "Auto reply|Off|", txtc!("Reply while you're away: who, when and what. OK opens."), "\0",
+    ))),
+    ((6, 6), Items(concat!(
+        "Clock|24 h, GPS|", txtc!("12 or 24 h, and GPS time."), "\0",
+        "Date|--|", txtc!("Civil date from the selected clock (read-only)."), "\0",
+        "Set by hand||", txtc!("OK types the date and time by hand."), "\0",
+    ))),
+    ((7, 3), Items(concat!(
+        "S-meter|Bars|", txtc!("Bars or dBm."), "\0",
+        "Power-on text|Callsign|", txtc!("Off, callsign or text."), "\0",
+        "Boot screen|Logo|", txtc!("Logo, or the owner card."), "\0",
+        "Theme colour|Cyan|", txtc!("Hue for Custom theme (applies in Custom only)."), "\0",
+        "Peak hold|On|", txtc!("The receive meter keeps a peak marker, 3 s, then decay."), "\0",
+    ))),
+    ((7, 4), Items(concat!(
+        "Timeout|1 min|", txtc!("Backlight off after this."), "\0",
+        "Brightness|7|", txtc!("1-10; night red keeps its own."), "\0",
+        "On transmit|On|", txtc!("Light up while transmitting."), "\0",
+        "Wake on|Keys and RX|", txtc!("What wakes the screen."), "\0",
+        "Key light|With screen|", txtc!("Off, with the screen, on key press, always."), "\0",
+    ))),
+    ((7, 5), Items(concat!(
+        "Key beep|On|", txtc!("Beep on key presses."), "\0",
+        "Beep volume|3|", txtc!("Low, mid or high."), "\0",
+        "Alert tones|On|", txtc!("Tones for alerts."), "\0",
+        "Arrival tone|On|", txtc!("A tone on reaching a waypoint."), "\0",
+        "Message sound|Packet|", txtc!("Sound for a message to you."), "\0",
+        "Message volume|Max|", txtc!("How loud the message sound is."), "\0",
+    ))),
+    ((7, 7), Items(concat!(
+        "Battery Save|Level 1|", txtc!("Receiver sleep: longer life, slower."), "\0",
+        "Low Power Mode|Off|", txtc!("One VFO, everything else off. SIDE1+SIDE2 hold: leave."), "\0",
+        "Auto below|20 %|", txtc!("Auto turns it on below this battery."), "\0",
+    ))),
+    ((8, 2), Items(concat!(
+        "VOX|Off|", txtc!("Transmit when you talk."), "\0",
+        "Level|5|", txtc!("Higher needs a louder voice: 1 keys easiest."), "\0",
+        "Tail|2 s|", txtc!("Hang time after speech."), "\0",
+    ))),
+    ((8, 5), Items(concat!(
+        "Dialer||", txtc!("Type and send DTMF."), "\0",
+        "Memories||", txtc!("16 stored sequences."), "\0",
+        "Speed|100 ms|", txtc!("Each tone and each gap."), "\0",
+        "Sidetone|On|", txtc!("Hear the digits you send."), "\0",
+        "Start delay|300 ms|", txtc!("Wait after key-up so a repeater opens."), "\0",
+    ))),
+    ((8, 6), Items(concat!(
+        "Callsign|Empty|", txtc!("For APRS, CW ID, power-on message."), "\0",
+        "CW ID|Off|", txtc!("Send your callsign in CW."), "\0",
+    ))),
+    ((8, 8), Items(concat!(
+        "Subtone level|Normal|", txtc!("CTCSS/DCS strength: raise for a deaf repeater."), "\0",
+        "Tail removal|Off|", txtc!("Receive, transmit or both."), "\0",
+        "Phase|55 Hz|", txtc!("55 Hz or a phase shift."), "\0",
+        "Extend TX|Off|", txtc!("Transmit beyond the amateur bands."), "\0",
+        "Dry TX|Off|", txtc!("Key with no RF out: bench tests."), "\0",
+    ))),
+    ((9, 1), Items(concat!(
+        "Auto lock|Off|", txtc!("Lock the keys after a time."), "\0",
+        "Shortcuts||", txtc!("What holding each digit on home does."), "\0",
+    ))),
+    ((9, 2), Items(concat!(
+        "Bluetooth|Off|", txtc!("The Bluetooth link to the web app."), "\0",
+        "Link status||", txtc!("Cable and Bluetooth now."), "\0",
+        "Cable port|Auto|", txtc!("Auto, link or terminal; KISS is 0 5 8."), "\0",
+        "CAT control|Off|", txtc!("FT-817 CAT on cable or Bluetooth; off at boot."), "\0",
+        "Remote keys|Off|", txtc!("Let a cable or Bluetooth client press keys. Never transmits."), "\0",
+    ))),
+    ((9, 3), Items(concat!(
+        "PIN lock|Off|", txtc!("Ask for the PIN at power on, or unlock too."), "\0",
+        "Channel-only mode|Off|", txtc!("Hide VFO and editing."), "\0",
+        "Change PIN|None|", txtc!("Type a new PIN; the old one first."), "\0",
+    ))),
+    ((9, 7), Items(concat!(
+        "Run setup again||", txtc!("The first-boot questions."), "\0",
+        "Reset||", txtc!("Everything but calibration."), "\0",
+    ))),
+    ((9, 8), Items(concat!(
+        "Advanced squelch||", txtc!("Thresholds per band."), "\0",
+        "Calibration||", txtc!("The factory calibration, read only."), "\0",
+        "Terminal colour|Off|", txtc!("ANSI colour on the cable terminal."), "\0",
+        "MCU clock|Dynamic|", txtc!("Fast only while needed, or always."), "\0",
         // TERM-28: the cable log is in bench builds only; last, so the items above keep their numbers.
-        #[cfg(feature = "bench")]
-        Entry(concat!("Cable log|Off|", txtc!("Plain log on the cable at power on."))),
-    ]),
+        log_row!(),
+    ))),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -319,7 +380,7 @@ pub struct Group {
 }
 
 impl Group {
-    pub fn items(self) -> &'static [Entry] {
+    pub fn items(self) -> Items {
         items(self.g, self.sub)
     }
 
@@ -345,7 +406,7 @@ impl Group {
 }
 
 /// MENU-24: a group (or third-level list) just opened by plain menu navigation (MENU 0's digit or OK, a group's
-/// row) goes to its remembered row; one opened to a setting (the Status page, a shortcut) keeps that setting.
+/// row) goes to its remembered row; one opened to a setting (a shortcut) keeps that setting.
 pub(crate) fn restore_row(app: &mut App) {
     if let Screen::Group(g) = app.screen {
         app.screen = Screen::Group(Group::reopen(app, g.g, g.sub));
@@ -366,26 +427,28 @@ pub(crate) fn memo(g: u8, sub: u8) -> Option<usize> {
 /// The menu item at path `p` (MENU 0 g i, or MENU 0 g s i): its name, its shown value and its help line.
 pub(crate) fn entry_of(p: &[u8]) -> Option<Entry> {
     match *p {
-        [g, i] => items(g, 0).get((i as usize).checked_sub(1)?).copied(),
-        [g, s, i] => items(g, s).get((i as usize).checked_sub(1)?).copied(),
+        [g, i] => items(g, 0).get((i as usize).checked_sub(1)?),
+        [g, s, i] => items(g, s).get((i as usize).checked_sub(1)?),
         _ => None,
     }
 }
 
-pub(crate) fn items(g: u8, sub: u8) -> &'static [Entry] {
+pub(crate) fn items(g: u8, sub: u8) -> Items {
     if sub == 0 {
         return GROUP_ITEMS[(g as usize).clamp(1, 9) - 1];
     }
-    SUBS.iter().find(|(p, _)| *p == (g, sub)).map_or(&[], |(_, l)| l)
+    SUBS.iter().find(|(p, _)| *p == (g, sub)).map_or(Items(""), |(_, l)| *l)
 }
 
 /// Why an item can't be used here, if it can't (MENU-14).
 pub(crate) fn greyed(app: &App, p: &[u8]) -> Option<&'static str> {
     match p {
-        [4, 5, ..] if !app.set.wx_region() => Some("US/CA only"), // WX-3
+        [4, 4, ..] if !app.set.wx_region() => Some("US/CA only"), // WX-3
+        [5, 5, 8] if app.aprs_cfg().position_format() == 1 => Some("Compressed reports carry no status"), // 0 5 5 8
         [5, 6, 1] if app.set.kiss_on() => app.kiss_holds_aprs(), // KISS-10 (0 5 3 stays open: it turns KISS off)
         [8, 8, 5] if !app.radio.tx_built => Some("not in this build"), // TX-48
         [8, 8, 5] if app.remote_in => Some("on the radio only"), // TX-48: never the link's (LINK-19)
+        [9, 2, 4] | [9, 2, 5] if app.remote_in => Some("on the radio only"),
         _ => None,
     }
 }
@@ -414,7 +477,7 @@ enum Kind {
     /// Two values (Off/On, or the two names given): any knob step flips it.
     Flip(&'static [&'static str; 2]),
     /// One of a list's values, round and round.
-    Pick(&'static [&'static str]),
+    Pick(&'static ferrite_core::strtab::List),
     /// 0 to n - 1, round and round, shown by the function.
     Round(u8, fn(u8, &mut Buf<24>)),
     /// lo to hi in steps, stopping at the ends, shown by the function.
@@ -424,36 +487,91 @@ enum Kind {
     Special,
 }
 
-/// One setting: its menu path (a 0 ends a two-number path), whether the terminal's `set` and `dump` take it
-/// (TERM-12, TERM-13), how it behaves, the `Settings` field it reads and writes as a number (a bool is 0 or 1),
+/// One setting: its menu path (a 0 ends a two-number path; the terminal's `set` and `dump` take every one,
+/// TERM-12, TERM-13), how it behaves, the `Settings` field it reads and writes as a number (a bool is 0 or 1),
 /// and what the Radio task is told after a change. Its default is the field's value in `Settings::DEFAULT`.
 #[derive(Clone, Copy)]
 pub(crate) struct Setting {
     path: [u8; 3],
-    term: bool,
     kind: Kind,
-    get: fn(&Settings) -> u8,
-    set: fn(&mut Settings, u8),
+    at: At,
     tell: Tell,
+}
+
+/// Where a [`Setting`]'s number lives in `Settings` (ferrite#470: an offset, not two closures a row).
+#[derive(Clone, Copy)]
+enum At {
+    /// A `u8` field, at this offset ([`core::mem::offset_of!`]; `field!` checks its type).
+    Byte(u16),
+    /// A `bool` field, at this offset: read as 0 or 1, written as `v != 0`.
+    Bool(u16),
+    /// GPS-1: Off, Auto, On in menu order (stored 0, 2, 1: the old on/off byte reads as it was, GPS-1.4).
+    Gps,
+    /// A `Kind::Special` row: nothing here.
+    None,
 }
 
 impl Setting {
     fn path(&self) -> &[u8] {
         &self.path[..if self.path[2] == 0 { 2 } else { 3 }]
     }
+
+    /// The setting's number in `s` (a bool is 0 or 1).
+    #[inline(never)]
+    fn get(&self, s: &Settings) -> u8 {
+        match self.at {
+            // SAFETY: `field!` made the offset with `offset_of!` from a `u8` or `bool` field of `Settings`, so it
+            // is in bounds and the byte there is initialized; a bool's byte is 0 or 1.
+            At::Byte(o) | At::Bool(o) => unsafe { *(s as *const Settings as *const u8).add(o as usize) },
+            At::Gps => crate::settings::GPS_ORDER.iter().position(|&m| m == s.gps).unwrap_or(1) as u8,
+            At::None => 0,
+        }
+    }
+
+    /// Sets the number (a bool: `v != 0`).
+    #[inline(never)]
+    fn set(&self, s: &mut Settings, v: u8) {
+        let p = s as *mut Settings as *mut u8;
+        match self.at {
+            // SAFETY: as in `get`; a `u8` field takes any byte, a `bool` field only 0 or 1, as written here.
+            At::Byte(o) => unsafe { *p.add(o as usize) = v },
+            At::Bool(o) => unsafe { *p.add(o as usize) = (v != 0) as u8 },
+            At::Gps => s.gps = crate::settings::GPS_ORDER[v as usize % 3],
+            At::None => {}
+        }
+    }
+}
+
+/// A `Kind::Pick` of a list.
+macro_rules! pick {
+    ($l:expr) => {
+        Kind::Pick(&$l)
+    };
 }
 
 /// A `Setting` for a field: `field!(scan_tx: bool, ...)` or `field!(theme: u8, ...)`.
+/// The field's type is checked (a `bool` or a `u8`, as written), so the offset is one byte of that type.
 macro_rules! field {
     ($path:expr, $f:ident: bool, $kind:expr, $tell:ident) => {
-        Setting { path: $path, term: true, kind: $kind, get: |s| s.$f as u8, set: |s, v| s.$f = v != 0, tell: Tell::$tell }
+        Setting { path: $path, kind: $kind, at: At::Bool(offset!($f: bool)), tell: Tell::$tell }
     };
     ($path:expr, $f:ident: u8, $kind:expr, $tell:ident) => {
-        Setting { path: $path, term: true, kind: $kind, get: |s| s.$f, set: |s, v| s.$f = v, tell: Tell::$tell }
+        Setting { path: $path, kind: $kind, at: At::Byte(offset!($f: u8)), tell: Tell::$tell }
     };
     ($path:expr, special) => {
-        Setting { path: $path, term: true, kind: Kind::Special, get: |_| 0, set: |_, _| {}, tell: Tell::Nothing }
+        Setting { path: $path, kind: Kind::Special, at: At::None, tell: Tell::Nothing }
     };
+}
+
+/// A `Settings` field's offset, once its type is checked as `$t`.
+macro_rules! offset {
+    ($f:ident: $t:ty) => {{
+        const fn _is(s: &Settings) -> &$t {
+            &s.$f
+        }
+        const _: () = assert!(core::mem::offset_of!(Settings, $f) <= u16::MAX as usize);
+        core::mem::offset_of!(Settings, $f) as u16
+    }};
 }
 
 /// Every value each setting can show, with its menu path (tests: the menus' widths).
@@ -465,7 +583,7 @@ pub(crate) fn all_values() -> std::vec::Vec<([u8; 3], std::vec::Vec<std::string:
         .map(|st| {
             let v: std::vec::Vec<std::string::String> = match st.kind {
                 Kind::Flip(l) => l.iter().map(|x| std::string::String::from(*x)).collect(),
-                Kind::Pick(l) => l.iter().map(|x| std::string::String::from(*x)).collect(),
+                Kind::Pick(l) => l.iter().map(std::string::String::from).collect(),
                 Kind::Round(n, f) => (0..n).map(|i| { let mut b = Buf::new(); f(i, &mut b); text(&b) }).collect(),
                 Kind::Level(lo, hi, step, f) => (lo..=hi).step_by(step.max(1) as usize).map(|i| { let mut b = Buf::new(); f(i, &mut b); text(&b) }).collect(),
                 _ => std::vec::Vec::new(),
@@ -479,32 +597,31 @@ pub(crate) fn all_values() -> std::vec::Vec<([u8; 3], std::vec::Vec<std::string:
 /// that change only on the radio: PIN, region, Extend TX), and for most of them all the menu needs. A new
 /// setting is one row here (and its field, default and place in `persist.rs`).
 #[cfg_attr(target_os = "none", link_section = ".slow_rodata")]
-static SETTINGS: [Setting; 99 + cfg!(feature = "bench") as usize] = [
+static SETTINGS: [Setting; 102 + cfg!(feature = "bench") as usize - BRINGUP as usize] = [
     field!([1, 1, 0], special),
     field!([1, 2, 0], special),
     field!([1, 3, 0], scan_prio: u8, Kind::Round(SCAN_PRIOS, prio_text), Nothing),
-    field!([1, 6, 1], pause_time: u8, Kind::Pick(&crate::settings::PAUSE_TIME_NAMES), Nothing),
+    field!([1, 6, 1], pause_time: u8, pick!(crate::settings::PAUSE_TIME_NAMES), Nothing),
     field!([1, 6, 2], scan_down: bool, Kind::Flip(&["Up", "Down"]), Nothing),
     field!([1, 6, 3], scan_tx: bool, Kind::Flip(&ON_OFF), ScanTx),
     field!([1, 6, 4], scan_return_hit: bool, Kind::Flip(&["Start", "Last hit"]), Nothing),
-    field!([2, 4, 0], ch_display: u8, Kind::Pick(&crate::settings::CHANNEL_DISPLAY), Nothing),
-    field!([2, 5, 0], local: u8, Kind::Pick(&crate::local::RANGES), Nothing), // CHAN-34
-    field!([2, 6, 1], fm_step: u8, Kind::Round(FM_STEPS.len() as u8, fm_step_text), SiOpts),
-    field!([2, 6, 2], fm_agc: u8, Kind::Round(crate::settings::AGC_MAX + 1, agc_text), SiOpts),
-    field!([2, 6, 3], fm_monitor: bool, Kind::Flip(&ON_OFF), Nothing),
-    field!([2, 6, 4], fm_sleep: u8, Kind::Round(SLEEP_TIMES.len() as u8, sleep_text), Nothing),
+    field!([1, 6, 5], roles: bool, Kind::Flip(&ON_OFF), Nothing), // Lodestone M1: slot roles
+    field!([2, 4, 0], ch_display: u8, pick!(crate::settings::CHANNEL_DISPLAY), Nothing),
+    field!([2, 5, 1], fm_step: u8, Kind::Round(FM_STEPS.len() as u8, fm_step_text), SiOpts),
+    field!([2, 5, 2], fm_agc: u8, Kind::Round(crate::settings::AGC_MAX + 1, agc_text), SiOpts),
+    field!([2, 5, 3], fm_monitor: bool, Kind::Flip(&ON_OFF), Nothing),
+    field!([2, 5, 4], fm_sleep: u8, Kind::Round(SLEEP_TIMES.len() as u8, sleep_text), Nothing),
     field!([3, 1, 1], scope_bars: u8, Kind::Round(SCOPE_BAR_COUNTS.len() as u8, bars_text), Nothing),
     field!([3, 1, 2], scope_step: u8, Kind::Round(crate::slot::STEPS.len() as u8, scope_step_text), Nothing),
     field!([3, 1, 3], special),
-    field!([3, 1, 4], scope_trig: u8, Kind::Pick(&SCOPE_TRIGGERS), Nothing),
+    field!([3, 1, 4], scope_trig: u8, pick!(SCOPE_TRIGGERS), Nothing),
     field!([3, 1, 5], scope_wf: bool, Kind::Flip(&ON_OFF), Nothing),
-    field!([4, 2, 2], special), // DEC-20: Decode is Pager mode
-    field!([4, 2, 3], special),
-    field!([4, 2, 4], special),
-    field!([4, 2, 5], pocsag_fast: u8, Kind::Pick(&crate::settings::PAGER_SPEEDS), Nothing), // DEC-23
-    field!([4, 3, 0], dtmf_rx: bool, Kind::Flip(&ON_OFF), Nothing), // DEC-6
-    field!([4, 4, 0], popups: bool, Kind::Flip(&ON_OFF), Nothing),
-    field!([4, 5, 1], same: bool, Kind::Flip(&ON_OFF), Nothing),
+    field!([4, 2, 0], dtmf_rx: bool, Kind::Flip(&ON_OFF), Nothing), // DEC-6
+    field!([4, 3, 0], popups: bool, Kind::Flip(&ON_OFF), Nothing),
+    field!([4, 4, 1], same: bool, Kind::Flip(&ON_OFF), Nothing),
+    field!([4, 6, 0], sstv_watch: bool, Kind::Flip(&ON_OFF), Nothing),
+    #[cfg(not(all(feature = "bringup", target_os = "none")))]
+    field!([4, 1, 0], sstv_profile: u8, pick!(crate::sstv::PROFILE_NAMES), Nothing), // M4
     field!([5, 3, 0], special),
     field!([5, 4, 0], special), // MENU-31: typed as a frequency
     field!([5, 5, 1], special), // APRS-30
@@ -512,7 +629,8 @@ static SETTINGS: [Setting; 99 + cfg!(feature = "bench") as usize] = [
     field!([5, 5, 3], special), // APRS-50: the comment
     field!([5, 5, 4], special), // APRS-31
     field!([5, 5, 6], special), // APRS-51: ambiguity
-    field!([5, 5, 7], special), // APRS-52: Mic-E
+    field!([5, 5, 7], special), // 0 5 5 7: the position format
+    field!([5, 5, 8], special), // APRS-52: Mic-E status
     field!([5, 6, 1], special),
     field!([5, 6, 2], special),
     field!([5, 6, 3], special),
@@ -521,76 +639,73 @@ static SETTINGS: [Setting; 99 + cfg!(feature = "bench") as usize] = [
     field!([5, 7, 1], special),
     field!([5, 7, 2], special),
     field!([5, 7, 3], special),
+    field!([5, 7, 4], special),
+    field!([5, 7, 5], special),
     field!([5, 8, 0], special), // KISS-6.1: the port; KISS itself is 0 5 3's
     field!([5, 9, 1], special),
     field!([5, 9, 2], special),
     field!([5, 9, 3], special), // APRS-48: TX delay
-    field!([5, 9, 4], special), // APRS-49: TX level
+    field!([5, 9, 4], special), // APRS-49: Deviation
     field!([5, 9, 5], special), // APRS-45
     field!([5, 9, 6], aprs_mute: bool, Kind::Flip(&ON_OFF), AprsMute), // APRS-2
-    field!([5, 9, 7], aprs_share: u8, Kind::Pick(&crate::settings::APRS_SHARE), Nothing), // WATCH-17.3
+    field!([5, 9, 7], aprs_share: u8, pick!(crate::settings::APRS_SHARE), Nothing), // WATCH-17.3
     field!([5, 9, 8], decode_log: bool, Kind::Flip(&ON_OFF), Nothing), // APRS-56
     field!([5, 9, 9], special), // APRS-57: auto reply's page
     // GPS-1: Off, Auto, On in menu order (stored 0, 2, 1: the old on/off byte reads as it was, GPS-1.4)
-    Setting {
-        path: [6, 1, 0],
-        term: true,
-        kind: Kind::Pick(&crate::settings::GPS_MODES),
-        get: |s| crate::settings::GPS_ORDER.iter().position(|&m| m == s.gps).unwrap_or(1) as u8,
-        set: |s, v| s.gps = crate::settings::GPS_ORDER[v as usize % 3],
-        tell: Tell::Nothing,
-    },
-    field!([6, 3, 0], coord_fmt: u8, Kind::Pick(&COORD_FORMATS), Nothing),
-    field!([6, 4, 0], units: u8, Kind::Pick(&UNITS), Nothing),
+    Setting { path: [6, 1, 0], kind: pick!(crate::settings::GPS_MODES), at: At::Gps, tell: Tell::Nothing },
+    field!([6, 3, 0], coord_fmt: u8, pick!(COORD_FORMATS), Nothing),
+    field!([6, 4, 0], units: u8, pick!(UNITS), Nothing),
     field!([6, 5, 0], tz: u8, Kind::Round(TIME_ZONES.len() as u8, zone_text), Nothing),
-    field!([6, 6, 0], special),
-    field!([6, 8, 0], gps_rxtx: u8, Kind::Pick(&GPS_RXTX), Nothing),
-    field!([7, 1, 0], theme: u8, Kind::Pick(&THEMES), Nothing),
-    field!([7, 2, 0], layout: u8, Kind::Pick(&LAYOUTS), Nothing),
+    field!([6, 6, 1], special),
+    field!([6, 8, 0], gps_rxtx: u8, pick!(GPS_RXTX), Nothing),
+    field!([7, 1, 0], theme: u8, pick!(THEMES), Nothing),
+    field!([7, 2, 0], layout: u8, pick!(LAYOUTS), Nothing),
     field!([7, 3, 1], smeter_dbm: bool, Kind::Flip(&["Bars", "dBm"]), Nothing),
-    field!([7, 3, 2], pon: u8, Kind::Pick(&POWER_ON), Nothing),
+    field!([7, 3, 5], peak_hold: bool, Kind::Flip(&["Off", "On"]), Nothing), // 0 7 3 5: the receive meter's peak marker
+    field!([7, 3, 2], pon: u8, pick!(POWER_ON), Nothing),
     field!([7, 3, 3], boot_card: bool, Kind::Flip(&BOOT_SCREENS), Nothing),
+    field!([7, 3, 4], theme_hue: u8, pick!(ferrite_ui::theme::HUES), Nothing),
     field!([7, 4, 1], backlight: u8, Kind::Round(BACKLIGHT_TIMES.len() as u8, backlight_text), Nothing),
     field!([7, 4, 2], special),
     field!([7, 4, 3], tx_light: bool, Kind::Flip(&ON_OFF), Nothing),
-    field!([7, 4, 4], wake_on: u8, Kind::Pick(&WAKE_ON), Nothing),
-    field!([7, 4, 5], keypad_light: u8, Kind::Pick(&KEYPAD_LIGHTS), Nothing),
+    field!([7, 4, 4], wake_on: u8, pick!(WAKE_ON), Nothing),
+    field!([7, 4, 5], keypad_light: u8, pick!(KEYPAD_LIGHTS), Nothing),
     field!([7, 5, 1], key_beep: bool, Kind::Flip(&ON_OFF), Nothing),
     field!([7, 5, 2], beep_vol: u8, Kind::Level(1, 3, 1, beep_vol_text), BeepVol),
     field!([7, 5, 3], alert_tones: bool, Kind::Flip(&ON_OFF), Nothing),
     field!([7, 5, 4], arrival_tone: bool, Kind::Flip(&ON_OFF), Nothing),
     field!([7, 5, 5], special), // APRS-6.1
-    field!([7, 5, 6], msg_vol: u8, Kind::Pick(&ferrite_core::tonegen::CHIME_VOLUMES), MsgVol),
-    field!([7, 6, 0], leds: u8, Kind::Pick(&LED_MODES), Nothing),
+    field!([7, 5, 6], msg_vol: u8, pick!(ferrite_core::tonegen::CHIME_VOLUMES), MsgVol),
+    field!([7, 6, 0], leds: u8, pick!(LED_MODES), Nothing),
     field!([7, 7, 1], special),
     field!([7, 7, 2], special), // PWR-24: it acts (in or out) as it changes
     field!([7, 7, 3], lpm_below: u8, Kind::Level(10, 40, 10, pct_text), Nothing),
     field!([7, 8, 0], auto_off: u8, Kind::Round(AUTO_OFF_TIMES.len() as u8, auto_off_text), Nothing),
-    field!([7, 9, 0], menu_timeout: u8, Kind::Pick(&crate::settings::MENU_TIMEOUT_NAMES), Nothing),
+    field!([7, 9, 0], menu_timeout: u8, pick!(crate::settings::MENU_TIMEOUT_NAMES), Nothing),
     field!([8, 1, 0], tx_timeout: u8, Kind::Level(1, 20, 1, tx_timeout_text), TxTimeout),
     field!([8, 2, 1], vox: bool, Kind::Flip(&ON_OFF), Vox),
     field!([8, 2, 2], vox_level: u8, Kind::Level(1, 9, 1, vox_level_text), Vox),
     field!([8, 2, 3], vox_tail: u8, Kind::Round(VOX_TAILS.len() as u8, vox_tail_text), Vox),
     field!([8, 3, 0], mic_gain: u8, Kind::Level(1, ferrite_core::vox::MIC_MAX, 1, mic_gain_text), MicGain),
-    field!([8, 4, 0], end_tone: u8, Kind::Pick(&END_TONE_NAMES), SlotTones),
+    field!([8, 4, 0], end_tone: u8, pick!(END_TONE_NAMES), SlotTones),
     // 50-200 ms in 10 ms steps (DTMF-3)
     field!([8, 5, 3], dtmf_ms: u8, Kind::Level(50, 200, 10, dtmf_ms_text), TxTones),
     field!([8, 5, 4], dtmf_sidetone: bool, Kind::Flip(&ON_OFF), TxTones),
     // 0-1000 ms in 50 ms steps (DTMF-3)
     field!([8, 5, 5], dtmf_delay: u8, Kind::Level(0, 100, 5, dtmf_delay_text), TxTones),
-    field!([8, 6, 2], cw_id: u8, Kind::Pick(&CW_ID_MODES), TxTones),
+    field!([8, 6, 2], cw_id: u8, pick!(CW_ID_MODES), TxTones),
     field!([8, 7, 0], busy_default: bool, Kind::Flip(&ON_OFF), BusyDefault),
     field!([8, 8, 1], special),
-    field!([8, 8, 2], tail_mode: u8, Kind::Pick(&TAIL_MODES), SlotTones),
-    field!([8, 8, 3], tail_phase: u8, Kind::Pick(&TAIL_PHASES), TxTones),
+    field!([8, 8, 2], tail_mode: u8, pick!(TAIL_MODES), SlotTones),
+    field!([8, 8, 3], tail_phase: u8, pick!(TAIL_PHASES), TxTones),
     field!([9, 1, 1], auto_lock: u8, Kind::Round(AUTO_LOCK_TIMES.len() as u8, auto_lock_text), Nothing), // KEY-20
     field!([9, 2, 1], bt: bool, Kind::Flip(&ON_OFF), Nothing),
-    field!([9, 2, 3], cable_port: u8, Kind::Pick(&CABLE_PORTS), Nothing),
+    field!([9, 2, 3], cable_port: u8, pick!(CABLE_PORTS), Nothing),
     field!([9, 5, 0], sq_soft: bool, Kind::Flip(&["Chip", "Software"]), Nothing), // SQL-18.3, SQL-18.7: Chip first, the default
-    field!([9, 9, 3], term_colour: bool, Kind::Flip(&ON_OFF), Nothing),
-    field!([9, 9, 4], mcu_fixed: bool, Kind::Flip(&["Dynamic", "Fixed"]), Nothing), // PWR-26.5
+    field!([9, 8, 3], term_colour: bool, Kind::Flip(&ON_OFF), Nothing),
+    field!([9, 8, 4], mcu_fixed: bool, Kind::Flip(&["Dynamic", "Fixed"]), Nothing), // PWR-26.5
     #[cfg(feature = "bench")]
-    field!([9, 9, 5], cable_log: bool, Kind::Flip(&ON_OFF), Nothing), // TERM-28: bench builds only
+    field!([9, 8, 5], cable_log: bool, Kind::Flip(&ON_OFF), Nothing), // TERM-28: bench builds only
 ];
 
 fn row(p: &[u8]) -> Option<&'static Setting> {
@@ -599,7 +714,7 @@ fn row(p: &[u8]) -> Option<&'static Setting> {
 
 /// The settings the terminal's `set` takes and `dump` writes, in menu order (TERM-12, TERM-13).
 pub(crate) fn settable() -> impl Iterator<Item = &'static [u8]> + Clone {
-    SETTINGS.iter().filter(|r| r.term).map(|r| r.path())
+    SETTINGS.iter().map(|r| r.path())
 }
 
 /// VOX-10: what the knob shows (and the terminal and link say) when CW ID is turned on with no callsign.
@@ -616,7 +731,7 @@ pub(crate) fn refusal(app: &App, p: &[u8]) -> Option<&'static str> {
 
 /// Whether the terminal's `set` takes this path.
 pub(crate) fn is_settable(p: &[u8]) -> bool {
-    row(p).is_some_and(|r| r.term)
+    row(p).is_some()
 }
 
 fn tell(app: &mut App, t: Tell) {
@@ -723,9 +838,75 @@ fn dtmf_delay_text(v: u8, b: &mut Buf<24>) {
     let _ = uwrite!(b, "{} ms", v.min(100) as u32 * 10);
 }
 
+/// The value of an APRS row (0 5 3, 0 5 4, 0 5 6, 0 5 7, 0 5 8), and whether it differs from its default.
+fn aprs_row(app: &App, x: u8, b: &mut Buf<24>) -> bool {
+    let s = &app.set;
+    let pick = |b: &mut Buf<24>, l: &[&str], i: u8| b.set(l[i as usize % l.len()].as_bytes());
+    match x {
+        3 => {
+            // APRS-29.2: Off, Tracker, On or KISS
+            pick(b, &crate::settings::APRS_MODES, s.aprs_select());
+            s.aprs_select() != 0
+        }
+        4 => {
+            b.set(crate::slot::mhz3(app.aprs_freq()).as_bytes());
+            app.aprs_cfg().f5k != 0
+        }
+        // APRS-24.1: the Beacon row of the APRS menu shows the mode too, as Digipeat's shows its own (it said "Off"
+        // whatever the mode was: ferrite#101, a radio held by timed beacons with every row reading Off)
+        6 => {
+            app.beacon_mode_text(b);
+            app.aprs_cfg().beacon != 0
+        }
+        7 => {
+            let mode = app.digi_mode();
+            pick(b, &crate::aprs::DIGI_MODES, mode);
+            mode != 0
+        }
+        _ => {
+            // KISS-6.1: the port 0 5 3's KISS uses
+            pick(b, &crate::settings::KISS_VIA, s.kiss_port_kept() - 1);
+            s.kiss_port_kept() != Settings::DEFAULT.kiss_via
+        }
+    }
+}
+
 /// The live value of a wired setting, and whether it differs from its default (MENU-12): the special cases by
 /// name, the rest from [`SETTINGS`].
 pub(crate) fn wired(app: &App, dev: &Device, p: &[u8], b: &mut Buf<24>) -> Option<bool> {
+    if p.is_empty() || p == [6, 6, 2] {
+        let now = app.sat_now();
+        let show_date = if p.is_empty() {
+            match dev.clock_min {
+                None => {
+                    b.set(b"Not set");
+                    false
+                }
+                Some(_) => {
+                    b.set(if app.clock_by_gps() { b"From GPS".as_slice() } else { b"Set by hand".as_slice() });
+                    if now.is_some() {
+                        b.push_byte(b',');
+                        b.push_byte(b' ');
+                    }
+                    true
+                }
+            }
+        } else {
+            b.clear();
+            if now.is_none() {
+                b.set(b"--");
+                false
+            } else {
+                true
+            }
+        };
+        if show_date {
+            if let Some(utc) = now {
+                crate::gpsdata::push_local_date(b, utc, app.set.tz);
+            }
+        }
+        return Some(false);
+    }
     let s = &app.set;
     let pick = |b: &mut Buf<24>, l: &[&str], i: u8| b.set(l[i as usize % l.len()].as_bytes());
     let d = match p {
@@ -750,7 +931,7 @@ pub(crate) fn wired(app: &App, dev: &Device, p: &[u8], b: &mut Buf<24>) -> Optio
             }
             s.fixed_on
         }
-        [4, 5, 2] => {
+        [4, 4, 2] => {
             let n = s.same_codes.iter().filter(|&&c| c != 0).count();
             if n == 0 {
                 b.set(b"None");
@@ -759,7 +940,8 @@ pub(crate) fn wired(app: &App, dev: &Device, p: &[u8], b: &mut Buf<24>) -> Optio
             }
             n != 0
         }
-        [6, 6] => {
+        [6, 6] => return wired(app, dev, &[6, 6, 1], b),
+        [6, 6, 1] => {
             pick(b, &CLOCKS, s.clock);
             if s.clock_gps {
                 b.push(b", GPS");
@@ -767,7 +949,7 @@ pub(crate) fn wired(app: &App, dev: &Device, p: &[u8], b: &mut Buf<24>) -> Optio
             s.clock != 0 || !s.clock_gps
         }
         [7, 3, 2] => {
-            pick(b, &POWER_ON, s.pon);
+            b.set(POWER_ON.at(s.pon as usize % POWER_ON.len()).as_bytes());
             if s.pon == 2 && !s.pon_text.is_empty() {
                 b.set(s.pon_text.as_bytes());
             }
@@ -798,6 +980,10 @@ pub(crate) fn wired(app: &App, dev: &Device, p: &[u8], b: &mut Buf<24>) -> Optio
             pick(b, &ON_OFF, app.dry_tx() as u8);
             app.dry_tx()
         }
+        [9, 2, 5] => {
+            pick(b, &ON_OFF, s.remote_keys as u8);
+            s.remote_keys
+        }
         [9, 4] => {
             b.set(s.region_name().as_bytes());
             false
@@ -815,22 +1001,11 @@ pub(crate) fn wired(app: &App, dev: &Device, p: &[u8], b: &mut Buf<24>) -> Optio
             let _ = uwrite!(b, "{}.{} ms", d / 10, d % 10);
             s.scope_dwell != 100
         }
-        [5, 3] => {
-            // APRS-29.2: Off, Tracker, On or KISS
-            pick(b, &crate::settings::APRS_MODES, s.aprs_select());
-            s.aprs_select() != 0
-        }
-        [5, 8] => {
-            // KISS-6.1: the port 0 5 3's KISS uses
-            pick(b, &crate::settings::KISS_VIA, s.kiss_port_kept() - 1);
-            s.kiss_port_kept() != Settings::DEFAULT.kiss_via
-        }
         // APRS-24.1: the Beacon row of the APRS menu shows the mode too, as Digipeat's shows its own (it said "Off"
         // whatever the mode was: ferrite#101, a radio held by timed beacons with every row reading Off)
-        [5, 6] | [5, 6, 1] => {
-            app.beacon_mode_text(b);
-            app.aprs_cfg().beacon != 0
-        }
+        // The APRS menu's rows (one arm, so the compiler makes no jump table of this match: the stack analyzer follows
+        // only the table form it can read, and this one's base register depends on what the build hoists before it)
+        [5, 3 | 4 | 6 | 7 | 8] | [5, 6 | 7, 1] => aprs_row(app, p[1], b),
         [5, 5, 1] => {
             // APRS-30: the number and its conventional name
             let n = app.aprs_cfg().ssid;
@@ -870,9 +1045,15 @@ pub(crate) fn wired(app: &App, dev: &Device, p: &[u8], b: &mut Buf<24>) -> Optio
             b.set(if on { b"On" } else { b"Off" });
             on
         }
-        [5, 7] | [5, 7, 1] => {
-            pick(b, &ON_OFF, app.aprs_cfg().digi_on() as u8);
-            app.aprs_cfg().digi_on()
+        [5, 7, 4] => {
+            let one = app.aprs_cfg().digi & crate::aprs::DIGI_CAP1 != 0;
+            b.set(if one { b"1" } else { b"2" });
+            one
+        }
+        [5, 7, 5] => {
+            let viscous = app.aprs_cfg().digi & crate::aprs::DIGI_VISCOUS != 0;
+            pick(b, &ON_OFF, viscous as u8);
+            viscous
         }
         [5, 7, 2] => {
             pick(b, &crate::aprs::DIGI_ALIASES, app.aprs_cfg().digi_mycall() as u8);
@@ -881,10 +1062,6 @@ pub(crate) fn wired(app: &App, dev: &Device, p: &[u8], b: &mut Buf<24>) -> Optio
         [5, 7, 3] => {
             let _ = uwrite!(b, "{} s", app.aprs_cfg().digi_wait_s());
             app.aprs_cfg().digi_wait_s() != 0
-        }
-        [5, 4] => {
-            b.set(crate::slot::mhz3(app.aprs_freq()).as_bytes());
-            app.aprs_cfg().f5k != 0
         }
         [7, 5, 5] => {
             pick(b, &ferrite_core::tonegen::CHIME_NAMES, app.aprs_cfg().sound);
@@ -913,6 +1090,10 @@ pub(crate) fn wired(app: &App, dev: &Device, p: &[u8], b: &mut Buf<24>) -> Optio
             app.aprs_cfg().ambiguity != 0
         }
         [5, 5, 7] => {
+            pick(b, &crate::aprs::POSITION_FORMAT_NAMES, app.aprs_cfg().position_format());
+            app.aprs_cfg().position_format() != 0
+        }
+        [5, 5, 8] => {
             pick(b, &crate::aprs::MIC_E_NAMES, app.aprs_cfg().mic_e);
             app.aprs_cfg().mic_e != 0
         }
@@ -933,7 +1114,7 @@ pub(crate) fn wired(app: &App, dev: &Device, p: &[u8], b: &mut Buf<24>) -> Optio
         [8, 2] => return wired(app, dev, &[8, 2, 1], b),
         // MENU-12.1 (ferrite#135): these showed the table's text whatever the setting
         [3, 1] => return wired(app, dev, &[3, 1, 1], b),
-        [4, 5] => return wired(app, dev, &[4, 5, 1], b),
+        [4, 4] => return wired(app, dev, &[4, 4, 1], b),
         [7, 3] => return wired(app, dev, &[7, 3, 1], b),
         [7, 5] => return wired(app, dev, &[7, 5, 1], b),
         [8, 5] => return wired(app, dev, &[8, 5, 3], b), // Dialer and Memories have no value: the speed
@@ -952,43 +1133,38 @@ pub(crate) fn wired(app: &App, dev: &Device, p: &[u8], b: &mut Buf<24>) -> Optio
             }
             s.auto_lock != 0
         }
-        // 0 4 2 (DEC-4, DEC-18): the row in the group shows the frequency while decoding, else Off.
-        [4, 2] => {
-            if s.pocsag_on {
-                b.set(crate::slot::mhz3(s.pocsag_freq).as_bytes());
-            } else {
-                b.set(b"Off");
-            }
-            s.pocsag_on
-        }
-        [4, 2, 1] => {
-            // DEC-22: the unread pages
-            if app.pages_unread > 0 {
-                let _ = uwrite!(b, "{} new", app.pages_unread);
-            }
-            false
-        }
-        [4, 2, 2] => {
-            pick(b, &ON_OFF, s.pocsag_on as u8);
-            s.pocsag_on
-        }
-        [4, 2, 3] => {
-            b.set(crate::slot::mhz3(s.pocsag_freq).as_bytes());
-            s.pocsag_freq != Settings::DEFAULT.pocsag_freq
-        }
-        [4, 2, 4] => {
-            if s.pocsag_cap == 0 {
-                b.set(b"None");
-            } else {
-                let _ = uwrite!(b, "{}", s.pocsag_cap);
-            }
-            s.pocsag_cap != 0
-        }
         [9, 2] => {
-            b.set(if dev.bt { b"BT connected".as_slice() } else if s.bt { b"BT on" } else { b"BT off" });
-            s.bt
+            match app.cat_port() {
+                crate::cat::CatPort::Cable => {
+                    b.set(b"CAT cable");
+                    true
+                }
+                crate::cat::CatPort::Bt => {
+                    b.set(b"CAT BT");
+                    true
+                }
+                crate::cat::CatPort::Off => {
+                    b.set(if dev.bt { b"BT connected".as_slice() } else if s.bt { b"BT on" } else { b"BT off" });
+                    s.bt
+                }
+            }
         }
-        [9, 9, 2] => {
+        [9, 2, 4] => {
+            let c = app.cat_port();
+            let label = crate::cat::CAT_PORTS[c as usize];
+            b.clear();
+            if c == crate::cat::CatPort::Off {
+                b.set(label.as_bytes());
+                false
+            } else if dev.link.cat_rem_s > 0 {
+                let _ = uwrite!(b, "{} {}s", label, dev.link.cat_rem_s);
+                true
+            } else {
+                b.set(label.as_bytes());
+                true
+            }
+        }
+        [9, 8, 2] => {
             b.set(cal_text(dev.selftest.cal).as_bytes());
             false
         }
@@ -1013,24 +1189,40 @@ pub(crate) fn wired(app: &App, dev: &Device, p: &[u8], b: &mut Buf<24>) -> Optio
             b.set(if s.pin_len > 0 { b"Set" } else { b"None" });
             s.pin_len > 0
         }
+        [7, 3, 4] => {
+            let hues = ferrite_ui::theme::HUES;
+            b.set(hues.at(s.theme_hue as usize % hues.len()).as_bytes());
+            s.theme_hue != 0
+        }
         _ => {
             let r = row(p)?;
-            let v = (r.get)(s);
+            let v = r.get(s);
             match r.kind {
                 Kind::Flip(l) => pick(b, l, v),
-                Kind::Pick(l) => pick(b, l, v),
+                Kind::Pick(l) => b.set(l.at(v as usize % l.len()).as_bytes()),
                 Kind::Round(_, text) | Kind::Level(_, _, _, text) => text(v, b),
                 Kind::Special => return None,
             }
-            v != (r.get)(&Settings::DEFAULT)
+            v != r.get(&Settings::DEFAULT)
         }
     };
     Some(d)
 }
 
+/// Settings that arm or widen transmit: automatic beacons and APRS, After voice, the digipeater, KISS, VOX, Scan TX,
+/// the region and Extend TX. A remote key never changes them ([`App::remote_tx_refused`]), and the terminal and the
+/// link's `set` take them only to Off while Remote keys is off.
+pub(crate) fn arms_tx(p: &[u8]) -> bool {
+    matches!(p, [5, 6, 1] | [5, 6, 2] | [5, 3] | [5, 7, 1] | [5, 7, 2] | [5, 8] | [8, 2, 1] | [1, 6, 3] | [9, 4] | [8, 8, 4])
+}
+
 /// The knob or ◀▶ on a wired setting (MENU-16); false if it isn't changeable here. The special cases by name,
 /// the rest from [`SETTINGS`].
 pub(crate) fn change(app: &mut App, p: &[u8], d: i32) -> bool {
+    if app.remote_in && arms_tx(p) {
+        app.remote_tx_refused();
+        return false;
+    }
     let s = &mut app.set;
     match p {
         [1, 1] => app.change(Item::Watch, d),
@@ -1048,7 +1240,7 @@ pub(crate) fn change(app: &mut App, p: &[u8], d: i32) -> bool {
             let i = ORDER.iter().position(|&m| m == s.lpm).unwrap_or(0) as u8;
             app.set_lpm_mode(ORDER[cycle(i, d, LPM_MODES.len()) as usize]);
         }
-        [6, 6] => {
+        [6, 6, 1] => {
             // 24 h + GPS, 24 h, 12 h + GPS, 12 h
             let v = cycle(s.clock.min(1) * 2 + !s.clock_gps as u8, d, 4);
             (s.clock, s.clock_gps) = (v / 2, v.is_multiple_of(2));
@@ -1096,12 +1288,30 @@ pub(crate) fn change(app: &mut App, p: &[u8], d: i32) -> bool {
         [5, 6, 4] => app.edit_aprs(d, |c, _| c.telemetry = !c.telemetry),
         [5, 6, 5] => app.edit_aprs(d, |c, d| c.text_every = cycle(c.text_every, d, 4)),
         [5, 9, 1] => app.edit_aprs(d, |c, d| c.path = c.path_step(d)),
-        [5, 7, 1] => app.edit_aprs(d, |c, _| c.digi ^= crate::aprs::DIGI_ON),
+        [5, 7, 1] => {
+            let count = if app.full_digi_available() { 3 } else { 2 };
+            let mode = cycle(app.digi_mode().min(count as u8 - 1), d, count);
+            if mode == 2 {
+                let next = app.aprs_cfg().digi | crate::aprs::DIGI_ON | crate::aprs::DIGI_FULL;
+                if app.digi_mode() == 2 {
+                    if !app.remote_in && app.full_digi_available() {
+                        super::confirm::ask(app, super::confirm::Ask::FullDigi(next));
+                    }
+                } else {
+                    app.local_digi_policy(next);
+                }
+            } else {
+                app.set_digi_mode(mode);
+            }
+        }
         [5, 7, 2] => app.edit_aprs(d, |c, _| c.digi ^= crate::aprs::DIGI_MYCALL),
         [5, 7, 3] => app.edit_aprs(d, |c, d| {
-            let w = cycle(c.digi_wait_s(), d, crate::aprs::DIGI_WAIT_MAX as usize + 1);
-            c.digi = c.digi & 0x0F | w << 4;
+            let min = (c.digi & crate::aprs::DIGI_VISCOUS != 0) as u8;
+            let w = min + cycle(c.digi_wait_s().saturating_sub(min), d, (crate::aprs::DIGI_WAIT_MAX - min + 1) as usize);
+            c.digi = c.digi & 0x8F | w << 4;
         }),
+        [5, 7, 4] => app.local_digi_policy(app.aprs_cfg().digi ^ crate::aprs::DIGI_CAP1),
+        [5, 7, 5] => app.local_digi_policy(app.aprs_cfg().digi ^ crate::aprs::DIGI_VISCOUS),
         [5, 4] => app.step_aprs_freq(d),
         [7, 5, 5] => {
             // APRS-6.1: each choice plays as it is picked
@@ -1109,10 +1319,34 @@ pub(crate) fn change(app: &mut App, p: &[u8], d: i32) -> bool {
             app.out.push(ferrite_core::msg::RadioCmd::Chime { sound: app.aprs.sound, level: app.set.msg_level() });
         }
         [5, 5, 2] => app.edit_aprs(d, |c, d| c.symbol = cycle(c.symbol, d, crate::aprs::SYMBOLS.len())),
-        // APRS-51: Exact, then 1-4 digits dropped, stopping at the ends
-        [5, 5, 6] => app.edit_aprs(d, |c, d| c.ambiguity = (c.ambiguity as i32 + d).clamp(0, 4) as u8),
-        // APRS-52: Off, then the seven statuses, stopping at the ends
-        [5, 5, 7] => app.edit_aprs(d, |c, d| c.mic_e = (c.mic_e as i32 + d).clamp(0, crate::aprs::MIC_E_NAMES.len() as i32 - 1) as u8),
+        // APRS-51: Exact, then 1-4 digits dropped, stopping at the ends.
+        // Compressed format cannot represent ambiguity; refuse to add ambiguity while compressed.
+        [5, 5, 6] => app.edit_aprs(d, |c, d| {
+            let next = (c.ambiguity as i32 + d).clamp(0, 4) as u8;
+            if next != 0 && c.position_format() == 1 { return; } // compressed cannot carry ambiguity
+            c.ambiguity = next;
+        }),
+        // 0 5 5 7: Uncompressed, Compressed, Mic-E. A step past a value it cannot take lands on the next it can:
+        // compressed needs an exact position. Mic-E seeds a status when it has none, and leaving it keeps the
+        // status dormant, so a walk of either row puts every value back where it started.
+        [5, 5, 7] => app.edit_aprs(d, |c, d| {
+            let mut v = c.position_format as i32;
+            for _ in 0..3 {
+                v = (v + d).clamp(0, 2);
+                let nv = v as u8;
+                if nv == 1 && !c.compressed_ok() { continue; } // compressed cannot carry ambiguity
+                if nv == 2 && c.mic_e == 0 { c.mic_e = 1; } // Mic-E needs a status
+                c.position_format = nv;
+                break;
+            }
+        }),
+        // APRS-52: Off, then the seven statuses, stopping at the ends; in Mic-E the status stays on (Off would
+        // leave no status to send), so the format row is the way out. Compressed carries no status at all.
+        [5, 5, 8] => app.edit_aprs(d, |c, d| {
+            if c.position_format() == 1 { return; }
+            let low = if c.position_format == crate::aprs::POS_FMT_MICE { 1 } else { 0 };
+            c.mic_e = (c.mic_e as i32 + d).clamp(low, crate::aprs::MIC_E_NAMES.len() as i32 - 1) as u8;
+        }),
         [5, 9, 3] => app.edit_aprs(d, |c, d| {
             c.txdelay = (c.txdelay_10ms() as i32 + d * 5).clamp(crate::aprs::TXDELAY_MIN as i32, crate::aprs::TXDELAY_MAX as i32) as u8;
         }),
@@ -1120,12 +1354,6 @@ pub(crate) fn change(app: &mut App, p: &[u8], d: i32) -> bool {
         [5, 9, 5] => app.edit_aprs(d, |c, d| c.fx25 = crate::aprs::FX25_CHECKS[cycle(c.fx25_index(), d, crate::aprs::FX25_CHECKS.len()) as usize]),
         // APRS-57: the knob turns auto reply on and off; OK opens its page
         [5, 9, 9] => app.edit_aprs(d, |c, _| c.reply ^= 1),
-        // 6.25 kHz steps across the VHF and UHF pager bands.
-        [4, 2, 2] => app.set_pager(!app.set.pocsag_on), // DEC-20
-        [4, 2, 3] => {
-            s.pocsag_freq = (s.pocsag_freq as i64 + d as i64 * 625).clamp(13_600_000, 52_000_000) as ferrite_core::freq::Freq10;
-            app.pager_retune();
-        }
         [7, 4, 2] => *s.brightness_mut() = (s.brightness() as i32 + d).clamp(1, 10) as u8, // DISP-16, DISP-23
         [8, 2] => return change(app, &[8, 2, 1], d),
         // VOX-10: CW ID needs a callsign
@@ -1134,6 +1362,16 @@ pub(crate) fn change(app: &mut App, p: &[u8], d: i32) -> bool {
         // TX-48: the radio's own keys only, never the link's remote keys (also greyed for them).
         [8, 8, 5] if !app.remote_in => app.set_dry_tx(!app.dry_tx()),
         [8, 8, 5] => return false,
+        [9, 2, 4] if !app.remote_in => {
+            let next = crate::cat::CatPort::from_u8(cycle(app.cat_port() as u8, d, 3));
+            if let Err(why) = app.set_cat_port(next) {
+                app.show_toast(b"CAT control", why.as_bytes(), false);
+                return false;
+            }
+        }
+        [9, 2, 4] => return false,
+        [9, 2, 5] if !app.remote_in => s.remote_keys = !s.remote_keys, // the next tick lets go of keys and PTT (remote_tick)
+        [9, 2, 5] => return false,
         [9, 3, 2] if !s.chan_only => app.set_chan_only(), // PIN-5: leaving is hold #
         [9, 3] | [9, 3, 1] => {
             let m = cycle(s.pin_mode, d, PIN_MODES.len());
@@ -1149,7 +1387,11 @@ pub(crate) fn change(app: &mut App, p: &[u8], d: i32) -> bool {
         }
         _ => {
             let Some(r) = row(p) else { return false };
-            let v = (r.get)(s);
+            if r.path == [7, 3, 4] {
+                s.theme_hue = cycle(s.theme_hue, d, ferrite_ui::theme::HUES.len());
+                return true;
+            }
+            let v = r.get(s);
             let v = match r.kind {
                 Kind::Flip(_) => (v == 0) as u8,
                 Kind::Pick(l) => cycle(v, d, l.len()),
@@ -1157,7 +1399,7 @@ pub(crate) fn change(app: &mut App, p: &[u8], d: i32) -> bool {
                 Kind::Level(lo, hi, step, _) => (v.clamp(lo, hi) as i32 + d * step as i32).clamp(lo as i32, hi as i32) as u8,
                 Kind::Special => return false,
             };
-            (r.set)(s, v);
+            r.set(s, v);
             tell(app, r.tell);
         }
     }
@@ -1166,6 +1408,10 @@ pub(crate) fn change(app: &mut App, p: &[u8], d: i32) -> bool {
 
 /// # on a wired setting: its default (MENU-18). The special cases by name, the rest from [`SETTINGS`].
 pub(crate) fn reset(app: &mut App, p: &[u8]) {
+    if app.remote_in && arms_tx(p) {
+        app.remote_tx_refused();
+        return;
+    }
     let d = Settings::DEFAULT;
     let s = &mut app.set;
     match p {
@@ -1179,10 +1425,14 @@ pub(crate) fn reset(app: &mut App, p: &[u8]) {
         }
         [6, 9] | [5, 5, 5] => s.fixed_on = false,
         [5, 5, 4] => s.aprs_fixed = false,
-        [6, 6] => (s.clock, s.clock_gps) = (d.clock, d.clock_gps),
+        [6, 6, 1] => (s.clock, s.clock_gps) = (d.clock, d.clock_gps),
         [8, 8, 4] => s.extend_tx = false,
         [8, 8, 5] if !app.remote_in => app.set_dry_tx(false), // TX-48: # by the radio's own keys only
         [8, 8, 5] => {}
+        [9, 2, 4] if !app.remote_in => app.clear_cat(),
+        [9, 2, 4] => {}
+        [9, 2, 5] if !app.remote_in => s.remote_keys = d.remote_keys,
+        [9, 2, 5] => {}
         [3, 1, 3] => s.scope_dwell = d.scope_dwell,
         [5, 3] if s.aprs_select() != 0 => app.set_aprs_select(0),
         [5, 8] => {
@@ -1198,25 +1448,25 @@ pub(crate) fn reset(app: &mut App, p: &[u8]) {
         [5, 6, 4] => app.edit_aprs(0, |c, _| c.telemetry = false),
         [5, 6, 5] => app.edit_aprs(0, |c, _| c.text_every = 0),
         [5, 9, 1] => app.edit_aprs(0, |c, _| c.path = crate::aprs::PATH_DEFAULT),
-        [5, 7, 1] => app.edit_aprs(0, |c, _| c.digi &= !crate::aprs::DIGI_ON),
+        [5, 7, 1] => app.edit_aprs(0, |c, _| c.digi &= !(crate::aprs::DIGI_ON | crate::aprs::DIGI_FULL)),
         [5, 7, 2] => app.edit_aprs(0, |c, _| c.digi &= !crate::aprs::DIGI_MYCALL),
-        [5, 7, 3] => app.edit_aprs(0, |c, _| c.digi &= 0x0F),
+        [5, 7, 3] => app.edit_aprs(0, |c, _| c.digi = crate::aprs::normalize_digi(c.digi & 0x8F)),
+        [5, 7, 4] => app.local_digi_policy(app.aprs_cfg().digi & !crate::aprs::DIGI_CAP1),
+        [5, 7, 5] => app.local_digi_policy(app.aprs_cfg().digi & !crate::aprs::DIGI_VISCOUS),
         [5, 4] => app.edit_aprs(0, |c, _| c.f5k = 0),
         [7, 5, 5] => app.edit_aprs(0, |c, _| c.sound = ferrite_core::tonegen::CHIME_DEFAULT),
         [5, 5, 2] => app.edit_aprs(0, |c, _| c.symbol = 0),
         [5, 5, 3] => app.set_aprs_comment(b""),
         [5, 5, 6] => app.edit_aprs(0, |c, _| c.ambiguity = 0),
-        [5, 5, 7] => app.edit_aprs(0, |c, _| c.mic_e = 0),
+        [5, 5, 7] => app.edit_aprs(0, |c, _| c.position_format = 0), // the status is its own setting
+        [5, 5, 8] => app.edit_aprs(0, |c, _| {
+            c.mic_e = 0;
+            if c.position_format == crate::aprs::POS_FMT_MICE { c.position_format = 0; } // Mic-E needs a status
+        }),
         [5, 9, 3] => app.edit_aprs(0, |c, _| c.txdelay = crate::aprs::TXDELAY_DEFAULT),
         [5, 9, 4] => app.edit_aprs(0, |c, _| c.tx_level = 1),
         [5, 9, 5] => app.edit_aprs(0, |c, _| c.fx25 = crate::aprs::FX25_DEFAULT),
         [5, 9, 9] => app.edit_aprs(0, |c, _| c.reply &= !1), // APRS-57: off, the rest kept
-        [4, 2, 2] => app.set_pager(false),
-        [4, 2, 3] => {
-            s.pocsag_freq = d.pocsag_freq;
-            app.pager_retune();
-        }
-        [4, 2, 4] => s.pocsag_cap = d.pocsag_cap,
         // # forgets the custom path; a path set to it goes back to the default (APRS-26)
         [5, 9, 2] => app.edit_aprs(0, |c, _| {
             if c.path == crate::aprs::PATH_CUSTOM {
@@ -1229,9 +1479,10 @@ pub(crate) fn reset(app: &mut App, p: &[u8]) {
             *s.brightness_mut() = if night { d.brightness_night } else { d.brightness };
         }
         [8, 2] => reset(app, &[8, 2, 1]),
+        [7, 3, 4] => s.theme_hue = 0,
         _ => {
             if let Some(r) = row(p).filter(|r| !matches!(r.kind, Kind::Special)) {
-                (r.set)(s, (r.get)(&d));
+                r.set(s, r.get(&d));
                 tell(app, r.tell);
             }
         }
@@ -1326,6 +1577,9 @@ fn cycle(v: u8, d: i32, n: usize) -> u8 {
 
 /// Extend TX: turning it on shows the warning first, once (SETUP-8, TX-2).
 pub(crate) fn set_extend(app: &mut App, on: bool) {
+    if on && app.remote_tx_refused() {
+        return;
+    }
     if on && !app.set.extend_warned {
         app.open(Dest::ExtendTx);
         app.screen = Screen::ExtendTx(ExtendTx);
@@ -1358,7 +1612,7 @@ impl View for Group {
         Some(MENU_TIMEOUT_MS)
     }
 
-    fn key(self, app: &mut App, e: KeyEvent, _: &impl ChannelStore) {
+    fn key(self, app: &mut App, e: KeyEvent, _store: &impl ChannelStore) {
         use Press::*;
         let n = self.items().len() as u8;
         let (p, pl) = self.path(self.row);
@@ -1387,11 +1641,11 @@ impl View for Group {
         self.draw(app, lcd, cx);
     }
 
-    fn hints(self, app: &App) -> Hints {
+    fn hints(self, app: &App) -> HintList {
         if app.set_undo.is_some() || app.undo.is_some() {
-            Hints::new(&[("Knob", "Change"), ("*", "Undo"), ("BACK", "Back")]) // MENU-22
+            crate::hints!("Knob" "Change", "*" "Undo", "BACK" "Back").list() // MENU-22
         } else {
-            Hints::new(&[("Knob", "Change"), ("OK", "Open"), ("BACK", "Back")])
+            crate::hints!("Knob" "Change", "OK" "Open", "BACK" "Back").list()
         }
     }
 }
@@ -1406,9 +1660,9 @@ fn shown(app: &App, p: &[u8]) -> u32 {
 /// MENU-22: steps the setting back the other way until it shows what it did before the run of changes (a
 /// toggle flips back, a list walks back); bounded, so a value that can't come back stops trying.
 pub(crate) fn undo_setting(app: &mut App, u: &crate::SetUndo) {
-    let p = &u.path[..u.len as usize];
+    let p = u.path();
     for _ in 0..64 {
-        if shown(app, p) == u.was || !change(app, p, -(u.dir as i32)) {
+        if shown(app, p) == u.was || !change(app, p, -u.direction()) {
             break;
         }
     }
@@ -1418,13 +1672,13 @@ impl Group {
     /// The knob or ◀▶: change the highlighted value, or say why it can't.
     fn turn(self, app: &mut App, d: i32) {
         let (p, pl) = self.path(self.row);
-        turn_path(app, &p[..pl], self.items()[self.row as usize].name(), d);
+        turn_path(app, &p[..pl], self.items().at(self.row as usize).name(), d);
     }
 
     /// Row `i` as drawn: its name, the value it shows, the changed-from-default dot and whether it is greyed
     /// (MENU-14: a greyed row not selected shows why instead of its value). The UI readback reads it too (LINK-19).
     pub(crate) fn row(self, app: &App, dev: &Device, store: &impl ChannelStore, i: u8) -> (&'static str, Buf<24>, bool, bool) {
-        let e = self.items()[i as usize];
+        let e = self.items().at(i as usize);
         let (p, pl) = self.path(i);
         let mut v = Buf::<24>::new();
         let dot = match wired(app, dev, &p[..pl], &mut v) {
@@ -1449,9 +1703,6 @@ impl Group {
                             let _ = uwrite!(v, "{} skipped", n);
                         }
                     },
-                    [4, 1] if app.log_unread > 0 => {
-                        let _ = uwrite!(v, "{} new", app.log_unread);
-                    }
                     [5, 5] => v.set(b"no callsign"),
                     _ => v.set(e.value().as_bytes()),
                 }
@@ -1474,6 +1725,11 @@ impl Group {
             let _ = uwrite!(path, " {}", x);
         }
         let h = match greyed(app, &p[..pl]) {
+            None if p[..pl] == [5, 7, 1] && !app.full_digi_available() => Help::Why("Full: not in this build"),
+            None if p[..pl] == [5, 7, 1] && app.digi_mode() == 2 => {
+                if app.full_digi_armed() { Help::Why("Full: armed") }
+                else { Help::Why("Full: not armed") }
+            }
             Some(why) => Help::Why(why),
             None => Help::Note(self.items().get(self.row as usize).and_then(|e| e.help())),
         };
@@ -1494,7 +1750,7 @@ impl Group {
     /// OK (or its digit) on the highlighted row: its screen, its list, or (OK only) a toggle.
     fn open(self, app: &mut App, ok: bool) {
         let (p, pl) = self.path(self.row);
-        open_path(app, &p[..pl], self.items()[self.row as usize].name(), ok);
+        open_path(app, &p[..pl], self.items().at(self.row as usize).name(), ok);
     }
 }
 
@@ -1506,8 +1762,8 @@ pub(crate) fn turn_path(app: &mut App, p: &[u8], name: &str, d: i32) {
     } else {
         // MENU-22: a radio-wide setting changed here offers "* Undo" (the slot's own items keep theirs).
         let was = shown(app, p);
-        // Dry TX (TX-48) isn't a setting: no undo either.
-        if change(app, p, d) && !matches!(p, [1, 1] | [7, 7] | [7, 7, 1] | [7, 7, 2] | [8, 8, 5]) && shown(app, p) != was {
+        // Dry TX (TX-48) and volatile CAT control (0 9 2 4) are not saved settings: no undo either.
+        if change(app, p, d) && !matches!(p, [1, 1] | [7, 7] | [7, 7, 1] | [7, 7, 2] | [8, 8, 5] | [9, 2, 4] | [9, 2, 5]) && shown(app, p) != was {
             app.keep_set_undo(p, d, was);
         }
     }
@@ -1520,6 +1776,11 @@ pub(crate) fn open_path(app: &mut App, p: &[u8], name: &str, ok: bool) {
         return app.show_toast(name.as_bytes(), why.as_bytes(), false);
     }
     match p {
+        [5, 7, 1] if ok && app.digi_mode() == 2 => {
+            if !app.remote_in && app.full_digi_available() {
+                super::confirm::ask(app, super::confirm::Ask::FullDigi(app.aprs_cfg().digi));
+            }
+        }
         [8, 6, 1] => {
             super::setup::callsign(app);
         }
@@ -1528,16 +1789,13 @@ pub(crate) fn open_path(app: &mut App, p: &[u8], name: &str, ok: bool) {
             app.text = Buf::from(app.set.pon_text.as_bytes());
             app.open(Dest::Text(super::text::TextFor::PowerOn));
         }
-        // OK types the capcode (DEC-4), the clock (GPS-23) or the custom path (APRS-26); the knob still
-        // changes 0 6 6's format.
-        [4, 2, 4] => {
-            app.text = Buf::new();
-            if app.set.pocsag_cap != 0 {
-                let _ = uwrite!(app.text, "{}", app.set.pocsag_cap);
-            }
-            app.open(Dest::Text(super::text::TextFor::Capcode));
+        // OK types the clock (GPS-23) or the custom path (APRS-26); the knob still changes 0 6 6's format.
+        [6, 6] => {
+            app.open(Dest::Sub(6, 6));
+            restore_row(app);
         }
-        [6, 6] if ok => {
+        [6, 6, 2] => {}
+        [6, 6, 3] if ok => {
             app.text = Buf::new();
             app.open(Dest::Text(super::text::TextFor::Clock));
         }
@@ -1552,7 +1810,6 @@ pub(crate) fn open_path(app: &mut App, p: &[u8], name: &str, ok: bool) {
         }
         // MENU-31: a frequency setting opens the frequency entry box; the knob still steps it.
         [5, 4] => super::entry::open_setting(app, super::entry::FreqSet::Aprs),
-        [4, 2, 3] => super::entry::open_setting(app, super::entry::FreqSet::Pager),
         _ => {
             if let Some(d) = nav::menu0(p) {
                 app.open(d);
@@ -1573,6 +1830,35 @@ pub(crate) fn open_path(app: &mut App, p: &[u8], name: &str, ok: bool) {
 mod shape_tests {
     use super::*;
 
+    /// MENU-16, MENU-18 (ferrite#470): a row's offset reads and writes its own field: the menu's value is the
+    /// field's, a change changes that field alone, and a bool reads back as 0 or 1.
+    #[test]
+    fn setting_rows_read_and_write_their_own_field() {
+        let d = Settings::DEFAULT;
+        assert_eq!(row(&[7, 1]).unwrap().get(&d), d.theme);
+        assert_eq!(row(&[1, 6, 3]).unwrap().get(&d), d.scan_tx as u8);
+        for r in SETTINGS.iter().filter(|r| !matches!(r.kind, Kind::Special)) {
+            for v in [1u8, 0, 2] {
+                let mut s = Settings::DEFAULT;
+                r.set(&mut s, v);
+                let want = match r.at {
+                    At::Bool(_) => (v != 0) as u8,
+                    _ => v,
+                };
+                assert_eq!(r.get(&s), want, "{:?} set to {v}", r.path());
+                r.set(&mut s, r.get(&d));
+                assert!(s == d, "{:?}: only its own field changed", r.path());
+            }
+        }
+        let mut s = Settings::DEFAULT;
+        row(&[1, 6, 3]).unwrap().set(&mut s, 7);
+        assert!(s.scan_tx);
+        row(&[7, 1]).unwrap().set(&mut s, 2);
+        assert_eq!(s.theme, 2);
+        row(&[6, 1]).unwrap().set(&mut s, 0);
+        assert_eq!(s.gps, crate::settings::GPS_ORDER[0]);
+    }
+
     /// MENU-32: a group's Advanced row is its last, and opens a list (no deeper levels below it).
     #[test]
     fn advanced_is_the_last_row() {
@@ -1586,7 +1872,7 @@ mod shape_tests {
             }
         }
         for g in [1u8, 5, 8, 9] {
-            assert_eq!(GROUP_ITEMS[g as usize - 1].last().unwrap().name(), "Advanced", "group {g}");
+            assert_eq!(GROUP_ITEMS[g as usize - 1].iter().last().unwrap().name(), "Advanced", "group {g}");
         }
     }
 
@@ -1612,6 +1898,216 @@ mod shape_tests {
         // Each item is "name|value|help": three parts, a name always.
         for e in GROUP_ITEMS.iter().copied().chain(SUBS.iter().map(|x| x.1)).flatten() {
             assert!(e.0.matches('|').count() == 2 && !e.name().is_empty(), "item {:?}", e.0);
+            assert!(e.help().is_some(), "missing help code for {}", e.name());
+        }
+    }
+}
+
+/// The menu lists become NUL-separated string tables read through `ferrite_core::strtab` (Ferrite v0.9.13
+/// f038b165, 7e72037d). Every row's name and shown value must read back exactly as it does now: the golden
+/// below is every Lodestone menu row, so the conversion cannot drop, rename or reword one.
+#[cfg(test)]
+mod golden_tests {
+    use super::*;
+
+    /// Each row as "name|value", one row per line.
+    fn rows(list: Items) -> std::string::String {
+        let mut out = std::string::String::new();
+        for (i, e) in list.iter().enumerate() {
+            if i > 0 {
+                out.push('\n');
+            }
+            out.push_str(e.name());
+            out.push('|');
+            out.push_str(e.value());
+        }
+        out
+    }
+
+    /// MENU 0 g: the nine groups' rows, in order.
+    const GROUPS: [&str; 9] = [
+        "Watch|A+B\n\
+         Resume|5 s\n\
+         Priority check|Every 2 s\n\
+         Range presets|4 presets\n\
+         Skip list|Empty\n\
+         Advanced|",
+        "Browse|\n\
+         Add repeater|\n\
+         Zones|\n\
+         Channel shows|Name\n\
+         FM broadcast|",
+        "Band scope|60 bars\n\
+         Frequency counter|\n\
+         HF mode|\n\
+         Crossband repeater|\n\
+         Tone search|\n\
+         Satellites|\n\
+         SSTV|",
+        "SSTV capture|Auto\n\
+         DTMF decode|On\n\
+         Popups|On\n\
+         Weather alerts|On\n\
+         CW practice|\n\
+         SSTV watch|Off",
+        "Heard|\n\
+         Messages|\n\
+         APRS mode|Off\n\
+         Frequency|144.390\n\
+         My station|SSID 9\n\
+         Beacon|Off\n\
+         Digipeat|Off\n\
+         KISS port|Bluetooth\n\
+         Advanced|",
+        "GPS|Auto\n\
+         Position|\n\
+         Coordinates|DDM\n\
+         Units|Metric\n\
+         Time zone|UTC\n\
+         Clock|24 h\n\
+         Waypoints|\n\
+         GPS off during|Never\n\
+         Fixed position|None",
+        "Theme|Dark\n\
+         Layout|Watch\n\
+         Display|Bars\n\
+         Backlight|15 s\n\
+         Sounds|Beep on\n\
+         LEDs|RX, TX, heartbeat\n\
+         Power saving|Level 1\n\
+         Auto power off|Off\n\
+         Menu timeout|30 s",
+        "Timeout|120 s\n\
+         VOX|Off\n\
+         Mic gain|8\n\
+         End tone|Off\n\
+         DTMF|100 ms\n\
+         Callsign and ID|Empty\n\
+         Busy lockout default|Off\n\
+         Advanced|",
+        "Keys and lock|Manual lock\n\
+         Connections|BT off\n\
+         PIN and lock|Off\n\
+         Region|Not set\n\
+         Squelch|Chip\n\
+         SSB patch|\n\
+         Setup and reset|\n\
+         Advanced|",
+    ];
+
+    /// The 22 third-level lists, in [`SUBS`]'s order.
+    const SUBS_TEXT: [&str; 22] = [
+        "Pause time|1 min\n\
+         Direction|Up\n\
+         Scan inputs|Off\n\
+         Return to|Last hit\n\
+         Slot roles|Off\n\
+         B Tracking|",
+        "Step|100 kHz\n\
+         AGC|Auto\n\
+         Radio monitor|On\n\
+         Sleep timer|Off",
+        "Bars|60\n\
+         Step|25 kHz\n\
+         Sweep speed|10 ms\n\
+         Trigger|Off\n\
+         Waterfall row|Off\n\
+         Open band scope|",
+        "SAME|On\n\
+         Location codes|None",
+        "SSID|7 Handheld\n\
+         Symbol|Person\n\
+         Comment|Empty\n\
+         Position source|GPS\n\
+         Fixed position|None\n\
+         Ambiguity|Exact\n\
+         Format|Uncompressed\n\
+         Mic-E status|Off",
+        "Mode|Off\n\
+         After voice TX|Off\n\
+         Power|Low\n\
+         Telemetry|Off\n\
+         Text rate|All",
+        "Digipeat|Off\n\
+         Aliases|WIDE1-1\n\
+         Wait|0 s\n\
+         Max path hops|2\n\
+         Viscous|Off",
+        "Path|WIDE1-1,WIDE2-1\n\
+         Custom path|None\n\
+         TX delay|300 ms\n\
+         Deviation|Mid\n\
+         FX.25 on TX|16 bytes\n\
+         Mute speaker|On\n\
+         Shared VHF|APRS first\n\
+         Decode log|Off\n\
+         Auto reply|Off",
+        "Clock|24 h, GPS\n\
+         Date|--\n\
+         Set by hand|",
+        "S-meter|Bars\n\
+         Power-on text|Callsign\n\
+         Boot screen|Logo\n\
+         Theme colour|Cyan\n\
+         Peak hold|On",
+        "Timeout|1 min\n\
+         Brightness|7\n\
+         On transmit|On\n\
+         Wake on|Keys and RX\n\
+         Key light|With screen",
+        "Key beep|On\n\
+         Beep volume|3\n\
+         Alert tones|On\n\
+         Arrival tone|On\n\
+         Message sound|Packet\n\
+         Message volume|Max",
+        "Battery Save|Level 1\n\
+         Low Power Mode|Off\n\
+         Auto below|20 %",
+        "VOX|Off\n\
+         Level|5\n\
+         Tail|2 s",
+        "Dialer|\n\
+         Memories|\n\
+         Speed|100 ms\n\
+         Sidetone|On\n\
+         Start delay|300 ms",
+        "Callsign|Empty\n\
+         CW ID|Off",
+        "Subtone level|Normal\n\
+         Tail removal|Off\n\
+         Phase|55 Hz\n\
+         Extend TX|Off\n\
+         Dry TX|Off",
+        "Auto lock|Off\n\
+         Shortcuts|",
+        "Bluetooth|Off\n\
+         Link status|\n\
+         Cable port|Auto\n\
+         CAT control|Off\n\
+         Remote keys|Off",
+        "PIN lock|Off\n\
+         Channel-only mode|Off\n\
+         Change PIN|None",
+        "Run setup again|\n\
+         Reset|",
+        "Advanced squelch|\n\
+         Calibration|\n\
+         Terminal colour|Off\n\
+         MCU clock|Dynamic",
+    ];
+
+    #[test]
+    fn every_menu_row_text_is_unchanged() {
+        for (g, want) in GROUPS.iter().enumerate() {
+            assert_eq!(rows(GROUP_ITEMS[g]), *want, "MENU 0 {}", g + 1);
+        }
+        for (i, (p, list)) in SUBS.iter().enumerate() {
+            let mut want = std::string::String::from(SUBS_TEXT[i]);
+            if *p == (9, 8) && cfg!(feature = "bench") {
+                want.push_str("\nCable log|Off");
+            }
+            assert_eq!(rows(*list), want, "MENU 0 {} {}", p.0, p.1);
         }
     }
 }

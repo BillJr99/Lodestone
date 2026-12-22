@@ -5,7 +5,7 @@
 
 use super::groups;
 use super::shared::*;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
 use crate::{App, Screen, MENU_TIMEOUT_MS};
@@ -23,6 +23,8 @@ pub enum Page {
     /// The APRS slot (whatever holds it).
     Aprs,
 }
+
+crate::screens::shared::mix_enum!(Page);
 
 /// One cell: its short label and the setting's menu path (MENU 0 ...).
 type Cell = (&'static str, &'static [u8]);
@@ -182,11 +184,11 @@ impl View for QGrid {
         }
     }
 
-    fn hints(self, app: &App) -> Hints {
+    fn hints(self, app: &App) -> HintList {
         if app.set_undo.is_some() || app.undo.is_some() {
-            Hints::new(&[("Knob", "Change"), ("*", "Undo"), ("BACK", "Done")]) // MENU-22
+            crate::hints!("Knob" "Change", "*" "Undo", "BACK" "Done").list() // MENU-22
         } else {
-            Hints::new(&[(ARROWS_4, "Pick"), ("Knob", "Change"), ("BACK", "Done")])
+            crate::hints!(ARROWS "Pick", "Knob" "Change", "BACK" "Done").list()
         }
     }
 }

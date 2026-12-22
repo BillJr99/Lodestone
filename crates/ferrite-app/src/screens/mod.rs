@@ -10,13 +10,13 @@
 //!
 //! One key is MENU and OK: on every screen a short press is OK (the screen's main action) and holding it opens
 //! that screen's options (MENU-25); home is the exception the manual makes (MENU: quick settings, hold:
-//! advanced).
+//! the tabbed quick panel).
 //!
 //! ## Adding a screen
 //!
 //! 1. A new file `screens/<name>.rs`: `pub struct Name { .. }` deriving `Clone, Copy, Debug, PartialEq, Eq,
 //!    Hash`, and `impl View for Name`. Only `name`, `key`, `render` and `hints` are required; copy
-//!    [`coming`] or [`status`] as a start.
+//!    [`coming`] or [`table`] as a start.
 //! 2. Here, three lines: `pub mod name;`, a variant `Name(name::Name)` in [`Screen`], and the matching line in
 //!    `each!`.
 //! 3. In [`nav`]: its [`nav::Dest`] arm in [`nav::enter`] (the placeholder used until then), so every way in
@@ -46,19 +46,22 @@ macro_rules! redraw_box {
     }};
 }
 
-pub mod acars;
 pub mod activity;
 pub mod advanced;
 pub mod alert;
 pub mod aprs;
+pub mod aprs_schedule;
 pub mod contacts;
+pub mod cw;
 pub mod browse;
+pub mod car;
 pub mod chedit;
 pub mod coming;
 pub mod confirm;
 pub mod dtmf;
 pub mod edit;
 pub mod entry;
+pub mod fox;
 pub mod fm;
 pub(crate) mod forms;
 pub mod gps;
@@ -67,12 +70,11 @@ pub mod help;
 pub mod hf;
 pub mod home;
 pub mod info;
-pub mod keytest;
 pub mod layouts;
 pub mod link;
 pub(crate) mod lists;
-pub mod log;
 pub mod lowpower;
+pub mod modulation;
 pub mod msgs;
 pub mod nav;
 pub mod opts;
@@ -83,6 +85,8 @@ pub mod probe;
 pub mod qgrid;
 pub mod qmenu;
 pub mod quick;
+pub mod quick_panel;
+pub mod rx_meter;
 pub mod recall;
 pub mod save;
 pub mod samecodes;
@@ -91,11 +95,12 @@ pub mod sat;
 pub mod scan;
 pub mod scanlists;
 pub mod scope;
+pub mod tracking;
+pub mod heatmap;
 pub mod setup;
 pub(crate) mod shared;
 pub mod shortcut;
 pub mod squelch;
-pub mod status;
 pub(crate) mod table;
 pub mod text;
 pub mod sstv;
@@ -116,25 +121,30 @@ use ferrite_ui::gfx::{Gfx as _, BG};
 use ferrite_ui::panel::Panel;
 use ferrite_ui::text::Buf;
 use ferrite_ui::widgets as w;
-pub use shared::{Cx, Hints};
+pub use shared::{Cx, HintList, Hints};
 
 /// SAFE-14's popup head: home keeps drawing under it (it lasts as long as PTT is held).
 pub(crate) const STUCK_HEAD: &[u8] = b"PTT stuck";
 
 /// Which screen is up, with its state. One variant per screen module.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// No `PartialEq` outside the tests (ferrite#470: the derived one was built twice, about 3 KB, for a handful of
+/// comparisons): compare a variant with `matches!`.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub enum Screen {
     /// Home (chapter 6): stateless, so a plain variant.
     Home,
     Edit(edit::Edit),
     Quick(quick::Quick),
+    QuickPanel(quick_panel::QuickPanel),
+    ReceiveMeter(rx_meter::ReceiveMeter),
     /// MENU-34: the APRS slot's quick page (hold ABC).
     QGrid(qgrid::QGrid),
     Advanced(advanced::Advanced),
-    Status(status::Status),
     Entry(entry::Entry),
     ChEdit(chedit::ChEdit),
     Value(value::Value),
+    Modulation(modulation::Modulation),
     Tones(tones::Tones),
     Text(text::Text),
     Save(save::Save),
@@ -146,7 +156,9 @@ pub enum Screen {
     Emergency(transmit::Emergency),
     Scan(scan::Scan),
     Scope(scope::Scope),
+    Track(tracking::Track),
     ToneSearch(probe::ToneSearch),
+    Heatmap(heatmap::Heatmap),
     Counter(probe::Counter),
     Crossband(xb::Crossband),
     Squelch(squelch::Squelch),
@@ -155,18 +167,21 @@ pub enum Screen {
     ExtendTx(setup::ExtendTx),
     Pin(pin::Pin),
     Info(info::Info),
-    KeyTest(keytest::KeyTest),
     Link(link::Link),
     Hf(hf::Hf),
     Alert(alert::Alert),
     /// A screen not built yet: its name and "coming" (any [`nav::Dest`] without its own screen).
     Coming(coming::Coming),
     // Group C: lists and data
-    Log(log::Log),
     Options(opts::Options),
     Aprs(aprs::Aprs),
     AprsSent(aprs::Sent),
     AprsTraffic(aprs::Traffic),
+    /// C3d: the Car radar (the APRS list's Car; receive-only, lodestone-aprs-car-radar).
+    Car(car::Car),
+    Ariss(aprs::Ariss),
+    /// M3: the beacon schedule readout (APRS list's Schedule row).
+    AprsSchedule(aprs_schedule::AprsSchedule),
     Msgs(msgs::Msgs),
     Compose(msgs::Compose),
     QuickMsgs(msgs::QuickMsgs),
@@ -184,8 +199,7 @@ pub enum Screen {
     Sat(sat::SatScr),
     /// SSTV pictures (chapter 27a).
     Sstv(sstv::Sstv),
-    /// ACARS messages (chapter 27b, on trial).
-    Acars(acars::Acars),
+    CwPractice(cw::Practice),
 }
 
 /// Runs `$e` with `$s` bound to the screen's state: the one place that lists every variant.
@@ -198,12 +212,14 @@ macro_rules! each {
             }
             Screen::Edit($s) => $e,
             Screen::Quick($s) => $e,
+            Screen::QuickPanel($s) => $e,
+            Screen::ReceiveMeter($s) => $e,
             Screen::QGrid($s) => $e,
             Screen::Advanced($s) => $e,
-            Screen::Status($s) => $e,
             Screen::Entry($s) => $e,
             Screen::ChEdit($s) => $e,
             Screen::Value($s) => $e,
+            Screen::Modulation($s) => $e,
             Screen::Tones($s) => $e,
             Screen::Text($s) => $e,
             Screen::Save($s) => $e,
@@ -214,6 +230,7 @@ macro_rules! each {
             Screen::Emergency($s) => $e,
             Screen::Scan($s) => $e,
             Screen::Scope($s) => $e,
+            Screen::Track($s) => $e,
             Screen::ToneSearch($s) => $e,
             Screen::Counter($s) => $e,
             Screen::Crossband($s) => $e,
@@ -223,16 +240,17 @@ macro_rules! each {
             Screen::ExtendTx($s) => $e,
             Screen::Pin($s) => $e,
             Screen::Info($s) => $e,
-            Screen::KeyTest($s) => $e,
             Screen::Link($s) => $e,
             Screen::Hf($s) => $e,
             Screen::Alert($s) => $e,
             Screen::Coming($s) => $e,
-            Screen::Log($s) => $e,
             Screen::Options($s) => $e,
             Screen::Aprs($s) => $e,
             Screen::AprsSent($s) => $e,
             Screen::AprsTraffic($s) => $e,
+            Screen::Car($s) => $e,
+            Screen::Ariss($s) => $e,
+            Screen::AprsSchedule($s) => $e,
             Screen::Msgs($s) => $e,
             Screen::Compose($s) => $e,
             Screen::QuickMsgs($s) => $e,
@@ -248,7 +266,8 @@ macro_rules! each {
             Screen::Dtmf($s) => $e,
             Screen::Sat($s) => $e,
             Screen::Sstv($s) => $e,
-            Screen::Acars($s) => $e,
+            Screen::CwPractice($s) => $e,
+            Screen::Heatmap($s) => $e,
         }
     };
 }
@@ -287,7 +306,7 @@ pub trait View: Copy {
     }
 
     /// A key went down or up, before any press is decided; `code` is the matrix code when the firmware knows it
-    /// ([`App::raw_key`]). Only the key test listens.
+    /// ([`App::raw_key`]). The keyed transmit screen (live tones, DTMF) and the armed reset (# held) listen.
     fn raw(self, _app: &mut App, _key: Option<ferrite_core::keys::Key>, _code: Option<u8>, _down: bool) {}
 
     /// Hold MENU (MENU-25): open this screen's options (the shared options page, [`opts`], or the screen's own
@@ -297,8 +316,8 @@ pub trait View: Copy {
         false
     }
 
-    /// Hold MENU is this screen's own key, and comes to [`View::key`]: home (advanced settings, MENU-2), the
-    /// alert (the log), the key test (a key under test), PIN entry (OK however long it is held).
+    /// Hold MENU is this screen's own key, and comes to [`View::key`]: home (advanced settings, MENU-2), Quick settings
+    /// (Quick Panel), the alert (its log rows), PIN entry (OK however long it is held).
     fn own_hold_menu(self) -> bool {
         false
     }
@@ -309,7 +328,7 @@ pub trait View: Copy {
     }
 
     /// SIDE1 has a job of its own here (home's squelch and clarifier shortcuts, HF mode, the squelch screen, the
-    /// crossband repeater, the key test); otherwise it is the monitor key (SQL-9.3: [`App::monitor_key`]).
+    /// crossband repeater); otherwise it is the monitor key (SQL-9.3: [`App::monitor_key`]).
     fn own_side1(self) -> bool {
         false
     }
@@ -334,10 +353,15 @@ pub trait View: Copy {
     fn render(self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>);
 
     /// The hint bar (KEY-9), while no toast covers it.
-    fn hints(self, app: &App) -> Hints;
+    fn hints(self, app: &App) -> HintList;
 }
 
 impl Screen {
+    /// Practice, preview, and the preview's editor all keep new PTT requests local.
+    pub(crate) fn local_cw(self) -> bool {
+        matches!(self, Screen::CwPractice(_) | Screen::Text(text::Text { to: text::TextFor::CwDraft, .. }))
+    }
+
     pub fn name(self) -> &'static str {
         each!(self, s => s.name())
     }
@@ -350,12 +374,13 @@ impl Screen {
         each!(self, s => s.title(app, b))
     }
 
+    #[inline(never)]
     pub(crate) fn timeout(self) -> Option<u32> {
         each!(self, s => s.timeout())
     }
 
     pub(crate) fn key(self, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
-        each!(self, s => s.key(app, e, store))
+        each!(self, s => key_view(s, app, e, store))
     }
 
     pub(crate) fn options(self, app: &mut App) -> bool {
@@ -399,12 +424,22 @@ impl Screen {
     }
 
     fn render(self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
-        each!(self, s => s.render(app, lcd, cx))
+        each!(self, s => render_view(s, app, lcd, cx))
     }
 
-    pub(crate) fn hints(self, app: &App) -> Hints {
+    pub(crate) fn hints(self, app: &App) -> HintList {
         each!(self, s => s.hints(app))
     }
+}
+
+#[inline(never)]
+fn key_view<V: View>(v: V, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
+    v.key(app, e, store);
+}
+
+#[inline(never)]
+fn render_view<V: View>(v: V, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
+    v.render(app, lcd, cx);
 }
 
 impl App {
@@ -414,10 +449,11 @@ impl App {
     /// band, as on the panel.
     #[inline(never)]
     pub(crate) fn render_texts<S: ChannelStore>(&mut self, lcd: &mut dyn Panel, live: &LiveAll, dev: &Device, store: &S) {
+        debug_assert!(lcd.offscreen());
         let before = self.drawn;
         self.drawn.hash = [0; shared::REGIONS];
         self.drawn.meter = [None; SLOTS];
-        let cx = Cx { live, dev, store };
+        let cx = Cx { live, dev, store, rx_route: 0 };
         let screen = self.screen;
         screen.render(self, &mut ferrite_ui::canvas::direct(lcd), &cx);
         self.drawn = before;
@@ -425,18 +461,34 @@ impl App {
 
     /// Draws what changed since the last call: the status bar, the screen, then the hint bar or a toast.
     pub fn render(&mut self, lcd: &mut impl Panel, live: &LiveAll, dev: &Device, store: &impl ChannelStore) {
+        self.render_with_route(lcd, live, dev, store, 0);
+    }
+
+    /// Variant of [`App::render`] supplying the Radio task's packed RX route word while a screen asks for it.
+    #[inline(never)]
+    pub fn render_with_route(
+        &mut self,
+        lcd: &mut impl Panel,
+        live: &LiveAll,
+        dev: &Device,
+        store: &impl ChannelStore,
+        rx_route: u32,
+    ) {
         // LINK-19's readback counts the redraws that changed something (what was drawn, as the regions record it).
         let before = (self.drawn.screen, self.drawn.sbar, self.drawn.hash, self.drawn.meter, self.toast.is_some());
-        self.render_all(lcd, live, dev, store);
+        self.render_all(lcd, live, dev, store, rx_route);
         if before != (self.drawn.screen, self.drawn.sbar, self.drawn.hash, self.drawn.meter, self.toast.is_some()) {
             self.frames = self.frames.wrapping_add(1);
             self.drawn_at = self.now;
         }
     }
 
-    fn render_all(&mut self, lcd: &mut impl Panel, live: &LiveAll, dev: &Device, store: &impl ChannelStore) {
-        if ferrite_ui::theme::get() != self.set.theme {
-            // 0 7 1 changed (or the settings were loaded): everything again, in the new colours.
+    fn render_all(&mut self, lcd: &mut impl Panel, live: &LiveAll, dev: &Device, store: &impl ChannelStore, rx_route: u32) {
+        let theme_changed = ferrite_ui::theme::get() != self.set.theme;
+        let hue_changed = self.set.theme == ferrite_ui::theme::CUSTOM && ferrite_ui::theme::hue() != self.set.theme_hue;
+        ferrite_ui::theme::set_hue(self.set.theme_hue);
+        if theme_changed || hue_changed {
+            // 0 7 1 or active Custom hue changed (or settings loaded): everything again, in the new colours.
             ferrite_ui::theme::set(self.set.theme);
             self.drawn.screen = None;
             self.drawn.sbar = None;
@@ -490,7 +542,7 @@ impl App {
         } else if popup_gone {
             self.drawn.popup_gone = false; // the whole area is new anyway
         }
-        let cx = Cx { live, dev, store };
+        let cx = Cx { live, dev, store, rx_route };
         if self.drawn.qmenu_gone {
             qmenu::repaint(self, lcd, &cx); // HOME-17: the box went: home again where it was, straight from the box
         }
@@ -539,13 +591,20 @@ pub(crate) fn short_title(name: &str) -> &str {
         "Extend TX" => "Extend",
         "Shortcut map" => "Shortcut",
         "HF recent" => "Recent",
+        "B Tracking" => "Tracking",
+        "B Spectrum" => "Spectrum",
         "Calibrate" => "Trims",
         "SSB patch" => "SSB",
+        "CW practice" => "CW keyer",
+        "Morse preview" => "Morse",
         "Add device" => "Device",
         "Self-test" => "Checks",
         "Home keys" => "Keys", // HELP-3
         "Side keys" => "Side+PTT",
         "Menu numbers" => "Menu nos", // HELP-5
+        "Quick panel" => "Q panel",
+        "Receive meter" => "S-meter",
+        "Modulation" => "Mode",
         n => n,
     }
 }

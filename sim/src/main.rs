@@ -6,7 +6,6 @@
 
 use ferrite_app::App;
 use ferrite_core::keys::Key;
-use ferrite_core::VERSION;
 use ferrite_ui::boot::{self, BootInfo, Check, State};
 use ferrite_ui::fb::FrameBuffer;
 use ferrite_ui::panel::{H, W};
@@ -17,6 +16,8 @@ use ferrite_sim::fake;
 mod shots_aprs;
 mod shots_d;
 mod shots_sat;
+mod shots_sstv;
+mod shots_tracking;
 mod termport;
 mod window;
 
@@ -85,9 +86,34 @@ fn main() {
         if let Some(b) = &bt {
             println!("{}", b.describe());
         }
+        // Test-only FT-817 CAT selector for headless acceptance harnesses (`--test-cat cable|bt`).
+        if let Some(cat_kind) = arg("--test-cat") {
+            let port = match cat_kind.as_str() {
+                "cable" => ferrite_app::cat::CatPort::Cable,
+                "bt" => ferrite_app::cat::CatPort::Bt,
+                other => panic!("unknown --test-cat target: {other}"),
+            };
+            let parse_hz = |flag: &str, default_hz: u32| -> u32 {
+                arg(flag).and_then(|s| s.parse::<u32>().ok()).unwrap_or(default_hz) / 10
+            };
+            let fa = parse_hz("--test-vfo-a", 146_520_000);
+            let fb = parse_hz("--test-vfo-b", 446_000_000);
+            sim.enable_test_cat(port, fa, fb).expect("enable test CAT");
+            println!(
+                "CAT_READY port={} pty={} bt_tcp={}",
+                cat_kind,
+                cable.pty_path().unwrap_or("none"),
+                bt.as_ref().and_then(|b| b.tcp_port()).map_or_else(|| String::from("none"), |p| p.to_string())
+            );
+        }
+        {
+            use std::io::Write;
+            let _ = std::io::stdout().flush();
+        }
+        let base_ms = sim.now_ms();
         let start = std::time::Instant::now();
         while start.elapsed().as_secs() < secs {
-            sim.step(start.elapsed().as_millis() as u32);
+            sim.step(base_ms.wrapping_add(start.elapsed().as_millis() as u32));
             cable.pump(&mut sim);
             if let Some(b) = &mut bt {
                 b.pump(&mut sim);
@@ -114,7 +140,7 @@ fn main() {
         Check { label: "SI4732", value: "not tested", state: State::Off },
         Check { label: "Calibration", value: "", state: State::Pending },
     ];
-    let info = BootInfo { version: VERSION, callsign: Some(b"VA7FER"), line: Some(b"VA7FER"), owner: None, checks: &checks, note: None };
+    let info = BootInfo { version: ferrite_core::LODESTONE_VERSION, callsign: Some(b"VA7FER"), line: Some(b"VA7FER"), owner: None, checks: &checks, note: None };
     let mut fb = FrameBuffer::new();
     boot::draw(&mut fb, &info);
     save(&fb, "boot", scale);
@@ -186,7 +212,7 @@ fn main() {
     save(&fb, "menu-top", scale);
     press(&mut app, Key::Exit, 100, &mut t);
     press(&mut app, Key::Exit, 100, &mut t);
-    press(&mut app, Key::Hash, 100, &mut t); // Status page
+    press(&mut app, Key::Hash, 100, &mut t); // Help
     run(&mut app, &mut fb, t, &mut t);
     save(&fb, "status", scale);
     press(&mut app, Key::Exit, 100, &mut t);
@@ -233,7 +259,7 @@ fn main() {
     app.key_up(D(2), t, &store);
     run(&mut app, &mut fb, t + 1500, &mut t);
     save(&fb, "hold-popup-gone", scale);
-    app.open(ferrite_app::screens::nav::Dest::ShortcutMap); // the reference page, MENU 0 9 1 3
+    app.open(ferrite_app::screens::nav::Dest::ShortcutMap); // the reference page, MENU 0 9 1 2
     run(&mut app, &mut fb, t + 100, &mut t);
     save(&fb, "shortcut-map", scale);
     tap(&mut app, &mut t, &[Exit]);
@@ -463,10 +489,6 @@ fn main() {
     use ferrite_app::screens::nav::Dest;
     type Shot<'a> = (&'a str, Dest, &'a [(Key, u32)]);
     let shots: &[Shot] = &[
-        ("event-log", Dest::EventLog, &[(Key::Down, 100)]),
-        ("event-detail", Dest::EventLog, &[(Key::Down, 100), (Key::Down, 100), (Key::Menu, 100)]),
-        ("event-detail-pager", Dest::EventLog, &[(Key::Down, 100), (Key::Menu, 100)]),
-        ("event-log-options", Dest::EventLog, &[(Key::Menu, 800)]),
         ("aprs-heard", Dest::AprsHeard, &[]),
         ("aprs-station", Dest::AprsHeard, &[(Key::Menu, 100)]),
         ("aprs-station-waypoint", Dest::AprsHeard, &[(Key::Menu, 100), (Key::Hash, 100)]),
@@ -551,6 +573,207 @@ fn main() {
     shots_aprs::run(scale);
     shots_sat::run(scale);
     themed(scale);
+    lodestone_m1(scale);
+    lodestone_m1b(scale);
+    lodestone_theme_extras(scale);
+    lodestone_modulation(scale);
+    shots_tracking::run(scale);
+    shots_sstv::run();
+}
+
+/// Manual screenshots from one synthetic receive sample, using the same keys as the radio.
+fn lodestone_m1b(scale: u32) {
+    use ferrite_ui::theme;
+
+    for (palette, name) in [
+        (theme::DARK, "dark"),
+        (theme::DAYLIGHT, "day"),
+        (theme::NIGHT_RED, "night"),
+        (theme::CYBERPUNK, "cyber"),
+        (theme::PHOSPHOR, "phosphor"),
+        (theme::AMBER_CRT, "amber"),
+        (theme::OLDTIMER, "oldtimer"),
+    ] {
+        let store = fake::store();
+        let mut radio = fake::FakeRadio::new();
+        let mut app = fake::app();
+        app.settings_mut().backlight = 0;
+        app.settings_mut().theme = palette;
+        fake::sample(&mut app, &store, &mut radio);
+        let mut fb = FrameBuffer::new();
+        let dev = fake::device();
+        let mut now = 0;
+        let mut advance = |app: &mut App, fb: &mut FrameBuffer, now: &mut u32, duration| {
+            let end = *now + duration;
+            while *now <= end {
+                while let Some(cmd) = app.pop_cmd() {
+                    radio.cmd(cmd);
+                }
+                radio.step(*now as f32 / 1000.0, app.active());
+                let rx = &mut radio.live.slots[app.active() as usize];
+                rx.rssi = -79;
+                rx.rssi_raw = -79;
+                rx.squelch_open = true;
+                rx.carrier = true;
+                app.tick(*now, &radio.live, &store);
+                app.render(fb, &radio.live, &dev, &store);
+                *now += 20;
+            }
+        };
+        advance(&mut app, &mut fb, &mut now, 7000);
+        save(&fb, &format!("m1b-receive-{name}"), scale);
+        for (key, duration, scene) in [
+            (Key::Menu, 100, None),
+            (Key::Menu, 900, Some("favourites")),
+            (Key::Hash, 100, None),
+            (Key::Hash, 100, Some("receive-tab")),
+            (Key::Menu, 100, Some("meter")),
+        ] {
+            app.key_down(key, now, &store);
+            advance(&mut app, &mut fb, &mut now, duration);
+            app.key_up(key, now, &store);
+            advance(&mut app, &mut fb, &mut now, 240);
+            if let Some(scene) = scene {
+                save(&fb, &format!("m1b-{scene}-{name}"), scale);
+            }
+        }
+    }
+    theme::set(theme::DARK);
+}
+
+/// Lodestone Modulation picker captures: VFO picker (valid and HF-only disabled row), Home AM indicator,
+/// HF 7.1 MHz without patch, HF 20 MHz with patch, and HF USB experimental active.
+fn lodestone_modulation(scale: u32) {
+    let store = fake::store();
+    let mut radio = fake::FakeRadio::new();
+    let mut dev = fake::device();
+    dev.clock_min = Some(14 * 60 + 32);
+    dev.utc = false;
+    let mut app = fake::app();
+    app.settings_mut().backlight = 0;
+    fake::sample(&mut app, &store, &mut radio);
+    let mut fb = FrameBuffer::new();
+    let mut t = 0u32;
+    let mut run = |app: &mut App, fb: &mut FrameBuffer, dev: &ferrite_core::msg::Device, until: u32, t: &mut u32| {
+        while *t <= until {
+            while let Some(c) = app.pop_cmd() {
+                radio.cmd(c);
+            }
+            while let Some(w) = app.pop_write() {
+                store.apply(w);
+            }
+            radio.step(*t as f32 / 1000.0, app.active());
+            app.tick(*t, &radio.live, &store);
+            app.render(fb, &radio.live, dev, &store);
+            *t += 20;
+        }
+    };
+    let press = |app: &mut App, key: Key, hold: u32, t: &mut u32| {
+        app.key_down(key, *t, &store);
+        *t += hold;
+        app.tick(*t, &Default::default(), &store);
+        app.key_up(key, *t, &store);
+    };
+
+    run(&mut app, &mut fb, &dev, 200, &mut t);
+    press(&mut app, Key::Slot, 800, &mut t); // Hold ABC -> Edit
+    press(&mut app, Key::Menu, 100, &mut t); // OK on Mode -> Modulation picker
+    press(&mut app, Key::Digit(3), 100, &mut t); // cursor on AM while NFM is active
+    run(&mut app, &mut fb, &dev, t + 100, &mut t);
+    save(&fb, "modulation-vfo-picker", scale);
+
+    press(&mut app, Key::Digit(6), 100, &mut t); // cursor on USB (HF only)
+    run(&mut app, &mut fb, &dev, t + 100, &mut t);
+    save(&fb, "modulation-vfo-disabled", scale);
+
+    press(&mut app, Key::Digit(3), 100, &mut t); // AM
+    press(&mut app, Key::Menu, 100, &mut t); // confirm AM -> Edit
+    press(&mut app, Key::Exit, 100, &mut t); // Home
+    run(&mut app, &mut fb, &dev, t + 100, &mut t);
+    save(&fb, "modulation-home-am", scale);
+
+    // HF 7.1 MHz without SSB patch.
+    dev.selftest.ssb_patch = false;
+    app.open(ferrite_app::screens::nav::Dest::HfMode);
+    run(&mut app, &mut fb, &dev, t + 2500, &mut t);
+    for k in [Key::Digit(7), Key::Digit(1), Key::Digit(0), Key::Digit(0), Key::Menu] {
+        press(&mut app, k, 80, &mut t);
+        t += 100;
+    }
+    press(&mut app, Key::Side(2), 100, &mut t);
+    run(&mut app, &mut fb, &dev, t + 100, &mut t);
+    save(&fb, "modulation-hf-no-patch", scale);
+    press(&mut app, Key::Exit, 100, &mut t);
+
+    // HF 20 MHz with SSB patch.
+    dev.selftest.ssb_patch = true;
+    run(&mut app, &mut fb, &dev, t + 100, &mut t);
+    for k in [Key::Digit(2), Key::Digit(0), Key::Star, Key::Digit(0), Key::Menu] {
+        press(&mut app, k, 80, &mut t);
+        t += 100;
+    }
+    press(&mut app, Key::Side(2), 100, &mut t);
+    press(&mut app, Key::Digit(3), 100, &mut t); // USB (SI4732 exp)
+    run(&mut app, &mut fb, &dev, t + 100, &mut t);
+    save(&fb, "modulation-hf-20mhz-exp", scale);
+
+    press(&mut app, Key::Menu, 100, &mut t); // confirm USB at 20 MHz
+    run(&mut app, &mut fb, &dev, t + 3200, &mut t); // past Experimental toast
+    save(&fb, "modulation-hf-usb-active", scale);
+}
+
+/// Lodestone M1's screens: home and transmit with slot roles on
+/// (0 1 6 5): A large and keyed by PTT, B active for the knob and monitored, C the APRS row.
+fn lodestone_m1(scale: u32) {
+    let store = fake::store();
+    let mut radio = fake::FakeRadio::new();
+    let mut dev = fake::device();
+    dev.clock_min = Some(14 * 60 + 32);
+    dev.utc = false;
+    let mut app = fake::app();
+    app.settings_mut().backlight = 0;
+    fake::sample(&mut app, &store, &mut radio);
+    app.settings_mut().roles = true;
+    let mut fb = FrameBuffer::new();
+    let mut t = 0u32;
+    let mut run = |app: &mut App, fb: &mut FrameBuffer, until: u32, t: &mut u32| {
+        while *t <= until {
+            while let Some(c) = app.pop_cmd() {
+                radio.cmd(c);
+            }
+            while let Some(w) = app.pop_write() {
+                store.apply(w);
+            }
+            radio.step(*t as f32 / 1000.0, app.active());
+            app.tick(*t, &radio.live, &store);
+            app.render(fb, &radio.live, &dev, &store);
+            *t += 20;
+        }
+    };
+    let press = |app: &mut App, key: Key, hold: u32, t: &mut u32| {
+        app.key_down(key, *t, &store);
+        *t += hold;
+        app.tick(*t, &Default::default(), &store);
+        app.key_up(key, *t, &store);
+    };
+    run(&mut app, &mut fb, 7000, &mut t);
+    save(&fb, "home-roles", scale);
+    press(&mut app, Key::Slot, 100, &mut t); // B active for the knob; A stays large
+    press(&mut app, Key::Side(1), 100, &mut t); // monitor B
+    run(&mut app, &mut fb, t + 1500, &mut t);
+    save(&fb, "home-roles-monitor-b", scale);
+    app.key_down(Key::PTT, t, &store); // keys A, the operating slot
+    run(&mut app, &mut fb, t + 2800, &mut t);
+    save(&fb, "transmit-roles", scale);
+    app.key_up(Key::PTT, t, &store);
+    run(&mut app, &mut fb, t + 1500, &mut t);
+    for (theme, n) in [(ferrite_ui::theme::DAYLIGHT, "home-roles-day"), (ferrite_ui::theme::NIGHT_RED, "home-roles-night"), (ferrite_ui::theme::PHOSPHOR, "home-roles-phosphor"), (ferrite_ui::theme::AMBER_CRT, "home-roles-amber")] {
+        app.settings_mut().theme = theme;
+        run(&mut app, &mut fb, t + 600, &mut t);
+        save(&fb, n, scale);
+    }
+    ferrite_ui::theme::set(ferrite_ui::theme::DARK);
+    ferrite_ui::theme::set_hue(0);
 }
 
 /// A few screens in night red, daylight and cyberpunk (0 7 1): boot, home, quick settings, transmit, refused, scope
@@ -564,11 +787,11 @@ fn themed(scale: u32) {
         Check { label: "SI4732", value: "not tested", state: State::Off },
         Check { label: "Calibration", value: "", state: State::Pending },
     ];
-    for (theme, suffix) in [(ferrite_ui::theme::NIGHT_RED, "night"), (ferrite_ui::theme::DAYLIGHT, "day"), (ferrite_ui::theme::CYBERPUNK, "cyber")] {
+    for (theme, suffix) in [(ferrite_ui::theme::NIGHT_RED, "night"), (ferrite_ui::theme::DAYLIGHT, "day"), (ferrite_ui::theme::CYBERPUNK, "cyber"), (ferrite_ui::theme::PHOSPHOR, "phosphor"), (ferrite_ui::theme::AMBER_CRT, "amber")] {
         let name = |n: &str| format!("{n}-{suffix}");
         let mut fb = FrameBuffer::new();
         ferrite_ui::theme::set(theme);
-        boot::draw(&mut fb, &BootInfo { version: VERSION, callsign: Some(b"VA7FER"), line: Some(b"VA7FER"), owner: None, checks: &checks, note: None });
+        boot::draw(&mut fb, &BootInfo { version: ferrite_core::LODESTONE_VERSION, callsign: Some(b"VA7FER"), line: Some(b"VA7FER"), owner: None, checks: &checks, note: None });
         save(&fb, &name("boot"), scale);
         let store = fake::store();
         let mut radio = fake::FakeRadio::new();
@@ -628,4 +851,63 @@ fn themed(scale: u32) {
         save(&fb, &name("popup"), scale);
     }
     ferrite_ui::theme::set(ferrite_ui::theme::DARK);
+    ferrite_ui::theme::set_hue(0);
+}
+
+/// Screenshots for `lodestone-theme-extras`: Green LCD, Custom (hue 0 + hue 8), Display list, Clock list, Status date.
+fn lodestone_theme_extras(scale: u32) {
+    use ferrite_ui::theme;
+
+    let store = fake::store();
+    let mut radio = fake::FakeRadio::new();
+    let mut dev = fake::device();
+    dev.clock_min = Some(14 * 60 + 32);
+    dev.utc = false;
+    let mut app = fake::app();
+    app.settings_mut().backlight = 0;
+    fake::sample(&mut app, &store, &mut radio);
+    // 2026-11-30 14:32:00 UTC via GPS time for clear Status/Date screenshots.
+    app.sat_clock(Some(1_796_049_120), true, None);
+    let mut fb = FrameBuffer::new();
+    let mut t = 0u32;
+    let mut run = |app: &mut App, fb: &mut FrameBuffer, until: u32, t: &mut u32| {
+        while *t <= until {
+            while let Some(c) = app.pop_cmd() {
+                radio.cmd(c);
+            }
+            while let Some(w) = app.pop_write() {
+                store.apply(w);
+            }
+            radio.step(*t as f32 / 1000.0, app.active());
+            app.tick(*t, &radio.live, &store);
+            app.render(fb, &radio.live, &dev, &store);
+            *t += 20;
+        }
+    };
+
+    app.settings_mut().theme = theme::GREEN_LCD;
+    run(&mut app, &mut fb, t + 400, &mut t);
+    save(&fb, "theme-extras-home-green-lcd", scale);
+
+    app.settings_mut().theme = theme::CUSTOM;
+    app.settings_mut().theme_hue = 0;
+    run(&mut app, &mut fb, t + 200, &mut t);
+    save(&fb, "theme-extras-home-custom-cyan", scale);
+
+    app.settings_mut().theme_hue = 8; // Yellow
+    run(&mut app, &mut fb, t + 200, &mut t);
+    save(&fb, "theme-extras-home-custom-yellow", scale);
+
+    app.settings_mut().theme = theme::DARK;
+    app.settings_mut().theme_hue = 0;
+    app.open(ferrite_app::screens::nav::Dest::Sub(7, 3));
+    run(&mut app, &mut fb, t + 200, &mut t);
+    save(&fb, "theme-extras-display-menu", scale);
+
+    app.open(ferrite_app::screens::nav::Dest::Sub(6, 6));
+    run(&mut app, &mut fb, t + 200, &mut t);
+    save(&fb, "theme-extras-clock-menu", scale);
+
+    theme::set_hue(0);
+    theme::set(theme::DARK);
 }

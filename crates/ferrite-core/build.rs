@@ -13,6 +13,11 @@ fn git(args: &[&str]) -> Option<String> {
 }
 
 fn main() {
+    // Lodestone's own version (LODESTONE_VERSION at the repository root); Ferrite's stays the workspace version.
+    let lv = concat!(env!("CARGO_MANIFEST_DIR"), "/../../LODESTONE_VERSION");
+    println!("cargo:rerun-if-changed={lv}");
+    let v = std::fs::read_to_string(lv).map(|s| s.trim().to_string()).unwrap_or_else(|_| "0.0.0".into());
+    println!("cargo:rustc-env=LODESTONE_VERSION={v}");
     println!("cargo::rustc-check-cfg=cfg(ferrite_official)");
     if std::env::var("FERRITE_OFFICIAL").is_ok_and(|v| v == "1") {
         println!("cargo:rustc-cfg=ferrite_official");

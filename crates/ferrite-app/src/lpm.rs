@@ -93,6 +93,9 @@ impl App {
 
     fn lpm_enter(&mut self) {
         self.lpm |= LPM_ON;
+        if self.cat_port() == crate::cat::CatPort::Bt {
+            self.clear_cat();
+        }
         (self.drawn.screen, self.drawn.sbar) = (None, None); // PWR-24.7: its own home, drawn whole
         self.go_home(); // the mode screens close, and wanted_mode keeps them off
         if self.bcast_slot() == Some(self.active) && self.active != 0 {
@@ -187,12 +190,28 @@ impl App {
         c
     }
 
+    /// SBAR-7, GPS-6: the GPS state the bar and the Status page show. Off and On follow the setting on the next
+    /// frame (the GPS task reports about once a second, so its word lagged a change by up to 2 s): Off (or Low
+    /// Power Mode) no icon, On searching until the task reports a fix. Auto shows what the task reports, as
+    /// the module may be off (GPS-1.5).
+    pub fn gps_shown(&self, dev: &ferrite_core::msg::Device) -> ferrite_core::msg::GpsState {
+        use ferrite_core::msg::GpsState;
+        if self.set.gps == crate::settings::GPS_AUTO && !self.low_power() {
+            return dev.gps;
+        }
+        match (self.gps_cfg().on, dev.gps) {
+            (false, _) => GpsState::Off,
+            (true, GpsState::Off) => GpsState::Searching,
+            (true, g) => g,
+        }
+    }
+
     /// GPS-1.5: Auto's state (whether it has the module powered, the clock's power-on fix).
     pub fn gps_auto(&self) -> &crate::gpsdata::GpsAuto {
         &self.gps_auto
     }
 
-    /// PWR-24: SAME alerts decoded (0 4 5 1, WX-3), never in the mode.
+    /// PWR-24: SAME alerts decoded (0 4 4 1, WX-3), never in the mode.
     pub fn same_wanted(&self) -> bool {
         self.set.same_on() && !self.low_power()
     }
@@ -231,7 +250,7 @@ impl App {
         let wx = live.slots.iter().any(|s| s.freq >= 16_240_000 && s.freq <= 16_255_000);
         // PWR-26.9: APRS (mode, KISS, a flagged channel) isn't a reason by itself: its capture runs only while the
         // APRS slot's squelch is open, and a running capture is (AUDIO)
-        if self.pager_wanted(live) || self.same_wanted() && wx {
+        if self.same_wanted() && wx {
             r |= why::DECODE;
         }
         if live.slots.iter().any(|s| s.scanning) {

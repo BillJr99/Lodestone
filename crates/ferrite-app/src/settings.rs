@@ -95,41 +95,38 @@ pub const TZ_DEFAULT: u8 = 14;
 const _: () = assert!(TIME_ZONES[TZ_DEFAULT as usize] == 0);
 
 pub const CLOCKS: [&str; 2] = ["24 h", "12 h"];
-/// 0 2 6 2, FM AGC: 0 is Auto, 1-10 fixed gain (0-36 dB in 4 dB steps).
+/// 0 2 5 2, FM AGC: 0 is Auto, 1-10 fixed gain (0-36 dB in 4 dB steps).
 pub const AGC_MAX: u8 = 10;
 /// 0 1 3's choices: Off, then every 1 to 5 s (the priority check's period, SCAN).
 pub const SCAN_PRIOS: u8 = 6;
-pub const UNITS: [&str; 3] = ["Metric", "Imperial", "Nautical"];
-pub const LAYOUTS: [&str; 3] = ["Watch", "Single + scope", "Watch + activity"];
-pub const THEMES: [&str; 4] = ["Dark", "Daylight", "Night red", "Cyberpunk"];
+pub const UNITS: ferrite_core::strtab::List = ferrite_core::strtab::List("Metric\x00Imperial\x00Nautical\x00");
+pub const LAYOUTS: ferrite_core::strtab::List = ferrite_core::strtab::List("Watch\x00Single + scope\x00Watch + activity\x00");
+/// Lodestone adds phosphor, amber, Oldtimer, Green LCD and Custom after Ferrite's four themes.
+pub const THEMES: ferrite_core::strtab::List = ferrite_core::strtab::List("Dark\x00Daylight\x00Night red\x00Cyberpunk\x00Green phosphor\x00Amber\x00Oldtimer\x00Green LCD\x00Custom\x00");
 pub const PIN_MODES: [&str; 3] = ["Off", "At power on", "Power on + unlock"];
 pub const ON_OFF: [&str; 2] = ["Off", "On"];
 /// Power-on message (0 7 3 2): what the logo screen shows under the version (BOOT-9).
-pub const POWER_ON: [&str; 3] = ["Off", "Callsign", "Text"];
+pub const POWER_ON: ferrite_core::strtab::List = ferrite_core::strtab::List("Off\x00Callsign\x00Text\x00");
 /// Boot screen (0 7 3 3).
 pub const BOOT_SCREENS: [&str; 2] = ["Logo", "Owner card"];
 /// The cable port (0 9 2 3, TERM-2): auto picks from the first bytes; the others force one.
-pub const CABLE_PORTS: [&str; 3] = ["Auto", "Link", "Terminal"]; // KISS on the cable is 0 5 8 alone (decision 386)
+pub const CABLE_PORTS: ferrite_core::strtab::List = ferrite_core::strtab::List("Auto\x00Link\x00Terminal\x00"); // KISS on the cable is 0 5 8 alone (decision 386)
 /// 0 5 8's values (KISS-6): which port is the KISS TNC.
 pub const KISS_PORTS: [&str; 3] = ["Off", "Cable", "Bluetooth"];
 /// 0 5 3's values (APRS-29.2): what slot C does for APRS. Off, Tracker (beacons only), On (APRS mode), KISS (a TNC
 /// for an app, on 0 5 8's port).
-/// 0 4 2 5 (DEC-23): the speeds the chip's modem receives.
-pub const PAGER_SPEEDS: [&str; 2] = ["1200", "2400"];
-pub const APRS_MODES: [&str; 5] = ["Off", "Tracker", "On", "KISS", "Pager"];
-/// DEC-20: 0 5 3's values as Pager's toast names what it turned off.
-pub const APRS_WAS: [&str; 5] = ["", "Tracker", "APRS", "KISS", ""];
+pub const APRS_MODES: [&str; 4] = ["Off", "Tracker", "On", "KISS"];
 /// 0 5 8's values (KISS-6.1): the KISS port, by `kiss_port`'s numbers (1 cable, 2 Bluetooth).
 pub const KISS_VIA: [&str; 2] = ["Cable", "Bluetooth"];
 /// 0 5 9 7 (WATCH-17.3, decision 295): who wins a chip shared with the APRS slot. 0, the default, APRS first.
-pub const APRS_SHARE: [&str; 2] = ["APRS first", "A\u{b7}B first"];
+pub const APRS_SHARE: ferrite_core::strtab::List = ferrite_core::strtab::List("APRS first\x00A\u{b7}B first\x00");
 
 /// SAT-22 (decision 341): the satellite options' minimum elevation, whole degrees: a pass whose highest point is
 /// lower isn't listed. 10° to start.
 pub const SAT_MIN_EL: [u8; 5] = [0, 5, 10, 15, 20];
 pub const SAT_MIN_EL_START: u8 = 2;
 
-/// FM broadcast step (0 2 6 1) in 10 kHz units, and its names.
+/// FM broadcast step (0 2 5 1) in 10 kHz units, and its names.
 pub const FM_STEPS: [(u16, &str); 3] = [(5, "50 kHz"), (10, "100 kHz"), (20, "200 kHz")];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,11 +154,19 @@ pub struct Settings {
     /// 0 7 2, 0 7 1.
     pub layout: u8,
     pub theme: u8,
+    /// Stable quick-panel destination IDs, 0 for an empty favourite.
+    pub favourites: [u8; 9],
+    /// Hue preset index for the Custom monochrome theme (`0 7 3 4`).
+    pub theme_hue: u8,
     /// 0 9 3 1: mode (PIN_MODES), the PIN and its length (0 = none).
     pub pin_mode: u8,
     pub pin: u32,
     pub pin_len: u8,
-    /// Not settings: wrong PINs so far, and the wait's end in seconds of app time (0 none: PIN-3).
+    /// Not settings, but kept with them so a power cycle doesn't undo them (PIN-3, decision 498): wrong PINs so
+    /// far, and the wait owed in seconds (0 none; at most the rule's 30 s, so an older record's end time in
+    /// seconds of uptime reads as a full wait, never more). Set at the third miss and cleared once the wait has
+    /// run with the radio on: never written while it counts down (flash wear), so a power cycle meanwhile owes
+    /// the whole wait again.
     pub pin_misses: u8,
     pub pin_wait: u16,
     /// 0 9 2 1.
@@ -170,17 +175,15 @@ pub struct Settings {
     pub cable_port: u8,
     /// 0 5 8: the KISS TNC's port, an index into [`KISS_PORTS`] (KISS-6).
     pub kiss_port: u8,
-    /// 0 4 5 1 (US and Canada only).
+    /// 0 4 4 1 (US and Canada only).
     pub same: bool,
-    /// 0 4 2 (DEC-4, DEC-18): the pager decoder on or off, its frequency, and the one capcode it keeps (0: every
-    /// capcode).
+    /// Legacy pager settings: the radio no longer decodes POCSAG, so nothing reads these. They stay so the
+    /// saved settings record keeps its layout.
     pub pocsag_on: bool,
     pub pocsag_freq: Freq10,
     pub pocsag_cap: u32,
-    /// 0 4 2 5 (DEC-23): the pager speed, an index into [`PAGER_SPEEDS`] (1200, DAPNET's, or 2400).
     pub pocsag_fast: u8,
-    /// 0 4 4 (DEC-7): a toast for each decoder hit (pages and the other decoders); off, they only go to the
-    /// event log and the inbox count.
+    /// 0 4 3 (DEC-7): a toast for each decoder hit; off, they only go to the inbox count.
     pub popups: bool,
     /// 0 7 5 1-3 (SND-3, SND-6): key beep, beep volume (1-5, relative to voice: the knob scales both) and alert
     /// tones.
@@ -197,7 +200,7 @@ pub struct Settings {
     pub mic_gain: u8,
     /// 0 8 1 (TX-30): the transmit timeout in 30 s steps, 1-20 (30-600 s; stock's TOT counts 30 s too).
     pub tx_timeout: u8,
-    /// 0 2 6 4 (BCR-5): the broadcast's sleep timer, an index into [`SLEEP_TIMES`] (0 off).
+    /// 0 2 5 4 (BCR-5): the broadcast's sleep timer, an index into [`SLEEP_TIMES`] (0 off).
     pub fm_sleep: u8,
     /// 0 7 4 2 (DISP-16, DISP-23): the screen's brightness, 1-10, and night red's own level (the item sets the one
     /// for the theme in use).
@@ -211,7 +214,8 @@ pub struct Settings {
     /// MCU temperature offset (SBAR-21) until decision 112 dropped it. Never read; whatever an older record left
     /// there has no effect.
     pub spare_temp: u8,
-    /// FM broadcast: frequency in 10 kHz, step index, AGC (0 auto, else gain dB + 1), radio monitor (0 2 6).
+    pub sstv_watch: bool,
+    /// FM broadcast: frequency in 10 kHz, step index, AGC (0 auto, else gain dB + 1), radio monitor (0 2 5).
     pub fm_freq: u16,
     pub fm_step: u8,
     pub fm_agc: u8,
@@ -230,7 +234,7 @@ pub struct Settings {
     pub fixed_on: bool,
     pub fixed: crate::data::Pos,
     pub fixed_alt: i16,
-    /// 0 4 5 2: SAME location codes, six digits each (FIPS in the US, CLC in Canada); 0 = an empty place (WX-10).
+    /// 0 4 4 2: SAME location codes, six digits each (FIPS in the US, CLC in Canada); 0 = an empty place (WX-10).
     pub same_codes: [u32; SAME_CODES],
     /// Band scope (0 3 1): bars (an index into [`SCOPE_BAR_COUNTS`]), step (into the tuning step list), dwell
     /// per point in 0.1 ms (1-40), trigger action ([`SCOPE_TRIGGERS`]), the trigger line (0 none, 1-9: hold a
@@ -242,7 +246,7 @@ pub struct Settings {
     pub scope_line: u8,
     pub scope_wf: bool,
     pub scope_mode: u8,
-    /// 0 9 9 3: the cable terminal in ANSI colour (TERM-18); off, reverse video and bold only.
+    /// 0 9 8 3: the cable terminal in ANSI colour (TERM-18); off, reverse video and bold only.
     pub term_colour: bool,
     /// 0 5 3: APRS mode, slot C as the APRS slot (APRS-15 – APRS-22; the takeover itself comes in milestone 5).
     pub aprs_mode: bool,
@@ -274,7 +278,7 @@ pub struct Settings {
     pub show_hidden: bool,
     /// 0 9 3 2: channel-only mode (PIN-5): no V/M, MENU 0 or editing; hold # leaves it.
     pub chan_only: bool,
-    /// Cable log (0 9 9 5, TERM-28): the plain log on the cable in the normal build, until a byte arrives. Its
+    /// Cable log (0 9 8 5, TERM-28): the plain log on the cable in the normal build, until a byte arrives. Its
     /// bit was Follow's (0 1 6 2 then, dropped in decision 81), so the saved flag bits after it keep their places.
     pub cable_log: bool,
     /// 0 5 5 4: APRS beacons send the fixed position even with a GPS fix (APRS-31; the bit was Follow return's,
@@ -320,6 +324,8 @@ pub struct Settings {
     pub busy_default: bool,
     /// 0 7 3 1: the cards' S-meter as dBm instead of bars (SQL-12.3).
     pub smeter_dbm: bool,
+    /// 0 7 3 5: the receive meter's peak marker (lodestone-meter-peak-hold): hold 3 s, then decay 12 dB/s.
+    pub peak_hold: bool,
     /// 0 2 4: what a channel shows on home ([`CHANNEL_DISPLAY`]: name, number, frequency; CHAN-33).
     pub ch_display: u8,
     /// 0 1 6 2: frequency and channel scans start going down (SCAN-26).
@@ -328,7 +334,7 @@ pub struct Settings {
     pub scan_return_hit: bool,
     /// 0 7 5 6: the message sound's own volume (`tonegen::CHIME_LEVELS`; APRS-6.2).
     pub msg_vol: u8,
-    /// 0 9 9 4: the MCU clock (PWR-26.5): false Dynamic (24 MHz at rest, the build's speed while something needs
+    /// 0 9 8 4: the MCU clock (PWR-26.5): false Dynamic (24 MHz at rest, the build's speed while something needs
     /// it), true Fixed (always the build's speed, as before the governor).
     pub mcu_fixed: bool,
     /// 0 9 5: who decides the squelch: false the chip's own with stock's debounce (the default since SQL-18.7),
@@ -338,26 +344,31 @@ pub struct Settings {
     /// VOX-15.1 (decision 436): the record was written by 0.9.6 or later. False after loading an older one, whose
     /// Mic gain at the old default (5) then goes to the new one (8): those radios were the quiet ones.
     pub mic_v2: bool,
-    /// ACARS-3 (on trial): the ACARS frequency, an index into [`crate::acars::FREQS`] (◀▶ on the ACARS screen).
-    /// Stored at the record's end: an older record reads the default, 131.550.
-    pub acars_freq: u8,
-    /// ACARS-4.2 (on trial): the ACARS list shows only messages with text (* on the list). A bit of its own after
-    /// scan_tx's: an older record reads all shown.
-    pub acars_text: bool,
+    /// The ACARS frequency index (ACARS-3), kept in its stored place after the radio dropped the ACARS decoder (size
+    /// cut, slice 24) so the fields after it stay put; read and ignored.
+    pub acars_freq_old: u8,
+    /// The ACARS list's text filter (ACARS-4.2), kept in its stored bit for the same reason; read and ignored.
+    pub acars_text_old: bool,
     /// 0.9.4's 0 9 5 (`sq_chip`, true = the chip), kept in its stored place so the fields after it stay put; read
     /// and ignored.
     pub sq_chip_old: bool,
     /// 0 5 9 6: C starts muted in APRS mode (APRS-2, APRS-15.2); \* on C in APRS mode flips it.
     pub aprs_mute: bool,
-    /// 0 4 3 DTMF decode (DEC-6): the digits heard on a slot's card.
+    /// 0 4 2 DTMF decode (DEC-6): the digits heard on a slot's card.
     pub dtmf_rx: bool,
     /// 0 5 9 7 (WATCH-17.3, decision 295): [`APRS_SHARE`]: 0 APRS first (APRS mode's C takes long turns on a chip
     /// it shares, the other slots short looks), 1 A·B first (WATCH-17.2's turns; decision 313 renamed Voice first).
     pub aprs_share: u8,
-    /// 0 2 5 Local zone (CHAN-34, decision 326): an index into [`crate::local::RANGES`], 0 Off; 50 km by default.
-    pub local: u8,
+    /// The byte that held the Local zone's range (CHAN-34, decision 326; the screen left in lode-slim-19). It stays
+    /// so a saved record keeps its length and every later setting its place; a stored value loads here and does
+    /// nothing.
+    pub spare_local: u8,
     /// SAT-22 (decision 341): the pass list's minimum elevation, an index into [`SAT_MIN_EL`]; 10° by default.
     pub sat_min_el: u8,
+    /// Satellite Auto-track (bit 0) and open-squelch RX step (bits 1 and 2).
+    pub sat_doppler: u8,
+    /// 0 9 2 5 Remote keys: a cable or Bluetooth client may press keys, turn the knob and use remote PTT. Off by default; local only.
+    pub remote_keys: bool,
     /// 0 5 9 8 Decode log (APRS-56): each packet heard but not decoded goes to the event log. Off by default.
     pub decode_log: bool,
     /// 0 5 3 (APRS-29.2): Tracker, timed or smart beacons only on slot C, with APRS mode and KISS off.
@@ -368,42 +379,51 @@ pub struct Settings {
     /// (home). Set only as the radio turns off, so it costs no write of its own. Stored at the record's end: an
     /// older record reads 0, home.
     pub resume_tool: u8,
+    /// Lodestone M1, 0 1 6 5 Slot roles: On gives the slots fixed jobs. A is the operating slot (PTT A and the side
+    /// key always key it; its audio comes first; it is the large card on home), B the tracked slot (SIDE1's monitor
+    /// holds B open), C the APRS slot. Off (the default): Ferrite's behaviour, the active slot does all of that.
+    /// Stored after `resume_tool`: an older record reads Off.
+    pub roles: bool,
+    /// 0 4 1 (M4): the SSTV capture profile, an index into [`crate::sstv::PROFILE_NAMES`]: 0 Auto (the VIS
+    /// picks), else the mode the receiver waits for, on the SSTV screen and in the watch. Stored at the
+    /// record's end: an older record reads Auto.
+    pub sstv_profile: u8,
 }
 
 /// 0 7 9's choices, seconds (0 never; MENU-28) and names. 30 s by default.
 pub const MENU_TIMEOUTS_S: [u8; 6] = [0, 10, 20, 30, 45, 60];
-pub const MENU_TIMEOUT_NAMES: [&str; 6] = ["Off", "10 s", "20 s", "30 s", "45 s", "60 s"];
+pub const MENU_TIMEOUT_NAMES: ferrite_core::strtab::List = ferrite_core::strtab::List("Off\x0010 s\x0020 s\x0030 s\x0045 s\x0060 s\x00");
 /// 0 1 6 1's choices, seconds (WATCH-6) and names. 1 min by default.
 pub const PAUSE_TIMES_S: [u16; 3] = [30, 60, 300];
-pub const PAUSE_TIME_NAMES: [&str; 3] = ["30 s", "1 min", "5 min"];
+pub const PAUSE_TIME_NAMES: ferrite_core::strtab::List = ferrite_core::strtab::List("30 s\x001 min\x005 min\x00");
 /// 0 2 4's choices (CHAN-33).
-pub const CHANNEL_DISPLAY: [&str; 3] = ["Name", "Number", "Frequency"];
+pub const CHANNEL_DISPLAY: ferrite_core::strtab::List = ferrite_core::strtab::List("Name\x00Number\x00Frequency\x00");
 
 /// 0 6 8's values (GPS-4, GPS-14).
-pub const GPS_RXTX: [&str; 4] = ["Never", "Receive", "Transmit", "Both"];
+pub const GPS_RXTX: ferrite_core::strtab::List = ferrite_core::strtab::List("Never\x00Receive\x00Transmit\x00Both\x00");
 /// The arrival alarm's radii in metres (0 6 7, GPS-12): off, then 50 m to 1 km.
 pub const ARRIVAL_M: [u16; 6] = [0, 50, 100, 200, 500, 1000];
 
 /// 0 8 8 2's values: bit 0 receive, bit 1 transmit.
-pub const TAIL_MODES: [&str; 4] = ["Off", "Receive", "Transmit", "Both"];
+pub const TAIL_MODES: ferrite_core::strtab::List = ferrite_core::strtab::List("Off\x00Receive\x00Transmit\x00Both\x00");
 /// 0 8 8 3's values (TONE-5).
-pub const TAIL_PHASES: [&str; 4] = ["55 Hz", "120\u{b0}", "180\u{b0}", "240\u{b0}"];
+pub const TAIL_PHASES: ferrite_core::strtab::List = ferrite_core::strtab::List("55 Hz\x00120\u{b0}\x00180\u{b0}\x00240\u{b0}\x00");
 /// 0 8 4's values (TONE-10), as `tonegen::END_TONES`.
-pub const END_TONE_NAMES: [&str; 6] = ["Off", "Beep", "Two-tone up", "Two-tone down", "Chirp", "Quindar"];
+pub const END_TONE_NAMES: ferrite_core::strtab::List = ferrite_core::strtab::List("Off\x00Beep\x00Two-tone up\x00Two-tone down\x00Chirp\x00Quindar\x00");
 /// 0 8 6 2's values (VOX-12).
-pub const CW_ID_MODES: [&str; 3] = ["Off", "Every 10 min", "On unkey"];
+pub const CW_ID_MODES: ferrite_core::strtab::List = ferrite_core::strtab::List("Off\x00Every 10 min\x00On unkey\x00");
 
 /// 0 8 8 1's values (TONE-16).
 /// 0 8 2 3's VOX tails, in 100 ms (VOX-5: 2 s by default, as nicFW's VOX Tail).
 pub const VOX_TAILS: [u8; 6] = [5, 10, 15, 20, 30, 50];
-/// 0 2 6 4's sleep times in minutes (BCR-5: off, 15-120 min).
+/// 0 2 5 4's sleep times in minutes (BCR-5: off, 15-120 min).
 pub const SLEEP_TIMES: [u8; 7] = [0, 15, 30, 45, 60, 90, 120];
 pub const TONE_LEVELS: [&str; 3] = ["Low", "Normal", "High"];
 
 /// 0 7 4 1's values, seconds (0 never).
 pub const BACKLIGHT_TIMES: [u16; 9] = [0, 5, 10, 15, 30, 60, 120, 300, 600];
 /// 0 7 4 4's values (DISP-15).
-pub const WAKE_ON: [&str; 3] = ["Keys", "Keys and RX", "Keys, RX and TX"];
+pub const WAKE_ON: ferrite_core::strtab::List = ferrite_core::strtab::List("Keys\x00Keys and RX\x00Keys, RX and TX\x00");
 /// The daylight theme's index in [`THEMES`] (HOME-17: the quick menu's PTT B steps to it after night red).
 pub const DAYLIGHT: u8 = 1;
 /// The night red theme's index in [`THEMES`] (DISP-23: its own brightness).
@@ -415,21 +435,21 @@ pub const GPS_OFF: u8 = 0;
 pub const GPS_ON: u8 = 1;
 pub const GPS_AUTO: u8 = 2;
 /// 0 6 1's values in menu order (Off, Auto, On), and the stored value of each.
-pub const GPS_MODES: [&str; 3] = ["Off", "Auto", "On"];
+pub const GPS_MODES: ferrite_core::strtab::List = ferrite_core::strtab::List("Off\x00Auto\x00On\x00");
 pub const GPS_ORDER: [u8; 3] = [GPS_OFF, GPS_AUTO, GPS_ON];
 /// 0 7 7 2 (PWR-24): Low Power Mode.
 pub const LPM_MODES: [&str; 3] = ["Off", "On", "Auto"];
 /// 0 7 7 3 (PWR-24.3): the battery % Auto enters below.
 pub const LPM_BELOW: [u8; 4] = [10, 20, 30, 40];
-pub const KEYPAD_LIGHTS: [&str; 4] = ["Off", "With screen", "On key press", "Always"];
+pub const KEYPAD_LIGHTS: ferrite_core::strtab::List = ferrite_core::strtab::List("Off\x00With screen\x00On key press\x00Always\x00");
 /// 0 7 6's values: the heartbeat is the dark-screen flash in the battery's colour. Short enough for the menu's
 /// value column and the terminal's `set` (24 characters).
-pub const LED_MODES: [&str; 3] = ["Off", "RX and TX", "RX, TX, heartbeat"];
+pub const LED_MODES: ferrite_core::strtab::List = ferrite_core::strtab::List("Off\x00RX and TX\x00RX, TX, heartbeat\x00");
 /// 0 7 8's values, minutes (0 off).
 pub const AUTO_OFF_TIMES: [u16; 5] = [0, 30, 60, 120, 240];
 /// 0 9 1 1's values, seconds (0 off).
 pub const AUTO_LOCK_TIMES: [u16; 5] = [0, 30, 60, 120, 300];
-/// The lock's modes' names (KEY-14; the Status page's Key lock row), [`Lock`]'s order.
+/// The lock's modes' names (KEY-14), [`Lock`]'s order.
 pub const LOCK_MODES: [&str; 3] = ["Keypad", "All but PTT", "All"];
 
 /// What the key lock covers (KEY-14), chosen as it locks (KEY-13).
@@ -454,10 +474,10 @@ impl Lock {
 /// 0 3 1 1's values (SCOPE-9).
 pub const SCOPE_BAR_COUNTS: [u8; 4] = [30, 60, 120, 240];
 /// 0 3 1 4's values (SCOPE-10).
-pub const SCOPE_TRIGGERS: [&str; 3] = ["Off", "Monitor", "Log"];
+pub const SCOPE_TRIGGERS: ferrite_core::strtab::List = ferrite_core::strtab::List("Off\x00Monitor\x00Log\x00");
 
 /// 0 6 3's values.
-pub const COORD_FORMATS: [&str; 4] = ["Decimal", "DDM", "DMS", "Grid square"];
+pub const COORD_FORMATS: ferrite_core::strtab::List = ferrite_core::strtab::List("Decimal\x00DDM\x00DMS\x00Grid square\x00");
 /// Up to 8 SAME location codes (WX-10).
 pub const SAME_CODES: usize = 8;
 
@@ -494,8 +514,6 @@ impl Settings {
             3
         } else if self.aprs_mode {
             2
-        } else if self.pocsag_on {
-            4 // DEC-20
         } else if self.tracker {
             1
         } else {
@@ -518,6 +536,8 @@ impl Settings {
         units: 0,
         layout: 0,
         theme: 0,
+        favourites: [1, 0, 0, 0, 0, 0, 0, 0, 0],
+        theme_hue: 0,
         pin_mode: 0,
         pin: 0,
         pin_len: 0,
@@ -546,6 +566,7 @@ impl Settings {
         tx_light: true,
         wake_on: 1,
         spare_temp: 0,
+        sstv_watch: false,
         fm_freq: 10_110,
         fm_step: 1,
         fm_agc: 0,
@@ -601,6 +622,7 @@ impl Settings {
         spare_lock: 0,
         busy_default: false,
         smeter_dbm: false,
+        peak_hold: true,
         ch_display: 0,
         scan_down: false,
         scan_return_hit: true, // SCAN-6: stopping stays on what the scan found (decision 434)
@@ -608,22 +630,26 @@ impl Settings {
         mcu_fixed: false,
         sq_soft: false,
         mic_v2: true,
-        acars_freq: 0,
-        acars_text: false,
+        acars_freq_old: 0,
+        acars_text_old: false,
         sq_chip_old: false,
         aprs_mute: true,
         dtmf_rx: true,
         aprs_share: 0,
-        local: crate::local::DEFAULT_RANGE,
+        spare_local: 0,
         sat_min_el: SAT_MIN_EL_START,
+        sat_doppler: 0,
+        remote_keys: false,
         decode_log: false,
         tracker: false,
         kiss_via: 2,
         resume_tool: 0,
+        roles: false,
+        sstv_profile: 0,
     };
 
     /// Values a stored or linked record may hold out of range, brought back in (load_settings, the link's
-    /// settings write). FM AGC (0 2 6 2) is 0-10 and the clock (0 6 6) 0-1; the menu multiplies both in a u8,
+    /// settings write). FM AGC (0 2 5 2) is 0-10 and the clock (0 6 6) 0-1; the menu multiplies both in a u8,
     /// which overflowed on a bad record (found in the settings table refactor). Most other list
     /// settings are read modulo their list and need nothing here.
     /// VOX-15.1 (decision 436): after loading a record from before 0.9.6 (`mic_v2` still false, as the loader set it),
@@ -651,14 +677,21 @@ impl Settings {
         if self.scan_prio >= SCAN_PRIOS {
             self.scan_prio = Self::DEFAULT.scan_prio;
         }
-        if self.acars_freq as usize >= crate::acars::FREQS.len() {
-            self.acars_freq = Self::DEFAULT.acars_freq;
+        // M4: a damaged record's SSTV capture profile reads Auto (profile_vis clamps at use too).
+        if self.sstv_profile as usize >= crate::sstv::PROFILE_NAMES.len() {
+            self.sstv_profile = Self::DEFAULT.sstv_profile;
         }
         if self.fm_agc > AGC_MAX {
             self.fm_agc = Self::DEFAULT.fm_agc;
         }
         if self.clock as usize >= CLOCKS.len() {
             self.clock = Self::DEFAULT.clock;
+        }
+        if self.theme as usize >= THEMES.len() {
+            self.theme = 0;
+        }
+        if self.theme_hue as usize >= ferrite_ui::theme::HUES.len() {
+            self.theme_hue = 0;
         }
         if !(1..=ferrite_core::vox::MIC_MAX).contains(&self.mic_gain) {
             self.mic_gain = Self::DEFAULT.mic_gain;
@@ -671,9 +704,6 @@ impl Settings {
         }
         if self.gps > GPS_AUTO {
             self.gps = GPS_AUTO;
-        }
-        if self.local as usize >= crate::local::RANGES.len() {
-            self.local = Self::DEFAULT.local; // CHAN-34
         }
         if self.sat_min_el as usize >= SAT_MIN_EL.len() {
             self.sat_min_el = SAT_MIN_EL_START; // SAT-22
@@ -702,7 +732,7 @@ impl Settings {
 
     /// WATCH-6: the pause as 0 1 6 1 shows it ("30 s", "1 min", "5 min"), for the toast.
     pub fn pause_name(&self) -> &'static str {
-        PAUSE_TIME_NAMES[(self.pause_time as usize).min(PAUSE_TIME_NAMES.len() - 1)]
+        PAUSE_TIME_NAMES.at((self.pause_time as usize).min(PAUSE_TIME_NAMES.len() - 1))
     }
 
     /// APRS-6.2: the message sound's DAC level.

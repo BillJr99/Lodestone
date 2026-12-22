@@ -172,6 +172,31 @@ const MISS_BITS: u32 = 32;
 const TAKEOVER_BITS: u16 = 16;
 
 impl<const S: usize, const C: usize> Demodulator<S, C> {
+    /// Initialize the AFSK demodulator directly in place without staging it on the stack.
+    ///
+    /// # Safety
+    /// `dst` must point to valid, aligned writable storage for `Self`.
+    #[inline(never)]
+    pub unsafe fn init_in_place(dst: *mut Self, cfg: Config) {
+        const { assert!(S * C <= 8, "at most 8 slicers in all") };
+        core::ptr::write_bytes(dst, 0, 1);
+        core::ptr::addr_of_mut!((*dst).fsk).write(Fsk::new(cfg, BELL202));
+        for c in 0..C {
+            for k in 0..S {
+                let mut d = Deframer::new();
+                d.set_repair(cfg.repair);
+                core::ptr::addr_of_mut!((*dst).deframers[c][k]).write(d);
+                core::ptr::addr_of_mut!((*dst).hunters[c][k]).write(Hunter::new());
+            }
+        }
+        core::ptr::addr_of_mut!((*dst).last).write(None);
+        core::ptr::addr_of_mut!((*dst).fx_on).write(cfg.fx25);
+        core::ptr::addr_of_mut!((*dst).spb).write((cfg.rate_hz / BELL202.baud) as u16);
+        core::ptr::addr_of_mut!((*dst).fx).write(Fx25Block { plain: None, rx: Collector::new() });
+        core::ptr::addr_of_mut!((*dst).pend).write(None);
+        core::ptr::addr_of_mut!((*dst).ready).write(None);
+    }
+
     /// `cfg.rate_hz` must give 8 to 40 samples per bit (9600 to 48000 samples/s).
     pub fn new(cfg: Config) -> Self {
         const { assert!(S * C <= 8, "at most 8 slicers in all") };

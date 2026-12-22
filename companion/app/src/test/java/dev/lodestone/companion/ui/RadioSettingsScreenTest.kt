@@ -1,0 +1,116 @@
+package dev.lodestone.companion.ui
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.lodestone.companion.protocol.AprsSettings
+import dev.lodestone.companion.protocol.GeneralSettings
+import dev.lodestone.companion.protocol.RadioSettings
+import dev.lodestone.companion.protocol.Requests
+import dev.lodestone.companion.protocol.SettingWhat
+import dev.lodestone.companion.session.ConnectionUi
+import dev.lodestone.companion.session.Stage
+import dev.lodestone.companion.transport.LinkMode
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+/** The settings editor, from what a person types to the record that goes to the radio. */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-hdpi")
+class RadioSettingsScreenTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private open class Radio(f5k: Int = 0) : AppActions() {
+        val aprs = AprsSettings.parse(Requests.aprsRecordDefaults()).copy(f5k = f5k).encode()
+        val written = ArrayList<Pair<Int, ByteArray>>()
+        override fun sessionId() = 1L
+        override suspend fun readSettingRecord(session: Long, what: Int): ByteArray = when (what) {
+            SettingWhat.SETTINGS -> ByteArray(439).also { it[GeneralSettings.REGION_AT] = 1 }
+            SettingWhat.APRS -> aprs
+            else -> RadioSettings(1, 1, 0, 0, 0, 0, 0).encode()
+        }
+        override suspend fun writeSettingRecord(session: Long, what: Int, record: ByteArray, region: Int?): String? {
+            written += what to record
+            return null
+        }
+    }
+
+    private fun show(radio: AppActions) {
+        rule.setContent { LodestoneTheme(false) { RadioSettingsScreen(ConnectionUi(stage = Stage.Ready, mode = LinkMode.Link), radio) } }
+        rule.waitForIdle()
+    }
+
+    private fun type(label: String, text: String) {
+        rule.onNode(hasSetTextAction() and hasText(label, substring = true)).performScrollTo().performTextReplacement(text)
+    }
+
+    private fun saveAprs() {
+        rule.onNodeWithTag("settings-save-aprs").performScrollTo().performClick()
+        rule.waitForIdle()
+    }
+
+    /** H1: the US APRS frequency. 144.385 went to the radio, and every beacon with it. */
+    @Test fun typing144Point39SavesExactlyThat() {
+        val radio = Radio()
+        show(radio)
+        type("Frequency MHz", "144.39")
+        saveAprs()
+        assertEquals(28_878, AprsSettings.parse(radio.written.single().second).f5k)
+    }
+
+    /** H1: the field was not touched, only the comment. */
+    @Test fun savingAnotherFieldDoesNotMoveTheFrequency() {
+        val radio = Radio(f5k = 28_915)
+        show(radio)
+        type("Comment", "hello")
+        saveAprs()
+        val saved = AprsSettings.parse(radio.written.single().second)
+        assertEquals("hello", saved.commentText())
+        assertEquals("144.575 MHz", 28_915, saved.f5k)
+    }
+
+    @Test fun aFrequencyBetweenTwoStepsIsRefusedWithTheReason() {
+        val radio = Radio()
+        show(radio)
+        type("Frequency MHz", "144.3925")
+        saveAprs()
+        assertTrue("nothing is written", radio.written.isEmpty())
+        rule.onNodeWithTag("settings-note").performScrollTo().assertTextContains("5 kHz step", substring = true)
+    }
+
+    /** L4: while one save is on its way, no group can start another. */
+    @Test fun aRunningSaveHoldsEverySaveButton() {
+        val gate = CompletableDeferred<Unit>()
+        val radio = object : Radio() {
+            override suspend fun writeSettingRecord(session: Long, what: Int, record: ByteArray, region: Int?): String? {
+                gate.await()
+                return super.writeSettingRecord(session, what, record, region)
+            }
+        }
+        show(radio)
+        val buttons = listOf("Save watch and battery", "Save message sound", "Save APRS settings", "Save GPS and time", "Save display", "Save callsign", "Save system")
+        rule.onNodeWithText("Save display").performScrollTo().performClick()
+        rule.waitForIdle()
+        for (b in buttons) rule.onNodeWithText(b).assertIsNotEnabled()
+        rule.onNodeWithText("Save callsign").performScrollTo().performClick()
+        gate.complete(Unit)
+        rule.waitForIdle()
+        for (b in buttons) rule.onNodeWithText(b).assertIsEnabled()
+        assertEquals(1, radio.written.size)
+    }
+}

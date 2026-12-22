@@ -8,7 +8,7 @@ use embassy_sync::signal::Signal;
 use embassy_sync::watch::Watch;
 use crate::ring::Ring;
 use core::sync::atomic::{AtomicBool, AtomicI16, AtomicU16, AtomicU32, AtomicU8};
-#[cfg(feature = "bench")]
+#[cfg(feature = "bench-core")]
 use ferrite_core::msg::{DebugAns, DebugReq};
 use ferrite_core::msg::{GGA_MAX, DspCmd, Event, GpsFix, GpsSky, LiveAll, RadioCmd, SameDecoded, StorageCmd};
 
@@ -17,19 +17,42 @@ pub static STORAGE: Channel<M, StorageCmd, 8> = Channel::new();
 pub static DSP: Channel<M, DspCmd, 4> = Channel::new();
 /// The terminal's BK4829 and SI4732 debug requests to the Radio task, and its answers (TERM-21): one at a time.
 /// A bench build's (TERM-38): every Radio task request is a bench command.
-#[cfg(feature = "bench")]
+#[cfg(feature = "bench-core")]
 pub static DEBUG_REQ: Channel<M, DebugReq, 1> = Channel::new();
-#[cfg(feature = "bench")]
+#[cfg(feature = "bench-core")]
 pub static DEBUG_ANS: Channel<M, DebugAns, 1> = Channel::new();
 
 /// Keys and the knob, from the input sampler to the UI.
 #[derive(Clone, Copy)]
 pub enum Input {
-    Key(keypad::Event),
+    Key(keypad::Event, ferrite_core::cw_input::Tag),
     /// Detents, + clockwise.
     Knob(i8),
 }
 pub static INPUT: Channel<M, Input, 16> = Channel::new();
+
+// The sampler is the sole writer. The UI sees either a completed key scan or a newer knob
+// loss between scans. It must never use the previous scan's stable mask to recover that loss.
+use ferrite_core::cw_input::Scan;
+static KEY_SCAN: embassy_sync::blocking_mutex::Mutex<M, core::cell::Cell<(Scan, u32)>> =
+    embassy_sync::blocking_mutex::Mutex::new(core::cell::Cell::new((Scan { seq: 0, loss: 0, stable: 0 }, 0)));
+
+pub fn publish_scan(scan: Scan) {
+    KEY_SCAN.lock(|cell| cell.set((scan, scan.loss)));
+}
+
+pub fn publish_pending_loss(loss: u32) {
+    KEY_SCAN.lock(|cell| cell.set((cell.get().0, loss)));
+}
+
+pub fn observe_scan(app: &mut ferrite_app::App, now: u32) {
+    let (scan, latest_loss) = KEY_SCAN.lock(|cell| cell.get());
+    if latest_loss == scan.loss {
+        app.cw_observe(scan, now);
+    } else {
+        app.cw_loss_pending(latest_loss, now);
+    }
+}
 
 /// Everything that happened: 16 deep, 4 subscribers (UI, Link, Storage, spare), 6 publishers (one per task).
 pub static EVENTS: PubSubChannel<M, Event, 16, 4, 6> = PubSubChannel::new();
@@ -40,6 +63,32 @@ pub static ALERTS: Channel<M, SameDecoded, 2> = Channel::new();
 
 /// The Radio task's snapshot of all three slots (one copy, 308 B: the UI keeps its own).
 pub static LIVE: Watch<M, LiveAll, 2> = Watch::new();
+/// Packed RX route snapshot (`ferrite_core::rxroute::Publish::into_word`), published by the Radio task
+/// (at `begin()` and in `send_if_modified`). The app's route plumbing still takes it; the receive-diagnostics
+/// screen that showed it is gone (lode-slim-9), so nothing reads it today.
+pub static ROUTE: AtomicU32 = AtomicU32::new((ferrite_core::rxroute::NOISE_ABSENT as u32) << 24);
+
+/// UI requests native slot-C provenance only while the Full preference is locally armed.
+pub static DIGI_RX_REQUEST: AtomicBool = AtomicBool::new(false);
+/// Radio-owned generation of the actual slot-C analog path delivered to the decoder. Zero is unavailable.
+pub static DIGI_RX_EPOCH: AtomicU32 = AtomicU32::new(0);
+/// True only while the DSP's analog input actually comes from that native slot-C route.
+pub static DIGI_RX_AUDIO: AtomicBool = AtomicBool::new(false);
+/// UI permit for exactly one positive lease ID. Revocation is independent of command delivery.
+#[cfg(feature = "tx")]
+pub static DIGI_TX_PERMIT: AtomicU16 = AtomicU16::new(0);
+/// Native tuning generation approved for the queued key request.
+#[cfg(feature = "tx")]
+pub static DIGI_TX_ROUTE: AtomicU32 = AtomicU32::new(0);
+/// Host/programming work waits while a digipeat lease is outstanding or RF-off is uncertain.
+#[cfg(all(feature = "tx", feature = "digi-eval"))]
+pub static DIGI_TX_HOLD: AtomicBool = AtomicBool::new(false);
+/// The DSP still owns the modem output for a digipeat lease.
+#[cfg(all(feature = "tx", feature = "digi-eval"))]
+pub static DIGI_MODEM_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Radio lease report, packed as (phase << 16) | id. Phases: 1 keyed, 2 off, 3 uncertain, 4 refused.'
+#[cfg(feature = "tx")]
+pub static DIGI_TX_STATUS: AtomicU32 = AtomicU32::new(0);
 
 /// The `tx` build: the factory calibration's transmit side, read once at boot by the UI task (which mounts the
 /// SPI flash) for the Radio task: the PA curves (None when blank or implausible: transmit locked, CAL-5, CAL-6)
@@ -55,12 +104,15 @@ pub static SKY: Watch<M, GpsSky, 1> = Watch::new();
 /// What the GPS should do (0 6 1, 0 6 8), from the UI when the settings change.
 pub static GPS_CFG: Signal<M, ferrite_app::gpsdata::GpsCfg> = Signal::new();
 /// Who needs a position (GPS-26 to GPS-28), from the UI when it changes, for the GPS task's power manager; and
-/// what the manager has the module doing ([`ferrite_core::gpspower::GpsPhase::pack`]) for the Status page.
+/// what the manager has the module doing ([`ferrite_core::gpspower::GpsPhase::pack`]) for the System page.
 pub static GPS_DEMAND: Signal<M, ferrite_core::gpspower::GpsDemand> = Signal::new();
 pub static GPS_PHASE: AtomicU32 = AtomicU32::new(0);
 /// What the radio is doing, for the GPS task (GPS-4, GPS-22): set by the Radio task with each snapshot.
+/// The Radio owner's lease result, checked by the UI without borrowing RF calibration state.
+pub static NEARBY_LEASE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
 pub static RF_STATE: AtomicU8 = AtomicU8::new(0);
-pub const RF_BUSY_KEYED: u8 = 1;
+pub const RF_BUSY_KEYED: u8 = ferrite_core::audio::RF_KEYED;
 /// Dry TX (TX-48): the PA drive held at 0 on every key-up of a `tx` build. Written only by the UI task, from the
 /// App's switch, before it hands the Radio task any command ([`crate::tasks::ui`]'s `to_radio`); read by
 /// [`crate::hal::pa::set`] and the cable's keyed send rule. False at every power-on: never stored.
@@ -75,7 +127,7 @@ pub static MCU_TEMP: AtomicI16 = AtomicI16::new(i16::MIN);
 pub static MCU_TEMP_RAW: AtomicU32 = AtomicU32::new(0);
 /// SND-12: the side connector's speaker mic, debounced by the input task ([`ferrite_core::acc::AccDet::pack`]: bit 0
 /// connected, bit 1 a change being debounced). The Radio task holds PB8 on while connected and keeps VOX off while
-/// it changes (VOX-3); the UI shows it on the Status page.
+/// it changes (VOX-3); the UI shows it on the System page.
 /// PWR-26.17: the panel asleep (the screen dark), for the input task's slower turn.
 pub static SCREEN_DARK: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 pub static ACCESSORY: AtomicU8 = AtomicU8::new(ferrite_core::acc::CHANGING); // changing until the boot check
@@ -87,9 +139,9 @@ pub static GGA: embassy_sync::blocking_mutex::Mutex<M, core::cell::RefCell<GgaCo
 /// TERM-36: a CASIC sentence for the GPS task to send (`$PCAS<id>,<arg>` and the quiet flag, already passed by
 /// `ferrite_core::gpspower::casic_refused`), from the UI task's terminal; and the GPS task's answer, which the UI task
 /// hands to the terminal.
-#[cfg(feature = "bench")]
+#[cfg(feature = "bench-core")]
 pub static GPS_SEND: Signal<M, (u8, u16, bool)> = Signal::new();
-#[cfg(feature = "bench")]
+#[cfg(feature = "bench-core")]
 pub static GPS_ANS: Signal<M, ferrite_core::msg::DebugAns> = Signal::new();
 
 /// [`GGA`]'s contents.
@@ -104,9 +156,9 @@ pub const RF_BUSY_RX: u8 = 2;
 
 /// The terminal over the cable (manual chapter 37): the Link task moves the cable's bytes into `TERM_IN` and
 /// signals `TERM_WAKE`; the UI task, which owns the App the terminal reads and edits, feeds them to it and puts
-/// what it draws in `TERM_OUT`, which the Link task sends. 64 B in (typed keys), 1 KB out (a few rows).
+/// what it draws in `TERM_OUT`, which the Link task sends. 64 B in (typed keys), 512 B out (a few rows).
 static TERM_IN_BUF: [AtomicU8; 64] = [const { AtomicU8::new(0) }; 64];
-static TERM_OUT_BUF: [AtomicU8; 1024] = [const { AtomicU8::new(0) }; 1024];
+static TERM_OUT_BUF: [AtomicU8; ferrite_core::ringcfg::TERM_OUT_RING] = [const { AtomicU8::new(0) }; ferrite_core::ringcfg::TERM_OUT_RING];
 pub static TERM_IN: Ring<'static> = Ring::new(&TERM_IN_BUF);
 pub static TERM_OUT: Ring<'static> = Ring::new(&TERM_OUT_BUF);
 pub static TERM_WAKE: Signal<M, ()> = Signal::new();
@@ -138,6 +190,14 @@ pub static LINK_BAUD: Signal<M, u32> = Signal::new();
 pub static LINK_HELLOS: AtomicU16 = AtomicU16::new(0);
 pub static CABLE_BAUD: AtomicU32 = AtomicU32::new(115_200);
 pub static LINK_ON: AtomicBool = AtomicBool::new(false);
+pub static CABLE_CAT: AtomicBool = AtomicBool::new(false);
+pub static CABLE_CAT_ACK: AtomicBool = AtomicBool::new(false);
+pub static CABLE_CAT_ERRS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub static CABLE_CAT_ERRS_ACK: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub static BT_CAT: AtomicBool = AtomicBool::new(false);
+pub static BT_CAT_ACK: AtomicBool = AtomicBool::new(false);
+pub static BT_CAT_ERRS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub static BT_CAT_ERRS_ACK: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 /// Bluetooth (manual chapter 29, roadmap 3d): the Link task moves USART1's bytes into `BT_IN` and sends `BT_OUT`,
 /// as it does the cable's; the UI task runs the terminal, the link or KISS on them ([`ferrite_app::ports`]).

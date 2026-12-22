@@ -14,6 +14,9 @@ pub const MAX_IN_A_ROW: u32 = 3;
 pub const SETTLED_MS: u64 = 60_000;
 /// `pc` for a watchdog reset (no address).
 pub const HANG: u32 = 1;
+/// SAFE-8.3: `pc` for the main stack reaching its floor (`hal::sys::stack_at_floor`): "pc 0x2" in the cable log and
+/// the readback's `restart` line.
+pub const STACK: u32 = 2;
 
 /// [MAGIC, pc (0: none known), restarts in a row, a check word]. The stock bootloader runs between the reset and
 /// Ferrite and uses RAM of its own: a record it overwrote fails the check and reads as no record.
@@ -24,6 +27,39 @@ static mut REC: MaybeUninit<[u32; 4]> = MaybeUninit::uninit();
 /// when it is unknown); and the restarts in a row.
 pub static RESTARTED: AtomicU32 = AtomicU32::new(0);
 pub static IN_A_ROW: AtomicU32 = AtomicU32::new(0);
+
+/// SAFE-8.4 (decision 547): [HERE_MAGIC, the hang marks], written as the radio runs. A bring-up image leaves the
+/// marks out (its clock switch never gives up, so nothing marks a step).
+#[cfg(not(feature = "bringup"))]
+const HERE_MAGIC: u32 = 0x4E1E_AB0C;
+/// SAFE-8.4 (decision 547): [HERE_MAGIC, the hang marks], written as the radio runs. The check word is written once
+/// at start: a record the bootloader overwrote fails it and reads as nowhere.
+#[cfg(not(feature = "bringup"))]
+#[link_section = ".uninit.RESTART"]
+static mut HERE: MaybeUninit<[u32; 2]> = MaybeUninit::uninit();
+
+/// SAFE-8.5: the step byte now (a clock switch puts it back after marking its own parts).
+#[cfg(not(feature = "bringup"))]
+pub fn step_mark() -> u8 {
+    // SAFETY: a byte of a static, read as `mark` does
+    unsafe { read_volatile((addr_of!(HERE) as *const u8).add(4 + ferrite_core::hangmark::STEP)) }
+}
+
+/// SAFE-8.4: one byte of the marks (`ferrite_core::hangmark::{THREAD, STEP, IRQ, RADIO}`): a single store, so tasks
+/// and interrupts never overwrite each other's bytes.
+#[cfg(not(feature = "bringup"))]
+#[inline(always)]
+pub fn mark(byte: usize, v: u8) {
+    // SAFETY: a byte inside HERE's second word (byte < 4 at every call site); a plain volatile store.
+    unsafe { write_volatile((addr_of_mut!(HERE) as *mut u8).add(4 + (byte & 3)), v) }
+}
+
+/// SAFE-8.4: the hang marks, cleared for this run.
+#[cfg(not(feature = "bringup"))]
+fn clear_here() {
+    // SAFETY: as in `read`; start-up, before any task runs.
+    unsafe { write_volatile(addr_of_mut!(HERE) as *mut [u32; 2], [HERE_MAGIC, 0]) };
+}
 
 fn check(pc: u32, n: u32) -> u32 {
     MAGIC ^ pc.rotate_left(7) ^ n.rotate_left(19)
@@ -62,6 +98,8 @@ pub fn at_start(cause: u32) -> bool {
         Some((_, n)) => (0, n),
         None => (0, 0),
     };
+    #[cfg(not(feature = "bringup"))]
+    clear_here(); // SAFE-8.4: the hang marks, cleared for this run
     write(0, n); // the address is reported once; the count stays until the radio has run a minute
     if pc != 0 {
         RESTARTED.store(pc, Relaxed);

@@ -306,44 +306,6 @@ pub static SAME_FSK: Fsk = Fsk {
 };
 
 /// The SAME modem listening for a burst's sync word.
-/// DEC-23: the FSK modem for POCSAG at `baud` (1200 or 2400): FSK 1.2K or 2.4K receive (stock's REG_58 and REG_5C
-/// for FSK, the chip's CRC off), POCSAG's sync codeword as the 4-byte sync word, up to 30 batches a frame.
-pub fn pager_fsk(baud: u16) -> Fsk {
-    use ferrite_core::pagerrx as p;
-    Fsk {
-        mode: if baud <= 1200 { 0x00C0 } else { 0x00C8 }, // receive gain 0: 1 and 2 decoded less near the floor
-        tone_word: (baud as u32 * 1_032_444 / 100_000) as u16,
-        tone_gain: 0x2C,
-        preamble: 16, // the preamble the modem wants before a sync: with 8 about half the first syncs stalled (bench, Nov 24, 2026)
-        sync: p::SYNC_BYTES,
-        sync4: true,
-        crc: 0x5665 & !(1 << 6),
-        scramble: false,
-        rx_invert: false,
-        len: p::FRAME_BYTES,
-    }
-}
-
-/// DEC-23: the modem set up and listening for POCSAG's sync (FIFO cleared, receive on, its interrupts); again
-/// after each batch.
-pub fn pager_arm<B: Bus>(bk: &mut Bk4829<B>, baud: u16) {
-    let f = pager_fsk(baud);
-    bk.fsk_setup(&f);
-    bk.fsk_rx(&f);
-}
-
-/// DEC-23: between transmissions, the receive FIFO emptied with receive left on: a frame that runs on past the
-/// transmission's end keeps filling it with noise, and a frame that starts on a full FIFO gets nothing until the
-/// next sync (bench, Nov 24, 2026).
-pub fn pager_clear<B: Bus>(bk: &mut Bk4829<B>, baud: u16) {
-    bk.fsk_rx_clear(&pager_fsk(baud));
-}
-
-/// DEC-23: listening for the next batch's sync (FIFO cleared, receive on again).
-pub fn pager_rearm<B: Bus>(bk: &mut Bk4829<B>, baud: u16) {
-    bk.fsk_rx(&pager_fsk(baud));
-}
-
 pub fn same_arm<B: Bus>(bk: &mut Bk4829<B>) {
     bk.fsk_setup(&SAME_FSK);
     bk.fsk_rx(&SAME_FSK);
@@ -356,6 +318,24 @@ pub const COUNTER_TUNE: [Freq10; 2] = [mhz(146), mhz(446)];
 /// AM (and SW, SSB, CW) PA7 = PC5 = 1, the LNA path. The pins' levels, PA7 first.
 pub fn si_input(am: bool) -> [bool; 2] {
     [am, am]
+}
+
+/// What the SI4732 is up in now, for [`hf_keeps_speaker`]: AM, SSB (USB, LSB and CW, the patch loaded), or anything
+/// else (off, FM broadcast, powering up).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SiUp {
+    Am,
+    Ssb,
+    Other,
+}
+
+/// HF-36 (ferrite#313, decision 500): whether an HF retune keeps the speaker amplifier on. Only a retune that stays
+/// on the SI4732 (`si`, and the last tune was on it too, `was_si`) with the chip already up in the mode wanted (SSB
+/// for USB, LSB and CW: `want_ssb`; else AM) keeps it on: switching the amplifier off and on for each step was the
+/// click, and the chip mutes its own audio while it tunes. A change of receiver (across 18 MHz, or onto a BK4829),
+/// a power-up or a change of mode (the patch) still goes quiet first.
+pub fn hf_keeps_speaker(si: bool, was_si: bool, up: SiUp, want_ssb: bool) -> bool {
+    si && was_si && up == if want_ssb { SiUp::Ssb } else { SiUp::Am }
 }
 
 /// What the transmitting chip is set to before the path plan keys it (TX-23).
@@ -396,6 +376,10 @@ pub fn pre_gain_stock<B: Bus>(bk: &mut Bk4829<B>) {
 pub fn tx_setup<B: Bus>(bk: &mut Bk4829<B>, s: &TxSetup) {
     bk.wake(); // SQL-18.9: REG_37 0x9D1F first, as stock's transmit set-up (0x0801EB04); receive leaves 0x9F1F
     bk.tx_start();
+    // TX-49.1: REG_70 (the tone generators, also DTMF detection's and the FSK modem's) and the modem off, as stock's
+    // "tones off": a receive decoder left on this chip (the pager's modem, SAME's) went out as a steady tone under
+    // the voice. The end tone, a burst or DTMF switch the generator on again when they play.
+    bk.fsk_off();
     bk.af_out(AfOut::Normal);
     bk.set_freq(s.freq * 10);
     bk.bandwidth(if s.narrow { Bandwidth::Narrow } else { Bandwidth::Wide });

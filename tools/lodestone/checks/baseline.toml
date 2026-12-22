@@ -1,0 +1,16 @@
+# Measured on 64fed74674344ad3cd15d4c6e19c72b1403f50a2 with nightly-2026-10-01.
+# Bytes from cargo fw --locked (RX) and the same command with --features tx.
+# GNU size gives flash = text + data and RAM = data + bss.
+# For stack, repeat both builds with the gate's -Z emit-stack-sizes flags.
+# analyze_tx_stack.py gave the guarded 8-byte aligned bounds below.
+# All six counters were zero for each build.
+
+[rx]
+flash = 944200
+ram = 71776
+stack = 20504  # 6020 B margin in 26524 B
+
+[tx]
+flash = 968804
+ram = 72704
+stack = 20760  # 4836 B margin in 25596 B

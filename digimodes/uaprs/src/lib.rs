@@ -16,6 +16,7 @@
 pub mod ax25;
 pub mod beacon;
 pub mod build;
+pub mod conn;
 pub mod geo;
 pub mod kiss;
 pub mod parse;

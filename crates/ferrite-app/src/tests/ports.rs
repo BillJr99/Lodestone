@@ -4,8 +4,6 @@
 #![cfg_attr(not(feature = "line-cmds"), allow(unused))] // helpers for the tests gated on the line commands
 
 use crate::link;
-use crate::chan::ChannelStore;
-use ferrite_core::link::what;
 use crate::ports::{Port, Ports, To, BT_IDLE_MS};
 use crate::sample::Sample;
 use crate::term::Sink;
@@ -337,6 +335,7 @@ fn live_for_the_clock() {
 }
 
 /// A PC's side of LINK-51: its windows and counts, its requests coded, the radio's frames decoded.
+#[cfg(not(feature = "compact-link"))]
 struct Pc {
     up: ferrite_core::linkz::LzEnc<{ ferrite_core::linkz::UP }>,
     down: ferrite_core::linkz::LzDec<{ ferrite_core::linkz::DOWN }>,
@@ -344,6 +343,7 @@ struct Pc {
     down_n: u8,
 }
 
+#[cfg(not(feature = "compact-link"))]
 impl Pc {
     fn new() -> Self {
         Pc { up: ferrite_core::linkz::LzEnc::new(), down: ferrite_core::linkz::LzDec::new(), up_n: 0, down_n: 0 }
@@ -394,8 +394,10 @@ impl Pc {
 #[test]
 /// (The caps byte is the seventh from last: the two layout bytes, LINK-62, and the lists generation, LINK-71, end the
 /// answer.)
+#[cfg(not(feature = "compact-link"))]
 fn compression_first_come_first_served() {
-    use ferrite_core::link::caps;
+    use crate::chan::ChannelStore;
+    use ferrite_core::link::{caps, what};
     let mut r = Rig::new();
     let mut hello = std::vec![wire::PROTOCOL, 1, 0, 0, 0, 0, 0, 0, 0];
     hello.extend_from_slice(b"test");
@@ -464,6 +466,31 @@ fn compression_first_come_first_served() {
     hello[1] = 1;
     let (_, b) = r.ask_full(Port::Bt, msg::HELLO, &hello);
     assert!(b.iter().rev().nth(6).is_some_and(|c| c & caps::LZ != 0), "Bluetooth gets it now");
+}
+
+#[cfg(feature = "compact-link")]
+#[test]
+fn compact_link_uses_plain_frames_on_both_ports() {
+    let mut rig = Rig::new();
+    for port in [Port::Cable, Port::Bt] {
+        let (status, hello) = rig.ask_full(port, msg::HELLO, &[wire::PROTOCOL, 1]);
+        assert_eq!(status, Status::Ok as u8);
+        assert_eq!(hello[hello.len() - 7] & wire::caps::LZ, 0);
+        let mut request = [0u8; MAX_WIRE];
+        let n = wire::build(msg::INFO, 9, &[], &mut request).unwrap();
+        let mut bytes = std::vec![0];
+        bytes.extend_from_slice(&request[..n]);
+        rig.send(port, &bytes);
+        let (out, other) = match port {
+            Port::Cable => (&mut rig.cable.0, &rig.bt.0),
+            Port::Bt => (&mut rig.bt.0, &rig.cable.0),
+        };
+        assert!(other.is_empty());
+        assert_eq!(out.pop(), Some(0));
+        let frame = wire::parse(out.as_mut_slice()).unwrap();
+        assert_eq!((frame.ty, frame.seq, frame.payload[0]), (msg::INFO | wire::ANSWER, 9, Status::Ok as u8));
+        out.clear();
+    }
 }
 
 /// LINK-13.4, LINK-13.5: receive audio to the PC: the cable only, never on by itself; while the cable's session
@@ -821,4 +848,333 @@ fn fuzz_ports_recover() {
             }
         },
     );
+}
+
+fn cat_send(r: &mut Rig, port: Port, live: &LiveAll, bytes: &[u8]) -> Vec<u8> {
+    if port == Port::Bt {
+        r.bt.0.clear();
+    } else {
+        r.cable.0.clear();
+    }
+    for &b in bytes {
+        let to = r.p.route(&r.app, port, b, r.now);
+        r.p.feed(&mut r.app, &r.st, &Device::default(), live, to, b, r.now);
+        while let Some(w) = r.app.pop_write() {
+            r.st.apply(w);
+        }
+        r.now = r.now.wrapping_add(5);
+        r.p.poll(&mut r.app, &r.st, &Device::default(), live, r.now, &mut r.cable, &mut r.bt);
+        while let Some(w) = r.app.pop_write() {
+            r.st.apply(w);
+        }
+    }
+    if port == Port::Bt {
+        core::mem::take(&mut r.bt.0)
+    } else {
+        core::mem::take(&mut r.cable.0)
+    }
+}
+
+#[test]
+fn cat_boot_default_and_menu_selector() {
+    use crate::cat::CatPort;
+    use crate::screens::groups;
+    use crate::screens::nav::Dest;
+    use ferrite_ui::fb::FrameBuffer;
+
+    let mut r = Rig::new();
+    assert_eq!(r.app.cat_port(), CatPort::Off);
+
+    // Remote keys cannot switch CAT control.
+    r.app.remote_in = true;
+    assert_eq!(r.app.set_cat_port(CatPort::Cable), Err("on the radio only"));
+    assert_eq!(groups::greyed(&r.app, &[9, 2, 4]), Some("on the radio only"));
+    assert!(!groups::change(&mut r.app, &[9, 2, 4], 1));
+    assert_eq!(r.app.cat_port(), CatPort::Off);
+    r.app.remote_in = false;
+
+    // Local selector cycles Off -> Cable -> Bluetooth and resets to Off via #.
+    assert!(groups::change(&mut r.app, &[9, 2, 4], 1));
+    assert_eq!(r.app.cat_port(), CatPort::Cable);
+    assert!(groups::change(&mut r.app, &[9, 2, 4], 1));
+    assert_eq!(r.app.cat_port(), CatPort::Bt);
+    groups::reset(&mut r.app, &[9, 2, 4]);
+    assert_eq!(r.app.cat_port(), CatPort::Off);
+
+    // Selecting Cable shows remaining seconds on LinkStatus.
+    assert!(groups::change(&mut r.app, &[9, 2, 4], 1));
+    r.poll();
+    let mut dev = Device::default();
+    dev.link.cat_rem_s = r.p.cat_remaining_s(&r.app, r.now);
+    assert!(dev.link.cat_rem_s > 0 && dev.link.cat_rem_s <= 120);
+    r.app.open(Dest::LinkStatus);
+    let mut fb = FrameBuffer::new();
+    r.app.render(&mut fb, &LiveAll::default(), &dev, &r.st);
+}
+
+#[test]
+fn cat_freq_mode_ab_vfo_and_synthetic_bb() {
+    use crate::cat::CatPort;
+    use crate::slotctl::SlotChange;
+
+    let mut r = Rig::new();
+    let live = LiveAll { chips: 3, ..Default::default() };
+    // Ensure B is also on a VFO at 446.000 MHz FM, A on 146.520 MHz FM.
+    let _ = r.app.slot_apply(1, &SlotChange { freq: Some(44_600_000), mode: Some(0), vfo: true, ..Default::default() }, &r.st);
+    let _ = r.app.slot_apply(0, &SlotChange { freq: Some(14_652_000), mode: Some(0), vfo: true, active: true, ..Default::default() }, &r.st);
+    while r.app.pop_cmd().is_some() {}
+    assert_eq!(r.app.set_cat_port(CatPort::Cable), Ok(()));
+    r.poll();
+
+    // 145.500 MHz set and readback fixture.
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x14, 0x55, 0x00, 0x00, 0x01]), [0x00]);
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x00, 0x00, 0x00, 0x03]), [0x14, 0x55, 0x00, 0x00, 0x08]);
+
+    // Mode AM set & readback, then back to FM.
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x04, 0x00, 0x00, 0x00, 0x07]), [0x00]);
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x00, 0x00, 0x00, 0x03]), [0x14, 0x55, 0x00, 0x00, 0x04]);
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x08, 0x00, 0x00, 0x00, 0x07]), [0x00]);
+
+    // Unsupported modes (LSB/USB/CW) and bad BCD / out-of-band refuse cleanly with NACK.
+    for m in [0x00, 0x01, 0x02, 0x99] {
+        assert_eq!(cat_send(&mut r, Port::Cable, &live, &[m, 0x00, 0x00, 0x00, 0x07]), [0xF0]);
+        assert_eq!(r.app.slot(0).cfg().mode, 0);
+    }
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x1A, 0x55, 0x00, 0x00, 0x01]), [0xF0]);
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x71, 0x00, 0x00, 0x01]), [0xF0]); // < 18 MHz HF
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x70, 0x00, 0x00, 0x00, 0x01]), [0xF0]); // 700 MHz gap
+    assert_eq!(r.app.tuned_freq(0), 14_550_000);
+
+    // Synthetic Hamlib VFO query 00 55 00 00 BB only, and toggle 81.
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x55, 0x00, 0x00, 0xBB]), [0x00, 0x00]);
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x00, 0x00, 0x00, 0x81]), [0x00]);
+    assert_eq!(r.app.active(), 1);
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x55, 0x00, 0x00, 0xBB]), [0x01, 0x00]);
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x00, 0x00, 0x00, 0x03]), [0x44, 0x60, 0x00, 0x00, 0x08]);
+
+    // Other BB EEPROM addresses are refused without replying.
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x56, 0x00, 0x00, 0xBB]), Vec::<u8>::new());
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x55, 0x00, 0x01, 0xBB]), Vec::<u8>::new());
+
+    // Toggle back to VFO A preserves 145.500 MHz.
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x00, 0x00, 0x00, 0x81]), [0x00]);
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x00, 0x00, 0x00, 0x03]), [0x14, 0x55, 0x00, 0x00, 0x08]);
+}
+
+#[test]
+fn cat_ptt_forbidden_and_rx_tx_status() {
+    use crate::cat::CatPort;
+    use crate::slotctl::SlotChange;
+    use ferrite_core::msg::RadioCmd;
+
+    let mut r = Rig::new();
+    let _ = r.app.slot_apply(0, &SlotChange { freq: Some(14_652_000), mode: Some(0), vfo: true, active: true, ..Default::default() }, &r.st);
+    while r.app.pop_cmd().is_some() {}
+    assert_eq!(r.app.set_cat_port(CatPort::Cable), Ok(()));
+    r.poll();
+
+    let mut live = LiveAll { chips: 3, ..Default::default() };
+    // Idle TX status and rejected PTT opcodes 0x08 / 0x88.
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x00, 0x00, 0x00, 0xF7]), [0xFF]);
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x00, 0x00, 0x00, 0x08]), Vec::<u8>::new());
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x00, 0x00, 0x00, 0x88]), Vec::<u8>::new());
+    while let Some(c) = r.app.pop_cmd() {
+        assert!(!matches!(c, RadioCmd::Transmit { .. } | RadioCmd::TxCut { .. }), "unexpected TX cmd: {c:?}");
+    }
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x00, 0x00, 0x00, 0xF7]), [0xFF]);
+
+    // RX status: closed squelch bit 7 set + S-meter bin, open squelch bit 7 clear.
+    live.slots[0].rssi = -103;
+    live.slots[0].squelch_open = false;
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x00, 0x00, 0x00, 0xE7]), [0x84]);
+    live.slots[0].rssi = -73;
+    live.slots[0].squelch_open = true;
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x00, 0x00, 0x00, 0xE7]), [0x09]);
+    live.slots[0].rssi = -43;
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x00, 0x00, 0x00, 0xE7]), [0x0C]);
+
+    // Simulated local PTT keys radio: F7 reports 0x00, mutations refused, 0x08/0x88 still emit no TX cmds.
+    r.app.radio.keyed = Some(0);
+    live.tx.keyed = true;
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x00, 0x00, 0x00, 0xF7]), [0x00]);
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x14, 0x55, 0x00, 0x00, 0x01]), [0xF0]);
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x04, 0x00, 0x00, 0x00, 0x07]), [0xF0]);
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x00, 0x00, 0x00, 0x81]), [0xF0]);
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x00, 0x00, 0x00, 0x08]), Vec::<u8>::new());
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x00, 0x00, 0x00, 0x88]), Vec::<u8>::new());
+    assert_eq!(r.app.tuned_freq(0), 14_652_000);
+    assert_eq!(r.app.slot(0).cfg().mode, 0);
+    assert_eq!(r.app.active(), 0);
+}
+
+#[test]
+fn cat_guards_lock_chan_only_aprs_scan_and_slot_c() {
+    use crate::cat::{dispatch, CatPort};
+    use crate::slotctl::SlotChange;
+    use ferrite_core::cat::{Cmd, Reply};
+
+    let mut r = Rig::new();
+    let live = LiveAll { chips: 3, ..Default::default() };
+    let _ = r.app.slot_apply(0, &SlotChange { freq: Some(14_652_000), mode: Some(0), vfo: true, active: true, ..Default::default() }, &r.st);
+    assert_eq!(r.app.set_cat_port(CatPort::Cable), Ok(()));
+    r.poll();
+
+    // Scanning blocks CAT tuning.
+    r.app.scan_mask = 1;
+    assert_eq!(dispatch(&mut r.app, &r.st, &live, false, Cmd::SetFreq(14_550_000)), Reply::nack());
+    r.app.scan_mask = 0;
+
+    // Channel-only blocks CAT frequency/mode/toggle.
+    r.app.set.chan_only = true;
+    assert_eq!(dispatch(&mut r.app, &r.st, &live, false, Cmd::SetFreq(14_550_000)), Reply::nack());
+    assert_eq!(dispatch(&mut r.app, &r.st, &live, false, Cmd::ToggleVfo), Reply::nack());
+    r.app.set.chan_only = false;
+
+    // APRS slot blocks A/B mutations targeting an APRS-held slot.
+    r.app.set.aprs_mode = true;
+    r.app.active = 2; // slot C is outside the A/B VFO model
+    assert_eq!(dispatch(&mut r.app, &r.st, &live, false, Cmd::SetFreq(14_550_000)), Reply::nack());
+    assert_eq!(dispatch(&mut r.app, &r.st, &live, false, Cmd::ToggleVfo), Reply::nack());
+    r.app.active = 0;
+    r.app.set.aprs_mode = false;
+
+    // Other port writing serializes writes cleanly.
+    assert_eq!(dispatch(&mut r.app, &r.st, &live, true, Cmd::SetFreq(14_550_000)), Reply::nack());
+
+    // Radio lock blocks selecting CAT and auto-releases active CAT.
+    r.app.lock = Some(crate::settings::Lock::All);
+    r.poll();
+    assert_eq!(r.app.cat_port(), CatPort::Off);
+    assert_eq!(r.app.set_cat_port(CatPort::Cable), Err("radio is locked"));
+}
+
+#[test]
+fn cat_bt_pin_policy_two_port_isolation_and_timeouts() {
+    use crate::cat::{CatPort, CAT_IDLE_MS};
+    use crate::slotctl::SlotChange;
+
+    let mut r = Rig::new();
+    let live = LiveAll { chips: 3, ..Default::default() };
+    let _ = r.app.slot_apply(0, &SlotChange { freq: Some(14_652_000), mode: Some(0), vfo: true, active: true, ..Default::default() }, &r.st);
+
+    // PIN lock forbids Bluetooth CAT, while wired Cable remains allowed.
+    (r.app.set.pin, r.app.set.pin_len, r.app.set.pin_mode) = (2468, 4, 1);
+    assert_eq!(r.app.set_cat_port(CatPort::Bt), Err("unavailable with PIN"));
+    assert_eq!(r.app.set_cat_port(CatPort::Cable), Ok(()));
+    r.app.clear_cat();
+    r.poll();
+
+    // Without PIN, BT CAT works and Cable keeps normal Link protocol without cross-talk.
+    (r.app.set.pin_mode, r.app.set.pin_len) = (0, 0);
+    assert_eq!(r.app.set_cat_port(CatPort::Bt), Ok(()));
+    r.poll();
+    assert_eq!(cat_send(&mut r, Port::Bt, &live, &[0x14, 0x55, 0x00, 0x00, 0x01]), [0x00]);
+    assert!(r.cable.0.is_empty(), "BT CAT replies never reach Cable");
+
+    // Cable Link session runs normally beside BT CAT.
+    assert_eq!(r.ask(Port::Cable, msg::HELLO, &[wire::PROTOCOL, 0]), 0);
+    assert!(r.bt.0.is_empty(), "Cable Link replies never reach BT");
+    // And Cable cannot be switched to CAT while Link is active there.
+    assert_eq!(r.app.set_cat_port(CatPort::Cable), Err("cable session active"));
+
+    // Turning BT off or enabling PIN releases BT CAT and drops queued/partial bytes.
+    for &b in &[0x14u8, 0x55] {
+        let to = r.p.route(&r.app, Port::Bt, b, r.now);
+        r.p.feed(&mut r.app, &r.st, &Device::default(), &live, to, b, r.now);
+    }
+    assert_eq!(r.p.cat_pending_bytes(), 2);
+    r.app.set.pin_mode = 1;
+    r.app.set.pin_len = 4;
+    r.poll();
+    assert_eq!(r.app.cat_port(), CatPort::Off);
+    assert_eq!(r.p.cat_pending_bytes(), 0);
+
+    // KISS on a port blocks switching CAT onto that port.
+    r.app.set.pin_mode = 0;
+    r.app.set.pin_len = 0;
+    r.app.set.kiss_port = 1;
+    assert_eq!(r.app.set_cat_port(CatPort::Cable), Err("cable held by KISS"));
+    r.app.set.kiss_port = 2;
+    assert_eq!(r.app.set_cat_port(CatPort::Bt), Err("Bluetooth held by KISS"));
+    r.app.set.kiss_port = 0;
+
+    // Inter-byte timeout discards partial frame; CAT inactivity timeout releases port (once Cable link ends).
+    r.now = r.now.wrapping_add(crate::link::ACTIVE_MS + 100);
+    r.poll();
+    assert_eq!(r.app.set_cat_port(CatPort::Cable), Ok(()));
+    r.poll();
+    for &b in &[0x14u8, 0x55] {
+        let to = r.p.route(&r.app, Port::Cable, b, r.now);
+        r.p.feed(&mut r.app, &r.st, &Device::default(), &live, to, b, r.now);
+    }
+    assert_eq!(r.p.cat_pending_bytes(), 2);
+    r.now = r.now.wrapping_add(250);
+    r.poll();
+    assert_eq!(r.p.cat_pending_bytes(), 0);
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x00, 0x00, 0x00, 0x03]), [0x14, 0x55, 0x00, 0x00, 0x08]);
+
+    r.now = r.now.wrapping_add(CAT_IDLE_MS + 100);
+    r.poll();
+    assert_eq!(r.app.cat_port(), CatPort::Off);
+}
+
+#[test]
+fn cat_lpm_revoke_wfm_decline_and_transport_error_reset() {
+    use crate::cat::{dispatch, CatPort};
+    use crate::slot::{NAM, WFM};
+    use crate::slotctl::SlotChange;
+    use ferrite_core::cat::Cmd;
+
+    let mut r = Rig::new();
+    let live = LiveAll { chips: 3, ..Default::default() };
+    let _ = r.app.slot_apply(0, &SlotChange { freq: Some(14_550_000), mode: Some(0), vfo: true, active: true, ..Default::default() }, &r.st);
+
+    // Low Power Mode revokes active Bluetooth CAT + partial parser state and refuses re-enabling.
+    r.app.set.bt = true;
+    assert_eq!(r.app.set_cat_port(CatPort::Bt), Ok(()));
+    r.poll();
+    for &b in &[0x14u8, 0x55] {
+        let to = r.p.route(&r.app, Port::Bt, b, r.now);
+        r.p.feed(&mut r.app, &r.st, &Device::default(), &live, to, b, r.now);
+    }
+    assert_eq!(r.p.cat_pending_bytes(), 2);
+    r.app.set_lpm_mode(1);
+    assert_eq!(r.app.cat_port(), CatPort::Off);
+    assert!(!r.app.bt_on());
+    r.poll();
+    assert_eq!(r.p.cat_pending_bytes(), 0);
+    assert_eq!(r.app.set_cat_port(CatPort::Bt), Err("Low Power Mode"));
+    r.app.set_lpm_mode(0);
+    assert_eq!(r.app.cat_port(), CatPort::Off, "leaving LPM never auto-restores BT CAT");
+
+    // Cable CAT remains allowed, declines WFM readbacks without aliasing to FM, and reports NAM as AM.
+    assert_eq!(r.app.set_cat_port(CatPort::Cable), Ok(()));
+    r.poll();
+    let _ = r.app.slot_apply(0, &SlotChange { mode: Some(WFM), ..Default::default() }, &r.st);
+    assert!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x00, 0x00, 0x00, 0x03]).is_empty());
+    assert!(dispatch(&mut r.app, &r.st, &live, false, Cmd::GetFreqMode).is_empty());
+    let _ = r.app.slot_apply(0, &SlotChange { mode: Some(NAM), ..Default::default() }, &r.st);
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x00, 0x00, 0x00, 0x03]), [0x14, 0x55, 0x00, 0x00, 0x04]);
+
+    // Invalid parameter bytes (non-zero padding on 0x03/0x07) do not mutate and reset on transport error.
+    assert!(cat_send(&mut r, Port::Cable, &live, &[0x08, 0x01, 0x00, 0x00, 0x07]).is_empty());
+    assert!(r.p.cat_desynced());
+    r.p.cat_transport_error(&r.app, Port::Cable);
+    assert!(!r.p.cat_desynced());
+    assert_eq!(r.p.cat_pending_bytes(), 0);
+    assert_eq!(r.app.slot(0).cfg().mode, NAM);
+    assert_eq!(cat_send(&mut r, Port::Cable, &live, &[0x00, 0x00, 0x00, 0x00, 0x03]), [0x14, 0x55, 0x00, 0x00, 0x04]);
+}
+
+/// KISS-6.2 (decision 517): a port KISS has is binary, as one a link session holds: the link task sends no
+/// XON/XOFF into it. Only KISS's own port: the other one is a terminal's until a session takes it.
+#[test]
+fn kiss_port_is_binary() {
+    let r = Rig::new();
+    r.app.set.bt = true;
+    assert!(!r.p.binary(&r.app, Port::Cable, r.now) && !r.p.binary(&r.app, Port::Bt, r.now), "terminals");
+    r.app.set.kiss_port = 1;
+    assert!(r.p.binary(&r.app, Port::Cable, r.now) && !r.p.binary(&r.app, Port::Bt, r.now), "KISS on the cable");
+    r.app.set.kiss_port = 2;
+    assert!(!r.p.binary(&r.app, Port::Cable, r.now) && r.p.binary(&r.app, Port::Bt, r.now), "KISS on Bluetooth");
 }

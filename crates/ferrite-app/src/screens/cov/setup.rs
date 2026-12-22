@@ -24,7 +24,7 @@ fn at(n: u8) -> T {
 /// SETUP-2: eight pages in order, each with its heading drawn and its mock-up named; the top bar counts them.
 #[test]
 fn every_page_draws_its_heading() {
-    let heads = ["Welcome to Ferrite", "Your callsign", "Region", "Owner card", "Time", "Look", "Battery Save", "All set"];
+    let heads = ["Welcome to Lodestone", "Your callsign", "Region", "Owner card", "Time", "Look", "Battery Save", "All set"];
     let shots = ["SetupWelcome.png", "SetupCall.png", "SetupRegion.png", "SetupOwner.png", "SetupTime.png", "SetupLook.png", "SetupBattery.png", "SetupSummary.png"];
     let mut t = at(0);
     for (i, (h, m)) in heads.iter().zip(shots).enumerate() {
@@ -298,4 +298,13 @@ fn extend_tx_warning_back_keeps_off() {
     t.tap(Key::Exit);
     assert!(!t.app.settings().extend_tx);
     assert_eq!(t.screen(), Screen::Home);
+}
+
+#[test]
+fn multitap_callsign_starts_another_letter_after_four_seconds() {
+    let mut t = at(1);
+    t.tap(Key::Digit(2));
+    t.wait(4100);
+    t.tap(Key::Digit(2));
+    assert_eq!(t.app.callsign(), b"AA");
 }

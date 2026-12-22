@@ -27,6 +27,10 @@ pub const BAUD_MILLI: u32 = 520_833;
 /// The same text again within this long is a repeat of the alert just raised (a header's three bursts, and the
 /// EAS rule that a header doesn't repeat inside a few minutes).
 pub const REPEAT_S: u32 = 300;
+/// DEC-7.2: the longest the Radio task goes without reading the modem's words while it plays a sound or starts the
+/// broadcast receiver, in ms. The BK4829's receive FIFO holds 8 words, 245 ms at SAME's rate; the alert screen's
+/// beeps are 560 ms of every second, so waiting through one whole lost the header under it.
+pub const SOUND_READ_MS: u32 = 10;
 
 /// Byte order in a FIFO word and bit order in a byte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

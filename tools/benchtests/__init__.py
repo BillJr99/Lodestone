@@ -10,6 +10,7 @@ import importlib
 SUITES = {
     "tx-behaviour": "benchtests.tx_behaviour",
     "modes-on-air": "benchtests.modes_on_air",
+    "cable-recovery": "benchtests.cable_recovery",
 }
 
 

@@ -48,8 +48,19 @@ class Font:
     def width(self, s):
         return sum(self.glyphs.get(c, self.glyphs.get("?", (0,)))[0] for c in s)
 
+    def code_runs(self):
+        """The code points as sorted (first, count) runs; adjacent code points share a run."""
+        runs = []
+        for c in sorted(ord(ch) for ch in self.glyphs):
+            if runs and runs[-1][0] + runs[-1][1] == c:
+                runs[-1][1] += 1
+            else:
+                runs.append([c, 1])
+        return [tuple(r) for r in runs]
+
     def size_bytes(self, rle=None):
-        return sum(7 + (len(rle(a, w, h)) if rle and w else (w * h + 1) // 2) for _, _, _, a, w, h in self.glyphs.values())
+        return sum(7 + (len(rle(a, w, h)) if rle and w else (w * h + 1) // 2)
+                for _, _, _, a, w, h in self.glyphs.values())
 
     def c_source(self, name, header=True):
         chars = sorted(self.glyphs, key=ord)
@@ -93,10 +104,11 @@ class Font:
             recs.append((off, w, h, x, y, adv))
         return first, recs, bytes(bits)
 
-    def rust_source(self, name, section=None, rle=None):
-        """Rust statics: the sorted code points, a glyph record per code point, the 4-bit pixels.
+    def rust_source(self, name, section=None, rle=None, shared=None):
+        """Rust statics: the code runs, a glyph record per code point, the 4-bit pixels.
         `section`: a linker section for the data on the radio (host builds ignore it). `rle`: an encoder
-        (mkassets.rle) to store each glyph run-length encoded, its rows decoded in turn (font4.rs)."""
+        (mkassets.rle) to store each glyph run-length encoded, its rows decoded in turn (font4.rs). `shared`: the
+        symbol of an earlier font's identical code table, referenced instead of emitting a new one."""
         codes = sorted(self.glyphs, key=ord)
         bits, recs = bytearray(), []
         for ch in codes:
@@ -117,14 +129,19 @@ class Font:
         rows = [", ".join(f"0x{b:02X}" for b in bits[i:i + 16]) + "," for i in range(0, len(bits), 16)]
         g = [f"    Glyph4 {{ off: {o}, w: {w}, h: {h}, x: {x}, y: {y}, adv: {a} }}, // {ch!r}"
              for (o, w, h, x, y, a), ch in zip(recs, codes)]
-        cp = [", ".join(f"0x{ord(c):02X}" for c in codes[i:i + 16]) + "," for i in range(0, len(codes), 16)]
+        runs = self.code_runs()
+        flat = [v for r in runs for v in r]
+        cp = [", ".join(f"0x{v:02X}" for v in flat[i:i + 16]) + "," for i in range(0, len(flat), 16)]
+        table = [] if shared else [*attr, f"static {up}_CODES: [u16; {len(flat)}] = [",
+                                   *("    " + r for r in cp), "];"]
+        cref = f"&{shared}" if shared else f"&{up}_CODES"
         return "\n".join([f"// {name}: {self.ttf.split('/')[-1]}, {self.px} px, {len(codes)} characters"
                           + (", run-length encoded" if rle else ""),
                           *attr, f"static {up}_BITS: [u8; {len(bits)}] = [", *("    " + r for r in rows), "];",
                           *attr, f"static {up}_GLYPHS: [Glyph4; {len(recs)}] = [", *g, "];",
-                          *attr, f"static {up}_CODES: [u16; {len(codes)}] = [", *("    " + r for r in cp), "];",
+                          *table,
                           f"pub static {up}: Font4 = Font4 {{ line_h: {self.ascent + self.descent}, ascent: {self.ascent}, "
-                          f"rle: {str(bool(rle)).lower()}, codes: &{up}_CODES, glyphs: &{up}_GLYPHS, bits: &{up}_BITS }};", ""])
+                          f"rle: {str(bool(rle)).lower()}, codes: {cref}, glyphs: &{up}_GLYPHS, bits: &{up}_BITS }};", ""])
 
 
 def rgb565(c):

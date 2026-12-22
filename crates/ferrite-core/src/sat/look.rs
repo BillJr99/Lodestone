@@ -4,11 +4,14 @@
 //! magnetic compass (SAT-18).
 
 use super::fmath::{atan2, deg, rad, sin_cos, sqrt, wrap_tau};
+#[cfg(feature = "sat-predict")]
 use super::sgp4::{Error, Sgp4, State};
+#[cfg(feature = "sat-predict")]
 use super::Elements;
 use crate::freq::Freq10;
 
 /// The earth's rotation, rad/s.
+#[cfg(feature = "sat-predict")]
 const OMEGA: f32 = 7.292_116e-5;
 /// Light, km/s.
 pub const C_KM_S: f32 = 299_792.47;
@@ -59,6 +62,7 @@ impl Observer {
 
     /// Azimuth (degrees from true north, [0, 360)), elevation (degrees), range (km) and range rate (km/s,
     /// positive going away) of a TEME state at UTC `unix`.
+    #[cfg(feature = "sat-predict")]
     pub fn look(&self, s: &State, unix: u32) -> Look {
         let (st, ct) = sin_cos(gmst(unix));
         // TEME to earth-fixed (polar motion left out), and the velocity seen from the turning earth
@@ -138,6 +142,7 @@ fn r10(x: f32) -> i32 {
 }
 
 /// One satellite tracked from one observer: its SGP4 constants, where its epoch is, the observer.
+#[cfg(feature = "sat-predict")]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tracker {
     pub g: Sgp4,
@@ -145,6 +150,7 @@ pub struct Tracker {
     pub obs: Observer,
 }
 
+#[cfg(feature = "sat-predict")]
 impl Tracker {
     pub fn new(e: &Elements, obs: Observer) -> Result<Tracker, Error> {
         Ok(Tracker { g: Sgp4::new(e)?, epoch: e.epoch_unix(), obs })
@@ -179,16 +185,24 @@ pub fn from_sun(sat: (f32, f32), sun: (f32, f32)) -> (i16, i16) {
     (r10(d) as i16, r10(sat.1 - sun.1) as i16)
 }
 
+/// The 16 compass points, three characters each (space-padded): one string instead of a table of slices.
+const POINTS: &str = "N  NNENE ENEE  ESESE SSES  SSWSW WSWW  WNWNW NNW";
+
+fn point(i: i32) -> &'static str {
+    let i = (i & 15) as usize * 3;
+    let p = &POINTS.as_bytes()[i..i + 3];
+    let n = p.iter().position(|&c| c == b' ').unwrap_or(3);
+    POINTS.get(i..i + n).unwrap_or("")
+}
+
 /// SAT-17: the compass point of a bearing, 16 of them ("SSW").
 pub fn point16(deg: f32) -> &'static str {
-    const P: [&str; 16] = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
-    P[((deg * (16.0 / 360.0) + 0.5) as i32 & 15) as usize]
+    point((deg * (16.0 / 360.0) + 0.5) as i32)
 }
 
 /// The rise direction for the toast and the plot ("SW"): 8 points.
 pub fn point8(deg: f32) -> &'static str {
-    const P: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
-    P[((deg * (8.0 / 360.0) + 0.5) as i32 & 7) as usize]
+    point(((deg * (8.0 / 360.0) + 0.5) as i32 & 7) * 2)
 }
 
 #[cfg(test)]
@@ -196,6 +210,7 @@ mod tests {
     use super::*;
 
     /// SAT-4: sidereal time from whole seconds in fixed point, against the f64 IAU expression.
+    #[cfg(feature = "sat-predict")]
     #[test]
     fn sidereal_time_matches_the_iau_formula() {
         // f64 reference, the sgp4 crate's expression
@@ -212,6 +227,7 @@ mod tests {
     }
 
     /// SAT-19: the sun's place within 0.1° of a fuller formula (the rule asks for 1°).
+    #[cfg(feature = "sat-predict")]
     #[test]
     fn sun_against_a_fuller_formula() {
         // Meeus chapter 25 (the equation of centre to three terms, the true obliquity left at its mean) in f64
@@ -254,6 +270,20 @@ mod tests {
         assert_eq!(point16(212.0), "SSW");
         assert_eq!(point16(359.0), "N");
         assert_eq!(point8(225.0), "SW");
+    }
+
+    /// SAT-17: the 16-point and 8-point compass tables become NUL-separated string tables read through
+    /// `ferrite_core::strtab` (Ferrite v0.9.13 f038b165, 7e72037d); every sector reads the same, and the last
+    /// sector wraps to the first at 360°.
+    #[test]
+    fn every_compass_point16_and_point8_is_unchanged() {
+        const P16: [&str; 16] =
+            ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
+        const P8: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+        for deg in 0..=360u16 {
+            assert_eq!(point16(deg as f32), P16[((2 * deg as usize + 22) / 45) % 16], "{deg} degrees");
+            assert_eq!(point8(deg as f32), P8[((deg as usize + 22) / 45) % 8], "{deg} degrees");
+        }
     }
 
     /// SAT-8: Doppler's signs on each side.

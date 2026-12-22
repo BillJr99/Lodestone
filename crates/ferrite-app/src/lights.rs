@@ -12,7 +12,7 @@
 //! - **LEDs:** red while transmitting, green while a slot receives; while the screen is dark, a heartbeat in the
 //!   battery's colour (green above 80 %, yellow = both between the low warning and 80 %, red at or below it):
 //!   one short flash every 5 s, or a double flash every 2 s while a message or alert is unread. A big link transfer
-//!   (Console reading or writing records) flashes green while it runs and for a moment after (DISP-30).
+//!   is tracked (the update's busy note) but lights nothing; only the stock restore flashes green (DISP-30).
 
 use crate::settings::{AUTO_LOCK_TIMES, AUTO_OFF_TIMES, BACKLIGHT_TIMES};
 use crate::App;
@@ -40,6 +40,9 @@ const SWALLOW: u8 = 8;
 const TX_DARK: u8 = 16;
 /// A big link transfer was seen (DISP-30): [`App::xfer`] holds when.
 const XFER: u8 = 32;
+/// DISP-22.2 (decision 507): keyed (any key-up): the keypad light is off, whatever 0 7 4 5 says. Its 2 kHz PWM got
+/// into the transmitted audio (about 70 Hz deviation at full brightness, measured on black, Nov 29, 2026).
+const TX_KEYS: u8 = 64;
 
 /// DISP-30: the transfer flash goes on this long after the last frame of a big transfer.
 pub const XFER_LINGER_MS: u32 = 1000;
@@ -100,8 +103,11 @@ impl App {
     }
 
     /// The keypad light (0 7 4 5, DISP-22): with the screen, or for [`KEY_LIGHT_MS`] after any key or knob step
-    /// (the one that woke the screen too).
+    /// (the one that woke the screen too); never while keyed (DISP-22.2).
     pub fn keypad_lit(&self) -> bool {
+        if self.lit & TX_KEYS != 0 {
+            return false; // DISP-22.2: never while keyed
+        }
         let lit = !self.dark() && self.lit & TX_DARK == 0;
         match self.set.keypad_light {
             0 => false,
@@ -118,8 +124,8 @@ impl App {
         w
     }
 
-    /// DISP-30: a frame of a big link transfer (records read or written) came now: the LED flashes green while they
-    /// come and for [`XFER_LINGER_MS`] after the last.
+    /// DISP-30: a frame of a big link transfer (records read or written) came now: [`Self::transferring`] holds for
+    /// [`XFER_LINGER_MS`] after the last (the LED stays as it was, decision 537).
     pub(crate) fn link_transfer(&mut self, now: u32) {
         self.xfer = now;
         self.lit |= XFER;
@@ -148,13 +154,8 @@ impl App {
             // SQL-13.1: a carrier lights it, not level 0's always-open or monitor
             return Leds { green: true, ..Leds::default() };
         }
-        // DISP-30: a big link transfer flashes green, lit screen or dark, over the heartbeat; the flash ends
-        // XFER_LINGER_MS after the last frame (next_ms brings the tick back for it).
-        if self.transferring() {
-            let (green, next) = xfer_flash(self.now);
-            let left = XFER_LINGER_MS - self.xfer_ago();
-            return Leds { red: false, green, next_ms: next.min(left).max(1) };
-        }
+        // DISP-30 (decision 537): a link transfer lights nothing. Pocket's catch-up after power-on looked like a
+        // fault; only the stock restore, which has its own screen, still flashes (`firmware/src/tasks/restore.rs`).
         if mode < 2 || !self.dark() {
             return Leds::default();
         }
@@ -247,6 +248,11 @@ impl App {
             self.lit |= TX_DARK;
         } else {
             self.lit &= !TX_DARK;
+        }
+        if tx {
+            self.lit |= TX_KEYS; // DISP-22.2
+        } else {
+            self.lit &= !TX_KEYS;
         }
         let idle = now.wrapping_sub(self.seen);
         let bl = BACKLIGHT_TIMES[self.set.backlight as usize % BACKLIGHT_TIMES.len()] as u32 * 1000;

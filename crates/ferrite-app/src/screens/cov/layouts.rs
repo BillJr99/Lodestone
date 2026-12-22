@@ -23,7 +23,7 @@ fn fm_live(t: &mut T, s: u8) {
     let mut rt = [0u8; 64];
     rt[..9].copy_from_slice(b"Some text");
     t.live.mode = ModeLive::Fm { freq: 10_050, ps: *b"STATION ", rt, rssi: 40, snr: 20, stereo: true, pty: 0, heard: true };
-    t.live.bcast_heard = true;
+    t.live.set_bcast_heard(true);
     t.wait(200);
     assert_eq!(t.app.bcast_slot(), Some(s));
 }

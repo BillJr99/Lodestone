@@ -4,9 +4,14 @@
 //! the simulator and the bench builds predict on the device with [`Live`]. The per-satellite choices (trim,
 //! FD/HD, transponder; SAT-8, SAT-11) live with the source too, as they belong to the satellite's record.
 
-use super::look::{Look, Observer, Tracker};
-use super::pass::{Pass, Plan};
+use super::look::{Look, Observer};
+#[cfg(feature = "sat-predict")]
+use super::look::Tracker;
+use super::pass::Pass;
+#[cfg(feature = "sat-predict")]
+use super::pass::Plan;
 use super::{Sat, SatSource};
+#[cfg(feature = "sat-predict")]
 use core::cell::Cell;
 
 /// Where the source is (the pass list's line when it has no passes).
@@ -123,6 +128,7 @@ impl SatData for NoData {
 /// opens, again on new elements, a move of more than 10 km or a clock change while it is open; the passes are
 /// dropped when it closes. Closed, only an alarm's pass is predicted again (that satellite, an hour around it)
 /// when the position or clock changes, so the alarm stays on time.
+#[cfg(feature = "sat-predict")]
 pub struct Live<S: SatSource> {
     pub src: S,
     plan: Plan,
@@ -141,10 +147,27 @@ pub struct Live<S: SatSource> {
     min_el: u8,
 }
 
+/// Compatibility stub for callers that build without prediction. Only the host test uses it here.
+/// The default firmware reads stored passes through [`super::track::Tracks`].
+#[cfg(not(feature = "sat-predict"))]
+pub struct Live<S: SatSource> {
+    pub src: S,
+}
+
+#[cfg(not(feature = "sat-predict"))]
+impl<S: SatSource> Live<S> {
+    pub fn new(src: S) -> Self {
+        Live { src }
+    }
+}
+
 /// SAT-6: a move that counts as a new position (10 km, in radians of latitude or longitude), a clock change.
+#[cfg(feature = "sat-predict")]
 const MOVED_RAD: f32 = 1.57e-3;
+#[cfg(feature = "sat-predict")]
 const JUMP_S: u32 = 60;
 
+#[cfg(feature = "sat-predict")]
 impl<S: SatSource> Live<S> {
     pub fn new(src: S) -> Self {
         Live { src, plan: Plan::new(), track: Cell::new(None), obs: None, expect: None, version: 1, no_clock: true, open: false, alarm: None, refining: false, min_el: 0 }
@@ -174,6 +197,7 @@ impl<S: SatSource> Live<S> {
     }
 }
 
+#[cfg(feature = "sat-predict")]
 impl<S: SatSource> SatData for Live<S> {
     fn version(&self) -> u32 {
         self.version
@@ -292,6 +316,51 @@ impl<S: SatSource> SatData for Live<S> {
     }
 }
 
+/// Without `sat-predict` there is no propagator, so [`Live`] carries the source and predicts nothing: the passes
+/// and tracks come from Console ([`super::track::Tracks`]), which is what the firmware without the feature links.
+#[cfg(not(feature = "sat-predict"))]
+impl<S: SatSource> SatData for Live<S> {
+    fn version(&self) -> u32 {
+        0
+    }
+    fn state(&self) -> State {
+        if self.src.count() == 0 {
+            State::NoSats
+        } else {
+            State::Ready
+        }
+    }
+    fn sats(&self) -> u8 {
+        self.src.count()
+    }
+    fn sat(&self, i: u8) -> Option<Sat> {
+        self.src.get(i)
+    }
+    fn passes(&self) -> u8 {
+        0
+    }
+    fn pass(&self, _i: u8) -> Option<Pass> {
+        None
+    }
+    fn look(&self, _sat: u8, _t: u32) -> Option<Look> {
+        None
+    }
+    fn tick(&mut self, _now: Option<u32>, _obs: Option<Observer>, _open: bool, _budget: u32) {}
+    fn alarm(&self) -> Option<Pass> {
+        None
+    }
+    fn set_alarm(&mut self, _p: Option<Pass>) {}
+    fn prefs(&self, sat: u8) -> Prefs {
+        prefs_of(&self.src, sat)
+    }
+    fn set_prefs(&mut self, sat: u8, p: Prefs) {
+        self.src.set_prefs(sat, p);
+    }
+    fn declination(&self) -> Option<i16> {
+        self.src.declination()
+    }
+}
+
 /// A satellite's choices: as kept (the store's, SAT-2), else the starting ones from its flags.
 pub fn prefs_of<S: SatSource>(src: &S, sat: u8) -> Prefs {
     src.prefs(sat).or_else(|| src.get(sat).map(|s| Prefs::of(&s))).unwrap_or_default()
@@ -299,84 +368,108 @@ pub fn prefs_of<S: SatSource>(src: &S, sat: u8) -> Prefs {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{tle, List, Sat};
-    use super::*;
+    #[cfg(feature = "sat-predict")]
+    mod tests_with_prediction {
+        use crate::sat::{tle, List, Sat};
+        use super::super::*;
 
-    /// A source that keeps one satellite's choices, as the store does.
-    struct Kept<'a>(List<'a>, Cell<Option<Prefs>>);
+        /// A source that keeps one satellite's choices, as the store does.
+        struct Kept<'a>(List<'a>, Cell<Option<Prefs>>);
 
-    impl SatSource for Kept<'_> {
-        fn count(&self) -> u8 {
-            self.0.count()
+        impl SatSource for Kept<'_> {
+            fn count(&self) -> u8 {
+                self.0.count()
+            }
+            fn get(&self, i: u8) -> Option<Sat> {
+                self.0.get(i)
+            }
+            fn prefs(&self, _i: u8) -> Option<Prefs> {
+                self.1.get()
+            }
+            fn set_prefs(&self, _i: u8, p: Prefs) {
+                self.1.set(Some(p));
+            }
         }
-        fn get(&self, i: u8) -> Option<Sat> {
-            self.0.get(i)
-        }
-        fn prefs(&self, _i: u8) -> Option<Prefs> {
-            self.1.get()
-        }
-        fn set_prefs(&self, _i: u8, p: Prefs) {
-            self.1.set(Some(p));
+
+        const L1: &[u8] = b"1 25544U 98067A   26304.75703384  .00006360  00000+0  12291-3 0  9994";
+        const L2: &[u8] = b"2 25544  51.6332 344.2755 0007028 332.5119  27.5497 15.49131714592920";
+
+        /// SAT-5, SAT-6, SAT-12: no clock or position, no passes; predicted in slices when the screen opens, again
+        /// after a move, dropped on close; closed, only the alarm's pass is found again (and gone after it).
+        #[test]
+        fn predicts_while_open_and_keeps_only_the_alarm() {
+            let sats = [Sat { id: 25_544, el: tle::parse(L1, L2).unwrap(), ..Default::default() }];
+            let mut d = Live::new(Kept(List(&sats), Cell::new(None)));
+            let here = Observer::new(453_000_000, -757_000_000, 70);
+            let now = 1_793_480_000;
+            d.tick(None, Some(here), true, 100);
+            assert_eq!(d.state(), State::NoClock);
+            let mut d = Live::new(Kept(List(&sats), Cell::new(None)));
+            d.tick(Some(now), None, true, 100);
+            assert_eq!(d.state(), State::NoPosition);
+            assert_eq!(d.passes(), 0);
+            let mut d = Live::new(Kept(List(&sats), Cell::new(None)));
+            d.tick(Some(now), Some(here), false, 100);
+            assert_eq!(d.passes(), 0, "nothing predicted while closed");
+            d.tick(Some(now), Some(here), true, 100);
+            assert_eq!(d.state(), State::Busy);
+            let mut k = 0;
+            while d.state() == State::Busy {
+                d.tick(Some(now + 1), Some(here), true, 100);
+                k += 1;
+            }
+            assert!(k > 3, "in slices");
+            assert!(d.passes() >= 3, "the ISS passes a few times a day");
+            let p = d.pass(1).unwrap();
+            assert!(p.los() > now);
+            let l = d.look(0, p.aos + p.tmax as u32).unwrap();
+            assert!((l.el - p.max_el as f32).abs() < 1.0);
+            // moved 50 km while open: predicted again
+            let v = d.version();
+            let there = Observer::new(458_000_000, -757_000_000, 70);
+            d.tick(Some(now + 2), Some(there), true, 10);
+            assert_eq!(d.state(), State::Busy);
+            assert_ne!(d.version(), v);
+            while d.state() == State::Busy {
+                d.tick(Some(now + 3), Some(there), true, 500);
+            }
+            // an alarm, then closed: the list goes, the alarm's pass is found again after a move back
+            let p = d.pass(1).unwrap();
+            d.set_alarm(Some(p));
+            d.tick(Some(now + 4), Some(there), false, 500);
+            assert_eq!(d.passes(), 0);
+            d.tick(Some(now + 5), Some(here), false, 10_000);
+            let a = d.alarm().unwrap();
+            assert_eq!(a.sat, p.sat);
+            assert!(a.aos.abs_diff(p.aos) < 120 && a != p, "refined for the new place");
+            assert_eq!(d.passes(), 0);
+            d.tick(Some(a.los() + 1), Some(here), false, 10);
+            assert!(d.alarm().is_none(), "gone when the pass ends");
+            // prefs start from the flags and are kept
+            assert!(!d.prefs(0).hd);
+            d.set_prefs(0, Prefs { trim: 20, hd: true, ..Default::default() });
+            assert_eq!(d.prefs(0).trim, 20);
         }
     }
 
-    const L1: &[u8] = b"1 25544U 98067A   26304.75703384  .00006360  00000+0  12291-3 0  9994";
-    const L2: &[u8] = b"2 25544  51.6332 344.2755 0007028 332.5119  27.5497 15.49131714592920";
+    #[cfg(not(feature = "sat-predict"))]
+    mod tests_without_prediction {
+        use super::super::super::{List, Sat};
+        use super::super::{Live, SatData, State};
 
-    /// SAT-5, SAT-6, SAT-12: no clock or position, no passes; predicted in slices when the screen opens, again
-    /// after a move, dropped on close; closed, only the alarm's pass is found again (and gone after it).
-    #[test]
-    fn predicts_while_open_and_keeps_only_the_alarm() {
-        let sats = [Sat { id: 25_544, el: tle::parse(L1, L2).unwrap(), ..Default::default() }];
-        let mut d = Live::new(Kept(List(&sats), Cell::new(None)));
-        let here = Observer::new(453_000_000, -757_000_000, 70);
-        let now = 1_793_480_000;
-        d.tick(None, Some(here), true, 100);
-        assert_eq!(d.state(), State::NoClock);
-        let mut d = Live::new(Kept(List(&sats), Cell::new(None)));
-        d.tick(Some(now), None, true, 100);
-        assert_eq!(d.state(), State::NoPosition);
-        assert_eq!(d.passes(), 0);
-        let mut d = Live::new(Kept(List(&sats), Cell::new(None)));
-        d.tick(Some(now), Some(here), false, 100);
-        assert_eq!(d.passes(), 0, "nothing predicted while closed");
-        d.tick(Some(now), Some(here), true, 100);
-        assert_eq!(d.state(), State::Busy);
-        let mut k = 0;
-        while d.state() == State::Busy {
-            d.tick(Some(now + 1), Some(here), true, 100);
-            k += 1;
+        /// Without `sat-predict` the source is carried, but nothing is predicted.
+        #[test]
+        fn live_carries_the_source_without_prediction() {
+            let sats = [Sat { id: 25_544, ..Default::default() }];
+            let mut d = Live::new(List(&sats));
+            assert_eq!(d.sats(), 1);
+            assert_eq!(d.sat(0).unwrap().id, 25_544);
+            assert_eq!(d.passes(), 0);
+            assert!(d.pass(0).is_none());
+            assert!(d.look(0, 1_793_480_000).is_none());
+            d.tick(Some(1_793_480_000), None, true, 100);
+            assert_eq!(d.state(), State::Ready);
+            assert_eq!(d.declination(), None);
         }
-        assert!(k > 3, "in slices");
-        assert!(d.passes() >= 3, "the ISS passes a few times a day");
-        let p = d.pass(1).unwrap();
-        assert!(p.los() > now);
-        let l = d.look(0, p.aos + p.tmax as u32).unwrap();
-        assert!((l.el - p.max_el as f32).abs() < 1.0);
-        // moved 50 km while open: predicted again
-        let v = d.version();
-        let there = Observer::new(458_000_000, -757_000_000, 70);
-        d.tick(Some(now + 2), Some(there), true, 10);
-        assert_eq!(d.state(), State::Busy);
-        assert_ne!(d.version(), v);
-        while d.state() == State::Busy {
-            d.tick(Some(now + 3), Some(there), true, 500);
-        }
-        // an alarm, then closed: the list goes, the alarm's pass is found again after a move back
-        let p = d.pass(1).unwrap();
-        d.set_alarm(Some(p));
-        d.tick(Some(now + 4), Some(there), false, 500);
-        assert_eq!(d.passes(), 0);
-        d.tick(Some(now + 5), Some(here), false, 10_000);
-        let a = d.alarm().unwrap();
-        assert_eq!(a.sat, p.sat);
-        assert!(a.aos.abs_diff(p.aos) < 120 && a != p, "refined for the new place");
-        assert_eq!(d.passes(), 0);
-        d.tick(Some(a.los() + 1), Some(here), false, 10);
-        assert!(d.alarm().is_none(), "gone when the pass ends");
-        // prefs start from the flags and are kept
-        assert!(!d.prefs(0).hd);
-        d.set_prefs(0, Prefs { trim: 20, hd: true, ..Default::default() });
-        assert_eq!(d.prefs(0).trim, 20);
     }
 }

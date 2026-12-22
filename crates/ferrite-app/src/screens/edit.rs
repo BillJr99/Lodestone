@@ -4,7 +4,7 @@
 
 use super::nav::Dest;
 use super::shared::*;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
 use crate::slot::GRID;
@@ -59,7 +59,12 @@ impl View for Edit {
             (Key::Exit | Key::Slot, Short) => app.back(), // EDIT-6: leaves the edit, one level back
             (Key::Star, Short) => app.do_undo(),
             (Key::Hash, Short) => app.reset(GRID[cell as usize]),
-            // OK on a cell: its bigger editor (MENU-17).
+            // OK on a cell: its bigger editor (MENU-17); Mode opens the context-aware Modulation picker.
+            (Key::Menu, Short) if GRID[cell as usize] == crate::slot::Item::Mode => {
+                app.push_back();
+                app.screen = Screen::Modulation(super::modulation::Modulation::for_slot(app, app.active));
+                app.reconcile_mode();
+            }
             (Key::Menu, Short) => app.open(Dest::value(GRID[cell as usize])),
             _ => {}
         }
@@ -117,13 +122,13 @@ impl View for Edit {
         other_slots(app, lcd, live);
     }
 
-    fn hints(self, app: &App) -> Hints {
+    fn hints(self, app: &App) -> HintList {
         // Four pairs don't fit at 12 px where the mock-ups' smaller text has them; the knob always stays named
         // (MENU-16) and "* Undo" takes a place while it is offered (EDIT-4, MENU-22).
         if app.undo.is_some() {
-            Hints::new(&[("Knob", "Change"), ("*", "Undo"), ("BACK", "Done")])
+            crate::hints!("Knob" "Change", "*" "Undo", "BACK" "Done").list()
         } else {
-            Hints::new(&[(ARROWS_4, "Pick"), ("Knob", "Change"), ("BACK", "Done")])
+            crate::hints!(ARROWS "Pick", "Knob" "Change", "BACK" "Done").list()
         }
     }
 }

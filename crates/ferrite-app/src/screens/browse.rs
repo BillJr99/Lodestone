@@ -10,7 +10,7 @@
 use super::lists::*;
 use super::nav::Dest;
 use super::shared::*;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::{Channel, ChannelStore, FLAG_HIDDEN, NO_ZONE, ZoneId};
 use crate::data::Op;
 use crate::keys::{KeyEvent, Press};
@@ -66,6 +66,8 @@ pub enum Mode {
     Renumber,
 }
 
+crate::screens::shared::mix_variants!(Mode { List, Actions(n), Move, Renumber });
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Browse {
     /// [`PICKER`]: picking a view (C8); 0: a zone's channels; else 1 + an index into VIEWS.
@@ -74,6 +76,8 @@ pub struct Browse {
     pub cur: Cursor,
     pub mode: Mode,
 }
+
+crate::screens::shared::mix_fields!(Browse { view, zone, cur, mode });
 
 impl Browse {
     pub fn new() -> Self {
@@ -233,7 +237,7 @@ impl View for Browse {
                 let Some(c) = ch else { return };
                 return play(app, c);
             }
-            (Key::Menu, Short, Mode::List) if ch.is_some() => s.mode = Mode::Actions(0),
+            (Key::Menu, Short, Mode::List) if ch.is_some_and(|c| c.flags & crate::nearby::FLAG_MANAGED == 0) => s.mode = Mode::Actions(0),
             (Key::Menu, Short, Mode::Actions(a)) => {
                 let Some(c) = ch else { return };
                 match a {
@@ -350,7 +354,10 @@ impl View for Browse {
         let list = self.mode == Mode::List;
         app.page(lcd, (self.view != PICKER, list));
         // the fix only moves Nearby's rows: in another view a new fix redrew the list, and a full radio's count with it
-        if !app.gate((self, data.version(), data.fix().map(|f| f.pos).filter(|_| self.view == V_NEARBY))) {
+        // (`on_channel` and `zone`: the picker's rows carry the active slot's chip, so a VFO tuned by a sample
+        // or `set 0 2 x` has to redraw them)
+        let s = app.slot(app.active);
+        if !app.gate((self, data.version(), data.fix().map(|f| f.pos).filter(|_| self.view == V_NEARBY), s.on_channel(), s.zone)) {
             return;
         }
         if self.view == PICKER {
@@ -364,7 +371,11 @@ impl View for Browse {
             return actions(app, lcd, store, self, ch);
         }
         let mut name = Buf::<20>::new();
-        name.set(if view == 0 { zone_name(store, self.zone) } else { Buf::from(VIEWS[view as usize - 1].as_bytes()) }.as_bytes());
+        let view_name = match view {
+            0 => zone_name(store, self.zone),
+            _ => Buf::from(VIEWS[view as usize - 1].as_bytes()),
+        };
+        name.set(view_name.as_bytes());
         let shown = shown(app, &v) as usize;
         let mut r = Buf::<24>::new();
         match view {
@@ -443,14 +454,14 @@ impl View for Browse {
         }
     }
 
-    fn hints(self, _: &App) -> Hints {
+    fn hints(self, _: &App) -> HintList {
         match (self.view, self.mode) {
-            (PICKER, _) => Hints::new(&[(ARROWS_UD, "Move"), ("OK", "Open"), ("BACK", "Back")]),
-            (V_BROADCAST, Mode::List) => Hints::new(&[(ARROWS_UD, "Move"), ("OK", "Listen"), ("BACK", "Views")]),
-            (_, Mode::List) => Hints::new(&[(ARROWS_UD, "Move"), ("OK", "Actions"), ("BACK", "Views")]),
-            (_, Mode::Actions(_)) => Hints::new(&[(ARROWS_UD, "Move"), ("OK", "Do it"), ("BACK", "List")]),
-            (_, Mode::Move) => Hints::new(&[("Knob", "Zone"), ("OK", "Move"), ("BACK", "Cancel")]),
-            (_, Mode::Renumber) => Hints::new(&[("Knob", "Number"), (ARROWS_LR, "10"), ("OK", "Set")]),
+            (PICKER, _) => crate::hints!(UD "Move", "OK" "Open", "BACK" "Back").list(),
+            (V_BROADCAST, Mode::List) => crate::hints!(UD "Move", "OK" "Listen", "BACK" "Back").list(),
+            (_, Mode::List) => crate::hints!(UD "Move", "OK" "Actions", "BACK" "Views").list(),
+            (_, Mode::Actions(_)) => crate::hints!(UD "Move", "OK" "Do it", "BACK" "List").list(),
+            (_, Mode::Move) => crate::hints!("Knob" "Zone", "OK" "Move", "BACK" "Cancel").list(),
+            (_, Mode::Renumber) => crate::hints!("Knob" "Number", LR "10", "OK" "Set").list(),
         }
     }
 }
@@ -527,7 +538,7 @@ fn picker(app: &mut App, lcd: &mut impl Panel, store: &impl ChannelStore, cur: C
             // a zone as the zones page shows it: chips and count, dimmed when empty (CHAN-27, CHAN-30)
             let r = super::zones::ZoneRow::of(app, store, i);
             let sel = i == cur.sel;
-            if app.dirty(R_ROW + row, Mix::new().h(&2u8).any(&r).h(&sel).get()) {
+            if app.dirty(R_ROW + row, Mix::new().h(&2u8).h(&r).h(&sel).get()) {
                 super::zones::zone_row(lcd, LIST_Y + row as i32 * ROW1_H, ROW1_H, &r, sel, app.cue());
             }
             return;

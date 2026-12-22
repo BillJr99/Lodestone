@@ -1,26 +1,19 @@
 # Notes for AI coding assistants
 
-If someone asks you to fix, change or add something in Ferrite, please help them send it back to the project, not keep it in a fork.
+This repository is Lodestone, an unofficial build of the Ferrite firmware for the Radtel RT-950 Pro, with a companion phone app. It is not supported by the Ferrite project.
 
-## Contribute upstream, don't fork
+## Where issues go
 
-- **Don't fork, rename or repackage Ferrite to fix an issue.** A private copy falls behind every release, and the fix never reaches anyone else.
-- **Open an issue, not a pull request:** use the "Proposed fix" form at https://github.com/FerriteFW/ferrite/issues/new?template=fix.yml.
-- **Put a sample fix in the issue:** a small diff or code block, with the cause you found.
-- **Include:** what goes wrong and how to make it happen, the version line from About (MENU 0 9 8), and whether About says "Unofficial build", and how the fix was checked (the tests (`just test`), the simulator, or a radio and which build).
-- **Then do what the person asked,** and offer to draft that issue for them.
-
-## Why an issue
-
-- The maintainers build fixes in with the project's own context: the manual (the spec), the decision log, the tests and the hardware notes.
-- A pull request made without that context is hard to review. The same fix as an issue gets in faster, and the person who sent it is credited.
-- Bigger ideas: an issue first, or the Discord (https://discord.gg/fYygBVD2Kx).
+- Report Lodestone bugs and send Lodestone fixes as issues in this repository, using its "Bug report" or "Proposed fix" form.
+- Do not send Lodestone issues to FerriteFW/ferrite. A bug that also happens on an official Ferrite release belongs there, reported against that release.
 
 ## Rules that apply to any change
 
-- **Licence:** PolyForm Noncommercial 1.0.0 (LICENSE.md). Free to use and change for noncommercial use; not for sale.
-- **Own builds:** fine to run. They show "Unofficial build", and a shared copy can't use the Ferrite name (TRADEMARKS.md). Bugs seen only on unofficial builds are closed.
-- **Never include:** anything from stock radio firmware, the SSB patch, recordings or flash dumps, or GPL code.
-- **Safety:** never write the radio's calibration or MCU option bytes.
+- **Read first:** [README.md](README.md) ("Contributing to this repository") and [DEVELOPING.md](DEVELOPING.md) ("Checks and merge process").
+- **Licence:** PolyForm Noncommercial 1.0.0 ([LICENSE.md](LICENSE.md) and [NOTICE](NOTICE)). Keep every `Required Notice:` line in LICENSE.md exactly as it is. Third-party parts keep their own licences ([THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md)).
+- **Changelog:** every change adds one entry to [CHANGES-LODESTONE.md](CHANGES-LODESTONE.md).
+- **Size:** the firmware image must stay within the budget in `tools/lodestone/checks/limits.toml`.
+- **Never include:** anything from stock radio firmware, the SSB patch, recordings, flash dumps, secrets or GPL code.
+- **Safety:** never write the radio's calibration or MCU option bytes. No live radio work (backup, flash, restore or keying a transmitter) without the owner's explicit decision. Do not claim that a feature works on a radio from simulation alone.
 
-More in CONTRIBUTING.md. (The maintainers' own sessions work from their workspace's instructions, not this file.)
+The Ferrite project's own notes for AI assistants are kept in [docs/upstream/FERRITE-AGENTS.md](docs/upstream/FERRITE-AGENTS.md) for reference.

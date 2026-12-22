@@ -1,5 +1,5 @@
-//! The settings groups (chapter 11 and appendix A): rows that show their state (the power-on text, the pager's
-//! frequency, the log's new count), OK on the power-on text, the calibration's names, Dry TX from the link.
+//! The settings groups (chapter 11 and appendix A): rows that show their state (the power-on text, a group's
+//! first setting), OK on the power-on text, the calibration's names, Dry TX from the link.
 
 use super::*;
 use crate::screens::groups::{self, Group};
@@ -29,18 +29,24 @@ fn power_on_text() {
     assert_eq!(t.app.text.as_bytes(), b"HELLO");
 }
 
-/// DEC-4, DEC-18, INBOX-6: the pager row shows its frequency while decoding; the log's row its new count.
+/// A group's row shows its list's first setting (here Weather alerts' SAME); the group opens, and a third-level
+/// list has no mockup.
 #[test]
 fn rows_with_state() {
     let mut t = T::new();
-    t.app.set.pocsag_on = true;
-    t.app.set.pocsag_freq = ferrite_core::freq::mhz(439) + 98_750;
-    assert_eq!(row(&t, &[4, 2]), "439.987");
-    t.app.log_unread = 3;
+    assert_eq!(row(&t, &[4, 4]), "On");
     t.open(Dest::Group(4));
-    t.shows("3 new");
     assert_eq!(t.screen().mockup(), Some("MenuGroup.png"));
-    assert_eq!(Screen::Group(Group { g: 4, sub: 2, row: 0 }).mockup(), None, "a third-level list has none");
+    assert_eq!(Screen::Group(Group { g: 4, sub: 4, row: 0 }).mockup(), None, "a third-level list has none");
+}
+
+/// APRS-49 (ferrite#634, upstream `0327aa8f`): 0 5 9 4 is called Deviation: the old TX level name read as
+/// transmit power, and the APRS power is 0 5 6 3. RED: the row still says TX level.
+#[test]
+fn deviation_row_name() {
+    let mut t = T::new();
+    t.open(Dest::Sub(5, 9));
+    t.shows("Deviation");
 }
 
 /// CAL-5, CAL-6: the calibration state's names.

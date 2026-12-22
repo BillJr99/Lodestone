@@ -56,17 +56,42 @@ pub fn key(c: &RadioCmd) -> Option<u16> {
         RadioCmd::AprsSlot(_) => 16,
         RadioCmd::DtmfRx(_) => 17,
         RadioCmd::SlotOff(_) => 18,
-        RadioCmd::Pager(_) => 19,
-        RadioCmd::TuneSlot { slot, .. } => 0x100 | slot as u16,
+        RadioCmd::TuneSlot { slot, .. } | RadioCmd::TuneManaged { slot, .. } => 0x100 | slot as u16,
         RadioCmd::SlotParam { slot, param, .. } => 0x200 | (slot as u16) << 5 | param as u16,
         _ => return None,
     })
+}
+
+/// An unkey, whoever asked for the key-up: PTT, VOX, the dialer, a remote key, a data frame.
+pub fn is_unkey(c: &RadioCmd) -> bool {
+    matches!(c, RadioCmd::Transmit { on: false, .. } | RadioCmd::TransmitData { on: false, .. } | RadioCmd::TxCut { .. })
+}
+
+/// TX-L1: the Radio task's count of the unkeys it has taken. A key-up that waited behind a long command (the SSB
+/// patch's load) is over when its unkey is already waiting behind it: [`CmdRing::unkeys`], which the UI publishes
+/// before it hands over a command, is then ahead of this count. It needs no look at the PTT, so it holds for the
+/// key-ups that have none (VOX, APRS and other data, the dialer, a remote key).
+#[derive(Clone, Copy, Default)]
+pub struct Unkeys(u8);
+
+impl Unkeys {
+    /// The Radio task takes `c`.
+    pub fn take(&mut self, c: &RadioCmd) {
+        self.0 = self.0.wrapping_add(is_unkey(c) as u8);
+    }
+
+    /// The key-up being taken is over: an unkey is waiting behind it (`asked`: the UI's count).
+    pub fn over(&self, asked: u8) -> bool {
+        self.0 != asked
+    }
 }
 
 /// The queue: N commands, oldest first.
 pub struct CmdRing<const N: usize> {
     q: [Option<RadioCmd>; N],
     len: u8,
+    /// Unkeys queued since the start, less any dropped: as many as the Radio task gets in the end (TX-L1).
+    unkeys: u8,
 }
 
 impl<const N: usize> Default for CmdRing<N> {
@@ -77,11 +102,16 @@ impl<const N: usize> Default for CmdRing<N> {
 
 impl<const N: usize> CmdRing<N> {
     pub const fn new() -> Self {
-        CmdRing { q: [None; N], len: 0 }
+        CmdRing { q: [None; N], len: 0, unkeys: 0 }
     }
 
     pub fn len(&self) -> usize {
         self.len as usize
+    }
+
+    /// The unkeys queued so far, sent or not (wraps): for [`Unkeys::over`].
+    pub fn unkeys(&self) -> u8 {
+        self.unkeys
     }
 
     pub fn is_empty(&self) -> bool {
@@ -119,6 +149,7 @@ impl<const N: usize> CmdRing<N> {
         let n = self.len();
         self.q[n] = Some(c);
         self.len += 1;
+        self.unkeys = self.unkeys.wrapping_add(is_unkey(&c) as u8).wrapping_sub(dropped.is_some_and(|d| is_unkey(&d)) as u8);
         dropped
     }
 
@@ -172,6 +203,66 @@ mod tests {
         assert_eq!(drain(&mut r), [p(2), RadioCmd::Transmit { slot: 0, on: true }, p(0), RadioCmd::Transmit { slot: 0, on: false }]);
     }
 
+    /// The Radio task's side of TX-L1: takes everything waiting and says which key-ups it makes.
+    fn keyed<const N: usize>(r: &mut CmdRing<N>, u: &mut Unkeys) -> Vec<RadioCmd> {
+        let mut made = Vec::new();
+        while let Some(c) = r.pop() {
+            u.take(&c);
+            if matches!(c, RadioCmd::Transmit { on: true, .. } | RadioCmd::TransmitData { on: true, .. }) && !u.over(r.unkeys()) {
+                made.push(c);
+            }
+        }
+        made
+    }
+
+    /// TX-L1: a key-up let go while a long command ran is not made; one still held is; nor does a tap stop the next.
+    #[test]
+    fn tx_l1_a_key_up_already_over_is_not_made() {
+        let (mut r, mut u) = (CmdRing::<32>::new(), Unkeys::default());
+        let on = |slot| RadioCmd::Transmit { slot, on: true };
+        let off = |slot| RadioCmd::Transmit { slot, on: false };
+        let hf = RadioCmd::Hf { freq: 1_420_000, mode: 3, on: true };
+        let data = |on| RadioCmd::TransmitData { slot: 2, power: 1, on };
+        // tapped while the patch loads, by each kind of key-up and unkey
+        for (k, e) in [(on(0), off(0)), (on(0), RadioCmd::TxCut { slot: 0 }), (data(true), data(false)), (on(4), off(4))] {
+            r.push(hf);
+            r.push(k);
+            r.push(e);
+            assert_eq!(keyed(&mut r, &mut u), [], "{k:?} was over");
+        }
+        // still wanted when the load ends: made, and its unkey comes later
+        for (k, e) in [(on(0), off(0)), (data(true), data(false))] {
+            r.push(hf);
+            r.push(k);
+            assert_eq!(keyed(&mut r, &mut u), [k]);
+            r.push(e);
+            assert_eq!(keyed(&mut r, &mut u), []);
+        }
+        // a tap, then pressed again and held: only the second
+        for c in [hf, on(0), off(0), on(1)] {
+            r.push(c);
+        }
+        assert_eq!(keyed(&mut r, &mut u), [on(1)]);
+        // an unkey and the next key-up at once (a beacon after the voice): made
+        r.push(off(1));
+        r.push(data(true));
+        assert_eq!(keyed(&mut r, &mut u), [data(true)]);
+    }
+
+    /// TX-L1: the counts agree past their wrap, and when the full queue drops unkeys: a key-up is never shut out.
+    #[test]
+    fn tx_l1_the_counts_stay_together() {
+        let (mut r, mut u) = (CmdRing::<4>::new(), Unkeys::default());
+        for i in 0..1000 {
+            for _ in 0..i % 7 {
+                r.push(RadioCmd::Transmit { slot: 0, on: false });
+            }
+            keyed(&mut r, &mut u);
+            r.push(RadioCmd::Transmit { slot: 0, on: true });
+            assert_eq!(keyed(&mut r, &mut u).len(), 1, "round {i}");
+        }
+    }
+
     /// MODE-6.3: full, the signs of life go first, then settings; transmit, unkey and power off stay, in order.
     #[test]
     fn full_drops_least_important_first() {
@@ -222,7 +313,6 @@ mod tests {
             RadioCmd::Same(true),
             RadioCmd::AprsSlot(1),
             RadioCmd::DtmfRx(true),
-            RadioCmd::Pager(1200),
             RadioCmd::TuneSlot { slot: 1, freq: 1 },
             RadioCmd::SlotParam { slot: 1, param: Param::Power, value: 1 },
         ];
@@ -236,13 +326,13 @@ mod tests {
         assert_eq!(class(&RadioCmd::Chime { sound: 0, level: 0 }), Class::Drop);
         assert_eq!(class(&RadioCmd::BootSound { at: 0 }), Class::Drop);
         // All of them queue side by side; a second round replaces each in place of none.
-        let mut r = CmdRing::<17>::default();
+        let mut r = CmdRing::<16>::default();
         for c in settings {
             assert_eq!(r.push(c), None);
         }
-        assert_eq!(r.len(), 17);
+        assert_eq!(r.len(), 16);
         assert_eq!(r.push(RadioCmd::Squelch(5)), None, "replaced its own kind, so room was made");
-        assert_eq!(r.len(), 17);
+        assert_eq!(r.len(), 16);
         assert_eq!(drain(&mut r).last(), Some(&RadioCmd::Squelch(5)));
     }
 

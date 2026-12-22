@@ -7,7 +7,7 @@ pub mod adc;
 pub mod audio;
 pub mod backlight;
 pub mod clock;
-#[cfg(all(feature = "tx", feature = "bench"))]
+#[cfg(all(feature = "tx", feature = "bench-core"))]
 pub mod edge;
 pub mod gpio;
 pub mod i2c;
@@ -41,4 +41,13 @@ fn wr8(a: u32, v: u8) {
 /// Read-modify-write: clear then set bits.
 fn modify(a: u32, clear: u32, set: u32) {
     wr(a, rd(a) & !clear | set);
+}
+
+/// [`modify`] with interrupts held off between its read and its write (Ferrite 3a4a74b3): for a register that tasks
+/// at different priorities change (ADC1's CTRL2, the APB1 and APB2 clock enables, DAC_CTRL: `tools/regcheck.py`).
+/// The DSP task (priority 6) preempts the Radio task (7) and the thread-mode tasks: a plain read-modify-write
+/// interrupted by the capture's start wrote the old value back, ADC1 on software triggers or TMR4 unclocked, and the
+/// capture never announced another half (APRS decoding stopped until the capture was next restarted).
+fn modify_shared(a: u32, clear: u32, set: u32) {
+    critical_section::with(|_| modify(a, clear, set));
 }

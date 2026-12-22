@@ -1,12 +1,11 @@
 //! Advanced settings (MENU 0, or hold MENU on home; manual chapter 11, MENU-2, MENU-8; MenuTop mock-up): the
-//! Recent row and the nine groups, each with a summary value. A digit or OK opens a group ([`Dest::Group`]);
-//! 0 opens the Status page (SBAR-13). The Recent row is selectable like the groups (above group 1, once
+//! Recent row and the nine groups, each with a summary value. A digit or OK opens a group ([`Dest::Group`]).
+//! The Recent row is selectable like the groups (above group 1, once
 //! something was changed): ◀▶ pick one of its settings, OK opens that setting's editor (MENU-8, MENU-17).
 
 use super::nav::Dest;
 use super::shared::*;
-use super::status::Status;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
 use crate::{App, Screen, MENU_TIMEOUT_MS};
@@ -46,8 +45,8 @@ fn step(app: &App, row: u8, d: i32) -> u8 {
 pub(crate) const GROUPS: [(&str, crate::text::Txt); 9] = [
     ("Watch and scan", txt!("Watch, resume, priority, ranges, skips.")),
     ("Channels", txt!("Browse channels and zones, add a repeater.")),
-    ("Tools", txt!("FM, scope, counter, HF, crossband, tones, ACARS.")),
-    ("Decoders and alerts", txt!("Event log, pagers, DTMF, weather alerts.")),
+    ("Tools", txt!("FM, scope, counter, HF, crossband, tones.")),
+    ("Decoders and alerts", txt!("DTMF, weather alerts.")),
     ("APRS", txt!("Heard, messages, beacons, your station.")),
     ("GPS and time", txt!("GPS, position, units, time zone, clock.")),
     ("Display, sound, power", txt!("Theme, layout, backlight, sounds, power.")),
@@ -97,12 +96,7 @@ impl View for Advanced {
                     app.open(Dest::value(item)); // MENU-17: its editor; BACK returns here
                 }
             }
-            (Key::Digit(0), Short) => {
-                // SBAR-13: the Status page, one level down
-                app.push_back();
-                app.screen = Screen::Status(Status { row: 0, from_menu: true });
-            }
-            (Key::Digit(d), Short) => open(app, d - 1),
+            (Key::Digit(d), Short) if d >= 1 => open(app, d - 1),
             (Key::Menu, Short) => open(app, row),
             (Key::Exit, Short) => app.back(), // MENU-24: up one level
             _ => {}
@@ -117,7 +111,7 @@ impl View for Advanced {
         let (row, dev) = (self.row, cx.dev);
         let recent = app.recent;
         let sel = (row >= RECENT).then(|| (row - RECENT) as usize);
-        if app.dirty(R_TOP, Mix::new().any(&recent).h(&sel).get()) {
+        if app.dirty(R_TOP, Mix::new().h(&recent).h(&sel).get()) {
             w::field(lcd, 0, 54, 21, 40, 35, b"", const { &w::st(&UI_12, SUB, BG, Align::Left) });
             w::field(lcd, 8, 46, 21, 40, 35, b"Recent", &w::st(&UI_12, if sel.is_some() { BLUE } else { SUB }, BG, Align::Left));
             let names: [&[u8]; 3] = recent.map(|r| r.map_or(b"".as_slice(), |i| i.label().as_bytes()));
@@ -151,8 +145,8 @@ impl View for Advanced {
         }
     }
 
-    fn hints(self, _: &App) -> Hints {
-        Hints::new(&[(ARROWS_UD, "Move"), ("OK", "Open"), ("BACK", "Back")]) // digits jump: the rows show them
+    fn hints(self, _: &App) -> HintList {
+        crate::hints!(UD "Move", "OK" "Open", "BACK" "Back").list() // digits jump: the rows show them
     }
 }
 

@@ -125,6 +125,18 @@ impl Keys {
         self.stable
     }
 
+    /// Feed one scan to a bounded queue and count every rejected event. Continue after a rejection
+    /// so the caller can account for the whole scan before publishing its debounced mask.
+    pub fn tick_queued(&mut self, raw: u32, mut enqueue: impl FnMut(Event) -> bool) -> u32 {
+        let mut dropped = 0;
+        self.tick(raw, |event| {
+            if !enqueue(event) {
+                dropped += 1;
+            }
+        });
+        dropped
+    }
+
     /// One tick's scan in, events out (through `out`, in order: releases, then presses, then held).
     pub fn tick(&mut self, raw: u32, mut out: impl FnMut(Event)) {
         if raw == self.candidate {

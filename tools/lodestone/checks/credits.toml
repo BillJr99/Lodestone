@@ -1,0 +1,81 @@
+# Authoritative frequency sources for built-in US channel packs (frequency data only, no text copied).
+
+[[source]]
+name = "ARRL band plan"
+url = "https://www.arrl.org/band-plan"
+accessed = "2026-12-03"
+edition = ""
+row = "10 Meters; 6 Meters; 2 Meters (146.52); 70 Centimeters (446.00)"
+use = "frequency data only, no text copied"
+
+[[source]]
+name = "ICAO Doc 9718 Vol II"
+url = "https://www.icao.int/safety/FSMP/Documents/Doc9718/Doc.9718%20Vol.%20II%202nd%20Edition%202022_corr000.pdf"
+accessed = "2026-12-03"
+edition = "2nd ed. 2022"
+row = "Table 2-3"
+use = "frequency data only, no text copied"
+
+[[source]]
+name = "FAA AIM Basic with Changes 1, 2, and 3"
+url = "https://www.faa.gov/air_traffic/publications/media/AIM_Basic_w_Chg_1_and_2_and_3_dtd_7-9-26_FINAL.pdf"
+accessed = "2026-12-03"
+edition = "dated 7-9-26 (effective 7/9/2026)"
+row = "paragraph 4-1-11, TBL 4-1-2"
+use = "frequency data only, no text copied"
+
+[[source]]
+name = "47 CFR 87.217"
+url = "https://www.ecfr.gov/on/2026-12-01/title-47/part-87/section-87.217"
+accessed = "2026-12-03"
+edition = "eCFR title 47 as of 12/01/2026"
+row = "87.217(a)(2)"
+use = "frequency data only, no text copied"
+
+[[source]]
+name = "47 CFR 87.241"
+url = "https://www.ecfr.gov/on/2026-12-01/title-47/part-87/section-87.241"
+accessed = "2026-12-03"
+edition = "eCFR title 47 as of 12/01/2026"
+row = "87.241(b)"
+use = "frequency data only, no text copied"
+
+[[source]]
+name = "47 CFR 80.313"
+url = "https://www.ecfr.gov/on/2026-12-01/title-47/part-80/section-80.313"
+accessed = "2026-12-03"
+edition = "eCFR title 47 as of 12/01/2026"
+row = "table row 243 MHz"
+use = "frequency data only, no text copied"
+
+[[source]]
+name = "U.S. Coast Guard VHF channel page"
+url = "https://navcen.uscg.gov/us-vhf-channel-information"
+accessed = "2026-12-03"
+edition = ""
+row = "U.S. VHF Channel Information, ship receive"
+use = "frequency data only, no text copied"
+
+[[source]]
+name = "47 CFR 95.963"
+url = "https://www.ecfr.gov/on/2026-12-01/title-47/part-95/section-95.963"
+accessed = "2026-12-03"
+edition = "eCFR title 47 as of 12/01/2026"
+row = "95.963 table, section order"
+use = "frequency data only, no text copied"
+
+[[source]]
+name = "47 CFR 95.971"
+url = "https://www.ecfr.gov/on/2026-12-01/title-47/part-95/section-95.971"
+accessed = "2026-12-03"
+edition = "eCFR title 47 as of 12/01/2026"
+row = "95.971(a)"
+use = "frequency data only, no text copied"
+
+[[source]]
+name = "WSJT-X User Guide working frequencies"
+url = "https://wsjtx.github.io/wsjtx/guide-full.html"
+row = "Companion FT8 and FT4 receive examples on 40 m and 20 m"
+edition = "WSJT-X guide"
+accessed = "2026-12-05"
+use = "frequency data only, no text copied"

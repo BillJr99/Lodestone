@@ -40,8 +40,27 @@ fn patch_loading() {
     assert_eq!(t.screen(), Screen::Home);
 }
 
-/// HF-20: with the patch, * goes through AM, USB, LSB, CW (FM only from 18 MHz); SSB shows its BFO, steps and
-/// filters.
+/// HF-19: a sideband that did not start says so, on the screen and in the readback, and the knob still tunes (which
+/// tries the load again); AM, or a sideband that started, says nothing.
+#[test]
+fn ssb_that_did_not_start_says_so() {
+    let mut t = open(ferrite_core::msg::HF_SSB_FAILED);
+    t.shows("SSB failed. Tune to try again.");
+    t.reads("fault=\"SSB failed. Tune to try again.\"");
+    let w = ferrite_ui::gfx::text4_width(hf::SSB_FAILED.as_bytes(), &ferrite_ui::assets::UI_12);
+    assert!(w <= 228, "{w} px of 228");
+    let f = t.app.set.hf.freq;
+    t.cmds();
+    t.knob(1);
+    assert_ne!(t.app.set.hf.freq, f, "the knob tunes");
+    assert!(t.cmds().iter().any(|c| matches!(c, RadioCmd::Hf { on: true, .. })), "and the Radio task is asked again");
+    hf_live(&mut t, 255);
+    t.wait(100);
+    assert!(!t.ui().contains("fault="), "started: nothing to say");
+}
+
+/// HF-20: with the patch, SIDE2 opens the Modulation picker to select AM, USB, LSB, CW (FM only from 18 MHz);
+/// SSB shows its BFO, steps and filters.
 #[test]
 fn ssb_modes() {
     let mut t = open(255);
@@ -49,17 +68,25 @@ fn ssb_modes() {
     t.reads("title=\"HF\"");
     t.shows("SI4732");
     t.shows("SNR 12");
-    // HF-12 (decision 349): SIDE2 steps the mode, its row shown a moment
+    // SIDE2 opens the Modulation picker; Down + OK confirms each mode in order.
+    t.tap(Key::Side(2));
+    t.shows("Modulation");
+    t.reads("title=\"HF MODE\"");
+    t.tap(Key::Exit);
+    assert_eq!(hf::mode_name(t.app.set.hf.mode), "AM", "BACK keeps AM");
     for (m, step) in [("USB", "100 Hz"), ("LSB", "100 Hz"), ("CW", "100 Hz")] {
         t.tap(Key::Side(2));
+        t.tap(Key::Down);
+        t.tap(Key::Menu);
         assert_eq!(hf::mode_name(t.app.set.hf.mode), m);
         t.shows(m);
-        t.shows("MODE   SIDE2 next");
         t.shows(step);
         t.shows("3 kHz");
         t.reads(m);
     }
     t.tap(Key::Side(2));
+    t.tap(Key::Digit(2)); // AM (row 2)
+    t.tap(Key::Menu);
     assert_eq!(hf::mode_name(t.app.set.hf.mode), "AM", "no FM below 18 MHz");
 }
 
@@ -151,8 +178,9 @@ fn chip1_range() {
     assert_eq!(t.app.set.hf.bw, 0);
 }
 
-/// HF-10.1 (decision 446): on 15 m, SIDE2 reaches USB on the SI4732 past 18 MHz; going into it says it's an
-/// experiment, and the receiver shows as one; PTT refuses there (receive only); past 30 MHz USB isn't offered.
+/// HF-10.1 (decision 446): on 15 m, SIDE2 opens the Modulation picker to reach USB on the SI4732 past 18 MHz;
+/// confirming it says it's an experiment, and the receiver shows as one; PTT refuses there (receive only); past
+/// 30 MHz USB isn't offered.
 #[test]
 fn ssb_past_18_mhz_is_the_si4732_experiment() {
     let mut t = open(255);
@@ -160,13 +188,10 @@ fn ssb_past_18_mhz_is_the_si4732_experiment() {
     t.app.set.hf.mode = hf::AM;
     t.wait(100);
     t.reads("CHIP 1");
-    for _ in 0..4 {
-        if t.app.set.hf.mode == hf::USB {
-            break;
-        }
-        t.tap(Key::Side(2));
-    }
-    assert_eq!(t.app.set.hf.mode, hf::USB, "SIDE2 offers USB on 15 m");
+    t.tap(Key::Side(2));
+    t.tap(Key::Down); // AM -> USB
+    t.tap(Key::Menu);
+    assert_eq!(t.app.set.hf.mode, hf::USB, "picker offers USB on 15 m");
     assert_eq!(t.toast(), "Experimental / please report");
     t.wait(100);
     t.shows("SI4732 exp");
@@ -196,7 +221,9 @@ fn side2_knob_big_step() {
 #[test]
 fn band_down_from_outside_the_bands() {
     let mut t = open(255);
-    t.tap(Key::Side(2)); // USB
+    t.tap(Key::Side(2)); // open Modulation picker
+    t.tap(Key::Down); // USB
+    t.tap(Key::Menu); // confirm
     t.app.set.hf.freq = mhz(16);
     t.hold(Key::Side(1));
     assert_eq!(t.app.set.hf.freq, 1_407_400, "20 m's start");

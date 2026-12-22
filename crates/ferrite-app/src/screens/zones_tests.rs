@@ -9,7 +9,7 @@ use crate::screens::nav::Dest;
 use crate::slot::DEFAULT_CFG;
 use ferrite_core::msg::{Device, GpsState, LiveAll};
 use ferrite_ui::fb::FrameBuffer;
-use std::string::{String, ToString};
+use std::string::String;
 use std::vec::Vec;
 
 /// A panel that keeps the text drawn on it with its box (x0, y0, x1, y1 inclusive), the frame buffer under it.
@@ -265,23 +265,23 @@ fn preview_of_a_zone() {
     let mut t = T::new();
     t.open();
     let ui = t.ui();
-    assert!(ui.contains(&"head \"6 zones \u{b7} 21 ch\"".to_string()), "{ui:?}");
-    assert!(ui.contains(&"preview \"SIMPLEX\" \"2m \u{b7} 70cm\"".to_string()), "{ui:?}");
+    assert!(ui.iter().any(|l| l == "head \"6 zones \u{b7} 21 ch\""), "{ui:?}");
+    assert!(ui.iter().any(|l| l == "preview \"SIMPLEX\" \"2m \u{b7} 70cm\""), "{ui:?}");
     let rows: Vec<&String> = ui.iter().filter(|l| l.starts_with("pvrow")).collect();
     assert_eq!(rows.len(), 4);
     assert_eq!(rows[0], "pvrow \"Calling 2 m\" \"\" \"146.520\"", "no position: no place");
-    assert!(ui.contains(&"pvfoot \"scan off\"".to_string()), "{ui:?}");
+    assert!(ui.iter().any(|l| l == "pvfoot \"scan off\""), "{ui:?}");
     t.tap(Key::Down); // Repeaters: in scan, five channels, priority 1 Club repeater
     let ui = t.ui();
-    assert!(ui.contains(&"preview \"REPEATERS\" \"scan on\"".to_string()), "{ui:?}");
+    assert!(ui.iter().any(|l| l == "preview \"REPEATERS\" \"scan on\""), "{ui:?}");
     let rows: Vec<&String> = ui.iter().filter(|l| l.starts_with("pvrow")).collect();
     assert_eq!(rows.len(), 4);
     assert!(rows.iter().all(|r| !r.contains("\"\" \"")), "each has a place: {rows:?}");
     assert!(rows.iter().all(|r| !r.contains('+') && !r.contains("CH ")), "no shift signs, no numbers: {rows:?}");
     assert!(rows[1].starts_with("pvrow \"Club repeater\" \"SE "), "{}", rows[1]);
-    assert!(ui.contains(&"pvfoot \"+1 more \u{b7} \u{2605} Club repeater\"".to_string()), "{ui:?}");
+    assert!(ui.iter().any(|l| l == "pvfoot \"+1 more \u{b7} \u{2605} Club repeater\""), "{ui:?}");
     t.tap(Key::Down); // Empty
-    assert!(t.ui().contains(&"preview \"EMPTY\" \"empty\"".to_string()), "{:?}", t.ui());
+    assert!(t.ui().iter().any(|l| l == "preview \"EMPTY\" \"empty\""), "{:?}", t.ui());
     assert!(!t.ui().iter().any(|l| l.starts_with("pvrow")));
 }
 
@@ -320,7 +320,7 @@ fn preview_columns_never_overflow() {
     t.tap(Key::Down);
     t.tap(Key::Down); // the third zone: "Empty", now these four
     let ui = t.ui();
-    assert!(ui.contains(&"preview \"EMPTY\" \"HF +2\"".to_string()) || ui.iter().any(|l| l.starts_with("preview \"EMPTY\"")), "{ui:?}");
+    assert!(ui.iter().any(|l| l == "preview \"EMPTY\" \"HF +2\"") || ui.iter().any(|l| l.starts_with("preview \"EMPTY\"")), "{ui:?}");
     let pv: Vec<_> = t.lcd.texts.iter().filter(|x| x.1 >= PV_Y + PV_HEAD_H && x.3 < PV_Y + PV_HEAD_H + PV_ROWS as i32 * PV_ROW_H).cloned().collect();
     assert!(pv.len() >= 10, "names, places and frequencies drawn: {pv:?}");
     for a in &pv {
@@ -373,7 +373,7 @@ fn keys_through_the_nearby_row() {
     assert_eq!((t.zones().on_nearby(), t.zones().cur.sel), (false, 0));
     t.tap(Key::Up);
     t.tap(Key::Up);
-    assert_eq!((t.zones().on_nearby(), t.zones().cur.sel), (false, 6), "past Nearby to the last row: Local (CHAN-34)");
+    assert_eq!((t.zones().on_nearby(), t.zones().cur.sel), (false, 5), "past Nearby to the last zone");
     t.tap(Key::Down);
     assert!(t.zones().on_nearby(), "down from the last row: Nearby");
     t.tap(Key::Menu);
@@ -386,13 +386,7 @@ fn keys_through_the_nearby_row() {
     t.app.open(Dest::Zones);
     t.draw();
     t.tap(Key::Up);
-    assert_eq!((t.zones().on_nearby(), t.zones().cur.sel), (false, 6), "Local, there without a position too");
-    t.app.set.local = 0;
-    t.app.open(Dest::Zones);
-    t.draw();
-    t.tap(Key::Up);
-    assert_eq!((t.zones().on_nearby(), t.zones().cur.sel), (false, 5), "Local off: the last zone");
-    t.app.set.local = crate::local::DEFAULT_RANGE;
+    assert_eq!((t.zones().on_nearby(), t.zones().cur.sel), (false, 5), "the last zone, there without a position too");
     // the knob does the same as ▲▼
     t.s.fix.set(Sample::sample_fix());
     t.app.open(Dest::Zones);
@@ -536,90 +530,4 @@ fn browser_zone_rows_match() {
         assert!(texts.iter().any(|x| x == want), "{want}: {texts:?}");
     }
     let _ = NO_ZONE;
-}
-
-/// CHAN-34.1: Local is the zones page's last row (after the stored zones), named Local with its channel count and no
-/// SCAN or HID chips; its preview says the range and lists its nearest four with their places, nearest first. OK
-/// puts the active slot on its nearest channel and goes home ("Slot A" / "Local"); SLOT and \* do nothing on it.
-#[test]
-fn local_on_the_zones_page() {
-    let mut t = T::new();
-    t.open();
-    t.tap(Key::Up);
-    t.tap(Key::Up); // Nearby, then round to the last row
-    let ui = t.ui();
-    let row = ui.iter().find(|l| l.contains("kind=local")).cloned().unwrap_or_else(|| panic!("{ui:?}"));
-    let n = t.app.local().len();
-    assert!(n >= 3);
-    assert_eq!(row, std::format!("row 0 \"Local\" \"{n}\" sel kind=local chips=\"\""));
-    assert!(ui.iter().any(|l| l == "preview \"LOCAL\" \"within 50 km\""), "{ui:?}");
-    let pv: Vec<&String> = ui.iter().filter(|l| l.starts_with("pvrow ")).collect();
-    let first = t.s.get(t.app.local().num(0).unwrap()).unwrap();
-    assert!(pv[0].starts_with(&std::format!("pvrow \"{}\" \"", s(first.name()))) && pv[0].contains("km\""), "{pv:?}");
-    assert_eq!(pv.len(), (n as usize).min(4));
-    assert!(ui.iter().any(|l| l.starts_with("pvfoot ") && l.contains("nearest first")), "{ui:?}");
-    t.tap(Key::Star);
-    assert_eq!(t.app.screen().name(), "Zones", "no delete");
-    t.tap(Key::Slot);
-    assert!(matches!(t.app.screen(), Screen::Group(g) if (g.g, g.sub, g.row) == (2, 0, 4)), "SLOT: its setting, 0 2 5");
-    t.tap(Key::Exit);
-    assert_eq!(t.app.screen().name(), "Zones", "BACK: the list again");
-    assert!(t.ui().iter().any(|l| l.contains("kind=local") && l.contains(" sel")), "still on Local");
-    t.tap(Key::Menu);
-    assert!(matches!(t.app.screen(), Screen::Home));
-    let sl = *t.app.slot(0);
-    assert_eq!((sl.on_channel(), sl.zone, sl.ch.map(|c| c.num)), (true, crate::local::LOCAL, Some(first.num)));
-    assert_eq!(toast(&t).as_deref(), Some("toast \"Slot A\" \"Local\""));
-    let mut h = Buf::<32>::new();
-    t.app.head_text(0, &LiveAll::default(), &t.s, &mut h);
-    assert!(s(h.as_bytes()).ends_with("\u{b7} Local"), "the card names Local: {}", s(h.as_bytes()));
-}
-
-/// CHAN-34.4: without a position Local is still a row, dimmed with no channels, its preview saying "no position" and
-/// what it needs; OK says so and stays; a slot on it keeps its channel and SIDE2 refuses a scan, saying why.
-#[test]
-fn local_without_a_position() {
-    let mut t = T::new();
-    t.app.tick(t.t, &LiveAll::default(), &t.s);
-    t.app.set_channel(0, crate::local::LOCAL, 0, &t.s);
-    let ch = t.app.slot(0).ch;
-    t.s.fix.set(None);
-    t.open();
-    t.tap(Key::Up); // no Nearby row: round to the last
-    let ui = t.ui();
-    assert!(ui.iter().any(|l| l == "row 0 \"Local\" \"0\" sel grey kind=local chips=\"A\""), "{ui:?}");
-    assert!(ui.iter().any(|l| l == "preview \"LOCAL\" \"no position\""), "{ui:?}");
-    assert!(ui.iter().any(|l| l.starts_with("pvfoot ") && l.contains("GPS fix")), "{ui:?}");
-    t.tap(Key::Menu);
-    assert_eq!(t.app.screen().name(), "Zones");
-    assert_eq!(toast(&t).as_deref(), Some("toast \"Local\" \"no position\""));
-    assert_eq!(t.app.slot(0).ch, ch, "the slot keeps its channel");
-    t.app.go_home();
-    while t.app.pop_cmd().is_some() {}
-    crate::screens::scan::side2(&mut t.app, &t.s);
-    assert!(!core::iter::from_fn(|| t.app.pop_cmd()).any(|c| matches!(c, ferrite_core::msg::RadioCmd::ScanChans { .. } | ferrite_core::msg::RadioCmd::Scan { .. })), "no scan");
-    assert_eq!(toast(&t).as_deref(), Some("toast \"Local\" \"no position\""));
-}
-
-/// CHAN-34.1, NAV-1: ◀▶ on home reach Local after the last zone (and ◀ from the first), on its nearest channel; the
-/// knob steps it nearest first; ▶ goes round to the first zone. With Local off, ◀▶ never stop there.
-#[test]
-fn home_arrows_reach_local() {
-    let mut t = T::new();
-    t.app.set_channel(0, 5, 0, &t.s); // Weather, the last zone
-    t.app.go_home();
-    t.tap(Key::Right);
-    let l = *t.app.local();
-    assert_eq!((t.app.slot(0).zone, t.app.slot(0).ch.map(|c| c.num)), (crate::local::LOCAL, l.num(0)));
-    t.app.knob(1, t.t, &t.s);
-    assert_eq!(t.app.slot(0).ch.map(|c| c.num), l.num(1), "the next nearest");
-    t.tap(Key::Right);
-    assert_eq!(t.app.slot(0).zone, 0, "round to the first zone");
-    t.tap(Key::Left);
-    assert_eq!(t.app.slot(0).zone, crate::local::LOCAL, "back from the first zone");
-    t.app.set.local = 0;
-    t.tap(Key::Left); // Local turned off with the slot on it: the slot went to its channel's own zone
-    t.app.set_channel(0, 5, 0, &t.s);
-    t.tap(Key::Right);
-    assert_eq!(t.app.slot(0).zone, 0, "Local off: from the last zone round to the first");
 }

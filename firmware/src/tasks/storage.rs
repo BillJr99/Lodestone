@@ -11,7 +11,13 @@ use ferrite_core::msg::StorageCmd;
 pub async fn task() {
     let store = STORE.get().await.0;
     loop {
-        while let Some(job) = store.next_job() {
+        while store.has_jobs() {
+            #[cfg(all(feature = "tx", feature = "digi-eval"))]
+            if crate::chan::DIGI_TX_HOLD.load(core::sync::atomic::Ordering::Acquire) {
+                embassy_time::Timer::after_millis(20).await;
+                continue;
+            }
+            let Some(job) = store.next_job() else { break };
             store.run(job).await;
         }
         match select(WAKE.wait(), STORAGE.receive()).await {

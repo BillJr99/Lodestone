@@ -1,8 +1,8 @@
-//! The other decoders the radio runs on what it hears, fuzzed in the normal tests (ferrite-fuzzkit): POCSAG
-//! (codewords, and audio through the decoder slot), DSC (bits through the framer, symbols through the message
+//! The other decoders the radio runs on what it hears, fuzzed in the normal tests (ferrite-fuzzkit):
+//! DSC (bits through the framer, symbols through the message
 //! reader, audio), SSTV (audio), SAME headers (the BK4829's FIFO words through the assembler, then the parser) and
 //! the DTMF digit tracker. Seeds come from the decoders' own encoders and, when present, the test data's
-//! recordings (`pocsag/`, `dsc/`, found by `testdata_dir`'s rule). Invariant: no panic, nothing slower than the
+//! recordings (`dsc/`, found by `testdata_dir`'s rule). Invariant: no panic, nothing slower than the
 //! limit, results inside their buffers.
 
 use ferrite_core::decoders::{Decoder, Found, RATE_HZ};
@@ -43,13 +43,6 @@ fn recordings(dir: &str, max: usize) -> Vec<Vec<u8>> {
             samples_to_bytes(&s[start..(start + max).min(s.len())])
         })
         .collect()
-}
-
-fn pocsag_words(address: u32, text: &[u8], alpha: bool) -> Vec<u32> {
-    let mut w = Vec::new();
-    let c = if alpha { upocsag::encode::Content::Alpha(text) } else { upocsag::encode::Content::Numeric(text) };
-    upocsag::encode::encode(address, if alpha { 3 } else { 0 }, c, |x| w.push(x));
-    w
 }
 
 /// A DSC call's bits as sent: dot pattern, phasing, DX and RX copies (as udsc's unit tests build them).
@@ -133,36 +126,6 @@ fn through(mut d: Decoder, audio: &[u8]) {
         });
         let _ = d.busy();
     }
-}
-
-#[test]
-fn fuzz_pocsag_words() {
-    let mut corpus: Vec<Vec<u8>> = Vec::new();
-    for (a, t, alpha) in [(1_234_567u32, &b"HELLO WORLD 73"[..], true), (8, b"0123456789*U -[]", false), (2_097_151, b"", true), (77, b"A much longer message that takes several batches to send, more than one", true)] {
-        corpus.push(pocsag_words(a, t, alpha).iter().flat_map(|w| w.to_le_bytes()).collect());
-    }
-    Fuzz::new("pocsag_words", 0x9C5A, 40_000).run(
-        |r| {
-            let mut d = mutated(r, &corpus, 1024);
-            d.truncate(d.len() & !3);
-            d
-        },
-        |data| {
-            let mut d: upocsag::decode::Decoder = upocsag::decode::Decoder::new();
-            d.sync();
-            let check = |m: &upocsag::decode::Message| {
-                assert!(m.data().len() * 8 >= m.bits());
-                let _ = (m.numeric().count(), m.alpha().count());
-            };
-            for (i, w) in data.as_chunks::<4>().0.iter().enumerate() {
-                if i % 17 == 16 {
-                    d.sync();
-                }
-                d.word(u32::from_le_bytes(*w), check);
-            }
-            d.end(check);
-        },
-    );
 }
 
 #[test]
@@ -329,44 +292,6 @@ fn fuzz_dtmf_track() {
 
 // ---- Liveness and bounds (ferrite#73: a freeze after traffic): each decoder that has eaten garbage is back to idle,
 // within a stated bound, for the next good signal; nothing it holds grows past its buffer.
-
-/// DEC-4, DEC-23: the pager receiver (the BK4829 modem's FIFO words into pages) gives a good page after any
-/// mix of syncs, words and ends: the modem's next sync starts afresh, whatever the last transmission left (half a
-/// codeword, a batch cut short, a frame run past its end).
-#[test]
-fn fuzz_pager_recovers() {
-    use ferrite_core::pagerrx::PagerRx;
-    let page = pocsag_words(1_234_567, b"FERRITE 73", true);
-    let first = page.iter().position(|&w| w == upocsag::SYNC).expect("a sync codeword");
-    let words: Vec<u16> = page[first + 1..].iter().flat_map(|&cw| [((cw >> 16) as u16).swap_bytes(), (cw as u16).swap_bytes()]).collect();
-    let corpus: Vec<Vec<u8>> = vec![words.iter().flat_map(|w| w.to_le_bytes()).collect()];
-    Fuzz::new("pager_recovers", 0x9C5B, 20_000).run(
-        |r| mutated(r, &corpus, 1200),
-        |d| {
-            let Some((&baud, rest)) = d.split_first() else { return };
-            let mut rx = PagerRx::new(ferrite_core::pagerrx::BAUDS[baud as usize & 1]);
-            // the garbage: each 3 bytes an event (a word, now and then a sync or an end)
-            for e in rest.as_chunks::<3>().0 {
-                match e[0] & 0x1F {
-                    0 => rx.sync(|_| {}),
-                    1 => rx.end(|_| {}),
-                    _ => rx.word(u16::from_le_bytes([e[1], e[2]]), |p| assert!(p.len as usize <= p.text.len())),
-                }
-            }
-            let mut got = Vec::new();
-            rx.sync(|_| {});
-            for &w in &words {
-                rx.word(w, |p| got.push(p));
-            }
-            rx.end(|p| got.push(p));
-            assert!(
-                got.iter().any(|p| p.capcode == 1_234_567 && &p.text[..p.len as usize] == b"FERRITE 73"),
-                "a good page lost after garbage ({} pages)",
-                got.len()
-            );
-        },
-    );
-}
 
 /// DEC-5: the DSC framer finds a good call after any bits, within a bound: a false lock (or a call cut short)
 /// holds it at most 2 x (MAX_SYMBOLS + 8) words (960 bits, 8 s at 1200 baud), so the call comes after that many

@@ -1,4 +1,4 @@
-//! Group D's rules: setup, the Extend TX warning, the PIN, the key test, the link prompts, FM broadcast, HF
+//! Group D's rules: setup, the Extend TX warning, the PIN, the link prompts, FM broadcast, HF
 //! mode, the alert and the advanced menu's groups.
 
 use super::*;
@@ -195,6 +195,81 @@ fn dry_tx_on_the_transmit_screen() {
     assert!(r.iter().any(|x| x.starts_with("bar") && x.contains(" dry=1")), "{r:?}");
 }
 
+/// PIN-1.1: Low Power Mode saved as On comes on at the first tick after power on; the PIN stays up until it's
+/// right (it went home: a Discord report, Nov 30, 2026). Auto Low Power Mode on a low battery likewise.
+#[test]
+fn low_power_mode_never_skips_the_power_on_pin() {
+    let mut t = T::new();
+    {
+        let s = t.app.settings_mut();
+        (s.pin, s.pin_len, s.pin_mode, s.lpm) = (1234, 4, 1, 1);
+    }
+    t.app.ask_pin();
+    t.wait(2_000);
+    assert!(t.app.low_power(), "Low Power Mode came on");
+    assert!(matches!(t.app.screen(), Screen::Pin(_)), "the PIN is still asked");
+    t.hold(Key::Exit);
+    assert!(matches!(t.app.screen(), Screen::Pin(_)), "hold BACK doesn't skip it");
+    for d in [1, 2, 3, 4] {
+        t.tap(Key::Digit(d));
+    }
+    t.tap(Key::Menu);
+    assert_eq!(t.app.screen(), Screen::Home, "the right PIN goes home");
+    assert!(t.app.low_power());
+}
+
+/// PIN-1.1: a screen that opens by itself over the power-on PIN (an alert, WX-4) doesn't lead past it: hold BACK
+/// or BACK from it comes back to the PIN.
+#[test]
+fn an_alert_over_the_power_on_pin_leads_back_to_it() {
+    let mut t = T::new();
+    {
+        let s = t.app.settings_mut();
+        (s.pin, s.pin_len, s.pin_mode) = (1234, 4, 1);
+    }
+    t.app.ask_pin();
+    t.app.open_alert();
+    assert!(!matches!(t.app.screen(), Screen::Pin(_)), "the alert is up");
+    t.hold(Key::Exit);
+    assert!(matches!(t.app.screen(), Screen::Pin(_)), "hold BACK: the PIN, not home");
+    t.app.open_alert();
+    t.tap(Key::Exit);
+    assert!(matches!(t.app.screen(), Screen::Pin(_)), "BACK: the PIN");
+}
+
+/// PIN-3: three misses at unlock, the 30 s wait, then the right PIN: the next lock and unlock asks with no wait
+/// (a Discord report on 0.9.8 waited about 800 s here: decision 498's fix in 0.9.9).
+#[test]
+fn right_pin_after_a_wait_owes_nothing() {
+    let mut t = T::new();
+    {
+        let s = t.app.settings_mut();
+        (s.pin, s.pin_len, s.pin_mode) = (1234, 4, 2);
+    }
+    let pin = |t: &mut T, ds: [u8; 4]| {
+        for d in ds {
+            t.tap(Key::Digit(d));
+        }
+        t.tap(Key::Menu);
+    };
+    t.hold(Key::Hash); // lock
+    t.hold(Key::Hash); // unlock: the PIN
+    assert!(matches!(t.app.screen(), Screen::Pin(_)));
+    for _ in 0..3 {
+        pin(&mut t, [9, 9, 9, 9]);
+    }
+    assert_eq!(t.app.settings().pin_wait, 30);
+    t.wait(30_500);
+    t.wake();
+    pin(&mut t, [1, 2, 3, 4]);
+    assert_eq!((t.app.settings().pin_misses, t.app.settings().pin_wait), (0, 0), "the right PIN clears both");
+    t.hold(Key::Hash); // lock again
+    t.hold(Key::Hash); // unlock: no wait owed
+    assert!(matches!(t.app.screen(), Screen::Pin(_)));
+    pin(&mut t, [1, 2, 3, 4]);
+    assert!(!matches!(t.app.screen(), Screen::Pin(_)), "unlocked at once");
+}
+
 /// PIN-1 to PIN-3, KEY-16: set a PIN; at power on nothing else works until it's right (hold BACK and PTT
 /// included); three misses wait 30 s.
 #[test]
@@ -238,25 +313,6 @@ fn pin_at_power_on() {
     }
     t.tap(Key::Menu);
     assert_eq!(t.app.screen(), Screen::Home);
-}
-
-/// The key test shows each key and its code; short BACK and PTT are tested, not acted on.
-#[test]
-fn key_test() {
-    let mut t = T::new();
-    menu0(&mut t, &[9, 1, 2]);
-    assert!(matches!(t.app.screen(), Screen::KeyTest(_)));
-    t.tap(Key::Exit);
-    assert!(matches!(t.app.screen(), Screen::KeyTest(_)), "short BACK is tested");
-    let s = store();
-    t.app.key_down(Key::PTT, t.t, &s);
-    t.app.key_up(Key::PTT, t.t + 100, &s);
-    assert!(matches!(t.app.screen(), Screen::KeyTest(_)), "PTT is tested, not transmitted");
-    t.app.raw_key(14, true); // an unmapped matrix code
-    let mut fb = FrameBuffer::new();
-    t.render(&mut fb);
-    t.hold(Key::Exit);
-    assert_eq!(t.app.screen(), Screen::Home, "hold BACK leaves");
 }
 
 /// BCR-21 (decision 352): a slot tuned into the band starts FM broadcast on the SI4732; tuning sends it; tuned out
@@ -361,7 +417,7 @@ fn hf_seek() {
     assert_eq!(toast_head(&t), "Seek");
 }
 
-/// WX-4 to WX-7: an alert opens over any screen; OK silences, then opens the event log; BACK goes home.
+/// WX-4 to WX-7: an alert opens over any screen; OK silences, then goes home; BACK goes home.
 #[test]
 fn alert_screen() {
     let mut t = T::new();
@@ -378,10 +434,10 @@ fn alert_screen() {
     t.tap(Key::Menu);
     assert!(matches!(t.app.screen(), Screen::Alert(crate::screens::alert::Alert { silenced: true })));
     t.tap(Key::Menu);
-    assert_eq!(t.app.screen().name(), "Event log");
+    assert_eq!(t.app.screen().name(), "Home");
     t.app.notify(b"SAME", b"Tornado warning", true);
     t.tap(Key::Exit);
-    assert_eq!(t.app.screen().name(), "Event log", "BACK: one level, to the screen it came over");
+    assert_eq!(t.app.screen().name(), "Home", "BACK: the screen the alert came over");
     t.app.notify(b"SAME", b"Tornado warning", true);
     t.hold(Key::Exit);
     assert_eq!(t.app.screen(), Screen::Home, "hold BACK: home");
@@ -398,12 +454,12 @@ fn groups_change_values() {
     assert_eq!(t.app.settings().theme, 1);
     t.tap(Key::Hash);
     assert_eq!(t.app.settings().theme, 0);
-    menu0(&mut t, &[4, 5]);
-    assert_eq!(t.app.screen(), Screen::Group(Group { g: 4, sub: 0, row: 4 }), "greyed: not opened");
+    menu0(&mut t, &[4, 4]);
+    assert_eq!(t.app.screen(), Screen::Group(Group { g: 4, sub: 0, row: 3 }), "greyed: not opened");
     assert_eq!(toast_head(&t), "Weather alerts");
     t.app.set.region = 2; // Canada
-    t.tap(Key::Digit(5));
-    assert_eq!(t.app.screen(), Screen::Group(Group { g: 4, sub: 5, row: 0 }));
+    t.tap(Key::Digit(4));
+    assert_eq!(t.app.screen(), Screen::Group(Group { g: 4, sub: 4, row: 0 }));
     // every group and list draws
     let mut fb = FrameBuffer::new();
     for (g, n) in crate::screens::groups::GROUP_ITEMS.iter().enumerate() {
@@ -460,7 +516,7 @@ fn same_header_raises_the_alert() {
     assert!(!t.app.same_alert(&parse(b"ZCZC-WXR-RWT-024031+0015-2761200-KLWX/NWS-").unwrap(), 0, 16_240_000));
     assert_eq!(t.app.screen(), Screen::Home);
     assert!(t.app.toast_up());
-    // SAME off (MENU 0 4 5 1): nothing.
+    // SAME off (MENU 0 4 4 1): nothing.
     t.app.settings_mut().same = false;
     assert!(!t.app.same_alert(&h, 2, 16_255_000));
 }
@@ -483,6 +539,86 @@ fn same_location_codes() {
     assert!(t.app.same_alert(&h, 2, 16_255_000), "no codes: every warning");
 }
 
+/// RED (ferrite#564): a six-area warning matches a code wherever it sits in the list, and the alert
+/// names the code that matched. Before the fix the match read past the four kept areas and restarted
+/// the radio, so each `same_alert` below panics instead of returning.
+#[test]
+fn same_location_code_matches_any_of_many_areas() {
+    use ferrite_core::same::parse;
+    use ferrite_core::txplan::Region;
+    let h = parse(b"ZCZC-WXR-TOR-024001-024003-024005-024009-024011-024013+0045-2761828-KLWX/NWS-").unwrap();
+    let mut t = T::new();
+    t.app.settings_mut().set_region(Some(Region::Us));
+    t.app.settings_mut().same_codes[0] = 24_099;
+    assert!(!t.app.same_alert(&h, 2, 16_255_000), "not one of ours");
+    t.app.settings_mut().same_codes[0] = 24_001;
+    assert!(t.app.same_alert(&h, 2, 16_255_000), "the first area is ours");
+    assert_eq!(t.app.alert_info.areas.as_bytes(), b"024001 +5");
+    t.app.settings_mut().same_codes[0] = 24_005;
+    assert!(t.app.same_alert(&h, 2, 16_255_000), "the fifth area is ours");
+    assert_eq!(t.app.alert_info.areas.as_bytes(), b"024005 +5");
+    t.app.settings_mut().same_codes[0] = 24_013;
+    assert!(t.app.same_alert(&h, 2, 16_255_000), "the last area is ours");
+    assert_eq!(t.app.alert_info.areas.as_bytes(), b"024013 +5");
+    t.app.settings_mut().same_codes = [0; crate::settings::SAME_CODES];
+    assert!(t.app.same_alert(&h, 2, 16_255_000), "no codes: every warning");
+    assert_eq!(t.app.alert_info.areas.as_bytes(), b"024001 +5");
+}
+
+/// H1 (ferrite#564 follow-up): a stored code is also reached by a warning for part of its county,
+/// for its whole state, and for the whole country; another county or state is not. RED: the match
+/// is exact equality, so the first three cases below return false.
+#[test]
+fn same_location_code_partial_state_and_national_match() {
+    use ferrite_core::same::parse;
+    use ferrite_core::txplan::Region;
+    let mut t = T::new();
+    t.app.settings_mut().set_region(Some(Region::Us));
+    t.app.settings_mut().same_codes[0] = 24_031;
+    let h = parse(b"ZCZC-WXR-TOR-524031+0045-2761828-KLWX/NWS-").unwrap();
+    assert!(t.app.same_alert(&h, 2, 16_255_000), "part of our county reaches us");
+    assert_eq!(t.app.alert_info.areas.as_bytes(), b"524031");
+    let h = parse(b"ZCZC-CIV-CEM-024000+0100-0010000-KLWX/NWS-").unwrap();
+    assert!(t.app.same_alert(&h, 2, 16_255_000), "our whole state reaches us");
+    assert_eq!(t.app.alert_info.areas.as_bytes(), b"024000");
+    t.app.settings_mut().same_codes[0] = 524_031;
+    let h = parse(b"ZCZC-WXR-TOR-024031+0045-2761828-KLWX/NWS-").unwrap();
+    assert!(t.app.same_alert(&h, 2, 16_255_000), "whole county reaches stored part");
+    let h = parse(b"ZCZC-WXR-TOR-124031+0045-2761828-KLWX/NWS-").unwrap();
+    assert!(!t.app.same_alert(&h, 2, 16_255_000), "another partition does not");
+    t.app.settings_mut().same_codes[0] = 24_031;
+    let h = parse(b"ZCZC-WXR-TOR-025000+0045-2761828-KLWX/NWS-").unwrap();
+    assert!(!t.app.same_alert(&h, 2, 16_255_000), "another state does not");
+    let h = parse(b"ZCZC-WXR-TOR-024033+0045-2761828-KLWX/NWS-").unwrap();
+    assert!(!t.app.same_alert(&h, 2, 16_255_000), "another county does not");
+    t.app.settings_mut().same_codes = [24_031, 24_033, 51_059, 36_001, 42_017, 12_003, 48_055, 6_007];
+    let h = parse(b"ZCZC-WXR-TOR-000000+0045-2761828-KLWX/NWS-").unwrap();
+    assert!(t.app.same_alert(&h, 2, 16_255_000), "national reaches a full list");
+}
+
+/// A stored whole-state code (county 000) is reached by a warning for any county, or part of one, in that state.
+#[test]
+fn same_location_code_for_a_whole_state_takes_its_counties() {
+    use ferrite_core::same::area_matches;
+    for area in [24_000, 24_031, 524_031, 0] {
+        assert!(area_matches(area, 24_000), "{area} reaches 024000");
+    }
+    assert!(!area_matches(25_031, 24_000), "another state does not");
+}
+
+/// L3: a 31-area warning matches our code in the last slot and names it with "+30".
+#[test]
+fn same_location_code_matches_last_of_thirty_one() {
+    use ferrite_core::same::parse;
+    use ferrite_core::txplan::Region;
+    let h = parse(b"ZCZC-WXR-TOR-000001-000002-000003-000004-000005-000006-000007-000008-000009-000010-000011-000012-000013-000014-000015-000016-000017-000018-000019-000020-000021-000022-000023-000024-000025-000026-000027-000028-000029-000030-000031+0045-2761828-KLWX/NWS-").unwrap();
+    let mut t = T::new();
+    t.app.settings_mut().set_region(Some(Region::Us));
+    t.app.settings_mut().same_codes[0] = 31;
+    assert!(t.app.same_alert(&h, 2, 16_255_000), "the thirty-first area is ours");
+    assert_eq!(t.app.alert_info.areas.as_bytes(), b"000031 +30");
+}
+
 /// Crossband has its menu number: MENU 0 3 4 (Tools) opens the crossband repeater.
 #[test]
 fn crossband_from_the_menu() {
@@ -494,8 +630,7 @@ fn crossband_from_the_menu() {
 }
 
 /// The screens an event opens, through the App hooks the firmware calls: power off and empty battery (modal:
-/// keys and hold BACK do nothing), the unknown SSB patch, a write approval then its progress, and the mailbox
-/// from the Status page.
+/// keys and hold BACK do nothing), the unknown SSB patch, a write approval then its progress, and the mailbox.
 #[test]
 fn event_hooks_open_their_screens() {
     use crate::screens::info::{Info, Page};
@@ -512,12 +647,8 @@ fn event_hooks_open_their_screens() {
     assert!(matches!(t.app.screen(), Screen::Link(_)), "keys ignored while writing (LINK-9)");
     t.app.link_write_done();
     assert!(matches!(t.app.screen(), Screen::Quick(_)));
-    // The mailbox: the Status page's last row.
-    t.hold(Key::Exit);
-    t.hold(Key::Menu);
-    t.tap(Key::Digit(0)); // MENU 0 0
-    t.tap(Key::Up); // wraps to the last row
-    t.tap(Key::Menu);
+    // The mailbox: the last Info page (opened directly now: the Status page that held it is gone, slice 9).
+    t.app.open(crate::screens::nav::Dest::Mailbox);
     assert_eq!(t.app.screen(), Screen::Info(Info { page: Page::Mailbox }));
     t.app.battery_empty();
     assert_eq!(t.app.screen(), Screen::Info(Info { page: Page::EmptyBattery }));
@@ -642,8 +773,9 @@ fn owner_card_from_setup_to_boot() {
     t.tap(Key::Hash);
     assert!(!t.app.settings().boot_card, "# resets to the logo");
     let fb = draw(t.app.settings());
-    assert_eq!(count_px(&fb, 22, 34, |c| c != BG), 0, "the logo screen: nothing at the top");
-    assert!(count_px(&fb, 40, 120, |c| c != BG) > 2000, "the logo");
+    assert_eq!(count_px(&fb, 22, 34, |c| c != BG), 0, "the text screen: nothing at the top");
+    assert!(count_px(&fb, 150, 190, |c| c != BG) > 200, "the wordmark");
+    assert_eq!(count_px(&fb, 40, 120, |c| c != BG), 0, "no mark");
 }
 
 /// D13: the owner card is user data. Fields as long as Settings holds, in characters the fonts lack, stay in

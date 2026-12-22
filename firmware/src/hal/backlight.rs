@@ -87,7 +87,7 @@ const DMA_CH: u32 = 1;
 /// panel lights, after `board::init` (JTAG off, both pins low outputs).
 pub fn init() {
     let t = clock::tree();
-    modify(CRM_APB2EN, 0, CRM_APB2_TMR8);
+    super::modify_shared(CRM_APB2EN, 0, CRM_APB2_TMR8);
     wr(TMR8 + TMR_CTRL1, 0);
     wr(TMR8 + TMR_DIV, 0);
     wr(TMR8 + TMR_PR, nominal(t) - 1);
@@ -100,7 +100,7 @@ pub fn init() {
     pin(GPIOC, 6).config(Mode::AfPp);
 
     let p = keys_period(t);
-    modify(CRM_APB1EN, 0, CRM_APB1_TMR2);
+    super::modify_shared(CRM_APB1EN, 0, CRM_APB1_TMR2);
     modify(IOMUX_REMAP, IOMUX_TMR2_MUX_MASK | IOMUX_SWJTAG_MASK, IOMUX_TMR2_MUX_PB3 | IOMUX_SWJTAG_SWD_ONLY);
     wr(TMR2 + TMR_CTRL1, 0);
     wr(TMR2 + TMR_DIV, 0);
@@ -128,7 +128,7 @@ pub fn set(permille: u16) {
 
 /// Bench builds (TERM-40): the screen's nominal frequency (clamped to the bench's range) and dither depth in
 /// tenths of a percent, on the fly; [`pwm::SCREEN_HZ`] and [`pwm::DITHER_TENTHS`] give DISP-23.1's back.
-#[cfg(feature = "bench")]
+#[cfg(feature = "bench-core")]
 pub fn tune(hz: u32, tenths: u16) {
     HZ.store(hz.clamp(pwm::HZ_MIN, pwm::HZ_MAX), Relaxed);
     DEPTH.store(tenths.min(pwm::DITHER_MAX), Relaxed);
@@ -215,7 +215,7 @@ pub(super) fn retime(t: Tree) {
 /// Bench builds (TERM-40): the screen's dither runs now as this file believes it (not while the light is dark or
 /// full on, DISP-23.1), and as the hardware says: DMA2 clocked, its channel 1 on and TMR8's OVFDEN set. The `lcd`
 /// readback shows both, so a light gone dark by its timeout (plain) isn't taken for a dither that failed.
-#[cfg(feature = "bench")]
+#[cfg(feature = "bench-core")]
 pub fn dithering() -> (bool, bool) {
     let hw = rd(super::audio::CRM_AHBEN) & super::audio::CRM_AHB_DMA2 != 0
         && rd(ch(DMA2, DMA_CH) + CH_CTRL) & DMA_EN != 0
@@ -224,7 +224,7 @@ pub fn dithering() -> (bool, bool) {
 }
 
 /// Bench builds (TERM-40): the screen light's duty now, thousandths (0 while dark).
-#[cfg(feature = "bench")]
+#[cfg(feature = "bench-core")]
 pub fn level() -> u16 {
     SCREEN.load(Relaxed)
 }

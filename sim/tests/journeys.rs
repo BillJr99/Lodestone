@@ -18,7 +18,7 @@ use ferrite_sim::simcore::Event;
 #[test]
 fn first_run_setup() {
     let mut r = Radio::blank();
-    r.expect_screen("Setup").expect_text("1 of 8").expect_text("Welcome to Ferrite");
+    r.expect_screen("Setup").expect_text("1 of 8").expect_text("Welcome to Lodestone");
     r.run("press OK; expect text \"2 of 8\"; expect text \"Your callsign\"");
     r.run("press OK; expect text \"3 of 8\"; expect text \"United States\"; expect text \"Other\"");
     r.run("press OK; expect text \"4 of 8\""); // Canada: first in the list
@@ -106,9 +106,7 @@ fn watch_on_and_off() {
     let mut r = Radio::new();
     r.expect_text("TW");
     r.run("hold 4; wait 3500ms; expect no text \"TW\"; expect no text \"DW\"");
-    r.run("menu 0 0; expect text \"Watch Off\"; home");
     r.run("hold 4; wait 3500ms; expect text \"DW\"");
-    r.run("menu 0 0; expect text \"Watch A+B\"");
 }
 
 /// SIDE1 held and the knob set the squelch from home; SIDE1 tapped latches the monitor, shown as MON on the
@@ -178,6 +176,37 @@ fn transmit_on_two_metres() {
     assert!(!r.sim.radio().live.tx.keyed);
 }
 
+/// M14: use the menu and timed keypad edges to practice without keying the simulated radio.
+#[test]
+fn cw_practice_decodes_in_the_simulator() {
+    let mut r = Radio::new();
+    r.menu("0 4 5").expect_screen("CW practice").expect_text("20 WPM / Straight");
+    r.take_cmds();
+
+    // Button changes advance one frame (20 ms). Hold the dot for 60 ms and the dash for 180 ms.
+    r.run("down STAR; wait 40ms; up STAR; wait 160ms; down STAR; wait 160ms; up STAR; wait 200ms");
+    r.expect_text("ET");
+    cw_capture(&r, "straight");
+
+    r.down(Key::PTT).wait(100).expect_screen("CW practice");
+    assert!(!r.sim.radio().live.tx.keyed, "practice must never key the radio");
+    r.up(Key::PTT);
+    assert!(r.take_cmds().iter().all(|cmd| !matches!(
+        cmd,
+        RadioCmd::Transmit { .. } | RadioCmd::TxCut { .. } | RadioCmd::CwCall { .. } | RadioCmd::TxTones { .. }
+    )));
+
+    r.press(Key::Menu).expect_no_text("ET");
+    r.press(Key::Hash).expect_screen("Text entry").expect_text("Morse text");
+    r.type_("*338**33*").press(Key::Menu).expect_screen("Morse preview");
+    cw_capture(&r, "draft");
+    r.expect_text("ET  E").expect_text("20 WPM / 900 ms").expect_text(". - / .");
+    r.down(Key::PTT).wait(100).expect_screen("Morse preview");
+    assert!(!r.sim.radio().live.tx.keyed);
+    r.up(Key::PTT).press(Key::Exit).expect_screen("CW practice").expect_no_text("900 ms");
+    r.press(Key::Exit).expect_screen("Settings group").expect_text("Decoders");
+}
+
 /// An emergency frequency needs PTT twice (TX-29, TX-3.1): the first press warns.
 #[test]
 fn emergency_needs_ptt_twice() {
@@ -226,10 +255,12 @@ fn aprs_heard_list() {
 #[test]
 fn message_and_led_double_flash() {
     let mut r = Radio::new();
-    r.run("menu 0 0; expect text \"Inbox 2 unread\"; home"); // a message and a page (DEC-22)
+    assert!(r.sim.readback().contains("inbox=2"), "{}", r.sim.readback()); // a message and a page (DEC-22)
+    r.home();
     r.event(Event::Message);
     r.expect_text("VE3KPW-9");
-    r.run("menu 0 0; expect text \"Inbox 3 unread\"; home");
+    assert!(r.sim.readback().contains("inbox=3"), "{}", r.sim.readback());
+    r.home();
     r.event(Event::ScreenOff).wait(500);
     assert!(r.sim.dark());
     // Over 2 s: two short green flashes 250 ms apart.
@@ -271,22 +302,27 @@ fn crossband_setup_screen() {
     r.run("event crossband; expect text \"VHF and UHF, two chips\"; expect text \"ID off\"; expect text \"Simplex\"");
 }
 
-/// POCSAG: 0 4 2 decode off by default; Popups (0 4 4) on by default (DEC-4, DEC-7).
+/// Popups (0 4 3) on by default (DEC-7).
 #[test]
-fn pocsag_and_popups_settings() {
+fn popups_setting() {
     let mut r = Radio::new();
-    r.run("menu 0 4 2; expect text \"Decode Off\"; expect text \"Capcode filter None\"");
     r.run("menu 0 4; expect text \"Popups On\"");
-    r.run("menu 0 4 4; press OK; expect text \"Popups Off\"");
+    r.run("menu 0 4 3; press OK; expect text \"Popups Off\"");
 }
 
-/// GPS: the position page shows the fix; F5 cycles off, searching, fix, and the Status page follows (GPS-15.1,
-/// GPS-15.2, SBAR-14).
+/// GPS: the position page shows the fix; the event cycles off, searching, fix; the bar follows 0 6 1 at once
+/// (GPS-15.1, GPS-15.2, SBAR-7, GPS-6).
 #[test]
 fn gps_position_and_status() {
     let mut r = Radio::new();
     r.run("menu 0 6 2; expect screen \"GPS position\"; expect text \"3D fix\"; expect text \"Grid\"");
-    r.run("event gps; menu 0 0; expect text \"GPS Off\"");
+    // SBAR-7: GPS is On, so the bar shows Searching while the task reports Off; the position page shows Off.
+    r.event(Event::Gps);
+    r.expect_text("GPS off");
+    assert!(r.sim.readback().contains("gps=searching"), "{}", r.sim.readback());
+    // GPS Off: no icon at once, before the task's next report.
+    r.run("menu 0 6 1; knob -2");
+    assert!(r.sim.readback().contains("gps=off"), "{}", r.sim.readback());
 }
 
 /// HF mode loads the SSB patch, then shows the band, receiver and mode (HF-1, HF-15, HF-19); hold 3 seeks
@@ -300,11 +336,11 @@ fn hf_mode() {
     assert_ne!(r.sim.app().settings().hf.freq, 958_000, "seek moved");
 }
 
-/// MENU 0 2 6 is FM broadcast's settings (BCR-1, decision 352: a slot in the band is the receiver).
+/// MENU 0 2 5 is FM broadcast's settings (BCR-1, decision 352: a slot in the band is the receiver).
 #[test]
 fn fm_broadcast() {
     let mut r = Radio::new();
-    r.run("menu 0 2 6; expect text \"Step\"; expect text \"Sleep timer\"");
+    r.run("menu 0 2 5; expect text \"Step\"; expect text \"Sleep timer\"");
 }
 
 /// Hold # locks the keypad and offers * and 0; locked, OK does nothing; hold # unlocks; * in the popup's time locks
@@ -338,20 +374,6 @@ fn channel_only_mode() {
     r.run("type 1; expect screen \"Home\"");
     r.run("hold SLOT; expect screen \"Home\"");
     r.run("hold HASH; wait 300ms; press OK; expect screen \"Quick\"");
-}
-
-/// The Status page lists every state in words, with a scroll cue for the rows below (SBAR-13, SBAR-14, DISP-24,
-/// MENU 0 0 since decision 376); the live numbers (MCU temp, stack) are System's (SELF-9).
-#[test]
-fn status_page() {
-    let mut r = Radio::new();
-    r.run("hold MENU; press 0; expect screen \"Status\"; expect text \"Transmit Ready\"; expect text \"Region Canada\"");
-    // The rows below the page: 19 rows down is the last of its 20 (the list wraps at its end).
-    for _ in 0..19 {
-        r.press(Key::Down);
-    }
-    r.expect_text("Mailbox");
-    assert!(!r.sim.screen_text().contains("MCU temperature"), "MCU temp is System's now");
 }
 
 /// Quick settings: MENU on home, nine rows for the active slot, 0 opens More (MENU-1).
@@ -391,7 +413,7 @@ fn channel_browser() {
 #[test]
 fn terminal_get() {
     let mut r = Radio::new();
-    r.sim.term_feed(b"\r:get 0 4 4\r");
+    r.sim.term_feed(b"\r:get 0 4 3\r");
     r.wait(400);
     let out = String::from_utf8_lossy(&r.sim.term_take()).into_owned();
     assert!(out.contains("On"), "{out}");
@@ -410,51 +432,6 @@ fn power_cycle_keeps_settings() {
     assert_eq!(r.sim.app().slot(0).freq(), mhz(446) + 10_000);
 }
 
-/// POCSAG on: Decode (0 4 2 2) is Pager mode, slot C on the pager frequency with nothing to retune; the fake
-/// system's pages come as a toast, into the mail badge, onto C's pager card and into Messages (DEC-4, DEC-7, DEC-18,
-/// DEC-20, DEC-22).
-#[test]
-fn pocsag_page_with_popups() {
-    let mut r = Radio::new();
-    r.run("menu 0 4 2 2; press OK; expect text \"Decode On\"");
-    r.run("home; wait 1s; expect text \"No pages yet\"");
-    let toast = (0..44).any(|_| {
-        r.wait(500);
-        r.has("Pager 12345")
-    });
-    assert!(toast, "the page's toast (Popups on)");
-    r.run("wait 1s; expect text \"1 page\"");
-    r.run("menu 0 0; expect text \"Inbox 3 unread\""); // DEC-22: the sample's message and page, and this page
-    r.run("menu 0 5 2; expect text \"Page\"");
-}
-
-/// Popups off: a page still goes to the inbox, but no toast shows (DEC-7).
-#[test]
-fn pocsag_page_without_popups() {
-    let mut r = Radio::new();
-    r.run("menu 0 4 2 2; press OK; menu 0 4 4; press OK; expect text \"Popups Off\"");
-    r.run("home; wait 1s");
-    for _ in 0..21 {
-        r.wait(1000);
-        r.expect_no_text("Pager 12345");
-    }
-    r.run("menu 0 0; expect text \"Inbox 3 unread\""); // DEC-22
-}
-
-/// DEC-21: in Pager mode OK on C opens the pager list on Pages, and PTT there opens Pages; nothing keys.
-#[test]
-fn pager_card_ok_and_ptt_open_pages() {
-    let mut r = Radio::new();
-    r.run("menu 0 5 3; press LEFT; expect text \"Pager\"; home; wait 1s");
-    while r.sim.app().active() != 2 {
-        r.press(Key::Slot).wait(300);
-    }
-    r.expect_text("OK Pages");
-    r.run("press OK; expect text \"Pager slot\"; press OK; expect screen \"Event log\"; expect text \"STN 4\"");
-    r.run("home; wait 500ms");
-    r.run("down PTT; wait 300ms; expect screen \"Event log\"; up PTT");
-    assert!(!r.sim.radio().live.tx.keyed, "no key-up on the pager slot");
-}
 
 /// The crossband repeater refuses to start with both sides on one chip, and says why (XB-2).
 #[test]
@@ -478,7 +455,7 @@ fn link_write_shows_progress() {
 #[test]
 fn clock_set_by_hand() {
     let mut r = Radio::new();
-    r.run("menu 0 6 6; press OK; expect screen \"Text entry\"; expect text \"Date and time\"");
+    r.run("menu 0 6 6 3; press OK; expect screen \"Text entry\"; expect text \"Date and time\"");
     r.run("type 202610081230; press OK; wait 500ms; expect text \"Clock set\"; home; expect text \"12:30\"");
 }
 
@@ -537,9 +514,9 @@ fn strip_beside_broadcast() {
 #[test]
 fn messages_mark_all_read_and_delete_all() {
     let mut r = Radio::new();
-    r.run("menu 0 0; expect text \"Inbox 2 unread\""); // a message and a page (DEC-22)
+    assert!(r.sim.readback().contains("inbox=2"), "{}", r.sim.readback()); // a message and a page (DEC-22)
     r.run("menu 0 5 2; hold OK; expect text \"Mark all read\"; press DOWN; press DOWN; press DOWN; press DOWN; press OK; wait 300ms");
-    r.run("menu 0 0; expect text \"Inbox Empty\"");
+    assert!(r.sim.readback().contains("inbox=0"), "{}", r.sim.readback());
     r.run("menu 0 5 2; wait 300ms; expect text \"VE3KPW-9\"");
     r.run("menu 0 5 2; hold OK; press DOWN; press DOWN; press DOWN; press DOWN; press DOWN; press OK; wait 300ms; press OK; wait 300ms");
     r.run("menu 0 5 2; wait 300ms");
@@ -597,4 +574,98 @@ fn vfo_fm_survives_slot_switch_and_power_cycle() {
     assert_eq!(r.sim.app().slot(0).vfo, mhz(145) + 50_000);
     r.run("press RIGHT; wait 300ms; press LEFT; wait 500ms");
     assert_eq!(mode(&r), (true, 1), "a band change brings the band's NFM (NAV-2)");
+}
+
+fn cw_capture(r: &Radio, name: &str) {
+    if let Some(dir) = std::env::var_os("CW_SCREENSHOTS") {
+        r.sim.save_screen_png(&std::path::Path::new(&dir).join(format!("{name}.png")), 2);
+    }
+}
+
+#[test]
+fn cw_simulator_paddles_speed_and_stored_message() {
+    let mut r = Radio::new();
+    r.sim.app_mut().settings_mut().set_callsign(b"");
+    r.wait(100); // publish the global callsign setting before entering CW
+    r.menu("0 4 5").expect_no_text("arm Send");
+    r.press(Key::Digit(0)).expect_text("20 WPM / Iambic A");
+    r.down(Key::Side(1)).down(Key::Side(2)).up(Key::Side(2)).up(Key::Side(1)).wait(220);
+    r.expect_text("E");
+    for _ in 0..16 { r.press(Key::Down); }
+    r.expect_text("5 WPM / Iambic A");
+    for _ in 0..41 { r.press(Key::Up); }
+    r.expect_text("45 WPM / Iambic A");
+    r.take_cmds();
+    r.press(Key::Digit(3)).wait(2200).expect_text("73");
+    cw_capture(&r, "stored-practice");
+    assert!(r.take_cmds().iter().all(|cmd| !matches!(cmd,
+        RadioCmd::Transmit { .. } | RadioCmd::TxCut { .. } | RadioCmd::CwCall { .. } | RadioCmd::TxTones { .. })));
+}
+
+#[test]
+fn cw_simulator_recorder_is_injected_and_refusal_consumes_arm() {
+    use ferrite_app::screens::cw::{Mode, Recorder};
+    let mut r = Radio::new();
+    let mut recorder = Recorder::new(Mode::Mcw, 20_000);
+    recorder.permit = false;
+    r.sim.app_mut().inject_cw_recorder(recorder);
+    r.menu("0 4 5").expect_text("V/M: arm Send");
+    r.press(Key::VfoMem).expect_text("Send armed (once)");
+    cw_capture(&r, "send-armed");
+    r.press(Key::Digit(1)).expect_text("Send refused");
+    cw_capture(&r, "refused");
+    r.sim.app_mut().cw_recorder().unwrap().permit = true;
+    r.press(Key::Digit(1)).wait(1000);
+    assert!(r.sim.app_mut().cw_recorder().unwrap().trace().is_empty());
+    r.press(Key::VfoMem).press(Key::Digit(1));
+    assert!(r.sim.app_mut().cw_recorder().unwrap().active());
+    r.press(Key::Exit).wait(1000);
+    assert!(!r.sim.app_mut().cw_recorder().unwrap().active());
+}
+
+/// The ARISS profile previews without tuning or keying, then BACK ends it and C goes back as it was
+/// (lodestone-ariss-sstv-pd120 M1).
+#[test]
+fn ariss_preview_cancel_no_tune_or_key() {
+    let mut r = Radio::new();
+    let own = r.sim.app().slot(2).freq();
+    r.run("menu 0 5 1; expect screen \"APRS heard\"; hold MENU; expect text \"ARISS\"; type 8; expect screen \"ARISS\"; expect text \"145.825\"");
+    assert!(!r.sim.app().ariss_active(), "the preview holds nothing");
+    assert_eq!(r.sim.app().tuned_freq(2), own, "the preview retuned nothing");
+    assert!(!r.sim.radio().live.tx.keyed);
+    r.run("press BACK; wait 300ms");
+    assert_eq!(r.sim.app().tuned_freq(2), own);
+    assert!(!r.sim.radio().live.tx.keyed);
+}
+
+/// Listening holds C on 145.825 with the settings untouched; BACK restores C, and APRS mode taking C
+/// ends the listening for good (lodestone-ariss-sstv-pd120 M1).
+#[test]
+fn ariss_listen_restores_c_and_preserves_settings() {
+    let mut r = Radio::new();
+    let own = r.sim.app().slot(2).freq();
+    let f5k = r.sim.app().aprs_cfg().f5k;
+    r.run("menu 0 5 1; hold MENU; type 8; expect screen \"ARISS\"; press OK; expect text \"Listening on C\"");
+    assert!(r.sim.app().ariss_active());
+    assert_eq!(r.sim.app().tuned_freq(2), 14_582_500);
+    r.run("press BACK; wait 300ms");
+    assert!(!r.sim.app().ariss_active());
+    assert_eq!((r.sim.app().slot(2).freq(), r.sim.app().aprs_cfg().f5k), (own, f5k), "saved APRS settings untouched");
+}
+
+/// PTT on C while the profile listens never keys (lodestone-ariss-sstv-pd120 M1).
+#[test]
+fn ariss_c_ptt_never_keys() {
+    let mut r = Radio::new();
+    r.run("home; press SLOT; press SLOT");
+    assert_eq!(r.sim.app().active(), 2);
+    r.run("menu 0 5 1; hold MENU; type 8; press OK; expect text \"Listening on C\"");
+    assert_eq!(r.sim.app().active(), 2);
+    r.run("down PTT; wait 300ms; up PTT; wait 300ms");
+    assert!(!r.sim.radio().live.tx.keyed, "PTT keyed the ARISS slot");
+    assert!(r.sim.app().ariss_active(), "first PTT left ARISS");
+    assert_eq!(r.sim.app().screen().name(), "ARISS");
+    r.run("down PTT; wait 300ms; up PTT; wait 300ms");
+    assert!(r.sim.app().ariss_active(), "second PTT left ARISS");
+    assert!(!r.sim.radio().live.tx.keyed, "second PTT keyed the ARISS slot");
 }

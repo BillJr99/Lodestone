@@ -1,4 +1,4 @@
-//! The MCU's die temperature for the Status page (chapter 8): the AT32F403A's internal sensor (ADC channel 16)
+//! The MCU's die temperature for the System page (chapter 8): the AT32F403A's internal sensor (ADC channel 16)
 //! scaled by VDDA from the internal reference (channel 17), with the datasheet's typical values
 //! (DS_AT32F403A V2.04, Table 55: V25 1.28 V, Avg_Slope -4.26 mV/°C; Temperature = (V25 - VTS) / Avg_Slope + 25).
 //! It reads the die, not the PA, and is shown as read: the datasheet puts the line's offset up to 50 °C apart from
@@ -35,7 +35,7 @@ pub fn smooth(prev: Option<i16>, new: i16) -> i16 {
     }
 }
 
-/// Whole degrees, rounded, for the Status page.
+/// Whole degrees, rounded, for the System page.
 pub fn whole(c10: i16) -> i8 {
     ((c10 as i32 + if c10 >= 0 { 5 } else { -5 }) / 10).clamp(-128, 127) as i8
 }

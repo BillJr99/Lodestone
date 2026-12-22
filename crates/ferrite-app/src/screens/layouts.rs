@@ -31,6 +31,7 @@ pub(crate) fn send_strip(app: &mut App, f: ferrite_core::freq::Freq10) {
 }
 
 /// Single + scope (HomeB).
+#[inline(never)]
 pub fn single(app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
     let live = cx.live;
     let a = app.active;
@@ -40,7 +41,7 @@ pub fn single(app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
     let (state, sc) = app.state(a, live);
     // TSRCH-13: a tone hint takes the state's place, in a wider field; so does a long state (BCR-15).
     let mut ht = Buf::<24>::new();
-    if wide_state(state, &lv, app.slots[a as usize].cfg().rx_tone, &mut ht) {
+    if wide_state(state, &lv, app.card_cfg(a, *app.slots[a as usize].cfg(), live, cx.store).rx_tone, &mut ht) { // SCAN-28: a channel scan's stop
     } else if state.len() > 8 {
         ht.set(state.as_bytes());
     }
@@ -84,7 +85,7 @@ pub fn single(app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
     }
     // The settings, label over value (HOME-4): mode, tone, power; step, offset, squelch.
     // as the radio has them: FM, no tone and the APRS power on the APRS slot, not what C held before (APRS-15.3)
-    let cfg = app.tuned_cfg(a);
+    let cfg = app.card_cfg(a, app.tuned_cfg(a), live, cx.store);
     let mut v = [Buf::<16>::new(), Buf::<16>::new(), Buf::<16>::new(), Buf::<16>::new(), Buf::<16>::new(), Buf::<16>::new()];
     mode_chip(&cfg, &mut v[0]);
     card_tone(&cfg, &mut v[1]);
@@ -164,14 +165,19 @@ pub fn single(app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
     }
     // SQL-12.3: 0 7 3 1 dBm shows the level as a number over the meter and its scale.
     let dbm = app.set.smeter_dbm && !bcast;
-    if dbm {
+    let oldtimer = ferrite_ui::theme::get() == ferrite_ui::theme::OLDTIMER && !bcast && !dbm;
+    if oldtimer {
+        if app.dirty(9, Mix::new().h(&a).h(&lv.rssi).h(&on).get() | 1) {
+            super::rx_meter::gauge(lcd, (120, 185), (108, 18), lv.rssi, super::rx_meter::NO_PEAK, on, BG);
+        }
+    } else if dbm {
         app.drawn.meter[a as usize] = None; // the bars come back whole
         let t = w::dbm_text(lv.rssi);
         if app.dirty(9, Mix::new().h(&t).h(&on).h(&true).get()) {
             w::field(lcd, 8, 226, 166, 196, 188, t.as_bytes(), &w::st(&UI_15B, if on { GREEN } else { TEXT }, BG, Align::Left));
         }
     }
-    if !dbm {
+    if !dbm && !oldtimer {
         let old = app.drawn.meter[a as usize].filter(|&(_, o)| o == on).map(|(l, _)| l);
         if app.drawn.meter[a as usize] != Some((lit, on)) {
             if old.is_none() {
@@ -205,14 +211,14 @@ pub fn single(app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
     // HOME-13: the strip and the other slots' lines wait while the knob turns.
     if !app.held(10) {
         if bcast || app.strip_blocked() {
-            // HOME-14: the broadcast slot is active (or needs the relay); MODE-5.1: the APRS slot is, and APRS listens
-            // (DEC-20: Pager mode's C the same)
+            // HOME-14: the broadcast slot is active (or needs the relay); MODE-5.1: the APRS slot is, and APRS listens;
+            // MODE-5.2: the active slot scans
             let note: &[u8] = if bcast {
                 b""
+            } else if app.scan_mask & 1 << a != 0 {
+                b"Scope off: scanning" // MODE-5.2: the scan has the receiver
             } else if app.aprs_slot(a) {
                 b"Scope off: APRS listens"
-            } else if a == crate::aprs::APRS_SLOT && app.pager_on() {
-                b"Scope off: Pager listens"
             } else {
                 b""
             };
@@ -251,6 +257,7 @@ pub fn single(app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
 }
 
 /// Watch + activity (HomeC): three equal cards, each with its last minute.
+#[inline(never)]
 pub fn activity(app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
     let live: &LiveAll = cx.live;
     for s in 0..SLOTS as u8 {
@@ -263,7 +270,8 @@ pub fn activity(app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>)
         if !active && app.held(R_FRAME + p) {
             continue;
         }
-        let border = if active { BLUE } else if matches!(state, "RX" | "RX muted") { GREEN } else { LINE }; // HOME-15.3
+        // HOME-15.3, DEC-6.1.1 (upstream `71aabbfc`): DTMF digits shown while receiving keep the green border here too
+        let border = if active { BLUE } else if super::home::rx_border(state, lv.squelch_open) { GREEN } else { LINE };
         let geom = Mix::new().h(&s).h(&2u8).get() | 1;
         let drawn_before = app.drawn.hash[R_FRAME + p] != 0;
         if !app.dirty(R_FRAME + p, Mix::new().h(&s).h(&border).get()) {
@@ -293,7 +301,7 @@ pub fn activity(app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>)
                 stt.push(w::s_text(lv.rssi).as_bytes());
             }
         } else {
-            wide_state(state, &lv, app.slots[s as usize].cfg().rx_tone, &mut stt); // TSRCH-13, DEC-6.1: in a wider field
+            wide_state(state, &lv, app.card_cfg(s, *app.slots[s as usize].cfg(), live, cx.store).rx_tone, &mut stt); // TSRCH-13, DEC-6.1; SCAN-28: a channel scan's stop
         }
         if app.dirty(R_HEAD + p, Mix::new().h(&head).h(&stt).h(&active).get()) {
             w::badge(lcd, 14, y + 5, s, active, BG);
@@ -330,7 +338,7 @@ pub fn activity(app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>)
         } else if info {
             w::field(lcd, x, 226 - x, y + 26, y + 44, y + 42, right.as_bytes(), &w::st(fo, c, SURFACE, Align::Right));
         }
-        let cfg = app.tuned_cfg(s); // APRS-15.3: the APRS slot's, not what C held before
+        let cfg = app.card_cfg(s, app.tuned_cfg(s), live, cx.store); // APRS-15.3; SCAN-28: a channel scan's stop
         // The value line in fixed columns (HOME-4): mode, tone, power pinned right; a scan's mode and last hit.
         let mut cols = [Buf::<16>::new(), Buf::<16>::new(), Buf::<16>::new()];
         if lv.scanning {
@@ -379,6 +387,19 @@ pub fn activity(app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>)
                     }
                 }
             });
+        }
+    }
+    // The Oldtimer face fits below the activity cards without covering their history.
+    let active = app.active;
+    let lv = live.slots[active as usize];
+    if ferrite_ui::theme::get() == ferrite_ui::theme::OLDTIMER {
+        let available = super::home::card_kind(app, active) == 0 && !app.set.smeter_dbm;
+        if app.dirty(R_SCROLL, Mix::new().h(&available).h(&lv.rssi).h(&lv.squelch_open).get() | 1) {
+            if available {
+                super::rx_meter::gauge(lcd, (120, 291), (108, 19), lv.rssi, super::rx_meter::NO_PEAK, lv.squelch_open, BG);
+            } else {
+                lcd.fill(11, 271, 219, 22, BG);
+            }
         }
     }
 }

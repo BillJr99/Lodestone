@@ -51,11 +51,23 @@ impl Radio {
         Self::with(Stored::Blank)
     }
 
+    /// The sample radio, switched on with no initial clock (neither `set_clock` nor `set_gps_time`).
+    #[allow(dead_code)]
+    pub fn without_clock() -> Self {
+        Self::with_clock(Stored::Sample, None)
+    }
+
     pub fn with(stored: Stored) -> Self {
+        Self::with_clock(stored, Some(1_791_400_000))
+    }
+
+    fn with_clock(stored: Stored, clock: Option<u64>) -> Self {
         // Pictures and screen text don't change with each commit (SELF-5's build ID reads 0000000).
         ferrite_core::BUILD_FIXED.store(true, core::sync::atomic::Ordering::Relaxed);
         let mut sim = SimCore::with_flash(1, false, stored);
-        sim.set_clock(1_791_400_000); // a fixed clock: Oct 8, 2026, 19:06 UTC
+        if let Some(utc) = clock {
+            sim.set_clock(utc); // a fixed clock: Oct 8, 2026, 19:06 UTC
+        }
         sim.log_cmds(true);
         let mut r = Radio { sim, t: 0, rec: None };
         #[cfg(test)] // the tests, not the video recorder (tools/promo), which builds this file without clipcheck

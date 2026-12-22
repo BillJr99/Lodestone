@@ -41,7 +41,7 @@ SLOW_TABLES = [
     (r">::end_tone\b", None, "the end tone's step list: once per unkey"),
     (r"ferrite_core::txplan::", None, "the transmit plan's band tables: once per key-up"),
     (r"uafsk::fsk::Fsk<.*>::new\b", None, "the AFSK demodulator's set-up: once when a decoder starts"),
-    (r"upocsag::demod::Receiver.*>::(new|batch)\b", None, "POCSAG set-up, and the baud of a batch: once per batch"),
+    (r"ferrite_core::cw::morse\b", None, "Morse pattern lookup: once per character, and a character lasts 4 dits at least (the letter E: 1 dit and a 3-dit gap), 400 ms at 12 wpm"),
     (r"radio::start_chips", None, "BK4829 start-up registers (bk4829's init): once at power-on"),
     # The Radio task's own body is its start-up (the Radio struct's first state) and the wait loop; the per-tick work
     # is in Radio::tick / cmd / run, checked like everything else. Small tables only: a large one is a real table.
@@ -55,14 +55,23 @@ SLOW_TABLES = [
 # "slow call" from the DSP task that came and went with the layout). Oct 27, 2026: stuck::NAMES' bytes "TT", 4, 8
 # (the side PTT bit and its length) read as a .slow_rodata address once the txeq merge grew that part, a false slow
 # table; txtest's pulse-shape taps, a false pointer into .slow_text. Nov 25, 2026: the SSTV test card's glyph rows,
-# a false 2 KB slow table once ACARS's receiver moved the layout.
-NUMBER_TABLES = re.compile(r"^(udsp::trig::(SIN|COS)|ferrite_core::stuck::NAMES|ferrite_core::txtest::(RRC|GAUSS)|ferrite_core::sstv::GLYPHS)\b")
+# a false 2 KB slow table once ACARS's receiver moved the layout. Dec 7, 2026: the GF(256) EXP/LOG tables of FX.25, a false 792 B slow table read by ufx25::gf::mul in the tx image.
+NUMBER_TABLES = re.compile(r"^(udsp::trig::(SIN|COS)|ferrite_core::stuck::NAMES|ferrite_core::txtest::(RRC|GAUSS)|ferrite_core::sstv::GLYPHS|ufx25::gf::(EXP|LOG))\b")
 
 # The tasks run by the interrupt executors (main.rs).
 IRQ_TASKS = re.compile(r"TaskStorage.*7ferrite5tasks(5radio|3dsp|5input)11___task_task.*4poll")
 
 def run(*a):
     return subprocess.run(a, capture_output=True, text=True, check=True).stdout
+
+def identities(dis):
+    """Address -> unique name for every function in an objdump listing. Local symbols repeat across codegen units
+    (every OUTLINED_FUNCTION_N exists several times, one copy per unit that outlined it), so a name is not an
+    identity: a repeated name gets its address, or a fast fragment and a slow one with the same name read as one
+    function and made false slow calls (machine outliner, Dec 17, 2026)."""
+    heads = re.findall(r"^([0-9a-f]+) <(.*)>:", dis, re.M)
+    count = collections.Counter(n for _, n in heads)
+    return {int(a, 16): (n if count[n] == 1 else f"{n}@{a}") for a, n in heads}
 
 def main(elf, verbose):
     sec = {}
@@ -89,10 +98,11 @@ def main(elf, verbose):
         pa, pb = a.split(" ", 2), b.split(" ", 2)
         if len(pa) == 3 and len(pb) == 3:
             dem[pa[2]] = pb[2]
-    d = lambda f: dem.get(f, f)
+    d = lambda f: dem.get(f.split("@")[0], f.split("@")[0])
 
     code = [".text", ".slow_text"] + [s for s in (".fast_gap1", ".fast_gap2", ".fast_ui") if s in sec]
     dis = run("arm-none-eabi-objdump", "-d", "--no-show-raw-insn", *[x for s in code for x in ("-j", s)], elf)
+    ident = identities(dis)
     start, edges, lits, cur = {}, collections.defaultdict(set), collections.defaultdict(set), None
     pool, pc_loads = {}, []
     # A tbb/tbh's table follows it as data (objdump shows its offset bytes as .word): never pointers. Its bytes once
@@ -101,7 +111,7 @@ def main(elf, verbose):
     for l in dis.splitlines():
         m = re.match(r"^([0-9a-f]+) <(.*)>:", l)
         if m:
-            cur = m.group(2)
+            cur = ident[int(m.group(1), 16)]
             start[cur] = int(m.group(1), 16)
             table = False
             continue
@@ -114,9 +124,11 @@ def main(elf, verbose):
             if re.match(r"^\s*[0-9a-f]+:\s+\.(?:word|short|byte)\b", l):
                 continue
             table = False
-        m = re.search(r"\s(?:b\w*|cbn?z)(?:\.w|\.n)?\s+(?:\S+, )?[0-9a-f]+ <([^>+]*)>", l)
-        if m and m.group(1) != cur:
-            edges[cur].add(m.group(1))
+        m = re.search(r"\s(?:b\w*|cbn?z)(?:\.w|\.n)?\s+(?:\S+, )?([0-9a-f]+) <([^>+]*)>", l)
+        if m:
+            to = ident.get(int(m.group(1), 16), m.group(2))
+            if to != cur:
+                edges[cur].add(to)
         m = re.match(r"^\s*([0-9a-f]+):\s+\.word\s+0x([0-9a-f]+)", l)
         if m:
             lits[cur].add(int(m.group(2), 16))

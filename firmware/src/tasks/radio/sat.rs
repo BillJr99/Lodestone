@@ -36,7 +36,7 @@ impl Radio {
             if self.sat.take().is_some() {
                 self.tuned = [None; 2];
                 self.live.mode = ModeLive::Off;
-                speaker(false);
+                self.speaker(false, Why::Off);
                 let a = self.slots[self.active as usize].freq;
                 self.select_rx(a, Cause::Auto).await;
                 log(b"sat off", 0);
@@ -49,7 +49,7 @@ impl Radio {
             let a = self.save.activity(now_ms());
             self.apply(a).await;
             self.tuned = [None; 2];
-            speaker(false);
+            self.speaker(false, Why::Off);
             log(b"sat on, khz ", f / 100);
         }
         if self.path.keyed().is_none() || self.tx_chip() != Some(Sel::rx(f).chip()) {
@@ -105,24 +105,31 @@ impl Radio {
             self.sat_tune().await; // back after an unkey (the unkey cleared `tuned`)
         }
         let n = Sel::rx(r.down).chip();
-        if r.down == ferrite_core::msg::SAT_IDLE || !self.has(n) || self.tx_chip() == Some(n) || self.tuned[n as usize] != Some((SAT_TUNED, r.down)) {
+        let downlink = r.down != ferrite_core::msg::SAT_IDLE && self.has(n) && self.tx_chip() != Some(n) &&
+            self.tuned[n as usize] == Some((SAT_TUNED, r.down));
+        let (rssi, open, hear) = if downlink {
+            let mut bk = self.chip(n);
+            let (rssi, st) = (bk.rssi_dbm(), bk.status());
+            // SQL-9.4: a monitor on the active slot (SIDE1 on the pass page) opens the downlink whatever it hears.
+            let monitored = self.monitor & !(self.user_mute | self.user_off) & 1 << self.active != 0;
+            let open = st.squelch_open || monitored;
+            let hear = open && !(keyed && r.hd) && !self.muted;
+            self.chip(n).af_out(if hear { AfOut::Normal } else { AfOut::Mute });
+            (rssi, open, hear)
+        } else if keyed {
             self.live.mode = ModeLive::Sat { rssi: -127, open: false };
             return;
-        }
-        let mut bk = self.chip(n);
-        let (rssi, st) = (bk.rssi_dbm(), bk.status());
-        // SQL-9.4: a monitor on the active slot (SIDE1 on the pass page) opens the downlink whatever it hears.
-        let monitored = self.monitor & !(self.user_mute | self.user_off) & 1 << self.active != 0;
-        let open = st.squelch_open || monitored;
-        let hear = open && !(keyed && r.hd) && !self.muted;
-        self.chip(n).af_out(if hear { AfOut::Normal } else { AfOut::Mute });
+        } else {
+            // The pass list has no downlink. Clear audio left on by the pass page through the normal route.
+            (-127, false, false)
+        };
         if keyed {
             // SAT-11.1 (decision 433): PB8 on silences the radio's own mic (decision 431), so full duplex keeps it as
             // any key-up has it (off, or held for a speaker mic, SND-12) and hears the downlink on PE4 alone.
             super::pb8(false);
-            AMP_EN[1].write(hear);
-        } else {
-            speaker(hear);
+            self.speaker_amp(hear, if hear { Why::Sat } else { Why::Off });
+        } else if downlink || SPEAKER_ON.load(core::sync::atomic::Ordering::Relaxed) {
+            self.speaker(hear, if hear { Why::Sat } else { Why::Off });
         }
         self.live.mode = ModeLive::Sat { rssi, open };
     }
@@ -179,13 +186,19 @@ impl Radio {
     /// a plain key-up; every normal check (region, calibration, battery, duty, PTT since boot: SAT-13).
     pub(super) async fn sat_key(&mut self) {
         let now = now_ms() as u32;
+        if self.key_up_over(SAT_SLOT) {
+            return;
+        }
         if let Some(c) = crate::chan::TX_CAL.try_take() {
             (self.tx.cal, self.tx.gauge) = c;
         }
         let Some(r) = self.sat else { return self.refuse(SAT_SLOT, Refusal::Locked) };
-        let Some((f, region, extend, _)) = self.tx.plan.take() else {
+        let Some((f, region, extend, flags)) = self.tx.plan.take() else {
             return self.refuse(SAT_SLOT, Refusal::Locked);
         };
+        if Self::nearby_locked() || flags & 2 != 0 {
+            return self.refuse(SAT_SLOT, Refusal::Locked);
+        }
         if !self.ptt_seen_released() {
             return self.refuse(SAT_SLOT, Refusal::PttAtBoot);
         }
@@ -224,7 +237,7 @@ impl Radio {
         crate::chan::RF_STATE.fetch_or(crate::chan::RF_BUSY_KEYED, core::sync::atomic::Ordering::Relaxed);
         crate::tasks::gps::pb10_low_now();
         if !fd {
-            speaker(false);
+            self.speaker(false, Why::Off);
         }
         self.ldo_on(n);
         self.tuned[n as usize] = Some((SAT_SLOT, f));

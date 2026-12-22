@@ -18,6 +18,8 @@ ferrite-app.workspace = true
 ferrite-ui.workspace = true
 
 [dev-dependencies]
+# tests/terminal.rs loads a dump and pastes satellites through the terminal; neither is in the app's bare build.
+ferrite-app = { workspace = true, features = ["line-cmds", "sat-predict"] }
 ferrite-fuzzkit.workspace = true
 ferrite-ui = { workspace = true, features = ["std"] }
 

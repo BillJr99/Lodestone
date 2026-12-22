@@ -27,21 +27,122 @@ fn draft(t: &T) -> String {
     String::from_utf8_lossy(t.s.draft().text.as_bytes()).into_owned()
 }
 
-/// APRS-13: the list shows each of ours with its state (new, acked, "try n/5", failed); its hints; BACK leaves.
+/// APRS-13: the message list grouped by thread keeps each message's state reachable
+/// (new, acked, "try n/5", failed) inside its callsign-SSID thread; its hints; BACK leaves.
 #[test]
 fn list_shows_states() {
     let mut t = T::new();
     t.open(Dest::AprsMessages);
-    t.shows("new");
-    t.shows("acked");
-    t.shows("try 2/5");
-    t.shows("failed");
     t.reads("title=\"Messages\"");
     t.reads("hints \"OK\" \"Open\" \"#\" \"New\" \"Hold MENU\" \"More\"");
     t.tap(Key::Digit(5)); // nothing
     assert_eq!(t.name(), "APRS messages");
+
+    // M3: the top-level list is grouped by callsign-SSID thread, newest first:
+    // 3 thread rows after the 3 POCSAG page rows (DEC-22 pages come first, thread_start = 3).
+    // Enter each thread with OK and read its per-message states inside. A page row exists the
+    // whole time, so the pager route must not fire from inside a thread (msgs.rs guard).
+    // Row 3 is VE3KPW-9 (a new inbound message and an acked ours, oldest first).
+    t.taps(&[Key::Down; 3]); // to the VE3KPW-9 thread row
+    t.tap(Key::Menu); // open the thread
+    t.shows("acked");
+    t.shows("new");
+    t.tap(Key::Menu); // open a message in the thread: the pager must not take over
+    assert_eq!(t.name(), "APRS message", "the message page, not the pocsag log");
+    t.tap(Key::Exit); // back to the thread's messages
+    t.tap(Key::Menu); // re-open the message
+    assert_eq!(t.name(), "APRS message");
+    t.tap(Key::Exit); // back to the thread's messages
+    t.tap(Key::Exit); // back to the thread list
+    assert_eq!(t.name(), "APRS messages", "BACK: the grouped list");
+
+    // Row 4 is VA3RTX (a retrying message and a read one, oldest first).
+    t.tap(Key::Down);
+    t.tap(Key::Menu); // open VA3RTX's thread
+    t.shows("try 2/5");
+    t.hides("failed");
+    t.taps(&[Key::Down; 2]); // wraps inside the thread; the pager rows above do not take over
+    t.shows("try 2/5");
+    t.tap(Key::Menu); // open a message in the thread
+    assert_eq!(t.name(), "APRS message");
+    t.tap(Key::Exit); // back to the thread's messages
+    t.tap(Key::Exit); // back to the thread list
+
+    // Row 5 is VE3JLH (a failed message), the oldest thread.
+    t.tap(Key::Down);
+    t.tap(Key::Menu); // open VE3JLH's thread
+    t.shows("failed");
+    t.tap(Key::Menu); // open the failed message
+    assert_eq!(t.name(), "APRS message");
+    t.tap(Key::Exit); // back to the thread's messages
+    t.tap(Key::Exit); // back to the thread list
+    assert_eq!(t.name(), "APRS messages");
     t.tap(Key::Exit);
     assert_eq!(t.screen(), Screen::Home);
+}
+
+/// M3 regression: deleting from an open thread must delete that thread's message and leave
+/// the other peer's messages intact (options resolved the thread-local cursor through the
+/// flat list index, so a delete in the second thread took the first thread's row).
+#[test]
+fn delete_from_a_thread_deletes_only_that_thread() {
+    let mut t = T::new();
+    t.open(Dest::AprsMessages);
+    let n = t.s.messages();
+    // VA3RTX is thread 1 (list rows: 3 pages, then VE3KPW-9, VA3RTX, VE3JLH).
+    t.taps(&[Key::Down; 4]); // to the VA3RTX thread row
+    t.tap(Key::Menu); // open the VA3RTX thread
+    t.tap(Key::Down); // its messages are oldest first: the retrying one is second (the newest)
+    t.tap(Key::Menu); // open it
+    assert_eq!(t.name(), "APRS message");
+    t.hold(Key::Menu); // its options
+    assert!(matches!(t.screen(), Screen::Options(o) if o.of == crate::screens::opts::Of::MsgSending), "{}", t.name());
+    t.taps(&[Key::Down, Key::Menu, Key::Menu]); // Delete message (asked first, then confirmed)
+    assert_eq!(t.toast(), "Message deleted / VA3RTX");
+    assert_eq!(t.s.messages(), n - 1);
+    // The delete returns to the grouped list, not the (now stale) thread ordinal.
+    assert!(matches!(t.screen(), Screen::Msgs(m) if m.thread_idx.is_none() && !m.open), "{}", t.name());
+    // The first thread's messages survive: VE3KPW-9's newest is still on my way.
+    let ke9: Vec<_> = (0..t.s.messages())
+        .filter_map(|i| t.s.message(i))
+        .filter(|m| m.peer.as_bytes() == b"VE3KPW-9")
+        .collect();
+    assert_eq!(ke9.len(), 2, "both VE3KPW-9 messages intact");
+    assert!((0..t.s.messages()).any(|i| t.s.message(i).is_some_and(|m| m.peer.as_bytes() == b"VE3JLH")), "VE3JLH message intact");
+    assert!((0..t.s.messages()).any(|i| t.s.message(i).is_some_and(|m| m.peer.as_bytes() == b"VA3RTX")), "the other VA3RTX message survives");
+}
+
+/// M3 regression, sole-message thread: deleting VE3JLH's only (newest) message removes the
+/// thread, and the view must fall back to the grouped list, never onto another peer's thread.
+#[test]
+fn delete_sole_message_thread_returns_to_grouped_list() {
+    let mut t = T::new();
+    t.open(Dest::AprsMessages);
+    let n = t.s.messages();
+    t.taps(&[Key::Down; 5]); // to the VE3JLH thread row (3 pages, then VE3KPW-9, VA3RTX, VE3JLH)
+    t.tap(Key::Menu); // open the VE3JLH thread
+    t.tap(Key::Menu); // open its only message (the failed one)
+    assert_eq!(t.name(), "APRS message");
+    t.hold(Key::Menu); // a failed one of ours: Send again, then Delete message
+    assert!(matches!(t.screen(), Screen::Options(o) if o.of == crate::screens::opts::Of::MsgEnded), "{}", t.name());
+    t.taps(&[Key::Down, Key::Menu, Key::Menu]); // Delete message (asked first, then confirmed)
+    assert_eq!(t.toast(), "Message deleted / VE3JLH");
+    assert_eq!(t.s.messages(), n - 1);
+    assert!(matches!(t.screen(), Screen::Msgs(m) if m.thread_idx.is_none() && !m.open), "{}", t.name());
+    // The grouped list, showing the surviving peers and no VE3JLH message.
+    t.draw();
+    t.shows("VE3KPW-9");
+    t.shows("VA3RTX");
+    t.hides("73, thanks for the QSO");
+
+    // And the view is the grouped list, not another peer's thread: opening the row under the
+    // cursor cannot land in VE3KPW-9's or VA3RTX's conversation by stale ordinal, because
+    // thread_idx is None. Walk the whole grouped list down to the last thread row and open it.
+    t.taps(&[Key::Down; 4]); // Three pages and two surviving threads, from row zero to the last row.
+    t.tap(Key::Menu);
+    t.hides("73, thanks for the QSO");
+    t.tap(Key::Exit); // back to the grouped list
+    assert_eq!(t.name(), "APRS messages");
 }
 
 /// INBOX-3.1: moving onto an unread message while one is open reads it.
@@ -73,13 +174,13 @@ fn stop_and_send_again() {
     assert!(matches!(t.screen(), Screen::Options(o) if o.of == crate::screens::opts::Of::MsgSending), "{}", t.name());
     t.tap(Key::Exit);
     // From the list: stop it.
-    t.app.screen = Screen::Msgs(Msgs { cur: crate::screens::lists::Cursor { sel: 4, top: 0 }, open: false });
+    t.app.screen = Screen::Msgs(Msgs { cur: crate::screens::lists::Cursor { sel: 4, top: 0 }, open: false, thread_idx: None });
     msgs::stop_or_resend(&mut t.app, &t.s, true);
     assert_eq!(t.toast(), "Not sending / VA3RTX", "the sample's own rows can't change");
     compose(&mut t, b"VE3KPW-9", b"Test");
     t.tap(Key::Menu);
     assert_eq!(t.toast(), "Message queued / VE3KPW-9");
-    t.app.screen = Screen::Msgs(Msgs { cur: Default::default(), open: false });
+    t.app.screen = Screen::Msgs(Msgs { cur: Default::default(), open: false, thread_idx: None });
     msgs::stop_or_resend(&mut t.app, &t.s, true);
     assert_eq!(t.toast(), "Sending stopped / VE3KPW-9");
     assert_eq!(t.s.message(0).unwrap().state, MsgState::Cancelled);
@@ -89,7 +190,7 @@ fn stop_and_send_again() {
     assert!(matches!(t.screen(), Screen::Options(o) if o.of == crate::screens::opts::Of::MsgEnded), "{}", t.name());
     t.tap(Key::Exit);
     // Send again: refused without a callsign, or while KISS holds APRS; then queued as the newest.
-    t.app.screen = Screen::Msgs(Msgs { cur: Default::default(), open: false });
+    t.app.screen = Screen::Msgs(Msgs { cur: Default::default(), open: false, thread_idx: None });
     t.s.call.set(None);
     msgs::stop_or_resend(&mut t.app, &t.s, false);
     assert_eq!(t.toast(), "Not sent / MENU 0 8 6 1");
@@ -141,6 +242,40 @@ fn multitap_keys() {
     t.tap(Key::Digit(2));
     assert_eq!(t.toast(), "67 characters / the APRS limit");
     assert_eq!(draft(&t).len(), 67);
+}
+
+/// KEY-12 (ferrite#466: Compose on text entry's multi-tap step): a key tapped again goes round its letters and
+/// back to the first; on the recipient 1 types only "-" and 1, round again, and letters are capitals.
+#[test]
+fn multitap_goes_round() {
+    let mut t = T::new();
+    t.app.set.predictive = false;
+    compose(&mut t, b"VE3KPW-9", b"");
+    for _ in 0..5 {
+        t.tap(Key::Digit(2)); // a b c 2 a
+    }
+    assert_eq!(draft(&t), "a");
+    t.wait(1100);
+    for _ in 0..12 {
+        t.tap(Key::Digit(1)); // . , ? ! ' / - @ : + 1, then . again
+    }
+    assert_eq!(draft(&t), "a.");
+    t.tap(Key::Up); // the recipient
+    for _ in 0..4 {
+        t.tap(Key::Exit);
+    }
+    t.wait(1100);
+    let to = |t: &T| t.s.draft().to;
+    t.tap(Key::Digit(1));
+    assert_eq!(to(&t).as_bytes(), b"VE3K-");
+    t.tap(Key::Digit(1));
+    assert_eq!(to(&t).as_bytes(), b"VE3K1");
+    t.tap(Key::Digit(1));
+    assert_eq!(to(&t).as_bytes(), b"VE3K-");
+    t.wait(1100);
+    t.tap(Key::Digit(0)); // " 0": only the 0, a second tap stays on it
+    t.tap(Key::Digit(0));
+    assert_eq!(to(&t).as_bytes(), b"VE3K-0");
 }
 
 /// APRS-17.8: V/M in compose sends a beacon (asked of the APRS task); the draft stays.
@@ -357,7 +492,13 @@ fn delete_one() {
     t.open(Dest::AprsMessages);
     let n = t.s.messages();
     t.app.inbox = 1;
-    t.hold(Key::Menu); // the first row: VE3KPW-9, unread
+    // Grouped list (DEC-22: three POCSAG page rows first, then one row per thread). VE3KPW-9's
+    // thread row is row 3; inside it, oldest first, the unread one is second. Hold MENU there,
+    // without opening it (opening would read it and take the badge down before the delete).
+    t.taps(&[Key::Down; 3]);
+    t.tap(Key::Menu); // open the VE3KPW-9 thread
+    t.tap(Key::Down); // the unread message (the acked one is first, oldest first)
+    t.hold(Key::Menu);
     assert!(matches!(t.screen(), Screen::Options(o) if o.of == crate::screens::opts::Of::Msg), "{}", t.name());
     t.shows("Delete message");
     t.tap(Key::Menu);
@@ -366,16 +507,32 @@ fn delete_one() {
     assert_eq!(t.toast(), "Message deleted / VE3KPW-9");
     assert_eq!(t.s.messages(), n - 1);
     assert_eq!(t.app.inbox, 0, "the badge's unread one");
-    assert!(matches!(t.screen(), Screen::Msgs(m) if m.cur.sel == 0 && !m.open));
-    t.draw();
-    t.hides("On my way");
-    // The last row, open: deleted, and the cursor on the new last one (DEC-22: the sample's three pages among them,
-    // the oldest page now last).
-    t.app.screen = Screen::Msgs(Msgs { cur: crate::screens::lists::Cursor { sel: n + 1, top: 0 }, open: true });
-    t.hold(Key::Menu); // a failed one of ours: Send again, then Delete message
+    // Back on the grouped list (never the stale thread ordinal); its acked message survives.
+    assert!(matches!(t.screen(), Screen::Msgs(m) if m.thread_idx.is_none() && !m.open), "{}", t.name());
+    let ke9: Vec<_> = (0..t.s.messages())
+        .filter_map(|i| t.s.message(i))
+        .filter(|m| m.peer.as_bytes() == b"VE3KPW-9")
+        .collect();
+    assert_eq!(ke9.len(), 1, "only the acked VE3KPW-9 message survives");
+    // Re-enter from Home so the walk below starts at row 0 (the delete carried the thread-local
+    // cursor onto the grouped list). The last thread row (VE3JLH, the failed one of ours), open
+    // and deleted: the grouped list again, its thread gone, the other peers still there.
+    t.tap(Key::Exit); // grouped list -> Home
+    t.open(Dest::AprsMessages);
+    t.taps(&[Key::Down; 5]); // three pages, VE3KPW-9, VA3RTX, then the last row: VE3JLH
+    t.tap(Key::Menu); // open the VE3JLH thread
+    t.tap(Key::Menu); // open its only message
+    assert_eq!(t.name(), "APRS message");
+    t.hold(Key::Menu); // Send again, then Delete message
     t.taps(&[Key::Down, Key::Menu, Key::Menu]);
     assert_eq!(t.toast(), "Message deleted / VE3JLH");
-    assert!(matches!(t.screen(), Screen::Msgs(m) if m.cur.sel == n && !m.open), "{}", t.name());
+    assert_eq!(t.s.messages(), n - 2);
+    assert!(matches!(t.screen(), Screen::Msgs(m) if m.thread_idx.is_none() && !m.open), "{}", t.name());
+    assert!((0..t.s.messages()).all(|i| t.s.message(i).is_some_and(|m| m.peer.as_bytes() != b"VE3JLH")), "VE3JLH thread gone");
+    t.draw();
+    t.shows("VE3KPW-9");
+    t.shows("VA3RTX");
+    t.hides("73, thanks for the QSO");
 }
 
 /// APRS-6.4: a message to everyone shows above the stored messages (its addressee as the tag, unread dot); OK opens
@@ -417,4 +574,27 @@ fn notices_above_the_inbox() {
     assert_eq!(t.toast(), "Message deleted / VE3KPW-9");
     assert_eq!(t.s.messages(), n - 1);
     assert_eq!(t.s.notices(), 1, "the notice stays");
+}
+
+#[test]
+fn multitap_full_recipient_keeps_its_last_character() {
+    let mut t = T::new();
+    t.app.set.predictive = false;
+    compose(&mut t, b"VE3KPW-9X", b"");
+    t.taps(&[Key::Up, Key::Digit(2), Key::Digit(2)]);
+    assert_eq!(t.s.draft().to.as_bytes(), b"VE3KPW-9X");
+}
+
+#[test]
+fn multitap_cycles_until_one_second() {
+    let mut t = T::new();
+    t.app.set.predictive = false;
+    compose(&mut t, b"VE3KPW-9", b"");
+    t.tap(Key::Digit(2));
+    t.t += 830; // Each tap takes 150 ms. wait() rounds up to 100 ms steps.
+    t.tap(Key::Digit(2));
+    assert_eq!(draft(&t), "b");
+    t.t += 850;
+    t.tap(Key::Digit(2));
+    assert_eq!(draft(&t), "ba");
 }

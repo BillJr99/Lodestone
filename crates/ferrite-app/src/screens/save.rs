@@ -11,7 +11,7 @@ use super::forms::para;
 use super::nav::Dest;
 use super::shared::*;
 use super::text::TextFor;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::{ChanWrite, Channel, ChannelStore, MAX_CHANNELS, NO_ZONE, ZoneId};
 use crate::keys::{KeyEvent, Press};
 use crate::slot::{band_near, chan_label, offset_text, tone_at, tone_index, tone_text, SlotCfg, BANDS, DEFAULT_CFG, SQ_GLOBAL, STEPS};
@@ -34,6 +34,8 @@ pub enum Kind {
     /// HF mode's frequency and mode (CHAN-26).
     Hf,
 }
+
+crate::screens::shared::mix_enum!(Kind);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Save {
@@ -195,7 +197,7 @@ impl View for Save {
     fn render(self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
         let s = self.ready(app, cx.store);
         let f = s.freq_of(app);
-        if app.dirty(R_TOP, Mix::new().any(&s.kind).h(&f).get()) {
+        if app.dirty(R_TOP, Mix::new().h(&s.kind).h(&f).get()) {
             ferrite_ui::canvas::banded(lcd, 0, 21, 240, 72, BG, |lcd| {
                 let head: &[u8] = match s.kind {
                     Kind::Repeater => b"Add a repeater",
@@ -250,11 +252,11 @@ impl View for Save {
         }
     }
 
-    fn hints(self, _: &App) -> Hints {
+    fn hints(self, _: &App) -> HintList {
         match self.at() {
-            F::Name | F::Freq => Hints::new(&[(ARROWS_UD, "Move"), ("OK", "Type"), ("BACK", "Cancel")]),
-            F::Save => Hints::new(&[(ARROWS_UD, "Move"), ("OK", "Save"), ("BACK", "Cancel")]),
-            _ => Hints::new(&[("Knob", "Change"), ("OK", "Save"), ("BACK", "Cancel")]),
+            F::Name | F::Freq => crate::hints!(UD "Move", "OK" "Type", "BACK" "Cancel").list(),
+            F::Save => crate::hints!(UD "Move", "OK" "Save", "BACK" "Cancel").list(),
+            _ => crate::hints!("Knob" "Change", "OK" "Save", "BACK" "Cancel").list(),
         }
     }
 }

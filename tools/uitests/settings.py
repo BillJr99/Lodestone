@@ -21,7 +21,7 @@ def unbuilt_group(t, path):
 # (PWR-24; lowpower.py tests it).
 ACTS = {"0 7 7 2"}
 # Settings typed or picked on a page of their own (OK opens them): the knob doesn't step them in the group.
-TYPED = {"0 4 2 3", "0 5 9 1", "0 5 9 2", "0 5 4", "0 5 7 2", "0 4 2 4", "0 5 5 3"}
+TYPED = {"0 5 9 1", "0 5 9 2", "0 5 4", "0 5 7 2", "0 5 5 3"}
 
 
 @test("MENU-31", "TERM-12", pages=("Entry", "Group"))
@@ -71,7 +71,7 @@ def walk(t, paths):
             via.append(f"{path} {name} (typed)")
             continue
         if u.id != "Group":
-            # A tool's own settings (0 2 6 x, FM broadcast): its number opens the tool; hold MENU there has them.
+            # A tool's own settings (0 2 5 x, FM broadcast): its number opens the tool; hold MENU there has them.
             # 0 5 9 9 opens auto reply's own page (APRS-57).
             t.check(u.id in ("Fm", "Scope", "Hf", "AutoReply"), f"{path} {name}: a group or its tool's screen", u.id)
             via.append(f"{path} {name} ({u.id})")
@@ -165,7 +165,7 @@ def extend_tx_warns_first_and_shows_on_status(t):
 @test("TONE-9", pages=("Group", "Quick"))
 def tail_elimination_is_a_transmit_setting(t):
     """Tail removal (tail elimination) lives in the Transmit group: its mode and phase in Transmit's Advanced (0 8 8 2, 0 8 8 3;
-    MENU-32), the end tone a main row (0 8 4); it is not a squelch option (0 9 9, System's Advanced, and the quick
+    MENU-32), the end tone a main row (0 8 4); it is not a squelch option (0 9 8, System's Advanced, and the quick
     settings have no tail elimination row)."""
     u = t.keys("MENU 0 8 8")
     t.eq(u.title, "Advanced", "MENU 0 8 8: Transmit's Advanced")
@@ -176,7 +176,7 @@ def tail_elimination_is_a_transmit_setting(t):
     t.eq((u.title, u.sel and u.sel["name"]), ("Transmit", "Advanced"), "in the Transmit group")
     t.home()
     t.check("End tone" in t.keys("MENU 0 8").names(), "the end tone is Transmit's own row", t.keys("MENU 0 8").names())
-    for path in ("MENU 0 9 9", "MENU"):
+    for path in ("MENU 0 9 8", "MENU"):
         t.home()
         u = t.keys(path)
         t.check(not any("tail elim" in n.lower() for n in u.names()), f"{path}: no tail elimination row", u.names())

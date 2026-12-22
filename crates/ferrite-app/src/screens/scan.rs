@@ -11,7 +11,7 @@
 
 use super::activity::Hit;
 use super::shared::*;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::{ChannelStore, FLAG_SKIP, ZoneId};
 use crate::keys::{KeyEvent, Press};
 use crate::slot::{band_name, chan_label, BANDS, band_near};
@@ -37,7 +37,10 @@ pub struct Scan {
 /// channel scans its zone (and the zones added with digits) in the Radio task, which asks for the channels'
 /// frequencies as it goes ([`crate::chanscan`]); a VFO scans its band, with the radio's resume rule.
 pub fn side2(app: &mut App, store: &impl ChannelStore) {
-    let a = app.active;
+    side2_slot(app, app.active, store);
+}
+
+pub(crate) fn side2_slot(app: &mut App, a: u8, store: &impl ChannelStore) {
     if app.scan_mask & 1 << a != 0 {
         return app.stop_scan(a, store); // SCAN-6
     }
@@ -46,9 +49,6 @@ pub fn side2(app: &mut App, store: &impl ChannelStore) {
     }
     if app.off_refuse(a) {
         return; // HOME-15.4: an off slot doesn't scan
-    }
-    if app.slot(a).on_channel() && app.slot(a).zone == crate::local::LOCAL && app.local.is_empty() {
-        return crate::local::refuse(app); // CHAN-34: nothing to scan, and why
     }
     app.radio.clear_hits();
     app.radio.hits_seen = 0;
@@ -179,7 +179,7 @@ fn tune_hit(app: &mut App, s: Scan, store: &impl ChannelStore) -> bool {
 fn hit_chan_name(app: &App, slot: u8, f: u32, store: &impl ChannelStore) -> Buf<16> {
     let mut b = Buf::new();
     if app.slot(slot).on_channel() {
-        if let Some(c) = app.scan_chan(slot, f, store).and_then(|(z, p)| app.zat(store, z, p)) {
+        if let Some(c) = app.scan_chan(slot, f, store).and_then(|(z, p)| store.zone_at(z, p)) {
             b.set(c.name());
         }
     }
@@ -315,6 +315,7 @@ impl View for Scan {
                 lcd.fill_r(6, y, 228, h, 3, SURFACE);
                 lcd.frame_r(6, y, 228, h, 3, border);
                 app.drawn.hash[2..5].fill(0);
+                app.forget(17, 2);
             } else {
                 lcd.frame_r(6, y, 228, h, 3, border); // the border's colour alone (DISP-25)
             }
@@ -323,9 +324,12 @@ impl View for Scan {
         head.push(b"SCAN");
         head.push(" \u{b7} ".as_bytes());
         head.push(band_name(lv.freq).as_bytes());
-        if app.dirty(2, Mix::new().h(&head).h(&state).get()) {
+        if app.dirty(2, Mix::new().h(&head).h(&s).get()) {
             w::badge(lcd, 14, y + 8, s, true, SURFACE);
             w::field(lcd, 34, 120, y + 7, y + 24, y + 20, head.as_bytes(), const { &w::st(&UI_12, SUB, SURFACE, Align::Left) });
+        }
+        // Scan state and signal can change while the band and channel name stay put.
+        if app.dirty(17, Mix::new().h(&state).get()) {
             if state == "RX" {
                 ferrite_ui::canvas::banded(lcd, 154, y + 6, 74, 18, SURFACE, |lcd| {
                     w::tag(lcd, 226, y + 7, b"RX", GREEN, SURFACE);
@@ -340,15 +344,17 @@ impl View for Scan {
         // The channel it stopped on, or the S-meter text.
         let mut name = Buf::<32>::new();
         if sl.on_channel() {
-            if let Some(c) = channel_on(app, cx.store, sl.zone, lv.freq) {
+            if let Some(c) = channel_on(cx.store, sl.zone, lv.freq) {
                 chan_label(c.num, &mut name);
                 name.push(" \u{b7} ".as_bytes());
                 name.push(c.name());
             }
         }
         let st = if lv.squelch_open { w::s_text(lv.rssi) } else { Buf::new() };
-        if app.dirty(4, Mix::new().h(&name).h(&st).get()) {
+        if app.dirty(4, Mix::new().h(&name).get()) {
             w::field(lcd, 15, 170, y + 70, y + 88, y + 84, name.as_bytes(), const { &w::st(&UI_12, TEXT, SURFACE, Align::Left) });
+        }
+        if app.dirty(18, Mix::new().h(&st).get()) {
             w::field(lcd, 185, 41, y + 70, y + 88, y + 84, st.as_bytes(), const { &w::st(&UI_12B, GREEN, SURFACE, Align::Right) });
         }
         // SCAN-7: target, resume, position, hits, skips.
@@ -356,15 +362,15 @@ impl View for Scan {
         let mut pos = Buf::<28>::new();
         if sl.on_channel() {
             target.push(b"Zone ");
-            target.push(cx.store.zone_label(sl.zone, b"?", b"?").as_bytes()); // "Local" for Local (CHAN-34)
+            target.push(cx.store.zone_label(sl.zone, b"?", b"?").as_bytes());
             let z = app.radio.zones;
             if z != 0 {
                 for d in (0..10).filter(|d| z & 1 << d != 0) {
                     let _ = uwrite!(target, " +{}", d);
                 }
             }
-            let n = app.zlen(cx.store, sl.zone);
-            let i = (0..n).position(|i| app.zat(cx.store, sl.zone, i).is_some_and(|c| c.rx == lv.freq));
+            let n = cx.store.zone_len(sl.zone);
+            let i = (0..n).position(|i| cx.store.zone_at(sl.zone, i).is_some_and(|c| c.rx == lv.freq));
             match i {
                 Some(i) => {
                     let _ = uwrite!(pos, "{} of {}", i + 1, n);
@@ -419,8 +425,11 @@ impl View for Scan {
                 what.set(b"None yet");
             }
             let y = 232 + 18 * i as i32;
-            if app.dirty(11 + i, Mix::new().h(&a).h(&what).h(&len).h(&sig).get()) {
+            // The age advances even when all of the hit's other columns stay the same.
+            if app.dirty(14 + i, Mix::new().h(&a).get()) {
                 w::field(lcd, 8, 46, y, y + 18, y + 13, a.as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Left) });
+            }
+            if app.dirty(11 + i, Mix::new().h(&what).h(&len).h(&sig).get()) {
                 w::field(lcd, 54, 104, y, y + 18, y + 13, w::fit(what.as_bytes(), &UI_12, 104), const { &w::st(&UI_12, TEXT, BG, Align::Left) });
                 w::field(lcd, 158, 40, y, y + 18, y + 13, len.as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Right) });
                 w::field(lcd, 200, 32, y, y + 18, y + 13, sig.as_bytes(), const { &w::st(&UI_12B, GREEN, BG, Align::Right) });
@@ -428,19 +437,19 @@ impl View for Scan {
         }
     }
 
-    fn hints(self, app: &App) -> Hints {
+    fn hints(self, app: &App) -> HintList {
         if self.list {
-            return Hints::new(&[("OK", "Tune"), ("Hold 9", "Save"), ("BACK", "Back")]);
+            return crate::hints!("OK" "Tune", "Hold 9" "Save", "BACK" "Back").list();
         }
         if app.scan_hit[self.slot as usize] != 0 && app.slot(self.slot).on_channel() {
-            Hints::new(&[("*", "Skip"), ("#", "Skip always"), (ARROWS_UD, "Go on")])
+            crate::hints!("*" "Skip", "#" "Skip always", UD "Go on").list()
         } else if app.scan_hit[self.slot as usize] != 0 {
-            Hints::new(&[("*", "Skip"), (ARROWS_UD, "Go on"), ("SIDE2", "Stop")])
+            crate::hints!("*" "Skip", UD "Go on", "SIDE2" "Stop").list()
         } else if app.slot(self.slot).on_channel() {
             // SCAN-23.2: OK for the hits here too; ▲▼ still set the direction, unlabelled for room
-            Hints::new(&[("0-9", "Zones"), ("OK", "Hits"), ("SIDE2", "Stop")])
+            crate::hints!("0-9" "Zones", "OK" "Hits", "SIDE2" "Stop").list()
         } else {
-            Hints::new(&[(ARROWS_UD, "Direction"), ("OK", "Hits"), ("SIDE2", "Stop")])
+            crate::hints!(UD "Direction", "OK" "Hits", "SIDE2" "Stop").list()
         }
     }
 }
@@ -495,7 +504,7 @@ pub(crate) fn lasting_skip(app: &mut App, s: u8, store: &impl ChannelStore) {
         return app.show_toast(b"No skip list", b"* skips it once", false);
     }
     let zones = core::iter::once(sl.zone).chain((0..10 as ZoneId).filter(|z| app.radio.zones & 1 << z != 0));
-    let Some(mut c) = zones.filter_map(|z| channel_on(app, store, z, f)).next() else {
+    let Some(mut c) = zones.filter_map(|z| channel_on(store, z, f)).next() else {
         return app.show_toast(b"Nothing to skip", b"", false);
     };
     c.flags |= FLAG_SKIP;
@@ -507,9 +516,9 @@ pub(crate) fn lasting_skip(app: &mut App, s: u8, store: &impl ChannelStore) {
     app.show_toast(b.as_bytes(), b"for every scan", false);
 }
 
-/// The zone's channel on this frequency, if any (Local's too, CHAN-34).
-fn channel_on(app: &App, store: &impl ChannelStore, zone: ZoneId, f: u32) -> Option<crate::chan::Channel> {
-    (0..app.zlen(store, zone)).filter_map(|i| app.zat(store, zone, i)).find(|c| c.rx == f)
+/// The zone's channel on this frequency, if any.
+fn channel_on(store: &impl ChannelStore, zone: ZoneId, f: u32) -> Option<crate::chan::Channel> {
+    (0..store.zone_len(zone)).filter_map(|i| store.zone_at(zone, i)).find(|c| c.rx == f)
 }
 
 /// "12 s", "3 min", "2 h".

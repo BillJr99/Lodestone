@@ -24,7 +24,8 @@ pub const STEP_MS: u32 = 70;
 /// A range scan's fast pass: how long each step reads the RSSI before going on (to confirm on the bench; the
 /// target is at least nicFW's 30 steps a second, SCAN-21).
 pub const FAST_STEP_MS: u32 = 15;
-/// After the carrier drops on a hit, it waits this long before going on (to confirm on the bench).
+/// A carrier-drop resume: after the carrier drops on a hit, it waits this long before going on (SCAN-20.2; a timed
+/// resume waits its own time instead, SCAN-5.1).
 pub const RESUME_WAIT_MS: u32 = 2_000;
 /// How long a priority look listens on each priority channel (SCAN-20.1: a step's).
 pub const PRIO_DWELL_MS: u32 = STEP_MS;
@@ -125,7 +126,8 @@ pub fn range_pos(r: &Range<'_>, f: Freq10) -> u16 {
 /// SCAN-5's resume rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Resume {
-    /// After this many seconds on a hit (or [`RESUME_WAIT_MS`] after the carrier drops, if sooner).
+    /// This many seconds after the carrier drops (SCAN-5.1, decision 562): the wait starts again at each drop, and
+    /// a carrier back before it runs out keeps the scan on the hit.
     Time(u8),
     /// [`RESUME_WAIT_MS`] after the carrier drops.
     Drop,
@@ -162,8 +164,8 @@ enum St {
     Step(u32),
     /// The fast pass found the RSSI over the floor at `pos` since: listening with the squelch to confirm.
     Confirm(u32),
-    /// On a hit at `pos` since; the carrier dropped at the second, if it has.
-    Hit(u32, Option<u32>),
+    /// On a hit at `pos`; the carrier dropped at this time, if it has (and not come back since).
+    Hit(Option<u32>),
 }
 
 /// What [`Scan::tick`]'s `open` should answer for the step tuned now.
@@ -402,7 +404,7 @@ impl Scan {
                 self.look = None;
                 self.pos = p.unwrap_or(self.pos);
                 self.hits = self.hits.saturating_add(1);
-                (self.st, out.hit) = (St::Hit(now, None), Some(self.pos));
+                (self.st, out.hit) = (St::Hit(None), Some(self.pos));
                 return out;
             }
             if now.wrapping_sub(since) < PRIO_DWELL_MS && p.is_some() {
@@ -439,18 +441,22 @@ impl Scan {
                     out.ended = true;
                     return out;
                 }
-                self.st = St::Hit(now, None);
+                self.st = St::Hit(None);
             }
             St::Step(since) | St::Confirm(since) => {
                 if now.wrapping_sub(since) >= STEP_MS {
                     self.leave(l, now, &mut out);
                 }
             }
-            St::Hit(t0, dropped) => {
+            St::Hit(dropped) => {
                 let dropped = if open { None } else { dropped.or(Some(now)) };
-                self.st = St::Hit(t0, dropped);
-                let timed = matches!(self.resume, Resume::Time(s) if now.wrapping_sub(t0) >= s as u32 * 1000);
-                if timed || dropped.is_some_and(|d| now.wrapping_sub(d) >= RESUME_WAIT_MS) {
+                self.st = St::Hit(dropped);
+                // SCAN-5.1 (decision 562): a timed resume counts from the drop, not from the hit.
+                let wait = match self.resume {
+                    Resume::Time(s) => s as u32 * 1000,
+                    _ => RESUME_WAIT_MS,
+                };
+                if dropped.is_some_and(|d| now.wrapping_sub(d) >= wait) {
                     self.leave(l, now, &mut out);
                 }
             }
@@ -503,9 +509,8 @@ pub const NO_WANT: u16 = u16::MAX;
 pub const POS_MAX: u16 = 0x0FFF;
 
 /// One slot's channel scan as the Radio task holds it (SCAN-25, decision 333): how many positions its list has
-/// (the UI's list: the slot's zone's channels in number order, then those of the zones added with digits; Local's
-/// nearest first) and the positions of its priority channels (a zone priority channel outside the list has a
-/// position after it). 10 bytes: which channel is at a position, and its frequency, the UI answers when asked.
+/// (the UI's list: the slot's zone's channels in number order, then those of the zones added with digits) and the
+/// positions of its priority channels (a zone priority channel outside the list has a position after it). 10 bytes: which channel is at a position, and its frequency, the UI answers when asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChanSpan {
     len: u16,
@@ -550,19 +555,81 @@ impl ChanSpan {
     }
 }
 
+/// SCAN-28: how a channel receives: its mode (as [`crate::msg::Param::Mode`]), bandwidth and receive tone. Alex
+/// Harvey's upstream SCAN-28.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Look {
+    pub mode: u8,
+    pub narrow: bool,
+    pub rx_tone: u16,
+}
+
+impl Look {
+    /// No look came for the entry (the scan leaves the slot's settings as they are).
+    pub const UNKNOWN: u8 = 0;
+    const NARROW: u8 = 0x80;
+
+    /// The `mode` byte of [`crate::msg::RadioCmd::ScanEntryLook`]: the mode, bit 7 narrow. Mode numbers are kept
+    /// below 0x7F; one past it carries no look.
+    pub fn byte(mode: u8, narrow: bool) -> u8 {
+        (mode.wrapping_add(1) & 0x7F) | if narrow { Self::NARROW } else { 0 }
+    }
+
+    fn of(b: u8, rx_tone: u16) -> Option<Look> {
+        (b & 0x7F != 0).then(|| Look { mode: (b & 0x7F) - 1, narrow: b & Self::NARROW != 0, rx_tone })
+    }
+
+    /// AM receive (AM, or NAM: AM through the narrow filter), as the Radio task's [`crate::msg::Param::Mode`].
+    pub fn am(&self) -> bool {
+        self.mode == 2 || self.mode == 7
+    }
+}
+
+/// SCAN-28: what a channel scan changes on its slot: (narrow, AM, receive tone), as the Radio task keeps them.
+pub type Rx = (bool, bool, u16);
+
+impl Look {
+    /// As the Radio task's slot settings.
+    pub fn rx(&self) -> Rx {
+        (self.narrow, self.am(), self.rx_tone)
+    }
+}
+
+/// `rx` with a [`crate::msg::Param`] the UI sent applied: Mode (NFM and NAM narrow, AM and NAM AM: VFO-4.2),
+/// Bandwidth or RxTone; `None` for any other.
+pub fn rx_param(rx: Rx, param: crate::msg::Param, value: i32) -> Option<Rx> {
+    use crate::msg::Param as P;
+    let (narrow, am, tone) = rx;
+    match param {
+        P::Mode => Some((value == 1 || value == 7, value == 2 || value == 7, tone)),
+        P::Bandwidth => Some((value == 1, am, tone)),
+        P::RxTone => Some((narrow, am, value as u16)),
+        _ => None,
+    }
+}
+
 /// One answer kept: under slot `slot - 1` (0: an empty place, so an empty cache is all zeros and is set up without
 /// a table from slow flash: tools/slowcheck.py), position `pos` receives on `rx` (0: not a stop: a Skip-flagged, HF
 /// or empty channel) and transmits on `tx` (0: the same).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry {
     slot: u8,
+    /// SCAN-28: how it receives ([`Look`]'s `mode` byte; [`Look::UNKNOWN`] when none came).
+    look_mode: u8,
     pub pos: u16,
     pub rx: Freq10,
     pub tx: Freq10,
+    /// SCAN-28: its receive tone.
+    look_tone: u16,
 }
 
 impl Entry {
-    const NONE: Entry = Entry { slot: 0, pos: 0, rx: 0, tx: 0 };
+    const NONE: Entry = Entry { slot: 0, look_mode: 0, pos: 0, rx: 0, tx: 0, look_tone: 0 };
+
+    /// How it receives, when its look came (SCAN-28).
+    pub fn look(&self) -> Option<Look> {
+        Look::of(self.look_mode, self.look_tone)
+    }
 
     /// The slot it is for.
     pub fn slot(&self) -> u8 {
@@ -600,8 +667,13 @@ impl FreqCache {
     /// A position's receive frequency arrived (0: not a stop). `keep` are (slot, position) pairs not to be
     /// replaced (the stops being listened on and the priority channels).
     pub fn put_rx(&mut self, slot: u8, pos: u16, rx: Freq10, keep: &[(u8, u16)]) {
+        self.put_rx_look(slot, pos, rx, (0, 0), keep);
+    }
+
+    /// [`FreqCache::put_rx`] with how it receives (SCAN-28: [`Look::byte`] and the receive tone; `(0, 0)` none).
+    pub fn put_rx_look(&mut self, slot: u8, pos: u16, rx: Freq10, (look_mode, look_tone): (u8, u16), keep: &[(u8, u16)]) {
         if let Some(e) = self.e.iter_mut().find(|e| e.is(slot, pos)) {
-            (e.rx, e.tx) = (rx, 0);
+            (e.rx, e.tx, e.look_mode, e.look_tone) = (rx, 0, look_mode, look_tone);
             return;
         }
         for _ in 0..CACHE {
@@ -609,7 +681,7 @@ impl FreqCache {
             self.next = ((i + 1) % CACHE) as u8;
             let x = self.e[i];
             if x.slot == 0 || !keep.contains(&(x.slot(), x.pos)) {
-                self.e[i] = Entry { slot: slot.wrapping_add(1), pos, rx, tx: 0 };
+                self.e[i] = Entry { slot: slot.wrapping_add(1), look_mode, pos, rx, tx: 0, look_tone };
                 return;
             }
         }
@@ -627,7 +699,7 @@ impl FreqCache {
         // field by field: a whole `Entry::NONE` would be copied from a constant in slow flash, read here from the
         // Radio task's interrupt context (tools/slowcheck.py)
         for e in self.e.iter_mut().filter(|e| e.slot == slot.wrapping_add(1)) {
-            (e.slot, e.pos, e.rx, e.tx) = (0, 0, 0, 0);
+            (e.slot, e.pos, e.rx, e.tx, e.look_mode, e.look_tone) = (0, 0, 0, 0, 0, 0);
         }
     }
 
@@ -718,31 +790,76 @@ pub fn keep(scan: &Scan, slot: u8, span: &ChanSpan, tx: bool) -> [(u8, u16); 1 +
     k
 }
 
-/// [`ChanList`], or with each channel's transmit frequency after its receive one (SCAN-22).
+/// What a slot's scan walks: [`ChanList`], or with each channel's transmit frequency after its receive one
+/// (SCAN-22), or a band or range ([`Range`]). One type for all, so the Radio task builds each scan step once, not
+/// once per list type (ferrite#470).
 #[derive(Clone, Copy, Debug)]
-pub enum ChanWalk<'a> {
+pub enum Walk<'a> {
     Plain(ChanList<'a>),
     Tx(WithTx<ChanList<'a>>),
+    Range(Range<'a>),
 }
 
-impl List for ChanWalk<'_> {
+impl List for Walk<'_> {
     fn len(&self) -> u16 {
         match self {
-            ChanWalk::Plain(l) => l.len(),
-            ChanWalk::Tx(l) => l.len(),
+            Walk::Plain(l) => l.len(),
+            Walk::Tx(l) => l.len(),
+            Walk::Range(l) => l.len(),
         }
     }
     fn at(&self, i: u16) -> Option<Freq10> {
         match self {
-            ChanWalk::Plain(l) => l.at(i),
-            ChanWalk::Tx(l) => l.at(i),
+            Walk::Plain(l) => l.at(i),
+            Walk::Tx(l) => l.at(i),
+            Walk::Range(l) => l.at(i),
         }
     }
     fn priority(&self, k: u8) -> Option<u16> {
         match self {
-            ChanWalk::Plain(l) => l.priority(k),
-            ChanWalk::Tx(l) => l.priority(k),
+            Walk::Plain(l) => l.priority(k),
+            Walk::Tx(l) => l.priority(k),
+            Walk::Range(l) => l.priority(k),
         }
+    }
+}
+
+/// SCAN-28: each slot's own (narrow, AM, receive tone), kept while its channel scan listens on each stop as that
+/// stop's channel is set up; put back when the scan ends, unless it ended on a hit. Alex Harvey's upstream SCAN-28.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScanOwn([Option<Rx>; 3]);
+
+impl ScanOwn {
+    pub const fn new() -> Self {
+        ScanOwn([None; 3])
+    }
+
+    /// A channel scan starts on `slot`, set to `rx`: kept (a scan started again keeps the first).
+    pub fn start(&mut self, slot: usize, rx: Rx) {
+        let o = &mut self.0[slot % 3];
+        *o = o.or(Some(rx));
+    }
+
+    /// What a stop of `slot`'s channel scan receives with: its channel's look, or the slot's own when the look
+    /// didn't come (a lost or interleaved [`crate::msg::RadioCmd::ScanEntryLook`]), never the stop before's.
+    /// `None`: no channel scan on the slot.
+    pub fn at_stop(&self, slot: usize, look: Option<Look>) -> Option<Rx> {
+        let own = self.0[slot % 3]?;
+        Some(look.map_or(own, |l| l.rx()))
+    }
+
+    /// A Mode, Bandwidth or RxTone change for `slot` while its channel scan runs (the UI's): the own copy takes it,
+    /// so the scan's end doesn't undo it. False when no scan keeps the slot's own, or for another setting (the
+    /// change is then the slot's).
+    pub fn param(&mut self, slot: usize, param: crate::msg::Param, value: i32) -> bool {
+        let Some(own) = &mut self.0[slot % 3] else { return false };
+        rx_param(*own, param, value).map(|rx| *own = rx).is_some()
+    }
+
+    /// `slot`'s channel scan ends: the settings to put back, the slot's own; none when it ended on a hit
+    /// (Resume "Stop"): the slot stays there, and keeps that channel's (SCAN-5, SCAN-6).
+    pub fn end(&mut self, slot: usize, on_hit: bool) -> Option<Rx> {
+        self.0[slot % 3].take().filter(|_| !on_hit)
     }
 }
 
@@ -759,6 +876,9 @@ pub struct ChanScans {
     pending: [bool; 3],
     /// SCAN-22 (0 1 6 3): channel scans walk [`WithTx`].
     pub tx: bool,
+    /// SCAN-28: the look that came just before its [`crate::msg::RadioCmd::ScanEntry`]: (slot + 1, position,
+    /// [`Look::byte`], receive tone); slot 0 none.
+    staged: (u8, u16, u8, u16),
 }
 
 impl Default for ChanScans {
@@ -769,7 +889,7 @@ impl Default for ChanScans {
 
 impl ChanScans {
     pub const fn new() -> Self {
-        ChanScans { spans: [ChanSpan::new(); 3], cache: FreqCache::new(), on: [false; 3], pending: [false; 3], tx: false }
+        ChanScans { spans: [ChanSpan::new(); 3], cache: FreqCache::new(), on: [false; 3], pending: [false; 3], tx: false, staged: (0, 0, 0, 0) }
     }
 
     /// The slot runs a channel scan.
@@ -782,12 +902,12 @@ impl ChanScans {
         (self.on[slot % 3], self.pending[slot % 3]) = (false, false);
     }
 
-    fn walk(&self, slot: usize) -> ChanWalk<'_> {
+    fn walk(&self, slot: usize) -> Walk<'_> {
         let l = ChanList { slot: (slot % 3) as u8, span: &self.spans[slot % 3], cache: &self.cache };
         if self.tx {
-            ChanWalk::Tx(WithTx(l))
+            Walk::Tx(WithTx(l))
         } else {
-            ChanWalk::Plain(l)
+            Walk::Plain(l)
         }
     }
 
@@ -818,10 +938,13 @@ impl ChanScans {
                 self.cache.clear_slot(i as u8); // the list may have changed since the last scan
             }
             C::ScanEntryTx { slot, pos, tx } => self.cache.put_tx(slot % 3, pos, tx),
+            C::ScanEntryLook { slot, pos, mode, rx_tone } => self.staged = ((slot % 3).wrapping_add(1), pos, mode, rx_tone),
             C::ScanEntry { slot, pos, rx } => {
                 let i = slot as usize % 3;
                 let keep = self.keeps(scans);
-                self.cache.put_rx(i as u8, pos, rx, &keep);
+                let st = core::mem::take(&mut self.staged);
+                let look = if st.0 == (i as u8).wrapping_add(1) && st.1 == pos && rx != 0 { (st.2, st.3) } else { (0, 0) };
+                self.cache.put_rx_look(i as u8, pos, rx, look, &keep);
                 let sc = &mut scans[i];
                 if self.on[i] && self.pending[i] && chan_at(sc, self.tx) == pos {
                     self.pending[i] = false;
@@ -880,6 +1003,14 @@ impl ChanScans {
     pub fn dir(&mut self, slot: usize, scan: &mut Scan, up: bool, now: u32) -> Out {
         let o = scan.dir(up, &self.walk(slot % 3), now);
         self.tune(slot % 3, o)
+    }
+
+    /// SCAN-28: how the stop `slot`'s channel scan is on receives, when its look came.
+    pub fn look(&self, slot: usize, scan: &Scan) -> Option<Look> {
+        if !self.on[slot % 3] {
+            return None;
+        }
+        self.cache.get((slot % 3) as u8, self.chan(scan)).and_then(|e| e.look())
     }
 
     /// The (slot, position) to ask the UI for next ([`crate::msg::LiveAll::want`]), over the slots' channel scans.
@@ -944,6 +1075,31 @@ mod tests {
         assert_eq!(r.at(5), None);
     }
 
+    /// ferrite#470: `Walk` delegates to the list it wraps, so the Radio task's range scans behave as `Range`
+    /// did and the channel scans as `ChanWalk` did.
+    #[test]
+    fn walk_delegates_to_the_list_it_wraps() {
+        let skipped = [mhz(146) + 2_500];
+        let r = Range { lo: mhz(146), hi: mhz(146) + 5_000, step: 1_250, skipped: &skipped };
+        let w = Walk::Range(r);
+        assert_eq!(w.len(), r.len());
+        for i in 0..r.len() {
+            assert_eq!(w.at(i), r.at(i), "position {i}");
+        }
+        assert_eq!(w.priority(0), None, "a range has no priority channels");
+        assert_eq!(w.tx_at(0), None, "a range has no transmit offset");
+
+        let span = ChanSpan { len: 2, ..ChanSpan::new() };
+        let mut cache = FreqCache::new();
+        cache.put_rx(0, 0, mhz(146), &[]);
+        cache.put_rx(0, 1, mhz(146) + 1_250, &[]);
+        let l = ChanList { slot: 0, span: &span, cache: &cache };
+        assert_eq!(Walk::Plain(l).len(), l.len());
+        assert_eq!(Walk::Plain(l).at(1), l.at(1));
+        assert_eq!(Walk::Tx(WithTx(l)).len(), WithTx(l).len());
+        assert_eq!(Walk::Tx(WithTx(l)).at(1), WithTx(l).at(1));
+    }
+
     #[test]
     fn walks_in_order_past_flagged_channels() {
         let mut s = Scan::new();
@@ -981,13 +1137,37 @@ mod tests {
         let mut s = Scan { resume: Resume::Time(5), ..Scan::new() };
         s.start(0, 0);
         let t = walk(&mut s, &Chans, 0, 200, |p| p == 2);
-        walk(&mut s, &Chans, t, t + 5_010, |p| p == 2);
-        assert!(s.pos() != 2, "time's up with the carrier on");
+        walk(&mut s, &Chans, t, t + 10_000, |p| p == 2);
+        assert!(s.on_hit() && s.pos() == 2, "a timed resume stays while the carrier is on (SCAN-5.1)");
 
         let mut s = Scan { resume: Resume::Never, ..Scan::new() };
         s.start(0, 0);
         walk(&mut s, &Chans, 0, 200, |p| p == 2);
         assert!(!s.running() && s.pos() == 2);
+    }
+
+    /// SCAN-5.1, SCAN-20.2 (decision 562, ferrite#493): a 5 s resume waits 5 s after the carrier drops, not
+    /// [`RESUME_WAIT_MS`]; a carrier back inside the wait keeps the scan on the hit, and the wait starts again at
+    /// the next drop.
+    #[test]
+    fn timed_resume_waits_its_time_after_the_drop() {
+        for secs in [5u8, 10] {
+            let wait = secs as u32 * 1000;
+            let mut s = Scan { resume: Resume::Time(secs), ..Scan::new() };
+            s.start(0, 0);
+            let t = walk(&mut s, &Chans, 0, 200, |p| p == 2);
+            assert!(s.on_hit() && s.pos() == 2);
+            // A short transmission: 1 s of carrier, then it drops.
+            let t = walk(&mut s, &Chans, t, t + 1_000, |p| p == 2);
+            let t2 = walk(&mut s, &Chans, t, t + RESUME_WAIT_MS + 500, |_| false);
+            assert!(s.on_hit(), "{secs} s: still on the hit past the 2 s carrier-drop wait");
+            // The carrier comes back inside the wait, then drops again: the wait starts over.
+            let t3 = walk(&mut s, &Chans, t2, t2 + 500, |p| p == 2);
+            let t4 = walk(&mut s, &Chans, t3, t3 + wait - 20, |_| false);
+            assert!(s.on_hit() && s.pos() == 2, "{secs} s: in the wait from the second drop");
+            walk(&mut s, &Chans, t4, t4 + 40, |_| false);
+            assert!(!s.on_hit() && s.pos() == 4, "{secs} s: on {secs} s after the drop");
+        }
     }
 
     #[test]
@@ -1681,5 +1861,24 @@ mod tests {
         assert_eq!(cs.cmd(&C::ScanEntry { slot: 2, pos: 0, rx: f(0) }, &mut scans, t), Some((2, f(0))));
         let mut tuned = std::vec::Vec::new();
         answer_all(&mut cs, &mut scans, &|_| f(0), t, &mut tuned);
+    }
+
+    /// SCAN-28 (upstream ferrite#633): an FM channel scan started on an FM slot stops on an AM channel, receives as
+    /// that channel does, and puts the slot's own back when it ends; a hit keeps the stop.
+    #[test]
+    fn a_channel_scan_receives_as_each_stop_and_puts_the_owners_back() {
+        let fm = Look { mode: 0, narrow: false, rx_tone: 0 };
+        let am = Look { mode: 2, narrow: false, rx_tone: 885 };
+        let mut own = ScanOwn::new();
+        assert_eq!(own.at_stop(0, Some(fm)), None, "no scan yet");
+        own.start(0, fm.rx());
+        assert_eq!(own.at_stop(0, Some(am)), Some(am.rx()), "the stop's own mode and tone");
+        assert_eq!(own.at_stop(0, None), Some(fm.rx()), "a lost look: the slot's own, not the last stop's");
+        assert_eq!(own.end(0, true), None, "ended on a hit: it stays there");
+        own.start(0, fm.rx());
+        assert!(own.param(0, crate::msg::Param::Mode, 2), "AM typed during the scan is kept");
+        assert_eq!(own.at_stop(0, None), Some((false, true, 0)), "and comes back as AM");
+        assert_eq!(own.end(0, false), Some((false, true, 0)));
+        assert_eq!(own.end(0, false), None, "nothing left to put back");
     }
 }

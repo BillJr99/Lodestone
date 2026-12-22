@@ -31,7 +31,7 @@ fn live_fm(t: &mut T, freq: u16, heard: bool) {
     let mut rt = [0u8; 64];
     rt[..9].copy_from_slice(b"Some text");
     t.live.mode = ModeLive::Fm { freq, ps: *b"STATION ", rt, rssi: 40, snr: 20, stereo: true, pty: 0, heard };
-    t.live.bcast_heard = heard;
+    t.live.set_bcast_heard(heard);
 }
 
 /// BCR-21, BCR-22: each slot tuned into the band plays broadcast on the SI4732 by itself, and tuned out is a
@@ -139,7 +139,7 @@ fn rds_text_rule() {
     assert_eq!(rds_text(b"CBC R1  ", &full).len(), 64, "all 64 characters");
 }
 
-/// BCR-25: on home the knob tunes a broadcast VFO by the FM step (0 2 6 1) and ◀▶ seek; the station sought is
+/// BCR-25: on home the knob tunes a broadcast VFO by the FM step (0 2 5 1) and ◀▶ seek; the station sought is
 /// taken into the slot as it lands.
 #[test]
 fn knob_steps_and_seek() {
@@ -166,16 +166,16 @@ fn knob_steps_and_seek() {
     assert!(!t.cmds().contains(&RadioCmd::Broadcast(BroadcastCmd::Fm(10_650))), "not tuned again");
 }
 
-/// BCR-1, BCR-25 (decision 352): MENU 0 2 6 is the broadcast's settings, not a screen; 0 2 6 1 the step, which
+/// BCR-1, BCR-25 (decision 352): MENU 0 2 5 is the broadcast's settings, not a screen; 0 2 5 1 the step, which
 /// the broadcast slot tunes by.
 #[test]
 fn fm_settings_group_not_a_screen() {
     let mut t = ready();
     tune(&mut t, 0, FM1005);
-    menu0(&mut t, &[2, 6]);
+    menu0(&mut t, &[2, 5]);
     assert!(matches!(t.app.screen(), Screen::Group(_)), "{:?}", t.app.screen());
     assert_eq!(t.app.radio.mode, Mode::Fm, "the slot still plays");
-    menu0(&mut t, &[2, 6, 1]);
+    menu0(&mut t, &[2, 5, 1]);
     t.knob(1);
     assert_eq!(t.app.set.fm_step, 2);
     t.hold(Key::Exit);
@@ -212,10 +212,10 @@ fn out_of_range_agc_and_clock_do_not_overflow() {
     let mut t = ready();
     t.app.set.fm_agc = 200;
     t.app.set.clock = 200;
-    menu0(&mut t, &[2, 6, 2]);
+    menu0(&mut t, &[2, 5, 2]);
     t.knob(1);
     assert!(t.app.set.fm_agc <= crate::settings::AGC_MAX, "{}", t.app.set.fm_agc);
-    menu0(&mut t, &[6, 6]);
+    menu0(&mut t, &[6, 6, 1]);
     t.knob(1);
     assert!(t.app.set.clock <= 1, "{}", t.app.set.clock);
     let mut s = crate::settings::Settings::DEFAULT;
@@ -317,9 +317,9 @@ fn strip_sweeps_beside_the_broadcast() {
     assert!(!c.iter().any(|c| matches!(c, RadioCmd::Broadcast(_))), "the broadcast never restarts: {c:?}");
     // the slot heard while the strip sweeps (the strip's report has the mode): B says FM, then muted
     t.live.mode = ModeLive::Scope { centre: TWO_M, bars: [0; ferrite_core::msg::SCOPE_BARS], n: 56, sweeps: 1, listen: 0, open: false };
-    t.live.bcast_heard = true;
+    t.live.set_bcast_heard(true);
     assert_eq!(t.app.state(1, &t.live).0, "WFM");
-    t.live.bcast_heard = false;
+    t.live.set_bcast_heard(false);
     assert_eq!(t.app.state(1, &t.live).0, "muted");
     // the broadcast slot active: HOME-14, the strip off, the broadcast on
     t.tap(Key::Slot);
@@ -383,7 +383,7 @@ fn lease_drop_restarts_both() {
 #[test]
 fn sleep_timer_mutes_the_broadcast_slot() {
     let mut t = ready();
-    crate::screens::groups::change(&mut t.app, &[2, 6, 4], 1); // 15 min
+    crate::screens::groups::change(&mut t.app, &[2, 5, 4], 1); // 15 min
     tune(&mut t, 0, FM1005);
     t.wait(14 * 60_000);
     assert_eq!(t.app.mute & 1, 0, "still playing at 14 min");
@@ -394,7 +394,7 @@ fn sleep_timer_mutes_the_broadcast_slot() {
     assert_eq!(t.app.bcast_slot(), Some(0), "the slot is still the broadcast slot")
 }
 
-/// BCR-4: radio monitor off (0 2 6 3) mutes every slot but the broadcast one while it plays, so none takes the
+/// BCR-4: radio monitor off (0 2 5 3) mutes every slot but the broadcast one while it plays, so none takes the
 /// speaker from it; on again, or the broadcast over, they are heard again. The quick mutes (HOME-15) stay as set.
 #[test]
 fn radio_monitor_off_keeps_the_slots_quiet() {
@@ -457,4 +457,30 @@ fn hold_leaves_broadcast_one_band() {
     t.cmds();
     t.tap(Key::Right);
     assert!(t.cmds().contains(&RadioCmd::Broadcast(BroadcastCmd::Seek { up: true })), "a tap still seeks");
+}
+
+/// BCR-5 (ferrite#495): the sleep timer counts only while the broadcast slot plays. A \* after it fired plays the
+/// broadcast for the whole time again on the first press (it was muted again at once, the count still running from
+/// the last mute: it took a few presses), and a timer set after listening longer than its time doesn't mute at once.
+#[test]
+fn sleep_timer_restarts_on_unmute_and_when_set() {
+    let mut t = ready();
+    tune(&mut t, 0, FM1005);
+    t.wait(40 * 60_000);
+    crate::screens::groups::change(&mut t.app, &[2, 5, 4], 1); // 15 min, after 40 min of listening
+    t.wait(1000);
+    assert_eq!(t.app.mute & 1, 0, "set now: counted from here, not from when the slot took the broadcast");
+    t.wait(15 * 60_000);
+    assert_eq!(t.app.mute & 1, 1, "muted 15 min after it was set");
+    t.wait(20 * 60_000); // asleep: well past the time again
+    t.wake();
+    t.cmds();
+    t.tap(Key::Star);
+    t.wait(1000);
+    assert_eq!(t.app.mute & 1, 0, "the first * plays it again");
+    assert!(!t.cmds().contains(&RadioCmd::Mute(1)), "and it isn't muted again at once");
+    t.wait(14 * 60_000);
+    assert_eq!(t.app.mute & 1, 0, "the whole time again");
+    t.wait(61_000);
+    assert_eq!(t.app.mute & 1, 1, "muted 15 min after the *");
 }

@@ -62,7 +62,7 @@ pub enum Tune {
     Step(i8),
     /// ◀▶ this many times: zones on a channel, bands on a VFO.
     Group(i8),
-    /// The zone's first channel (0xFFFE: Local), as picked in the zone list.
+    /// The zone's first channel, as picked in the zone list.
     Zone(u16),
     /// SIDE2: start (true) or stop a scan.
     Scan(bool),
@@ -257,14 +257,13 @@ impl App {
                 Some((c, _)) if c.hf_mode_only() => return Err("below 18 MHz: HF mode recalls it (CHAN-26)"),
                 Some(found) => Some(found),
             },
-            Tune::Step(_) if sl.on_channel() && self.zlen(store, sl.zone) == 0 => return Err("the slot's zone is empty"),
+            Tune::Step(_) if sl.on_channel() && store.zone_len(sl.zone) == 0 => return Err("the slot's zone is empty"),
             Tune::Zone(z) => {
-                let known = if z == crate::local::LOCAL { crate::local::on(self) } else { z < store.zones() };
-                if !known {
+                if z >= store.zones() {
                     return Err("no such zone");
                 }
-                match home::first_slot_channel(self, store, z) {
-                    Some(p) => Some((self.zat(store, z, p).ok_or("no such zone")?, p)),
+                match home::first_slot_channel(store, z) {
+                    Some(p) => Some((store.zone_at(z, p).ok_or("no such zone")?, p)),
                     None => return Err("that zone has no channel this slot can take"),
                 }
             }
@@ -274,9 +273,6 @@ impl App {
                 }
                 if self.slot_off(s) {
                     return Err("the slot is off: * turns it back on (HOME-15.4)");
-                }
-                if sl.on_channel() && sl.zone == crate::local::LOCAL && self.local.is_empty() {
-                    return Err("Local has no channels to scan (CHAN-34)");
                 }
                 None
             }

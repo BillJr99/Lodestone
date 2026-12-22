@@ -204,7 +204,9 @@ pub fn owner_card(s: &mut Settings) {
 /// The sample radio's records. Cells hold what requests change.
 pub struct Sample {
     /// The sample channels, then room for the ones the app saves.
-    chans: [Cell<Option<Channel>>; CHANNELS.len() + 16],
+    chans: [Cell<Option<Channel>>; CHANNELS.len() + 128],
+    /// Exclusive upper bound of populated indices in `chans` to avoid scanning trailing empty pack slots.
+    chan_hi: Cell<usize>,
     /// Recent (CHAN-25).
     recent: crate::chan::RecentList,
     zones: Cell<ZoneId>,
@@ -252,8 +254,6 @@ pub struct Sample {
     pos_set: [Cell<Option<PosSet>>; 8],
     no_positions: Cell<bool>,
     pub call: Cell<Option<Buf<10>>>,
-    /// ACARS (chapter 27b): the sample traffic, heard just before power-on (ACARS-8).
-    pub acars: crate::acars::AcarsLive,
 }
 
 /// A channel's position as set since: its number and the position (None: cleared).
@@ -280,7 +280,6 @@ impl Sample {
 
     pub fn new() -> Self {
         let s = Self::blank();
-        crate::acars::sample::feed(&s.acars, usize::MAX, 0, 0);
         // APRS-59: Traffic's made-up packets, at their ages before the start
         let t = &s.aprs.traffic;
         for &(ago_s, kind, src, to, text, times) in &TRAFFIC {
@@ -297,6 +296,7 @@ impl Sample {
         let zc = |z: usize| ZoneCfg { scan_all: z == 1, shown: z != 5, resume: if z == 3 { 11 } else { 0 }, dwell: 255, pri: [if z == 1 { Some(11) } else { None }, None], ..ZoneCfg::default() };
         Sample {
             chans: core::array::from_fn(|i| Cell::new(CHANNELS.get(i).copied())),
+            chan_hi: Cell::new(CHANNELS.len()),
             recent: crate::chan::RecentList::new(),
             lists: Cell::new([0; 3]),
             zones: Cell::new(ZONES_AT_START as ZoneId),
@@ -341,7 +341,6 @@ impl Sample {
             call: Cell::new(Some(txt("VA7FER-9"))),
             pos_set: core::array::from_fn(|_| Cell::new(None)),
             no_positions: Cell::new(false),
-            acars: crate::acars::AcarsLive::new(),
         }
     }
 
@@ -365,7 +364,19 @@ impl Sample {
     }
 
     fn live(&self) -> impl Iterator<Item = Channel> + '_ {
-        self.chans.iter().filter_map(|c| c.get())
+        self.chans[..self.chan_hi.get()].iter().filter_map(|c| c.get())
+    }
+
+    fn put_slot(&self, ch: Channel) -> bool {
+        if let Some((idx, c)) = self.chans.iter().enumerate().find(|(_, c)| c.get().is_none()) {
+            c.set(Some(ch));
+            if idx >= self.chan_hi.get() {
+                self.chan_hi.set(idx + 1);
+            }
+            true
+        } else {
+            false
+        }
     }
 
     /// The i-th smallest-numbered channel among those that pass `keep`.
@@ -395,14 +406,12 @@ impl Sample {
         self.lists_moved(w.lists());
         match w {
             ChanWrite::Put { ch, from } => {
-                for c in &self.chans {
+                for c in &self.chans[..self.chan_hi.get()] {
                     if c.get().is_some_and(|c| c.num == ch.num || Some(c.num) == from) {
                         c.set(None);
                     }
                 }
-                if let Some(c) = self.chans.iter().find(|c| c.get().is_none()) {
-                    c.set(Some(ch));
-                }
+                self.put_slot(ch);
             }
             ChanWrite::PutPos { ch, pos } => {
                 self.apply(ChanWrite::Put { ch, from: None });
@@ -419,14 +428,17 @@ impl Sample {
                 }
             }
             ChanWrite::DeleteZone(z) => {
-                for c in &self.chans {
+                for c in &self.chans[..self.chan_hi.get()] {
                     if let Some(mut ch) = c.get().filter(|ch| ch.zone == z) {
                         ch.zone = NO_ZONE;
                         c.set(Some(ch));
                     }
                 }
             }
-            ChanWrite::EraseAll => self.chans.iter().for_each(|c| c.set(None)),
+            ChanWrite::EraseAll => {
+                self.chans[..self.chan_hi.get()].iter().for_each(|c| c.set(None));
+                self.chan_hi.set(0);
+            }
         }
         self.bump();
     }
@@ -439,7 +451,7 @@ impl Sample {
     }
 
     fn slot_of(&self, num: u16) -> Option<&Cell<Option<Channel>>> {
-        self.chans.iter().find(|c| c.get().is_some_and(|c| c.num == num))
+        self.chans[..self.chan_hi.get()].iter().find(|c| c.get().is_some_and(|c| c.num == num))
     }
 
     fn bump(&self) -> bool {
@@ -552,10 +564,6 @@ impl ChannelStore for Sample {
 impl Data for Sample {
     fn version(&self) -> u32 {
         self.version.get()
-    }
-
-    fn acars(&self) -> Option<&crate::acars::AcarsLive> {
-        Some(&self.acars)
     }
 
     fn traffic(&self) -> Option<&crate::aprs_traffic::Traffic> {
@@ -688,6 +696,10 @@ impl Data for Sample {
     fn fix(&self) -> Option<Fix> {
         self.fix.get()
     }
+
+    fn beacon_inputs(&self) -> Option<(Option<crate::aprs::LastBeacon>, u32)> {
+        Some(self.aprs.beacon_inputs())
+    }
     fn sats(&self) -> u8 {
         SATS.len() as u8
     }
@@ -773,10 +785,14 @@ impl Data for Sample {
             Op::Renumber(n, to) => self.slot_of(to).is_none() && edit(n, &|c| c.num = to),
             Op::NewZone => {
                 let z = self.zones.get();
-                (z < ZONES.len() as ZoneId).then(|| self.zones.set(z + 1)).is_some()
+                (z < ZONES.len() as ZoneId)
+                    .then(|| {
+                        self.zones.set(z + 1);
+                    })
+                    .is_some()
             }
             Op::DeleteZone(z) => {
-                for c in &self.chans {
+                for c in &self.chans[..self.chan_hi.get()] {
                     if let Some(mut ch) = c.get().filter(|ch| ch.zone == z) {
                         ch.zone = NO_ZONE;
                         c.set(Some(ch));
@@ -992,6 +1008,14 @@ impl Data for Sample {
                 }
                 ok
             }
+            Op::ArissNow => {
+                let ok = self.call.get().is_some();
+                if ok {
+                    self.aprs.ariss_now();
+                }
+                ok
+            }
+            Op::ArissCancel => true, // The simulator does not queue an ARISS position.
             Op::ClearHeard => {
                 self.heard_cleared.set(true);
                 self.aprs.clear_heard();
@@ -999,7 +1023,8 @@ impl Data for Sample {
             }
             Op::AcceptCal => true, // the sample has no calibration lock
             Op::Wipe => {
-                self.chans.iter().for_each(|c| c.set(None));
+                self.chans[..self.chan_hi.get()].iter().for_each(|c| c.set(None));
+                self.chan_hi.set(0);
                 self.zones.set(0);
                 self.presets.iter().for_each(|p| p.set(None));
                 self.dtmf.iter().for_each(|d| d.set(None));

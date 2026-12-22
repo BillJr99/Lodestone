@@ -16,28 +16,39 @@ bench = false
 [features]
 # Satellite mode predicts passes on the radio (SGP4 and the pass predictor, SAT-4, SAT-6); without it the radio
 # only reads the passes and tracks Console computes (`ferrite_core::sat::track`).
-default = ["sat-predict", "vt100"]
-sat-predict = []
+default = []
+sat-predict = ["ferrite-core/sat-predict", "ferrite-app/sat-predict"]
 # The terminal's full-screen VT100 pages (decision 342); without them the cable terminal is a plain command line.
-# The line commands, dump and load are in every build. `tools/mkbtf.sh tx no-vt100` builds without.
+# The bench and bring-up builds inherit the pages through bench-core; tx-bench leaves them out (slim-image).
+# The line-cmds feature is separate.
 vt100 = ["ferrite-app/vt100"]
 # Transmit. Off until milestone 4: without it the build has no transmit code at all (the bk4829 crate's tx feature).
 tx = ["bk4829/tx", "ferrite-radio/tx"]
+# Local resource measurement of the Full digipeater adapter. Default images keep Full inhibited.
+digi-eval = []
+# Full digipeater TX evaluation with the Link compression buffers omitted.
+digi-eval-compact = ["tx", "digi-eval", "ferrite-app/compact-link"]
 # The bench radio's build (decision 193): the full-power transmit build with the bench commands, starting every
 # power-on with Dry TX on (TX-48.1: the PA drive held at 0 until turned off by hand at 0 8 8 5), so the SDR bench
 # keys it dry and a real-power key-up is a deliberate step. Replaced the tx-dry build (the PA held at 0 at build
 # time). `cargo fw --features tx-bench`; `tools/mkbtf.sh tx-bench`.
-tx-bench = ["tx", "bench"]
+tx-bench = ["tx", "bench-core", "ferrite-app/slim-image"]
 # The first builds on a new radio (roadmap 1c): nothing is ever written to or erased from the SPI flash (settings
 # live in RAM for the power-on), any key held through the boot screen opens the key test, and the cable prints a
 # plain log (boot report, every raw key code, the receiver, faults) until a byte arrives, then the terminal takes
 # over. `cargo fw-bringup`; `tools/mkbtf.sh bringup` packs it.
-bringup = ["bench"]
+bringup = ["bench-core", "ferrite-app/bringup"]
+# The terminal's debug commands: on in bench and bringup builds only, off in the release images.
+dev-cmds = ["ferrite-app/dev-cmds"]
 # The bench commands (decision 151, Appendix "Build flavours"): `txtest` and its generators (the DSP task's test
 # playback, the suite, `afsk-bk` and its TMR5 bit clock), raw chip and memory access (`bk`, `si`, `mem`, `gpio`),
 # `rx both`, `mic`, the raw GPS sends and the Bluetooth queries. In the bring-up and tx-bench builds; the receive and
 # tx builds a user installs leave them out (their terminal says "not in this build").
-bench = ["ferrite-core/bench", "ferrite-app/bench", "ferrite-radio/bench", "ferrite-ui/prof", "cable-log", "line-cmds"]
+bench-core = ["ferrite-core/bench", "ferrite-app/bench", "ferrite-app/vt100", "ferrite-radio/bench", "cable-log", "line-cmds", "dev-cmds"]
+# The drawing profile (`ferrite-ui/prof`): `bench` only. tx-bench and the bring-up image leave it out: bring-up
+# because the 0.9.12 repaint port (s5a) overflowed its FLASH region by 480 B and the profile's per-draw atomic
+# adds cost 1,368 B; the bring-up build keeps every bench command and drops only the profile.
+bench = ["bench-core", "ferrite-ui/prof"]
 # The line commands (decision 347): bench builds only; a user build's Console uses the binary records.
 line-cmds = ["ferrite-app/line-cmds"]
 # The cable log (TERM-28): bench builds only (Alex, Nov 3, 2026); without it `bringup::line`/`linef` compile to

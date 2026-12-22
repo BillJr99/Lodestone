@@ -37,18 +37,18 @@ macro_rules! put {
 
 pub mod cmd;
 pub mod debug;
-#[cfg(feature = "vt100")]
+#[cfg(pages)]
 mod pages;
-#[cfg(feature = "vt100")]
+#[cfg(pages)]
 mod natx;
-#[cfg(feature = "vt100")]
+#[cfg(pages)]
 mod tpl;
-#[cfg(feature = "vt100")]
+#[cfg(pages)]
 use pages::*;
 mod line;
 
 /// The template pack as built with this crate (host builds: the packer writes it as the `.ffw`'s template part).
-#[cfg(all(feature = "vt100", not(target_os = "none")))]
+#[cfg(all(pages, not(target_os = "none")))]
 pub use tpl::body as template_pack;
 
 #[cfg(test)]
@@ -72,7 +72,7 @@ pub const MAX_ROWS: u8 = 64;
 /// A lone ESC is the Esc key once nothing follows it for this long (arrows and PF keys start with ESC).
 const ESC_MS: u32 = 60;
 /// Every row is checked again this often: the clock, live activity, edits made on the radio (TERM-10).
-#[cfg(feature = "vt100")]
+#[cfg(pages)]
 const REFRESH_MS: u32 = 1000;
 /// The most a row can take on the wire: its text plus the cursor move and attributes.
 const ROW_MAX: usize = MAX_COLS as usize + 48;
@@ -137,7 +137,7 @@ enum Con {
     /// Esc or Ctrl-C: say so, then wait.
     Stop,
     /// Over: Enter or Esc goes back to the page.
-    #[cfg_attr(not(feature = "vt100"), allow(dead_code))]
+    #[cfg_attr(not(pages), allow(dead_code))]
     Done,
 }
 
@@ -165,7 +165,7 @@ pub struct Term {
     /// Ctrl-C: say goodbye on the next poll and wait for Enter again.
     bye: bool,
     /// The pages' state (the template program's variables, marks, the channel edited).
-    #[cfg(feature = "vt100")]
+    #[cfg(pages)]
     pg: tpl::Pages,
     /// The note under the page: what a change did or why it was refused.
     note: cmd::Msg,
@@ -193,16 +193,16 @@ pub struct Term {
     rows: u8,
     /// Rows to check, and the hash of what each row last sent (0 = never sent).
     dirty: u64,
-    #[cfg(feature = "vt100")]
+    #[cfg(pages)]
     hash: [u32; MAX_ROWS as usize],
     clear: bool,
-    #[cfg(feature = "vt100")]
+    #[cfg(pages)]
     ask_size: bool,
     esc: Seq,
     esc_at: u32,
     num: [u16; 2],
     nn: u8,
-    #[cfg(feature = "vt100")]
+    #[cfg(pages)]
     last: u32,
     /// The time of the last poll (ms): debug answers time out against it.
     now: u32,
@@ -228,7 +228,7 @@ impl Term {
             page: Page::Off,
             vt: false,
             bye: false,
-            #[cfg(feature = "vt100")]
+            #[cfg(pages)]
             pg: tpl::Pages::new(),
             note: Buf::new(),
             warn: false,
@@ -246,16 +246,16 @@ impl Term {
             cols: MIN_COLS,
             rows: MIN_ROWS,
             dirty: 0,
-            #[cfg(feature = "vt100")]
+            #[cfg(pages)]
             hash: [0; MAX_ROWS as usize],
             clear: false,
-            #[cfg(feature = "vt100")]
+            #[cfg(pages)]
             ask_size: false,
             esc: Seq::None,
             esc_at: 0,
             num: [0; 2],
             nn: 0,
-            #[cfg(feature = "vt100")]
+            #[cfg(pages)]
             last: 0,
             now: 0,
             bt: false,
@@ -267,7 +267,7 @@ impl Term {
     }
 
     /// What it shows now ([`Page::Off`] until it has been started).
-    #[cfg(not(feature = "vt100"))]
+    #[cfg(not(pages))]
     pub fn page(&self) -> Page {
         self.page
     }
@@ -353,7 +353,7 @@ impl Term {
     /// Everything again: clear the screen, forget what each row showed (Ctrl-L, TERM-16).
     fn redraw(&mut self) {
         self.clear = true;
-        #[cfg(feature = "vt100")]
+        #[cfg(pages)]
         {
             self.hash = [0; MAX_ROWS as usize];
         }
@@ -361,7 +361,7 @@ impl Term {
     }
 
     /// Several channels changing (TERM-14): the poll has more to do.
-    #[cfg(not(feature = "vt100"))]
+    #[cfg(not(pages))]
     fn bulk_on(&self) -> bool {
         false
     }
@@ -372,7 +372,7 @@ impl Term {
 
     fn start(&mut self) {
         *self = Term { cols: self.cols, rows: self.rows, bt: self.bt, pin_need: self.pin_need, ..Term::new() };
-        #[cfg(feature = "vt100")]
+        #[cfg(pages)]
         {
             #[cfg(test)]
             let no = NO_VT.with(|v| v.get());
@@ -382,7 +382,7 @@ impl Term {
         }
         if self.vt {
             self.page = Page::Splash;
-            #[cfg(feature = "vt100")]
+            #[cfg(pages)]
             {
                 self.ask_size = true;
             }
@@ -586,7 +586,7 @@ impl Term {
             _ => {}
         }
         if self.vt {
-            #[cfg(feature = "vt100")]
+            #[cfg(pages)]
             self.page_key(app, k, store, dev, live);
         } else {
             let _ = (app, store, dev, live);
@@ -628,16 +628,16 @@ impl Term {
                 return;
             }
             out.put(b"\x1b[0m\x1b[2J\x1b[H");
-            out.put("Ferrite terminal closed. Press Enter to open it again.\r\n".as_bytes());
+            out.put("Lodestone terminal closed. Press Enter to open it again.\r\n".as_bytes());
             *self = Term { cols: self.cols, rows: self.rows, ..Term::new() };
             return;
         }
-        #[cfg(feature = "vt100")]
+        #[cfg(pages)]
         if self.vt && now.wrapping_sub(self.last) >= REFRESH_MS {
             self.last = now;
             self.all_dirty();
         }
-        #[cfg(feature = "vt100")]
+        #[cfg(pages)]
         if self.vt && self.ask_size {
             if out.room() < 32 {
                 return;
@@ -646,7 +646,7 @@ impl Term {
             out.put(b"\x1b7\x1b[999;999H\x1b[6n\x1b8");
             self.ask_size = false;
         }
-        #[cfg(feature = "vt100")]
+        #[cfg(pages)]
         if self.vt && !self.page_poll(app, store, dev, live, out) {
             return;
         }
@@ -659,7 +659,7 @@ impl Term {
             return self.console(app, store, dev, live, out);
         }
         if self.vt {
-            #[cfg(feature = "vt100")]
+            #[cfg(pages)]
             self.draw(app, store, dev, live, out);
         } else {
             self.line_prompt(out);
@@ -667,6 +667,7 @@ impl Term {
     }
 
     /// Runs the line in the buffer: a typed command, or a load's next line (its result and the count go out).
+    #[inline(never)] // Keep command and output scratch off the key-dispatch stack.
     fn exec<S: ChannelStore>(&mut self, app: &mut App, store: &S, dev: &Device, out: &mut impl Sink) {
         let n = self.clen as usize;
         self.clen = if self.con == Con::Off { self.clen } else { 0 };
@@ -715,7 +716,7 @@ impl Term {
             Err(m) => (m, true),
         };
         if self.vt {
-            #[cfg(feature = "vt100")]
+            #[cfg(pages)]
             {
                 (self.note, self.warn, self.bnote) = (m, warn, true);
             }
@@ -730,6 +731,7 @@ impl Term {
     }
 
     /// The console: a clear screen, then lines while the sink has room; then "Enter returns".
+    #[inline(never)] // Keep command and output scratch off the key-dispatch stack.
     fn console<S: ChannelStore>(&mut self, app: &App, store: &S, dev: &Device, live: &LiveAll, out: &mut impl Sink) {
         const LINE_ROOM: usize = 300;
         match self.con {
@@ -809,9 +811,9 @@ impl Term {
 
 /// Settings the terminal leaves to the radio: they open their own screens there (the PIN, Extend TX's warning)
 /// or the cable may not change them (the region: TERM-7; Dry TX, TX-48: the PC never decides whether a key-up has
-/// power).
+/// power; CAT control: explicit local consent only).
 fn blocked(p: &[u8]) -> bool {
-    matches!(p, [9, 3] | [9, 3, 1] | [8, 8, 4] | [8, 8, 5] | [9, 4])
+    matches!(p, [9, 3] | [9, 3, 1] | [8, 8, 4] | [8, 8, 5] | [9, 2, 4] | [9, 4])
 }
 
 /// "0.8.0" from "v0.8.0".
@@ -852,7 +854,7 @@ pub(crate) fn radio_setting(app: &App) -> Option<([u8; 3], usize)> {
 
 /// The cable port setting's names (0 9 2 3), for the radio's menu too.
 pub fn port_name(p: u8) -> &'static str {
-    CABLE_PORTS[p as usize % CABLE_PORTS.len()]
+    CABLE_PORTS.at(p as usize % CABLE_PORTS.len())
 }
 
 /// `n` in decimal, written into the end of `d`: one formatter for every number the terminal shows.
@@ -869,7 +871,7 @@ pub(crate) fn digits(mut n: u32, d: &mut [u8; 10]) -> &[u8] {
     }
 }
 
-#[cfg(all(test, feature = "vt100"))]
+#[cfg(all(test, pages))]
 mod tests;
 #[cfg(test)]
 mod tests_line;

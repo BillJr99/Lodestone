@@ -1,7 +1,7 @@
 //! The simulator's GPS module (manual chapter 28, GPS-26 to GPS-33): a fake ATGM336H run by the firmware's own
 //! power manager ([`ferrite_core::gpspower`]) on the demand the firmware's UI task works out
 //! ([`ferrite_app::gpsdata::demand`]). Off unless asked for ([`crate::simcore::SimCore::gps_model`]): the screens
-//! keep the sample's fix, and the status bar's GPS icon and the Status page follow this module only while it runs.
+//! keep the sample's fix, and the status bar's GPS icon follows this module only while it runs.
 //!
 //! The module: a fix [`HOT_MS`] into a wake from standby (VCC kept: a hot start) or [`COLD_MS`] after power-on
 //! (the backup supply is unknown, so the worst case), none at all indoors; `$PCAS12,N` puts it in standby and it

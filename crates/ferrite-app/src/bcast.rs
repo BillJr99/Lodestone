@@ -11,6 +11,7 @@
 use crate::App;
 use ferrite_core::freq::{mhz, Freq10};
 use ferrite_core::msg::{BroadcastCmd, LiveAll, ModeLive, RadioCmd, SLOTS};
+use ferrite_core::strtab;
 use ferrite_core::txplan::Region;
 
 /// The broadcast FM band (BCR-21): 87.5-108.0 MHz, 76-95 MHz with region Japan.
@@ -60,12 +61,19 @@ impl App {
             self.out.push(RadioCmd::BcastSlot(next));
         }
         // BCR-5 (decision 352: the slot's, the FM screen's before): the sleep timer mutes the broadcast slot once
-        // its time is up (quick mute, HOME-15: never saved, so it plays again after a restart or a \* on it)
+        // its time is up (quick mute, HOME-15: never saved, so it plays again after a restart or a \* on it). The
+        // time counts only while the slot plays, from when it started: held while muted or off, so a \* plays it
+        // for the whole time again; and from when the timer was set (ferrite#495: a \* after the timer was
+        // muted again at once, and a timer set after that long listening muted at once).
         let min = crate::settings::SLEEP_TIMES[self.set.fm_sleep as usize % crate::settings::SLEEP_TIMES.len()] as u32;
-        if let Some(s) = next.filter(|&s| min != 0 && self.mute & 1 << s == 0 && self.now.wrapping_sub(self.radio.bcast_since) >= min * 60_000) {
+        let quiet = next.is_some_and(|s| (self.mute | self.off) & 1 << s != 0);
+        if quiet || self.set.fm_sleep != self.radio.sleep_seen {
+            self.radio.sleep_seen = self.set.fm_sleep;
+            self.radio.bcast_since = self.now;
+        }
+        if let Some(s) = next.filter(|_| min != 0 && !quiet && self.now.wrapping_sub(self.radio.bcast_since) >= min * 60_000) {
             self.mute |= 1 << s;
             self.send_mute();
-            self.radio.bcast_since = self.now;
             self.show_toast(b"Sleep timer", b"broadcast muted", false);
         }
         // BCR-4: radio monitor off keeps the other slots quiet while the broadcast plays (it starts, stops, or the
@@ -75,10 +83,14 @@ impl App {
         }
     }
 
-    /// The Radio task's mute mask: the quick mutes (HOME-15), and with radio monitor off (0 2 6 3, BCR-4) every
+    /// The Radio task's mute mask: the quick mutes (HOME-15), and with radio monitor off (0 2 5 3, BCR-4) every
     /// slot but the broadcast one while it plays, so none of them takes the speaker from it (they still receive,
     /// light the LED and decode).
     pub(crate) fn radio_mute(&self) -> u8 {
+        // PIN-11 (ferrite#604): while the power-on PIN is up every slot is muted, whichever channel is selected.
+        if self.pin_locked() {
+            return (1u8 << SLOTS) - 1;
+        }
         let monitor_off = match self.radio.bcast {
             Some(b) if self.radio.fm_on && !self.set.fm_monitor => ((1u8 << SLOTS) - 1) & !(1 << b),
             _ => 0,
@@ -160,7 +172,7 @@ impl App {
 
     /// The broadcast plays on the speaker now (no amateur slot heard, BCR-24).
     pub fn bcast_heard(&self, live: &LiveAll) -> bool {
-        self.radio.fm_on && live.bcast_heard
+        self.radio.fm_on && live.bcast_heard()
     }
 
     /// Slot `s` isn't listened to while broadcast plays: the band relay is released (BCR-15), and it needs it.
@@ -178,9 +190,10 @@ impl App {
         self.set.layout == 1 && !self.strip_blocked() && !self.low_power()
     }
 
-    /// MODE-5.1: Pager mode's C (DEC-20) the same as APRS's: active, the strip would leave the pager decoder nothing.
+    /// MODE-5.2 (ferrite#104): nor while the active slot scans: the sweep would hold the scan where it was, so home
+    /// showed the same channel or frequency until the scan stopped.
     pub(crate) fn strip_blocked(&self) -> bool {
-        if self.aprs_slot(self.active) || (self.active == crate::aprs::APRS_SLOT && self.pager_on()) {
+        if self.scan_mask & 1 << self.active != 0 || self.aprs_slot(self.active) {
             return true;
         }
         self.radio.bcast.is_some() && (self.in_bcast_band(self.active) || ferrite_core::path::Sel::rx(self.tuned_freq(self.active)).relay())
@@ -190,22 +203,23 @@ impl App {
 /// The programme types (BCR-26.8): RBDS's North American list (NRSC-4) in the US and Canada, RDS's (EN 50067)
 /// elsewhere; empty for 0 (none) and RBDS's unassigned 24-28. At most 15 characters: the card's header holds
 /// "123 · " and the name beside "muted". Consts, so in slow flash (read twice a second at most).
-const PTY_RBDS: [&str; 32] = [
-    "", "News", "Information", "Sports", "Talk", "Rock", "Classic rock", "Adult hits", "Soft rock", "Top 40",
-    "Country", "Oldies", "Soft", "Nostalgia", "Jazz", "Classical", "Rhythm & blues", "Soft R&B", "Language",
-    "Religious music", "Religious talk", "Personality", "Public", "College", "", "", "", "", "", "Weather",
-    "Emergency test", "Emergency",
-];
-const PTY_RDS: [&str; 32] = [
-    "", "News", "Current affairs", "Information", "Sport", "Education", "Drama", "Culture", "Science", "Varied",
-    "Pop music", "Rock music", "Easy listening", "Light classical", "Classical", "Other music", "Weather",
-    "Finance", "Children's", "Social affairs", "Religion", "Phone-in", "Travel", "Leisure", "Jazz", "Country",
-    "National music", "Oldies", "Folk music", "Documentary", "Alarm test", "Alarm",
-];
+const PTY_RBDS: &str = concat!(
+    "\0", "News\0", "Information\0", "Sports\0", "Talk\0", "Rock\0", "Classic rock\0", "Adult hits\0", "Soft rock\0",
+    "Top 40\0", "Country\0", "Oldies\0", "Soft\0", "Nostalgia\0", "Jazz\0", "Classical\0", "Rhythm & blues\0",
+    "Soft R&B\0", "Language\0", "Religious music\0", "Religious talk\0", "Personality\0", "Public\0", "College\0",
+    "\0", "\0", "\0", "\0", "\0", "Weather\0", "Emergency test\0", "Emergency\0",
+);
+const PTY_RDS: &str = concat!(
+    "\0", "News\0", "Current affairs\0", "Information\0", "Sport\0", "Education\0", "Drama\0", "Culture\0",
+    "Science\0", "Varied\0", "Pop music\0", "Rock music\0", "Easy listening\0", "Light classical\0", "Classical\0",
+    "Other music\0", "Weather\0", "Finance\0", "Children's\0", "Social affairs\0", "Religion\0", "Phone-in\0",
+    "Travel\0", "Leisure\0", "Jazz\0", "Country\0", "National music\0", "Oldies\0", "Folk music\0",
+    "Documentary\0", "Alarm test\0", "Alarm\0",
+);
 
 pub fn pty_name(pty: u8, region: Option<Region>) -> &'static str {
     let rbds = matches!(region, Some(Region::Us | Region::Canada));
-    (if rbds { &PTY_RBDS } else { &PTY_RDS })[pty as usize & 31]
+    strtab::nth(if rbds { PTY_RBDS } else { PTY_RDS }, pty as usize & 31).unwrap_or("")
 }
 
 impl App {
@@ -232,4 +246,38 @@ pub fn trim(b: &[u8]) -> &[u8] {
         s = rest;
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// BCR-26.8: the two programme-type lists become NUL-separated string tables read through
+    /// `ferrite_core::strtab` (Ferrite v0.9.13 f038b165, 7e72037d); every name must read back unchanged, and
+    /// the RBDS list stays empty for its unassigned 24-28.
+    #[test]
+    fn every_programme_type_name_is_unchanged() {
+        const RBDS: [&str; 32] = [
+            "", "News", "Information", "Sports", "Talk", "Rock", "Classic rock", "Adult hits", "Soft rock", "Top 40",
+            "Country", "Oldies", "Soft", "Nostalgia", "Jazz", "Classical", "Rhythm & blues", "Soft R&B", "Language",
+            "Religious music", "Religious talk", "Personality", "Public", "College", "", "", "", "", "", "Weather",
+            "Emergency test", "Emergency",
+        ];
+        const RDS: [&str; 32] = [
+            "", "News", "Current affairs", "Information", "Sport", "Education", "Drama", "Culture", "Science", "Varied",
+            "Pop music", "Rock music", "Easy listening", "Light classical", "Classical", "Other music", "Weather",
+            "Finance", "Children's", "Social affairs", "Religion", "Phone-in", "Travel", "Leisure", "Jazz", "Country",
+            "National music", "Oldies", "Folk music", "Documentary", "Alarm test", "Alarm",
+        ];
+        for p in 0..32u8 {
+            assert_eq!(pty_name(p, Some(Region::Us)), RBDS[p as usize], "RBDS pty {p}");
+            assert_eq!(pty_name(p, Some(Region::Canada)), RBDS[p as usize], "RBDS pty {p}");
+            assert_eq!(pty_name(p, Some(Region::Europe)), RDS[p as usize], "RDS pty {p}");
+            assert_eq!(pty_name(p, None), RDS[p as usize], "RDS pty {p}");
+        }
+        assert_eq!(pty_name(32, None), RDS[0], "pty wraps at 32");
+        for p in 24..=28u8 {
+            assert_eq!(pty_name(p, Some(Region::Us)), "", "RBDS {p} is unassigned");
+        }
+    }
 }

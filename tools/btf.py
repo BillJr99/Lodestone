@@ -28,10 +28,15 @@ import argparse
 import os
 import struct
 import sys
+import tomllib
+from pathlib import Path
 
 APP_BASE = 0x08003000
+MCU_END = 0x08100000
+SRAM_BASE, SRAM_END = 0x20000000, 0x20018000
 BOOT_MAX = 0xFD000              # the bootloader's own limit: image offsets below 0xFD000 (to 0x080FFFFF)
-APP_MAX = 1012 * 1024           # ours: the same, to the chip's end (decision 338; was 948 KB, below 0x080F0000)
+with (Path(__file__).resolve().parent / "lodestone/checks/limits.toml").open("rb") as limits_file:
+    APP_MAX = tomllib.load(limits_file)["flash_bytes"]
 # Stock's marker sector (decision 338, BACKUP-12): at 0x080F0000 stock firmware alone writes one word, UV85 or BJ90
 # (0x55563835 or 0x424A3930), when a power-on key combo is held on a blank sector; it picks the model name on stock's
 # info page. An image past 948 KB overwrites it; the backup records its first 16 bytes and the way back to stock
@@ -78,8 +83,8 @@ def check_image(img, limit=APP_MAX):
     if len(img) < MODEL_OFF_BOOT + len(MODEL_TAG):
         return [f"image is only {len(img)} bytes"]
     sp, reset = struct.unpack_from("<II", img, 0)
-    if sp & 0x2FFE0000 != 0x20000000:
-        errs.append(f"initial SP {sp:#010x} fails the bootloader's check (must be 0x2000xxxx-0x2001xxxx)")
+    if not SRAM_BASE < sp <= SRAM_END or sp % 8:
+        errs.append(f"initial SP {sp:#010x} must be aligned to 8 bytes within the radio's SRAM")
     if not reset & 1 or not APP_BASE <= reset & ~1 < APP_BASE + len(img):
         errs.append(f"reset vector {reset:#010x} is not a Thumb address inside the image")
     if img[MODEL_OFF:MODEL_OFF + len(MODEL_TAG)] != MODEL_TAG:
@@ -88,8 +93,7 @@ def check_image(img, limit=APP_MAX):
         errs.append(f"no model tag {MODEL_TAG!r} at {MODEL_OFF_BOOT:#x} (the bootloader checks it at power-on: "
                     "\"Firmware Error!\")")
     if len(img) > limit:
-        errs.append(f"image is {len(img)} bytes; over {limit} would run past the end of MCU flash (0x08100000)"
-                    if limit >= APP_MAX else f"image is {len(img)} bytes; over {limit}")
+        errs.append(f"image is {len(img):,} bytes; exceeds the {limit:,}-byte limit")
     return errs
 
 
@@ -149,9 +153,12 @@ def stock_restore_image(img, marker=None, icons=None):
     return bytes(out)
 
 
-def pack(img, key=None, keyblock=None, pad=True):
+def pack(img, key=None, keyblock=None, pad=True, *, limit=APP_MAX):
     """Image -> BTF. Default: zero key and zero filler (see the module notes), padded with 0xFF to
     whole 1 KB blocks. Pass keyblock (and pad=False) to rebuild a stock file exactly."""
+    size = (len(img) + BLOCK - 1) // BLOCK * BLOCK if pad else len(img)
+    if size > limit:
+        raise ValueError(f"image is {size:,} bytes after packing; exceeds the {limit:,}-byte limit")
     if keyblock is None:
         keyblock = bytes(key or bytes(16)) + bytes(BLOCK - 16)
     if len(keyblock) != BLOCK:
@@ -209,7 +216,7 @@ def selftest(stock_dir=None):
                     (b"BJ90" + b"\xFF" * 12, b"BJ90" + b"\xFF" * 12), (b"UV85" + b"\x00" * 12, b"\xFF" * 16),
                     (b"ABCD" + b"\xFF" * 12, b"\xFF" * 16)):
         r = stock_restore_image(img, m)
-        back = unpack(pack(r))[0]
+        back = unpack(pack(r, limit=BOOT_MAX))[0]
         if (len(r) != MARKER_OFF + MARKER_PAGE or r[:len(img)] != img or back[:len(r)] != r
                 or r[MARKER_OFF:MARKER_OFF + 16] != want or r[MARKER_OFF + 16:].count(0xFF) != MARKER_PAGE - 16
                 or r[len(img):MARKER_OFF].count(0xFF) != MARKER_OFF - len(img) or check_image(r, BOOT_MAX)):
@@ -217,7 +224,7 @@ def selftest(stock_dir=None):
     if stock_restore_image(b"\x01" * (MARKER_OFF + MARKER_PAGE), uv) != b"\x01" * (MARKER_OFF + MARKER_PAGE):
         print("FAIL a stock image that already covers the page goes as it is"); fails += 1
     if check_image(img + b"\xFF" * (APP_MAX - len(img))) or not check_image(img + b"\xFF" * (APP_MAX + 1 - len(img))):
-        print("FAIL the 1,012 KB limit"); fails += 1
+        print("FAIL the configured application size limit"); fails += 1
     # BACKUP-12.3: stock's menu tiles go into the padding at 0x7D000; erased flash or code don't.
     tiles = bytearray()
     for t in range(24):
@@ -237,7 +244,7 @@ def selftest(stock_dir=None):
                 continue
             btf = open(os.path.join(root, f), "rb").read()
             img, kb = unpack(btf)
-            ok = pack(img, keyblock=kb, pad=False) == btf and not check_image(img, BOOT_MAX)
+            ok = pack(img, keyblock=kb, pad=False, limit=BOOT_MAX) == btf and not check_image(img, BOOT_MAX)
             dec = [x for x in files if x.endswith("_decrypted.bin")]
             if dec:   # published decrypted files keep the key block, and wrongly decrypt the last block
                 last = (-(-len(btf) // BLOCK) - 1) * BLOCK

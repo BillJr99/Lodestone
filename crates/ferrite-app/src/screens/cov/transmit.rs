@@ -7,7 +7,7 @@ use ferrite_core::freq::mhz;
 use ferrite_core::msg::TxLive;
 use ferrite_core::txplan::Refusal;
 
-const ALL: [Refusal; 18] = [
+const ALL: [Refusal; 19] = [
     Refusal::OutOfBand,
     Refusal::NotCalibrated,
     Refusal::RxOnlyChannel,
@@ -26,6 +26,7 @@ const ALL: [Refusal; 18] = [
     Refusal::PttAtBoot,
     Refusal::Hot,
     Refusal::Broadcast,
+    Refusal::Cable,
 ];
 
 fn refused(t: &mut T, why: Refusal) {
@@ -64,8 +65,8 @@ fn every_refusal_has_a_reason_and_maybe_a_fix() {
     t.shows("Which check failed:");
 }
 
-/// CAL-20.1 (issue #40): the lock names the check that failed, as About does: the MCU, a blank or invalid
-/// calibration, or one changed since Ferrite first read it (with how to use it as it is).
+/// CAL-20.1 (issue #40): the lock names the check that failed, as the calibration page does: the MCU, a blank or
+/// invalid calibration, or one changed since Ferrite first read it (with how to use it as it is).
 #[test]
 fn the_lock_names_its_check() {
     use ferrite_core::msg::CalState;
@@ -74,7 +75,7 @@ fn the_lock_names_its_check() {
     for (cal, text) in [
         (CalState::Blank, "the calibration is blank."),
         (CalState::Invalid, "a calibration value failed its check (Passed)."),
-        (CalState::CrcMismatch, "the calibration changed since Ferrite first read it."),
+        (CalState::CrcMismatch, "the calibration changed since Lodestone first read it."),
     ] {
         t.dev.selftest.cal = cal;
         t.app.screen = Screen::Home;
@@ -82,7 +83,7 @@ fn the_lock_names_its_check() {
         refused(&mut t, Refusal::Locked);
         t.shows(text);
     }
-    t.shows("OK on About uses it as it is, if it checks out:");
+    t.shows("OK on Calibration uses it as it is, if it checks out:");
     // CAL-20.4: which value, and the store not ready
     (t.dev.selftest.cal, t.dev.selftest.cal_fault, t.dev.selftest.cal_at) = (CalState::Invalid, ferrite_core::msg::CalFault::Windows, [0; 3]);
     t.app.screen = Screen::Home;
@@ -230,6 +231,38 @@ fn remote_key_up_shows_remote() {
     assert!(matches!(t.screen(), Screen::Transmit(_)), "{:?}", t.screen());
     t.shows("Remote");
     t.reads("hints \"PTT\" \"Stop remote\"");
+}
+
+/// TX-52: with Console connected over the cable, the radio's PTT is refused ("cable connected"), and a remote
+/// key-up over the link still keys, and so does PTT with Dry TX on; once the cable's session ends, PTT keys again.
+#[test]
+fn cable_link_blocks_the_radios_ptt() {
+    let mut t = T::ready();
+    t.app.set_cable_link(true);
+    t.ptt(true);
+    assert!(matches!(t.screen(), Screen::TxRefused(r) if r.why == Refusal::Cable), "{:?}", t.screen());
+    t.ptt(false);
+    assert_eq!(t.app.radio.keyed, None);
+    t.app.go_home();
+    let s = Sample::new();
+    let r = t.app.remote_key(0, 0, t.t, &s);
+    assert!(r.is_ok(), "{r:?}");
+    t.wait(100);
+    assert!(matches!(t.screen(), Screen::Transmit(_)), "{:?}", t.screen());
+    t.app.remote_unkey(crate::remote::RemoteEnd::Off, t.t, &s);
+    t.wait(100);
+    t.app.set_dry_tx(true);
+    t.app.go_home();
+    t.ptt(true);
+    assert!(matches!(t.screen(), Screen::Transmit(_)), "Dry TX keys with the cable: {:?}", t.screen());
+    t.ptt(false);
+    t.wait(100);
+    t.app.set_dry_tx(false);
+    t.app.set_cable_link(false);
+    t.app.go_home();
+    t.ptt(true);
+    assert!(matches!(t.screen(), Screen::Transmit(_)), "{:?}", t.screen());
+    t.ptt(false);
 }
 
 fn code(k: Key) -> u8 {
@@ -409,4 +442,18 @@ fn mic_row_names_the_mic_in_use() {
     assert!(t.texts().contains("Spk mic"));
     t.live.tx.mic_src = MIC_SRC_RADIO;
     assert!(t.texts().contains("Radio mic"));
+}
+
+/// APRS-15.3 (ferrite#431, from AxisRay's report and fix): while A transmits, C's row says what holds C (APRS mode,
+/// KISS), never the channel C had before.
+#[test]
+fn other_row_names_what_holds_c() {
+    let mut t = T::ready();
+    t.app.set.aprs_mode = true;
+    t.down(Key::Ptt(0), true);
+    t.live.tx = TxLive { keyed: true, slot: 0, mic: 35, ..TxLive::default() };
+    assert!(t.texts().contains("APRS mode"), "APRS mode on C: {}", t.texts());
+    t.app.set.kiss_port = 1;
+    assert!(t.texts().contains("KISS"), "KISS on C: {}", t.texts());
+    t.app.set.kiss_port = 0;
 }

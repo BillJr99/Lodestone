@@ -172,6 +172,19 @@ impl Ring {
         self.valid(&b, seq).then_some(b)
     }
 
+    /// INBOX-6.2: list filters need only the event source and read byte.
+    /// Check the sequence and magic here. A selected record still uses the full CRC-checked read.
+    pub(crate) fn event_head<N: Nor>(&self, f: &Flash<N>, i: u16) -> Option<(Src, bool)> {
+        let seq = self.seq(i)?;
+        let mut b = [0; BODY + 1];
+        f.read(self.addr(seq), &mut b).ok()?;
+        if u32_at(&b, 0) != seq || b[8..10] != MAGIC {
+            return None;
+        }
+        let src = Src::ALL[(b[BODY] as usize).min(Src::ALL.len() - 1)];
+        Some((src, b[READ] == 0xFF))
+    }
+
     /// The age of record `b` (INBOX-6.1).
     pub fn ago(&self, b: &[u8; REC as usize], c: Clock) -> u32 {
         c.ago(u32_at(b, 4), b[CLOCK] == 0, u32_at(b, 0) >= self.boot.get())

@@ -20,7 +20,7 @@ use crate::{Nor, Result};
 use ferrite_app::chan::{ZoneId, MAX_CHANNELS, MAX_ZONES, NO_ZONE, ZONE_CAP};
 use ferrite_app::data::Data;
 
-/// A key for "every channel" (the All view): not a zone, not "no zone", not Local.
+/// A key for "every channel" (the All view): not a zone and not "no zone".
 pub const ALL: ZoneId = 0xFFFD;
 /// A list no zone has, and a record with no channel.
 pub const FREE: ZoneId = 0xFFFC;
@@ -29,6 +29,10 @@ pub const ZCACHE: usize = 8;
 /// Words of the marked-zones bitmap.
 pub const DIRTY_WORDS: usize = (MAX_ZONES as usize).div_ceil(32);
 
+const MEMBERS_LEN: usize = ZONE_CAP as usize;
+const HIGH_LEN: usize = MEMBERS_LEN.div_ceil(2);
+const _: () = assert!(MAX_CHANNELS <= 1 << 12);
+
 /// One slot zone's channel numbers, in number order. `over`: the zone had more than [`ZONE_CAP`] (only "no zone"
 /// can), so the list isn't used and that zone pages through flash like any other.
 #[derive(Clone, Copy)]
@@ -36,22 +40,51 @@ pub struct Members {
     pub zone: ZoneId,
     pub n: u16,
     pub over: bool,
-    pub nums: [u16; ZONE_CAP as usize],
+    low: [u8; MEMBERS_LEN],
+    high: [u8; HIGH_LEN],
+}
+
+/// The upper 4 of a channel number's 12 bits, masked so an out-of-range number cannot reach the neighbouring slot's nibble.
+const fn high_nibble(num: u16) -> u8 {
+    ((num >> 8) as u8) & 0x0f
 }
 
 impl Members {
-    pub const EMPTY: Members = Members { zone: FREE, n: 0, over: false, nums: [0; ZONE_CAP as usize] };
+    pub const EMPTY: Members = Members { zone: FREE, n: 0, over: false, low: [0; MEMBERS_LEN], high: [0; HIGH_LEN] };
 
     /// An empty list for `zone`, built as all zeros and then given its zone: copied from [`Members::EMPTY`] it was a
-    /// 518-byte constant in slow flash (flash audit, Nov 1, 2026).
+    /// whole-list constant in slow flash (flash audit, Nov 1, 2026).
     pub fn empty(zone: ZoneId) -> Members {
-        let mut m = Members { zone: 0, n: 0, over: false, nums: [0; ZONE_CAP as usize] };
+        let mut m = Members { zone: 0, n: 0, over: false, low: [0; MEMBERS_LEN], high: [0; HIGH_LEN] };
         m.zone = zone;
         m
     }
 
+    fn number(&self, index: usize) -> u16 {
+        let shift = (index & 1) * 4;
+        u16::from(self.low[index]) | (u16::from((self.high[index / 2] >> shift) & 0x0f) << 8)
+    }
+
+    fn write_number(&mut self, index: usize, num: u16) {
+        debug_assert!(num < MAX_CHANNELS);
+        let shift = (index & 1) * 4;
+        self.low[index] = num as u8;
+        let high = &mut self.high[index / 2];
+        *high = (*high & !(0x0f << shift)) | (high_nibble(num) << shift);
+    }
+
     fn find(&self, num: u16) -> core::result::Result<usize, usize> {
-        self.nums[..self.n as usize].binary_search(&num)
+        let mut first = 0;
+        let mut end = self.n as usize;
+        while first < end {
+            let middle = first + (end - first) / 2;
+            match self.number(middle).cmp(&num) {
+                core::cmp::Ordering::Less => first = middle + 1,
+                core::cmp::Ordering::Greater => end = middle,
+                core::cmp::Ordering::Equal => return Ok(middle),
+            }
+        }
+        Err(first)
     }
 
     /// Whether it answers for `zone` now.
@@ -65,15 +98,19 @@ impl Members {
                 self.over = true;
                 return;
             }
-            self.nums.copy_within(i..self.n as usize, i + 1);
-            self.nums[i] = num;
+            for index in (i..self.n as usize).rev() {
+                self.write_number(index + 1, self.number(index));
+            }
+            self.write_number(i, num);
             self.n += 1;
         }
     }
 
     fn remove(&mut self, num: u16) {
         if let Ok(i) = self.find(num) {
-            self.nums.copy_within(i + 1..self.n as usize, i);
+            for index in i + 1..self.n as usize {
+                self.write_number(index - 1, self.number(index));
+            }
             self.n -= 1;
         }
     }
@@ -84,7 +121,7 @@ impl Members {
     }
 
     pub fn get(&self, i: u16) -> Option<u16> {
-        (i < self.n).then(|| self.nums[i as usize])
+        (i < self.n).then(|| self.number(i as usize))
     }
 }
 
@@ -447,11 +484,11 @@ mod tests {
         for n in [9, 2, 5, 2, 7] {
             l.insert(n);
         }
-        assert_eq!(&l.nums[..l.n as usize], &[2, 5, 7, 9]);
+        assert!((0..l.n).map(|i| l.get(i).unwrap()).eq([2, 5, 7, 9]));
         assert_eq!((l.pos(7), l.pos(8), l.get(0), l.get(4)), (Some(2), None, Some(2), None));
         l.remove(5);
         l.remove(6);
-        assert_eq!(&l.nums[..l.n as usize], &[2, 7, 9]);
+        assert!((0..l.n).map(|i| l.get(i).unwrap()).eq([2, 7, 9]));
         let mut full = Members { zone: NO_ZONE, ..Members::EMPTY };
         for n in 0..ZONE_CAP {
             full.insert(n * 2);
@@ -459,5 +496,50 @@ mod tests {
         assert!(!full.over && full.holds(NO_ZONE));
         full.insert(1);
         assert!(full.over && !full.holds(NO_ZONE));
+    }
+
+    #[test]
+    fn packed_numbers_round_trip_every_channel_on_both_nibbles() {
+        let mut members = Members::empty(3);
+        for num in 0..MAX_CHANNELS {
+            let neighbor = MAX_CHANNELS - 1 - num;
+            members.write_number(254, num);
+            members.write_number(255, neighbor);
+            assert_eq!((members.number(254), members.number(255)), (num, neighbor));
+            members.write_number(254, neighbor);
+            members.write_number(255, num);
+            assert_eq!((members.number(254), members.number(255)), (neighbor, num));
+        }
+    }
+
+    #[test]
+    fn high_nibble_is_masked_at_the_12_bit_boundary() {
+        assert_eq!((high_nibble(0), high_nibble(0xff), high_nibble(0x100)), (0, 0, 1));
+        assert_eq!((high_nibble(MAX_CHANNELS - 1), high_nibble(0xfff)), (0x0f, 0x0f));
+        // 0x1000 and above would spill into bit 4 without the mask.
+        assert_eq!((high_nibble(0x1000), high_nibble(0x1abc), high_nibble(u16::MAX)), (0, 0x0a, 0x0f));
+    }
+
+    #[test]
+    fn packed_list_moves_members_at_capacity() {
+        let mut members = Members::empty(3);
+        let first = MAX_CHANNELS - ZONE_CAP;
+        for num in (first..MAX_CHANNELS).rev() {
+            members.insert(num);
+        }
+        assert_eq!(members.n, ZONE_CAP);
+        members.insert(MAX_CHANNELS - 1);
+        assert!(members.holds(3));
+        assert_eq!(members.pos(MAX_CHANNELS - 1), Some(ZONE_CAP - 1));
+        members.remove(first + 1);
+        members.insert(0);
+        assert_eq!(members.get(0), Some(0));
+        assert_eq!(members.pos(first), Some(1));
+        assert_eq!(members.pos(first + 1), None);
+        for index in 2..ZONE_CAP {
+            assert_eq!(members.get(index), Some(first + index));
+        }
+        assert_eq!(members.get(ZONE_CAP), None);
+        assert_eq!(core::mem::size_of::<Members>(), 390);
     }
 }

@@ -14,7 +14,7 @@
 use super::activity::{mmss, Mode};
 use super::parts;
 use super::shared::*;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
 use crate::slot::{band_name, tone_text};
@@ -103,6 +103,8 @@ enum Check {
     Warn,
     Fail,
 }
+
+crate::screens::shared::mix_enum!(Check);
 
 /// XB-2's checks, in order, with their text; the first failure is why # refuses.
 fn checks(app: &App, batt: u8, out: &mut [(Check, Buf<40>); 4]) -> Option<usize> {
@@ -303,9 +305,10 @@ impl View for Crossband {
             (Key::Up, Short | Repeat) => app.screen = to(2),
             (Key::Down, Short | Repeat) => app.screen = to(3),
             (Key::Hash, Short) => {
-                // XB-20.2: remote keys start it as the radio's do (LINK-19's one exception to "never transmit")
-                let by = if app.remote_in { BY_REMOTE | app.rkeys_by() } else { BY_KEYS };
-                let _ = try_start(app, by);
+                // LINK-19: a remote key never starts it; # on the radio does (XB-20.2)
+                if !app.remote_tx_refused() {
+                    let _ = try_start(app, BY_KEYS);
+                }
             }
             (Key::Exit, Short) => app.back(),
             _ => {}
@@ -351,11 +354,11 @@ impl View for Crossband {
         }
     }
 
-    fn hints(self, app: &App) -> Hints {
+    fn hints(self, app: &App) -> HintList {
         if running(app) {
-            Hints::new(&[("Any key", "Stop"), ("SIDE1", "Listen")])
+            crate::hints!("Any key" "Stop", "SIDE1" "Listen").list()
         } else {
-            Hints::new(&[("Knob", "Change"), ("#", "Start"), ("BACK", "Back")])
+            crate::hints!("Knob" "Change", "#" "Start", "BACK" "Back").list()
         }
     }
 }
@@ -429,7 +432,7 @@ fn render_start(s: Crossband, app: &mut App, lcd: &mut impl Panel, batt: u8) {
         let slot = if side == 0 { c.side1 } else { c.side2 };
         let foc = s.cell == side;
         let f = app.slot(slot).freq();
-        if app.dirty(2 + side as usize, Mix::new().h(&slot).h(&foc).h(&f).any(app.slot(slot).cfg()).get()) {
+        if app.dirty(2 + side as usize, Mix::new().h(&slot).h(&foc).h(&f).h(app.slot(slot).cfg()).get()) {
             let mut label = Buf::<8>::new();
             let _ = uwrite!(label, "Side {}", side + 1);
             let mut last = Buf::<16>::new();
@@ -453,7 +456,7 @@ fn render_start(s: Crossband, app: &mut App, lcd: &mut impl Panel, batt: u8) {
     // XB-2's pre-flight checks, then the button.
     let mut out = [(Check::Ok, Buf::new()); 4];
     let fail = checks(app, batt, &mut out);
-    if app.dirty(10, Mix::new().any(&out).get()) {
+    if app.dirty(10, Mix::new().h(&out).get()) {
         ferrite_ui::canvas::banded(lcd, 6, 187, 228, 74, BG, |lcd| {
             lcd.fill_r(6, 187, 228, 74, 3, SURFACE);
             for (i, (k, t)) in out.iter().enumerate() {

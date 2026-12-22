@@ -35,17 +35,24 @@ struct Got {
     mode: Option<&'static str>,
     lines: Vec<(u16, Vec<u16>)>,
     end: Option<bool>,
+    /// Every start, and the lines each picture had when it ended (SSTV-2.5: a picked mode replaced has none).
+    starts: u32,
+    ended: Vec<(bool, usize)>,
+    since: usize,
 }
 
 impl Sink for Got {
     fn start(&mut self, mode: &'static Mode) {
         self.mode = Some(mode.name);
+        self.starts += 1;
+        self.since = self.lines.len();
     }
     fn line(&mut self, y: u16, px: &[u16; WIDTH]) {
         self.lines.push((y, px.to_vec()));
     }
     fn end(&mut self, complete: bool) {
         self.end = Some(complete);
+        self.ended.push((complete, self.lines.len() - self.since));
     }
 }
 
@@ -324,3 +331,163 @@ fn right_edge_clean() {
 }
 /// Under 10 in every mode with the guard (PD120 9.8); without it Robot 36 was 54.9, Scottie 15.9, PD90 15.2, PD120 20.
 const RIGHT_EDGE_MAX: f32 = 11.0;
+
+/// The encoder and a prefetching picture agree on rows through the shared helper, and PD120's logical
+/// 496 rows resample the full stored height (a 248-row store gives two output rows per stored row).
+#[test]
+fn pd120_source_rows_and_prefetch_agree() {
+    let m = &usstv::mode::PD120_MODE;
+    assert_eq!((m.logical_lines(), m.source_rows(0), m.source_rows(247)), (496, (0, 1), (494, 495)));
+    for stored in [248u16, 256, 240, 1] {
+        assert_eq!(m.map_row(0, stored), 0);
+        assert_eq!(m.map_row(495, stored), stored - 1);
+    }
+    assert_eq!((m.map_row(2, 248), m.map_row(3, 248), m.map_row(494, 248)), (1, 1, 247));
+    for other in usstv::mode::MODES.iter().filter(|o| o.vis != 95) {
+        assert_eq!(other.logical_lines(), other.lines, "{}", other.name);
+        assert_eq!(other.map_row(other.lines - 1, other.lines), other.lines - 1, "{}", other.name);
+    }
+    // Record every row the encoder asks for across the whole picture: exactly source_rows per frame.
+    struct Log(std::cell::RefCell<Vec<u16>>);
+    impl Picture for Log {
+        fn rgb(&mut self, _x: usize, y: usize) -> (u8, u8, u8) {
+            self.0.borrow_mut().push(y as u16);
+            (128, 128, 128)
+        }
+    }
+    let pic = Log(Default::default());
+    let mut pic = pic;
+    let mut e = Encoder::new(m, 24_000, 8000);
+    while e.next(&mut pic).is_some() {}
+    let asked = pic.0.into_inner();
+    let mut seen: Vec<u16> = Vec::new();
+    for y in asked {
+        if !seen.contains(&y) { seen.push(y); }
+    }
+    assert_eq!(seen, (0..496).collect::<Vec<u16>>(), "every logical row once in order, none repeated as a tail");
+}
+
+/// PD120 wire duration from the pinned segment table, and a 248-row stored gradient decoded top-dark to
+/// bottom-bright through the same map_row resampling the firmware picture cache uses.
+#[test]
+fn pd120_vis95_wire_duration_and_final_pair() {
+    let m = &usstv::mode::PD120_MODE;
+    assert_eq!(m.vis, 95);
+    assert_eq!(m.image_us(), 126_103_040 - 0); // 248 frames of 508,480 us, no lead
+    let e = Encoder::new(m, 24_000, 8000);
+    let secs = e.total_samples() as f64 / 24_000.0;
+    assert!((127.0..127.1).contains(&secs), "VIS plus picture is about 127 s: {secs}");
+    struct Stored;
+    impl Picture for Stored {
+        fn rgb(&mut self, _x: usize, y: usize) -> (u8, u8, u8) {
+            // a gradient plus stripes on odd stored pairs, so neighbouring pairs never look alike
+            let v = (y * 200 / 495) as u8 + if (y / 2) % 2 == 1 { 40 } else { 0 };
+            (v, v, v)
+        }
+    }
+    // The firmware path: a 248-row store read through map_row.
+    struct Mapped;
+    impl Picture for Mapped {
+        fn rgb(&mut self, x: usize, y: usize) -> (u8, u8, u8) {
+            let stored = usstv::mode::PD120_MODE.map_row(y as u16, 248) as usize;
+            Stored.rgb(x, stored * 2)
+        }
+    }
+    let mut e = Encoder::new(m, 24_000, 8000);
+    let mut audio = vec![0i16; 12_000];
+    while let Some(s) = e.next(&mut Mapped) {
+        audio.push(s);
+    }
+    audio.extend([0i16; 12_000]);
+    let mut d = Decoder::new(24_000);
+    let mut got = Got::default();
+    d.feed(&audio, &mut got);
+    assert_eq!((got.mode, got.end, got.lines.len()), (Some("PD120"), Some(true), 248));
+    let top = from565(got.lines[0].1[160]).0;
+    let mid = from565(got.lines[124].1[160]).0;
+    let bot = from565(got.lines[247].1[160]).0;
+    assert!(top < 40 && (90..=160).contains(&mid) && bot > 200, "full frame top to bottom: {top} {mid} {bot}");
+    assert_ne!(got.lines[246].1[160], got.lines[247].1[160], "the final pair is not a repeated tail");
+}
+
+/// SSTV-2.7: a slip mid-picture (37 ms of samples lost, as a receiver that dropped audio blocks), and a dropout
+/// (400 ms of silence, a fade or a squelch blink): the picture goes on to its end instead of stopping 12 frames
+/// later, with the lines after it in their places.
+#[test]
+fn keeps_going_after_a_slip() {
+    for &m in MODES.iter() {
+        for (what, cut, gap) in [("slip", 24 * 37, 0), ("dropout", 0, 24 * 400), ("two slips", 24 * 37, 24 * 23)] {
+            let audio = air(m, 24_000, 300.0, true);
+            let mid = audio.len() * 2 / 5;
+            let mut a: Vec<i16> = audio[..mid].to_vec();
+            a.extend(std::iter::repeat_n(0i16, gap));
+            a.extend_from_slice(&audio[mid + cut..]);
+            if what == "two slips" {
+                // a second cut, later
+                let at = a.len() * 7 / 10;
+                a.drain(at..at + 24 * 51);
+            }
+            let mut d = Decoder::new(24_000);
+            let mut got = Got::default();
+            d.feed(&a, &mut got);
+            let (mean, _) = score(m, &got);
+            let last = got.lines.iter().map(|l| l.0).max().unwrap_or(0);
+            println!("{:10} {what}: {} lines, the last {last}, mean error {mean:.1}, end {:?}", m.name, got.lines.len(), got.end);
+            // it reaches the bottom: no more than a few frames lost at each slip
+            assert!(last + 2 >= m.lines - 1, "{} {what}: stopped at line {last}", m.name);
+            assert!(got.lines.len() + 16 >= m.lines as usize, "{} {what}: {} lines", m.name, got.lines.len());
+            assert!(mean < 16.0, "{} {what}: mean {mean}", m.name);
+        }
+    }
+}
+
+/// SSTV-2.5 with a header: the mode picked by hand, then a sender that sends its VIS anyway (Bob LB5JJ, Dec 8,
+/// 2026: Scottie S1 picked stopped after 4-6 lines, Auto decoded it).
+#[test]
+fn forced_mode_then_vis() {
+    for &m in MODES.iter() {
+        let audio = air(m, 24_000, 300.0, true);
+        let mut d = Decoder::new(24_000);
+        let mut got = Got::default();
+        d.force(m, &mut got);
+        d.feed(&audio, &mut got);
+        let (mean, _) = score(m, &got);
+        let last = got.lines.iter().map(|l| l.0).max().unwrap_or(0);
+        println!("{:10} forced, then its VIS: {} lines, the last {last}, mean {mean:.1}, ends {:?}", m.name, got.lines.len(), got.ended);
+        // the picked mode's wait ends with no lines (no picture, no toast), then the header's picture whole
+        assert!(got.ended.iter().rev().skip(1).all(|&(_, n)| n == 0), "{}: {:?}", m.name, got.ended);
+        assert_eq!(got.ended.last(), Some(&(true, m.lines as usize)), "{}", m.name);
+        assert!(got.lines.len() + 4 >= m.lines as usize, "{}: {} lines", m.name, got.lines.len());
+        assert!(mean < 12.0, "{}: mean {mean}", m.name);
+    }
+}
+
+/// SSTV-2.5: a mode picked by hand on an open squelch: a receiver's noise, de-emphasized (mostly low pitches),
+/// gives no lines, and the picture after it comes in whole (black, Dec 8, 2026: 4-line pictures of nothing).
+#[test]
+fn picked_mode_ignores_open_squelch_noise() {
+    for &m in MODES.iter() {
+        for seed in 1..=4u32 {
+            // white noise through two one-pole low-passes near 300 Hz: an FM receiver's open squelch, de-emphasized
+            let mut nz = Noise(seed * 7919);
+            let (mut a, mut b) = (0.0f32, 0.0f32);
+            let k = 1.0 - (-2.0 * core::f32::consts::PI * 300.0 / 24_000.0).exp();
+            let mut audio: Vec<i16> = (0..24_000 * 4)
+                .map(|_| {
+                    a += k * (nz.next() * 30_000.0 - a);
+                    b += k * (a - b);
+                    (b * 3.0).clamp(-32767.0, 32767.0) as i16
+                })
+                .collect();
+            let n0 = audio.len();
+            audio.extend(air(m, 24_000, 300.0, true));
+            let mut d = Decoder::new(24_000);
+            let mut got = Got::default();
+            d.force(m, &mut got);
+            d.feed(&audio[..n0], &mut got);
+            assert_eq!(got.lines.len(), 0, "{} seed {seed}: lines from noise", m.name);
+            d.feed(&audio[n0..], &mut got);
+            assert_eq!(got.ended.last(), Some(&(true, m.lines as usize)), "{} seed {seed}: {:?}", m.name, got.ended);
+        }
+    }
+}

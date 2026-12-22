@@ -72,7 +72,7 @@ fn read(off: u32, buf: &mut [u8]) -> bool {
     part::read_body(&part::TEXT, off, buf)
 }
 
-/// Whether the pack is there to read (UPD-22: About and the self-test say when it isn't).
+/// Whether the pack is there to read. The Checks page and the terminal say when it isn't (UPD-22).
 pub fn present() -> bool {
     (cfg!(not(target_os = "none")) && !part::has_reader()) || part::ok(&part::TEXT)
 }

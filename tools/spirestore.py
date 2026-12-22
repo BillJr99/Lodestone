@@ -55,4 +55,5 @@ def main():
     print(f"{fixed} sectors restored, {same} already right")
 
 
-main()
+if __name__ == "__main__":
+    main()

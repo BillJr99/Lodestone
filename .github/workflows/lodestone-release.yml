@@ -1,0 +1,115 @@
+# Lodestone release: started by hand only (Actions tab "Run workflow", or `gh workflow run lodestone-release.yml`).
+# It never runs on a push, a tag, a pull request or a schedule. To publish from an existing tag, dispatch it on that
+# tag: `gh workflow run lodestone-release.yml --ref v<version> -f previous_companion_code=N` (the tag path below).
+# The usual way to release is offline on your own build host, so GitHub Actions minutes are not spent: see tools/lodestone/release.sh. This workflow runs the same build script.
+#
+# The phone app (Lodestone Companion) is signed with the project's key from both repository secrets
+# (LODESTONE_KEYSTORE_B64 and LODESTONE_SIGNING_PROPERTIES, made by tools/lodestone/signing-setup.sh push-ci, which
+# the owner runs). Signing fails closed: without both secrets the run stops instead of building unsigned.
+name: Lodestone release (on demand)
+
+on:
+  workflow_dispatch:
+    inputs:
+      previous_companion_code:
+        description: "versionCode from the previous published companion release (0 only for the first)"
+        type: string
+        required: true
+      run_tests:
+        description: "Run the host tests and lint before building (slower)"
+        type: boolean
+        default: false
+      publish:
+        description: "Publish a GitHub release v<LODESTONE_VERSION> (the tag must not exist yet)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check the tracked source
+        run: bash tools/lodestone/checks/run-all.sh source
+
+      - name: Previous companion build number
+        id: prevcode
+        env:
+          PREVIOUS_COMPANION_CODE: ${{ inputs.previous_companion_code }}
+        run: |
+          if [[ ! "$PREVIOUS_COMPANION_CODE" =~ ^(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Enter the previous published Companion APK's versionCode (0 only for the first release)."
+            exit 1
+          fi
+          echo "code=$PREVIOUS_COMPANION_CODE" >> "$GITHUB_OUTPUT"
+
+      - name: Signing key for the phone app
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.LODESTONE_KEYSTORE_B64 }}
+          SIGNING_PROPERTIES: ${{ secrets.LODESTONE_SIGNING_PROPERTIES }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/lodestone-signing"
+          chmod 700 "$RUNNER_TEMP/lodestone-signing"
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$SIGNING_PROPERTIES" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/lodestone-signing/lodestone-companion.jks"
+            printf '%s\n' "$SIGNING_PROPERTIES" > "$RUNNER_TEMP/lodestone-signing/signing.properties"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::No signing secrets (LODESTONE_KEYSTORE_B64 and LODESTONE_SIGNING_PROPERTIES): refusing to build an unsigned release."
+            exit 1
+          fi
+
+      - name: Build the build image
+        run: docker build -f tools/lodestone/Dockerfile.build -t lodestone-build .
+
+      - name: Build the release (images, phone app, install tools)
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          LODESTONE_PREVIOUS_COMPANION_CODE: ${{ steps.prevcode.outputs.code }}
+        run: |
+          args="--with-companion"
+          [ "${{ inputs.run_tests }}" = "true" ] || args="$args --skip-tests"
+          mounts=""
+          [ "$SIGNED" = "true" ] && mounts="-v $RUNNER_TEMP/lodestone-signing:/signing:ro"
+          docker run --rm -v "$PWD":/work $mounts -e COMPANION_SKIP_RELEASE_CHECK=1 -e LODESTONE_PREVIOUS_COMPANION_CODE -e LODESTONE_REQUIRE_SIGNED=1 lodestone-build bash tools/lodestone/release-build.sh $args
+          sudo chown -R "$(id -u):$(id -g)" dist target
+          rm -rf "$RUNNER_TEMP/lodestone-signing"
+
+      - name: Read the version
+        id: ver
+        run: echo "version=$(tr -d ' \n' < LODESTONE_VERSION)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lodestone-${{ steps.ver.outputs.version }}
+          path: dist/lodestone-${{ steps.ver.outputs.version }}/
+      - name: Verify Android tools for publishing
+        if: ${{ inputs.publish || startsWith(github.ref, 'refs/tags/') }}
+        run: |
+          tools="${ANDROID_HOME:?The runner needs an Android SDK}/build-tools/34.0.0"
+          if [ ! -x "$tools/apksigner" ] || [ ! -x "$tools/aapt" ]; then
+            sdkmanager --sdk_root="$ANDROID_HOME" --install 'build-tools;34.0.0'
+          fi
+          test -x "$tools/apksigner" && test -x "$tools/aapt"
+
+      - name: Publish the release
+        if: ${{ inputs.publish || startsWith(github.ref, 'refs/tags/') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/') }}
+          LODESTONE_PREVIOUS_COMPANION_CODE: ${{ steps.prevcode.outputs.code }}
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          if [ "$IS_TAG" = "true" ]; then
+            bash tools/lodestone/release.sh publish "dist/lodestone-${{ steps.ver.outputs.version }}" --from-tag
+          else
+            bash tools/lodestone/release.sh publish "dist/lodestone-${{ steps.ver.outputs.version }}"
+          fi

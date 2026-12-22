@@ -8,8 +8,7 @@
 //! From GPS: OK keeps the receiver's current fix as the fixed position (GPS-35), refused without one.
 
 use super::lists::grid;
-use super::shared::ARROWS_UD;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
 use crate::settings::COORD_FORMATS;
@@ -302,7 +301,7 @@ impl View for PosEntry {
 
     fn render(self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
         app.page(lcd, 0u8);
-        app.list_head(lcd, b"Fixed position", COORD_FORMATS[app.set.coord_fmt as usize % COORD_FORMATS.len()].as_bytes());
+        app.list_head(lcd, b"Fixed position", COORD_FORMATS.at(app.set.coord_fmt as usize % COORD_FORMATS.len()).as_bytes());
         for (i, label) in ROWS.iter().enumerate() {
             let mut v = Buf::<24>::new();
             row_text(app, self, i as u8, &mut v);
@@ -333,19 +332,19 @@ impl View for PosEntry {
         app.help_txt(lcd, 300 - 52, 48, note, b"MENU 0 6 9");
     }
 
-    fn hints(self, _: &App) -> Hints {
+    fn hints(self, _: &App) -> HintList {
         if self.row == 3 {
-            return Hints::new(&[(ARROWS_UD, "Row"), ("OK", "Type it"), ("#", "Clear")]);
+            return crate::hints!(UD "Row", "OK" "Type it", "#" "Clear").list();
         }
         if self.row == 4 {
-            return Hints::new(&[(ARROWS_UD, "Row"), ("OK", "Use fix")]);
+            return crate::hints!(UD "Row", "OK" "Use fix").list();
         }
         let star = match self.row {
             0 => "N/S",
             1 => "E/W",
             _ => "+/-",
         };
-        Hints::new(&[("0-9", "Type"), ("*", star), ("OK", "Save")])
+        HintList::new(&[("0-9", "Type"), ("*", star), ("OK", "Save")])
     }
 }
 

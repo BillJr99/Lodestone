@@ -35,6 +35,8 @@ impl Sample {
 
 /// Where the passes and samples are kept (RAM in the simulator and tests; the SPI flash in phase 2).
 pub trait TrackStore {
+    /// Update stored summaries when the satellite list changes.
+    fn refresh<S: SatSource + ?Sized>(&mut self, _src: &S, _now: Option<u32>) where Self: Sized {}
     fn passes(&self) -> u8;
     fn pass(&self, i: u8) -> Option<Pass>;
     /// Sample `k` of pass `i` (k = 0 at the rise; one every [`STEP_S`] past the set).
@@ -42,21 +44,60 @@ pub trait TrackStore {
     fn version(&self) -> u32;
 }
 
-/// No tracks (until Console writes some).
-pub struct NoTracks;
+/// One pass summary per satellite. No pointing samples are sent with a summary.
+#[derive(Default)]
+pub struct PhonePasses {
+    rows: [Pass; super::data::SATS],
+    len: u8,
+    source_version: Option<u32>,
+    version: u32,
+}
 
-impl TrackStore for NoTracks {
-    fn passes(&self) -> u8 {
-        0
+impl TrackStore for PhonePasses {
+    fn refresh<S: SatSource + ?Sized>(&mut self, src: &S, now: Option<u32>) {
+        let version = src.version();
+        if self.source_version != Some(version) {
+            self.len = 0;
+            for sat in 0..src.count().min(self.rows.len() as u8) {
+                let Some(record) = src.get(sat) else { continue };
+                let p = Pass { sat, ..record.phone_pass };
+                if p.dur == 0 {
+                    continue;
+                }
+                let rows = &mut self.rows[..self.len as usize];
+                let pos = rows.partition_point(|q| q.aos <= p.aos);
+                self.rows.copy_within(pos..self.len as usize, pos + 1);
+                self.rows[pos] = p;
+                self.len += 1;
+            }
+            self.source_version = Some(version);
+            self.version = self.version.wrapping_add(1);
+        }
+        if let Some(t) = now {
+            let mut kept = 0;
+            for i in 0..self.len as usize {
+                if self.rows[i].los() > t {
+                    self.rows[kept] = self.rows[i];
+                    kept += 1;
+                }
+            }
+            if kept != self.len as usize {
+                self.len = kept as u8;
+                self.version = self.version.wrapping_add(1);
+            }
+        }
     }
-    fn pass(&self, _i: u8) -> Option<Pass> {
-        None
+    fn passes(&self) -> u8 {
+        self.len
+    }
+    fn pass(&self, i: u8) -> Option<Pass> {
+        self.rows[..self.len as usize].get(i as usize).copied()
     }
     fn sample(&self, _i: u8, _k: u16) -> Option<Sample> {
         None
     }
     fn version(&self) -> u32 {
-        0
+        self.version
     }
 }
 
@@ -72,7 +113,7 @@ fn cubic(a: f32, b: f32, c: f32, d: f32, x: f32) -> f32 {
 
 /// Where a satellite is at `t` during pass `i` of a store, interpolated.
 #[inline(never)]
-pub fn look_at(st: &dyn TrackStore, i: u8, t: u32) -> Option<Look> {
+pub fn look_at<T: TrackStore + ?Sized>(st: &T, i: u8, t: u32) -> Option<Look> {
     let p = st.pass(i)?;
     if t < p.aos.saturating_sub(STEP_S) {
         return None;
@@ -84,8 +125,8 @@ pub fn look_at(st: &dyn TrackStore, i: u8, t: u32) -> Option<Look> {
         return None;
     }
     let x = (off % STEP_S) as f32 / STEP_S as f32;
-    let get = |j: i32| st.sample(i, j.clamp(0, n as i32 - 1) as u16).unwrap_or_default();
-    let (a, b, c, d) = (get(k as i32 - 1), get(k as i32), get(k as i32 + 1), get(k as i32 + 2));
+    let get = |j: i32| st.sample(i, j.clamp(0, n as i32 - 1) as u16);
+    let (a, b, c, d) = (get(k as i32 - 1)?, get(k as i32)?, get(k as i32 + 1)?, get(k as i32 + 2)?);
     // azimuth unwrapped around b's
     let un = |v: f32| {
         let d = v - b.az();
@@ -147,10 +188,11 @@ impl<S: SatSource, T: TrackStore> SatData for Tracks<S, T> {
     }
     fn look(&self, sat: u8, t: u32) -> Option<Look> {
         // the pass of that satellite around t (a sample before the rise to a sample after the set)
-        let i = (0..self.store.passes()).find(|&i| self.store.pass(i).is_some_and(|p| p.sat == sat && t + STEP_S >= p.aos && t < p.los() + STEP_S))?;
+        let i = (0..self.store.passes()).find(|&i| self.store.pass(i).is_some_and(|p| p.sat == sat && t.saturating_add(STEP_S) >= p.aos && t < p.los() + STEP_S))?;
         look_at(&self.store, i, t)
     }
     fn tick(&mut self, now: Option<u32>, _obs: Option<Observer>, _open: bool, _budget: u32) {
+        self.store.refresh(&self.src, now);
         self.now = now;
         if let (Some(a), Some(t)) = (self.alarm, now) {
             if t >= a.los() {
@@ -234,14 +276,20 @@ impl<const P: usize, const N: usize> TrackStore for RamTracks<P, N> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "sat-predict")]
     use super::super::data::Live;
-    use super::super::{tle, List};
+    #[cfg(feature = "sat-predict")]
+    use super::super::tle;
+    #[cfg(feature = "sat-predict")]
+    use super::super::List;
     use super::*;
 
+    #[cfg(feature = "sat-predict")]
     const ISS: (&[u8], &[u8]) = (
         b"1 25544U 98067A   26304.75703384  .00006360  00000+0  12291-3 0  9994",
         b"2 25544  51.6332 344.2755 0007028 332.5119  27.5497 15.49131714592920",
     );
+    #[cfg(feature = "sat-predict")]
     const SO50: (&[u8], &[u8]) = (
         b"1 27607U 02058C   26304.82911449  .00000904  00000+0  12403-3 0  9995",
         b"2 27607  64.5527  66.1378 0068979 237.1936 122.2515 14.83296838284727",
@@ -249,6 +297,7 @@ mod tests {
 
     /// SAT-4, SAT-15: tracks every 15 s, interpolated, against the propagator every second of every pass: within SAT-4's
     /// limits (pointing 0.5°, Doppler 100 Hz at 437.8 MHz).
+    #[cfg(feature = "sat-predict")]
     #[test]
     fn interpolated_tracks_match_the_propagator() {
         let sats = [ISS, SO50].map(|(a, b)| Sat { el: tle::parse(a, b).unwrap(), ..Default::default() });
@@ -280,6 +329,7 @@ mod tests {
         assert!(worst_deg < 0.5 && worst_hz < 100.0);
     }
 
+    #[cfg(feature = "sat-predict")]
     fn sqrt2(a: f32, b: f32) -> f32 {
         super::super::fmath::sqrt(a * a + b * b)
     }
@@ -291,4 +341,15 @@ mod tests {
         assert!((s.az() - 212.3).abs() < 0.06 && (s.el() - 61.2).abs() < 0.11 && (s.rate() + 6.85).abs() < 0.005);
         assert_eq!(Sample::new(&Look { az: 400.0, el: -9.0, range: 0.0, rate: 99.0 }).0 >> 21, 2047);
     }
+}
+
+/// Keep the source and store concrete so the firmware stack analyzer can follow both calls.
+#[test]
+fn phone_pass_calls_keep_concrete_types() {
+    use super::NoSats;
+    let refresh: fn(&mut PhonePasses, &NoSats, Option<u32>) = PhonePasses::refresh;
+    let lookup: fn(&PhonePasses, u8, u32) -> Option<Look> = look_at;
+    let mut passes = PhonePasses::default();
+    refresh(&mut passes, &NoSats, Some(1));
+    assert!(lookup(&passes, 0, 1).is_none());
 }

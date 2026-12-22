@@ -24,8 +24,6 @@ pub enum Mode {
     Xb,
     /// Satellite mode (SAT-1): both chips, the downlink tuned.
     Sat,
-    /// ACARS (ACARS-11): the VHF chip on the chosen frequency, for the decoder.
-    Acars,
 }
 
 /// One remembered hit: what (a frequency, or a tone word), when it was last heard and when that stop began
@@ -104,8 +102,6 @@ pub struct RadioUi {
     /// frequency being typed, as a number (the screen state holds its length and point).
     pub hf_tuned_at: u32,
     pub hf_counted: bool,
-    /// HF-12: when SIDE2 last changed the mode (its row shows a moment); 0 none.
-    pub hf_pick_at: u32,
     /// A seek (hold 3 or 1) is running: the receiver's frequency is taken as it lands.
     pub hf_seeking: bool,
     pub hf_entry: u32,
@@ -134,16 +130,16 @@ pub struct RadioUi {
     /// MODE-3: when the lease on the running mode was last renewed, and the Radio task's count of modes it
     /// stopped itself as last seen.
     pub lease_at: u32,
-    /// ACARS-11: the frequency last sent to the Radio task (0: none), and ACARS-11.1's bench override (0: none).
-    pub acars_sent: Freq10,
-    pub acars_test: Freq10,
     pub lease_drops: u8,
+    pub relay_held: u8,
     /// BCR-22: the slot playing broadcast FM, and the slots in the broadcast band as last seen (one coming in
     /// takes the broadcast).
     pub bcast: Option<u8>,
     pub bcast_in: u8,
-    /// BCR-5: when the broadcast slot took the broadcast, for the sleep timer.
+    /// BCR-5: when the broadcast slot last started playing (took the broadcast, \* unmuted it, or the sleep
+    /// timer was set), for the sleep timer; and the sleep timer setting as last seen.
     pub bcast_since: u32,
+    pub sleep_seen: u8,
     /// BCR-4: the mute mask the Radio task was last sent ([`App::send_mute`]).
     pub mute_sent: u8,
     /// The broadcast plays on the SI4732: in [`Mode::Fm`] (the FM screen, or a broadcast slot), or beside home's
@@ -177,14 +173,12 @@ impl RadioUi {
             seen_freq: None,
             freq_at: 0,
             lease_at: 0,
-            acars_sent: 0,
-            acars_test: 0,
             lease_drops: 0,
+            relay_held: 0,
             zones: 0,
             act: [0; SLOTS],
             act_bucket: 0,
             hf_tuned_at: 0,
-            hf_pick_at: 0,
             hf_counted: false,
             hf_seeking: false,
             hf_entry: 0,
@@ -194,6 +188,7 @@ impl RadioUi {
             want_seen: 0,
             bcast: None,
             bcast_since: 0,
+            sleep_seen: 0,
             mute_sent: 0,
             bcast_in: 0,
             fm_on: false,
@@ -286,9 +281,6 @@ impl App {
                 Screen::Hf(_) | Screen::Crossband(_) | Screen::Sat(_) if self.low_power() => continue, // PWR-24.4 (ferrite#133)
                 Screen::Hf(_) => Mode::Hf,
                 Screen::Sat(_) => Mode::Sat,
-                // ACARS-11: receive only; not in Low Power Mode (PWR-24.4: the capture runs throughout)
-                Screen::Acars(_) if self.low_power() => continue,
-                Screen::Acars(_) => Mode::Acars,
                 Screen::Crossband(_) if self.radio.xb_on => Mode::Xb,
                 _ => continue,
             });
@@ -383,15 +375,6 @@ impl App {
             }
             self.radio.lease_at = self.now;
         }
-        // ACARS-3, ACARS-11: ◀▶ picked another frequency: retuned (it renews the lease too)
-        if self.radio.mode == Mode::Acars {
-            let f = self.acars_freq();
-            if f != self.radio.acars_sent {
-                self.radio.acars_sent = f;
-                self.out.push(RadioCmd::AcarsRx(f));
-                self.radio.lease_at = self.now;
-            }
-        }
         if fm && !self.radio.fm_on {
             let f = self.fm_freq();
             (self.radio.fm_on, self.radio.fm_sent, self.radio.fm_seek_at) = (true, f, None);
@@ -429,11 +412,6 @@ impl App {
             Mode::Fm => {} // the broadcast's start is the reconciler's (MODE-5)
             Mode::Hf => super::hf::send(self),
             Mode::Sat => self.sat_start(),
-            Mode::Acars => {
-                let f = self.acars_freq();
-                self.radio.acars_sent = f;
-                self.out.push(RadioCmd::AcarsRx(f));
-            }
             Mode::Xb => {
                 super::xb::send_start(self);
                 self.radio.xb_log = Some(super::xb::XbLog { on: true, by: self.radio.xb_by, why: 0 }); // XB-20.6
@@ -460,10 +438,6 @@ impl App {
             Mode::Fm => {} // the broadcast's stop is the reconciler's (MODE-5)
             Mode::Hf => self.out.push(RadioCmd::Hf { freq: self.set.hf.freq, mode: self.set.hf.mode, on: false }),
             Mode::Sat => self.out.push(RadioCmd::SatRx(0)),
-            Mode::Acars => {
-                self.radio.acars_sent = 0;
-                self.out.push(RadioCmd::AcarsRx(0));
-            }
             Mode::Xb => {
                 self.out.push(RadioCmd::Crossband(None));
                 if self.radio.xb_by & super::xb::LISTEN != 0 {
@@ -510,6 +484,10 @@ impl App {
         if live.lease_drops != self.radio.lease_drops {
             self.radio.lease_drops = live.lease_drops;
             (self.radio.mode, self.radio.fm_on) = (Mode::Off, false);
+        }
+        if live.relay_held != self.radio.relay_held {
+            self.radio.relay_held = live.relay_held;
+            self.show_toast(b"Relay", b"wait a moment, then retune", false);
         }
         if self.radio.keyed.is_none() {
             self.radio.dtmf_seen = live.tx.dtmf_sent;

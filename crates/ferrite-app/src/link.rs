@@ -30,6 +30,8 @@ use ferrite_ui::text::Buf;
 /// The longest record a `WRITE` assembles: the settings alone (the store's 1 KB record adds the slots; a test checks
 /// their real length against it).
 pub const RECORD_MAX: usize = 512;
+/// Internal assembler tag. No ordinary WRITE record kind uses this value.
+const ASSEMBLING_NEARBY: u8 = 0xff;
 /// A port stays in link mode this long after its last frame (TERM-2), then the first bytes decide again.
 pub const ACTIVE_MS: u32 = 10_000;
 /// A write session with no frame for this long ends by itself (its progress screen closes).
@@ -96,6 +98,16 @@ pub struct Session {
     audio_seq: u16,
     /// LINK-73: the SSB patch this session began writing (`SSB_WRITE` `BEGIN`): its length and hash, until `FINISH`.
     ssb: Option<ferrite_core::ssb::Patch>,
+}
+
+#[derive(Clone, Copy)]
+struct NearbyPending {
+    at: u32,
+    token: u16,
+    seq: u8,
+    submitted: bool,
+    disconnected: bool,
+    terminal: Option<Status>,
 }
 
 /// A `WRITE_MANY` under way (LINK-41): its records wait in `asm` (what's after the `what` byte), applied one a
@@ -190,12 +202,16 @@ impl Session {
         self.lz = false; // LINK-51: the shared block goes back
         self.audio = 0; // LINK-13.5: listening ends with the connection
         self.ssb = None; // LINK-73: a patch half sent is begun again
+        if let Some(mut pending) = self.nearby_pending() {
+            pending.disconnected = true; // if submitted, retain the Radio lease until Storage settles
+            self.set_nearby_pending(pending);
+        }
         self.unsubscribe(); // LINK-46: events end with the connection
     }
 
     /// A write is under way: a write session (`BEGIN` .. `END`) or a record half assembled (LINK-28).
     pub fn writing(&self) -> bool {
-        self.session || self.asm_len > 0 || self.many.is_some()
+        self.session || self.asm_len > 0 || self.many.is_some() || self.has_nearby()
     }
 
     /// LINK-28: the other port's session is mid-write (set by [`crate::ports::Ports`] before each poll).
@@ -211,7 +227,7 @@ impl Session {
 
     /// Takes another byte now: false while a whole frame waits for its answer.
     pub fn ready(&self) -> bool {
-        !self.have
+        !self.have && !self.has_nearby()
     }
 
     /// A byte from the port. A 0x00 ends a frame (an empty one is only a sync), and claims the port for the link
@@ -311,6 +327,11 @@ impl Session {
         if let Some(by) = self.closed.take() {
             app.remote_session_closed(by, now, store);
         }
+
+        if self.has_nearby() {
+            self.nearby_progress(app, store, dev, live, now, out);
+            return;
+        }
         // `KEY` never waits for the store, nor for room for the largest answer: its answers are a few bytes, and on
         // the cable they wait in the send ring while keyed (TX-43), so keepalives must still be handled then.
         if self.have {
@@ -353,7 +374,7 @@ impl Session {
                 p[..pl].copy_from_slice(f.payload);
                 (self.last, self.seen) = (now, true);
                 if transfer(ty, &p[..pl]) && self.authorised(app) {
-                    app.link_transfer(now); // DISP-30: the LED flashes
+                    app.link_transfer(now); // DISP-30
                 }
                 if ty == msg::STREAM {
                     // LINK-50: its first frame now; the rest as the port has room (the top of `poll`)
@@ -381,6 +402,13 @@ impl Session {
                     self.stream_frame(app, store, dev, live, out);
                     return;
                 }
+                if ty == msg::NEARBY && p[..pl].first() == Some(&wire::nearby::APPLY) {
+                    let status = self.nearby_start(app, store, dev, live, now, seq, &p[..pl]);
+                    if !self.has_nearby() {
+                        self.send(ty, seq, &[status as u8], out);
+                    }
+                    return;
+                }
                 let len = self.handle(app, store, dev, live, now, ty, &p[..pl], &mut ans);
                 if ty == msg::STOCK_RESTORE && ans[0] == Status::Ok as u8 {
                     self.restore = Some(seq); // the caller answers (BACKUP-7)
@@ -403,6 +431,138 @@ impl Session {
             }
         };
         self.send(ty, seq, &ans[..len], out);
+    }
+
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn nearby_start<S: ChannelStore>(&mut self, app: &mut App, store: &S, device: &Device, live: &LiveAll,
+        now: u32, seq: u8, p: &[u8],
+    ) -> Status {
+        if !self.authorised(app) {
+            return Status::NotAuthorised;
+        }
+        if self.other_writing || self.writing() || device.nearby_lease != 0 || store.data().busy() {
+            return Status::Busy;
+        }
+        let Some((generation, index, expected, replacement)) = nearby_apply_args(p) else {
+            return Status::BadArg;
+        };
+        if !nearby_writable(app, device) || self.nearby_cat(app) || !nearby_target(app, store, live, generation, index)
+            || store.nearby_raw(index).as_ref() != Some(&expected)
+        {
+            return Status::Refused;
+        }
+        let token = nearby_token(now, self.by);
+        self.asm[..p.len()].copy_from_slice(p);
+        self.asm_len = p.len() as u16;
+        self.set_nearby_pending(NearbyPending {
+            at: now, token, seq, submitted: false, disconnected: false, terminal: None,
+        });
+        app.nearby_cmd(ferrite_core::msg::RadioCmd::NearbyCheck { freq: replacement.tx, token });
+        Status::Ok
+    }
+
+    fn nearby_cat(&self, app: &App) -> bool {
+        matches!((self.by, app.cat_port()),
+            (crate::remote::BY_CABLE, crate::cat::CatPort::Cable) | (crate::remote::BY_BT, crate::cat::CatPort::Bt))
+    }
+
+    #[inline(never)]
+    fn nearby_progress<S: ChannelStore>(&mut self, app: &mut App, store: &S, device: &Device,
+        live: &LiveAll, now: u32, out: &mut dyn Sink,
+    ) {
+        let Some(mut operation) = self.nearby_pending() else { return };
+        let owner = device.nearby_lease as u16 == operation.token;
+        let granted = owner && device.nearby_lease & wire::nearby::LEASE_GRANTED != 0;
+        if let Some(status) = operation.terminal {
+            if owner {
+                if now.wrapping_sub(operation.at) >= 100 {
+                    app.nearby_cmd(ferrite_core::msg::RadioCmd::NearbyRelease(operation.token));
+                    self.set_nearby_pending(NearbyPending { at: now, ..operation });
+                }
+            } else if operation.disconnected || out.room() >= MAX_WIRE {
+                if !operation.disconnected {
+                    self.send(msg::NEARBY, operation.seq, &[status as u8], out);
+                }
+                self.asm_key = (0, 0, 0);
+                self.asm_len = 0;
+            }
+            return;
+        }
+        let Some((generation, index, expected, replacement)) = nearby_apply_args(&self.asm[..self.asm_len as usize]) else {
+            self.set_nearby_pending(NearbyPending { terminal: Some(Status::BadArg), ..operation });
+            return;
+        };
+        if operation.submitted {
+            if store.data().busy() {
+                return; // keep the lease on errors and disconnect until the commit has settled
+            }
+            operation.terminal = Some(if store.nearby_applied_ok()
+                && store.get(index).and_then(crate::nearby::NearbyRecord::from_channel) == Some(replacement)
+            {
+                Status::Ok
+            } else {
+                Status::Refused
+            });
+        } else if granted && self.authorised(app) && nearby_writable(app, device) && !operation.disconnected
+            && !self.nearby_cat(app) && nearby_target(app, store, live, generation, index)
+        {
+            if !store.nearby_apply(generation, index, expected, replacement) {
+                operation.terminal = Some(Status::Refused);
+            } else {
+                operation.submitted = true;
+            }
+        } else if owner || operation.disconnected || now.wrapping_sub(operation.at) >= 1_000 {
+            // FIFO cancellation also covers a check the Radio owner has not consumed yet.
+            app.nearby_cmd(ferrite_core::msg::RadioCmd::NearbyRelease(operation.token));
+            operation.terminal = Some(Status::Refused);
+        }
+        if operation.terminal.is_some() && owner {
+            app.nearby_cmd(ferrite_core::msg::RadioCmd::NearbyRelease(operation.token));
+            operation.at = now;
+        }
+        self.set_nearby_pending(operation);
+    }
+
+    fn has_nearby(&self) -> bool {
+        self.asm_key.0 == ASSEMBLING_NEARBY && self.asm_len != 0
+    }
+
+    // Nearby cannot overlap a segmented Link write. Its state fits beside the request in the existing assembly area.
+    fn nearby_pending(&self) -> Option<NearbyPending> {
+        if !self.has_nearby() { return None; }
+        let at = self.asm_len as usize;
+        let header = &self.asm[at..at + 9];
+        Some(NearbyPending {
+            at: u32::from_le_bytes(header[..4].try_into().ok()?),
+            token: le16(&header[4..6]),
+            seq: header[6],
+            submitted: header[7] & 1 != 0,
+            disconnected: header[7] & 2 != 0,
+            terminal: match header[8] {
+                1 => Some(Status::Ok),
+                2 => Some(Status::Refused),
+                3 => Some(Status::BadArg),
+                _ => None,
+            },
+        })
+    }
+
+    fn set_nearby_pending(&mut self, pending: NearbyPending) {
+        let at = self.asm_len as usize;
+        let header = &mut self.asm[at..at + 9];
+        header[..4].copy_from_slice(&pending.at.to_le_bytes());
+        header[4..6].copy_from_slice(&pending.token.to_le_bytes());
+        header[6] = pending.seq;
+        header[7] = pending.submitted as u8 | (pending.disconnected as u8) << 1;
+        header[8] = match pending.terminal {
+            None => 0,
+            Some(Status::Ok) => 1,
+            Some(Status::BadArg) => 3,
+            _ => 2,
+        };
+        self.asm_key = (ASSEMBLING_NEARBY, 0, 0);
     }
 
     /// The answer out, and the port takes the next frame.
@@ -483,7 +643,7 @@ impl Session {
     /// A `WRITE_MANY`'s next record (LINK-41), and its answer once the last is applied or one is refused.
     fn many_poll<S: ChannelStore>(&mut self, app: &mut App, store: &S, now: u32, out: &mut dyn Sink) {
         self.last = now;
-        app.link_transfer(now); // DISP-30: a long `WRITE_MANY` keeps the LED flashing
+        app.link_transfer(now); // DISP-30: a long `WRITE_MANY` stays a transfer
         let seq = self.many.map_or(0, |m| m.seq);
         let mut ans = [0u8; MAX_PAYLOAD];
         while write_room(app, store, self.many.map_or(0, |m| m.what)) {
@@ -566,6 +726,7 @@ impl Session {
             // LINK-8, LINK-73: either port (past AUTH above), not while the other port writes
             msg::SSB_WRITE if self.other_writing && p.first() != Some(&ferrite_core::link::ssb::CHECK) => Status::Busy,
             msg::SSB_WRITE => self.ssb_write(st, p, &mut o),
+            msg::NEARBY => nearby_read(app, st, dev, p, &mut o),
             msg::REBOOT if app.radio.keyed.is_some() || live.tx.keyed => Status::Busy, // LINK-24.3: a data key-up too
             msg::REBOOT => {
                 self.reboot = true;
@@ -573,7 +734,8 @@ impl Session {
             }
             // BACKUP-7, LINK-8: the cable only, never while transmitting or while the other port writes; only `START`
             // here (the rest go to the restore the caller runs once this is accepted).
-            msg::STOCK_RESTORE if self.by != crate::remote::BY_CABLE => Status::Refused,
+            msg::STOCK_RESTORE if self.by != crate::remote::BY_CABLE
+                || st.nearby_ownership() != crate::nearby::NearbyOwnership::Free => Status::Refused,
             msg::STOCK_RESTORE if app.radio.keyed.is_some() || live.tx.keyed || self.other_writing => Status::Busy,
             msg::STOCK_RESTORE if p != [ferrite_core::restore::START] => Status::BadArg,
             msg::STOCK_RESTORE => Status::Ok,
@@ -590,6 +752,7 @@ impl Session {
             // (LINK-30, as every request)
             msg::PHONE_POS => phone_pos(st, p, &mut o), // LINK-72
             msg::BEACON if !p.is_empty() => Status::BadArg,
+            msg::BEACON if !app.set.remote_keys => Status::Refused,
             msg::BEACON => match crate::screens::opts::send_beacon(app, st) {
                 Ok(()) => Status::Ok,
                 Err((_, why)) => {
@@ -769,11 +932,11 @@ impl Session {
                 }
                 let want = ferrite_core::ssb::Patch { len, sha: sha.try_into().unwrap() };
                 if want.sha != ferrite_core::ssb::KNOWN_SHA256 {
-                    o.put(b"ssb: not the stock patch Ferrite knows");
+                    o.put(b"ssb: not the stock patch Lodestone knows");
                     return Status::Invalid;
                 }
                 if d.layout_found() != 0 {
-                    o.put(b"ssb: finish the update in Ferrite Console first");
+                    o.put(b"ssb: finish the update in the web app first");
                     return Status::Invalid;
                 }
                 if d.ssb() == Some(want) {
@@ -814,7 +977,7 @@ impl Session {
     fn hello<S: ChannelStore>(&mut self, app: &App, st: &S, dev: &Device, p: &[u8], o: &mut Out) -> Status {
         self.hellos = self.hellos.wrapping_add(1);
         // LINK-51: the first reserved byte's bit 0 asks for compression; granted while the shared block is free
-        self.lz = p.get(1).is_some_and(|b| b & 1 != 0) && self.lz_free;
+        self.lz = !cfg!(feature = "compact-link") && p.get(1).is_some_and(|b| b & 1 != 0) && self.lz_free;
         self.audio = 0; // LINK-13.5: listening ends with the session
         o.put(&[PROTOCOL, MAX_PAYLOAD as u8, self.authorised(app) as u8]);
         o.text(VERSION.as_bytes());
@@ -824,7 +987,7 @@ impl Session {
         let lz = if self.lz { caps::LZ } else { 0 };
         let audio = if self.by == crate::remote::BY_CABLE { caps::AUDIO } else { 0 };
         let cmds = if cfg!(feature = "line-cmds") { caps::LINE_CMDS } else { 0 };
-        o.put(&[lz | audio | cmds]);
+        o.put(&[lz | audio | cmds | caps::DIGI]);
         layouts(st, o); // LINK-62
         o.put(&lists_gen(st).to_le_bytes()); // LINK-71
         Status::Ok
@@ -877,7 +1040,7 @@ impl Session {
         }
         let (w, idx, off, total) = (p[0], le16(&p[1..]), le16(&p[3..]), le16(&p[5..]));
         let data = &p[7..];
-        if total as usize > RECORD_MAX || off as usize + data.len() > total as usize {
+        if w == ASSEMBLING_NEARBY || total as usize > RECORD_MAX || off as usize + data.len() > total as usize {
             return Status::BadArg;
         }
         if off == 0 {
@@ -896,6 +1059,7 @@ impl Session {
         let s = match w {
             what::SETTINGS if idx == 0 => apply_settings(app, rec),
             what::APRS if idx == 0 => sub::aprs_apply(app, rec, o), // LINK-43
+            what::APRS if idx == 1 => sub::digi_apply(app, rec, o),
             what::RADIO if idx == 0 => radio_apply(app, rec), // LINK-66
             _ => Status::Refused,
         };
@@ -1068,11 +1232,14 @@ impl Out<'_> {
 fn key<S: ChannelStore>(app: &mut App, st: &S, by: u8, now: u32, p: &[u8], o: &mut Out) -> Status {
     use crate::remote::{KeyRefusal, Press};
     use ferrite_core::link::key as k;
+    let off = !app.set.remote_keys; // Remote keys (0 9 2 5): off refuses keypad and knob; PTT has its own gate
     let res = match (p.first().copied(), p.get(1).copied(), p.len()) {
         (Some(c), Some(a), 2) if c <= k::LAST_CODE => match Press::of(a) {
+            Some(_) if off => return Status::Refused,
             Some(how) => keypad(app, st, |app| app.remote_press(c, how, by, now, st)),
             None => Err(KeyRefusal::Invalid("")),
         },
+        (Some(k::KNOB), Some(_), 2) if off => return Status::Refused,
         (Some(k::KNOB), Some(n), 2) => keypad(app, st, |app| app.remote_knob(n as i8, now, st)),
         (Some(k::PTT), ..) => return remote_ptt(app, st, by, now, p, o),
         _ => return Status::BadArg,
@@ -1108,6 +1275,7 @@ fn remote_ptt<S: ChannelStore>(app: &mut App, st: &S, by: u8, now: u32, p: &[u8]
             app.remote_unkey(RemoteEnd::Off, now, st);
             return Status::Ok;
         }
+        Some(Ptt::On(_) | Ptt::Alive) if !app.set.remote_keys => return Status::Refused,
         Some(Ptt::On(slot)) => app.remote_key(slot, by, now, st).map(|s| o.put(&[s])),
         Some(Ptt::Alive) => app.remote_keepalive(by, now),
     };
@@ -1230,6 +1398,7 @@ fn info<S: ChannelStore>(app: &App, st: &S, dev: &Device, o: &mut Out) -> Status
     o.put(&[build_byte(app, dev)]); // LINK-35, TX-48, SELF-5.1
     o.put(&ferrite_core::uid::bytes(dev.selftest.uid)); // LINK-35.1: the unique ID, zeros until read
     layouts(st, o); // LINK-62
+    o.put(&[if app.set.remote_keys { ferrite_core::link::INFO_FLAG_REMOTE_KEYS } else { 0 }]); // flags
     Status::Ok
 }
 
@@ -1273,6 +1442,71 @@ fn layouts<S: ChannelStore>(st: &S, o: &mut Out) {
 
 fn le32(b: &[u8]) -> u32 {
     u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+}
+
+const fn nearby_token(now: u32, port: u8) -> u16 {
+    ((now as u16) << 2) | (port as u16 + 1)
+}
+
+fn nearby_apply_args(p: &[u8]) -> Option<(u32, u16, [u8; wire::nearby::RAW_LEN], crate::nearby::NearbyRecord)> {
+    let [wire::nearby::APPLY, g0, g1, g2, g3, n0, n1, payload @ ..] = p else { return None };
+    let (old, next) = payload.split_at_checked(wire::nearby::RAW_LEN)?;
+    Some((
+        u32::from_le_bytes([*g0, *g1, *g2, *g3]),
+        u16::from_le_bytes([*n0, *n1]),
+        old.try_into().ok()?,
+        crate::nearby::NearbyRecord::decode(next)?,
+    ))
+}
+
+fn nearby_writable(app: &App, device: &Device) -> bool {
+    device.tx_built && !device.bench && !app.locked()
+        && app.settings().tx_region() == ferrite_core::txplan::Region::Us
+}
+
+fn nearby_target<S: ChannelStore>(app: &App, store: &S, live: &LiveAll, generation: u32, index: u16) -> bool {
+    matches!(store.nearby_ownership(), crate::nearby::NearbyOwnership::Owned { indices, generation: owned }
+        if owned == generation && indices.contains(&index))
+        && app.nearby_index_free(index) && !app.write_pending()
+        && app.radio.keyed.is_none() && !live.tx.keyed && !store.data().busy()
+        && matches!(app.screen(), crate::Screen::Home)
+        && !app.aprs_c() && !app.auto_tx_paused()
+        && !live.slots.iter().any(|slot| slot.scanning)
+}
+
+fn nearby_read<S: ChannelStore>(app: &App, store: &S, device: &Device, p: &[u8], out: &mut Out) -> Status {
+    use wire::nearby::*;
+    let crate::nearby::NearbyOwnership::Owned { indices, generation } = store.nearby_ownership() else {
+        return Status::Refused;
+    };
+    match p {
+        [INFO] => {
+            out.put(&[VERSION, if nearby_writable(app, device) { CAN_WRITE } else { 0 }, app.settings().tx_region() as u8]);
+            out.put(&generation.to_le_bytes());
+            for index in indices {
+                out.put(&index.to_le_bytes());
+            }
+            Status::Ok
+        }
+        [READ, g0, g1, g2, g3, n0, n1] => {
+            let index = u16::from_le_bytes([*n0, *n1]);
+            if generation != u32::from_le_bytes([*g0, *g1, *g2, *g3]) || !indices.contains(&index) {
+                return Status::Refused;
+            }
+            let Some(raw) = store.nearby_raw(index) else { return Status::Busy };
+            out.put(&raw);
+            if raw == [0xff; RAW_LEN] {
+                out.put(&[0]);
+            } else if let Some(record) = store.get(index).and_then(crate::nearby::NearbyRecord::from_channel) {
+                out.put(&[1]);
+                out.put(&record.encode());
+            } else {
+                return Status::Refused;
+            }
+            Status::Ok
+        }
+        _ => Status::BadArg,
+    }
 }
 
 /// `DATA_READ` (LINK-59): bytes or a CRC of the data range, never calibration or the update area; `busy` while the
@@ -1374,7 +1608,17 @@ fn data_write<S: ChannelStore>(st: &S, p: &[u8], o: &mut Out) -> (Status, bool) 
         DataWrite::Program { addr, len, .. } => ferrite_core::layout::in_pictures(addr, len as u32),
         DataWrite::Stamp => false,
     };
+    // A write the chip failed is said so, not `busy`. On the radio a write fails after its answer, so the next one
+    // tells it (and isn't queued); Console sends that one again for a while, as for `busy` (it once helped).
+    if st.data().write_failed() {
+        o.put(b"flash: a write failed");
+        return (Status::Invalid, false);
+    }
     if !if pic { st.data().picture_write(w) } else { st.data().data_write(w) } {
+        if st.data().write_failed() {
+            o.put(b"flash: a write failed");
+            return (Status::Invalid, false);
+        }
         return (Status::Busy, false);
     }
     (Status::Ok, w == DataWrite::Stamp)
@@ -1471,10 +1715,12 @@ fn keep_protected(new: &mut Settings, old: &Settings) {
     (new.pin_mode, new.pin, new.pin_len, new.pin_misses, new.pin_wait) = (old.pin_mode, old.pin, old.pin_len, old.pin_misses, old.pin_wait);
     new.setup_done = old.setup_done;
     new.cable_port = old.cable_port;
+    new.remote_keys = old.remote_keys; // 0 9 2 5: changed on the radio only
     new.kiss_port = old.kiss_port; // KISS-7: turning KISS on is the owner's consent, made on the radio
     new.spare_tokens = [0; 30];
     new.spare_temp = 0;
     new.spare_lock = 0;
+    if new.sstv_profile as usize >= crate::sstv::PROFILE_NAMES.len() { new.sstv_profile = 0; } // M4: Auto for an out-of-range profile, as settings.rs sanitize clamps
 }
 
 fn channel_save(c: &Channel, s: &mut dyn PSink) {
@@ -1523,7 +1769,8 @@ fn name_of<const N: usize>(b: &[u8]) -> Option<Buf<N>> {
 }
 
 /// DISP-30: the requests of a big transfer, records read or written (channels, zones, presets, settings, the lists,
-/// APRS heard and messages, the event log, a stock restore), which flash the LED; not the screen readback, keys,
+/// APRS heard and messages, the event log, a stock restore), for the busy note (the LED stays dark, decision 537); not
+/// the screen readback, keys,
 /// commands, events or audio.
 fn transfer(ty: u8, p: &[u8]) -> bool {
     match ty {
@@ -1536,6 +1783,7 @@ fn transfer(ty: u8, p: &[u8]) -> bool {
 /// Channel, zone or preset `idx`, as `READ_MANY` gives it, into `win`: `not found` when there is none.
 fn record<S: ChannelStore>(st: &S, w: u8, idx: u16, win: &mut Window) -> Status {
     match w {
+        what::CHANNEL | what::POSITION if st.nearby_protects(idx) => return Status::NotFound,
         what::CHANNEL => match st.get(idx) {
             Some(c) => channel_save(&c, win),
             None => return Status::NotFound,
@@ -1588,6 +1836,7 @@ fn read(app: &App, fix: Option<crate::data::Fix>, p: &[u8], o: &mut Out) -> Stat
         // LINK-21: the records bigger than a frame; a channel, zone or preset goes by `READ_MANY`
         what::SETTINGS if idx == 0 => _ = settings_record(app, &mut win),
         what::APRS if idx == 0 => sub::aprs_record(app, &mut win), // LINK-43
+        what::APRS if idx == 1 => sub::digi_record(app, &mut win),
         what::RADIO if idx == 0 => radio_record(app, fix, &mut win), // LINK-66
         _ => return Status::BadArg,
     }
@@ -1618,7 +1867,7 @@ fn indexes<S: ChannelStore>(st: &S, w: u8) -> Option<u16> {
 fn held<S: ChannelStore>(st: &S, w: u8, i: u16) -> bool {
     match w {
         // LINK-53: a stored channel; whether it has a position is its record's (read by `READ_MANY` only)
-        what::CHANNEL | what::POSITION => st.zone_of(i).is_some(),
+        what::CHANNEL | what::POSITION => !st.nearby_protects(i) && st.zone_of(i).is_some(),
         what::ZONE => st.zone_name(i).is_some(),
         what::CONTACT => i < st.data().contacts(),
         what::LIST_HASH => true,
@@ -1794,6 +2043,14 @@ fn apply_settings(app: &mut App, rec: &[u8]) -> Status {
     let mut new = old;
     new.load(&mut Rd { b: rec, n: 0 });
     new.sanitize();
+    // Remote keys off: a record that arms transmit is refused whole, before the protected fields are copied back.
+    // Any region change counts: the regions have no tighter-or-looser order, so a change that only tightens cannot be told
+    // from one that loosens the band plan (plan rule 4, read strictly). Change it on the radio, or turn Remote keys On.
+    if !old.remote_keys
+        && (new.vox && !old.vox || new.scan_tx && !old.scan_tx || new.extend_tx && !old.extend_tx || new.kiss_port != 0 && old.kiss_port == 0 || new.region != old.region)
+    {
+        return Status::Refused;
+    }
     keep_protected(&mut new, &old);
     *app.set = new;
     app.send_radio_settings();
@@ -1981,9 +2238,10 @@ fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o:
 pub mod lists;
 pub mod state;
 mod sub;
+#[cfg(any(test, not(feature = "compact-link")))]
 pub mod z;
 /// LINK-43: the APRS record's length, for Ferrite Console (which reads its layout from this crate).
-pub use sub::{APRS_REC, APRS_REPLY_AT, APRS_RETRIES_AT, APRS_TEXT_AT};
+pub use sub::{APRS_FMT_AT, APRS_REC, APRS_REPLY_AT, APRS_RETRIES_AT, APRS_TEXT_AT};
 
 #[cfg(test)]
 pub(crate) mod tests;

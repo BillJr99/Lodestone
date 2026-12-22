@@ -44,7 +44,7 @@ fn calc_now(period: u32, counter: u16) -> u64 {
 
 /// Start the timer; `prio` is its NVIC priority (0-15).
 pub fn init(prio: u8) {
-    modify(CRM_APB1EN, 0, CRM_APB1_TMR3);
+    super::modify_shared(CRM_APB1EN, 0, CRM_APB1_TMR3);
     wr(TMR3 + TMR_CTRL1, 0);
     wr(TMR3 + TMR_DIV, super::clock::tree().tmr_div(TICK_HZ));
     wr(TMR3 + TMR_PR, 0xFFFF);
@@ -135,7 +135,9 @@ impl Driver for Tmr3 {
 }
 
 /// PWR-24.9, before a speed switch (interrupts on): the count just after a fresh tick, away from the half-period
-/// marks ([`tick_count_safe`]); up to half a millisecond, a few at worst near a mark (once every 16 s).
+/// marks ([`tick_count_safe`]); up to half a millisecond, a few at worst near a mark (once every 16 s). A bring-up
+/// image keeps stock's unbounded wait (SAFE-8.5's give-up is left out to keep the image inside flash).
+#[cfg(feature = "bringup")]
 pub(super) fn wait_safe_tick() -> u16 {
     loop {
         let c0 = rd(TMR3 + TMR_CVAL) as u16;
@@ -147,6 +149,30 @@ pub(super) fn wait_safe_tick() -> u16 {
         };
         if tick_count_safe(c) {
             return c;
+        }
+    }
+}
+
+/// SAFE-8.5: [`wait_safe_tick`] with the wait bounded, so a switch can be given up. None when no safe tick came in
+/// 20 ms (the timer stopped).
+#[cfg(not(feature = "bringup"))]
+pub(super) fn wait_safe_tick() -> Option<u16> {
+    // SAFE-8.5: a tick comes every 500 us; none in 20 ms (bounded by the cycle counter, which runs whatever TMR3
+    // does) and the switch is given up
+    let (t0, limit) = (super::time::cycles(), super::clock::mhz() * 20_000);
+    loop {
+        let c0 = rd(TMR3 + TMR_CVAL) as u16;
+        let c = loop {
+            let c = rd(TMR3 + TMR_CVAL) as u16;
+            if c != c0 {
+                break c;
+            }
+            if super::time::cycles().wrapping_sub(t0) > limit {
+                return None;
+            }
+        };
+        if tick_count_safe(c) {
+            return Some(c);
         }
     }
 }

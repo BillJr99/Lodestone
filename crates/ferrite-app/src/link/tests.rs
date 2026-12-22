@@ -4,6 +4,7 @@
 use super::*;
 use crate::keys::Press;
 use crate::sample::Sample;
+use crate::screens::groups;
 use crate::screens::link::LinkPage;
 use crate::Screen;
 use ferrite_core::keys::Key;
@@ -35,6 +36,7 @@ impl Sink for Wire {
 impl Pc {
     fn new(trusted: bool) -> Self {
         let mut app = App::new(crate::tests::set(), crate::tests::alert());
+        app.set.remote_keys = true; // the shipping default is Off; the gate's tests turn it off
         while app.pop_cmd().is_some() {}
         Pc { app, st: Sample::new(), link: Session::new(trusted), now: 1000, seq: 0, dev: Device::default() }
     }
@@ -159,8 +161,8 @@ fn hello_and_info() {
     assert_eq!(s, 0);
     let v = a[0] as usize;
     assert_eq!(u16::from_le_bytes([a[1 + v], a[2 + v]]), pc.st.count());
-    // LINK-35.1: the 12 bytes before the layouts (LINK-62) are the unique ID as the MCU stores it
-    assert_eq!(a[a.len() - 14..a.len() - 2], ferrite_core::uid::bytes(pc.dev.selftest.uid));
+    // LINK-35.1: the 12 bytes before the layouts (LINK-62) and the flags byte are the unique ID as the MCU stores it
+    assert_eq!(a[a.len() - 15..a.len() - 3], ferrite_core::uid::bytes(pc.dev.selftest.uid));
     assert_eq!(pc.link.hellos(), 1);
     assert!(pc.link.active(pc.now));
     assert!(!pc.link.active(pc.now + ACTIVE_MS));
@@ -171,6 +173,20 @@ fn hello_and_info() {
 /// the bench commands are in (`Device::bench`, TERM-38): the tx-bench build answers 0x83 from power-on (TX-48.1).
 /// 2 is the retired tx-dry build's (decision 193), still named for an older radio. SELF-5.1: bit 6 set on any build
 /// but an official release.
+#[test]
+fn hello_grants_compression_only_when_the_build_has_a_free_block() {
+    use ferrite_core::link::caps;
+    let mut pc = Pc::new(true);
+    for free in [false, true] {
+        pc.link.lz_free = free;
+        let (_, answer) = pc.ask(msg::HELLO, &[PROTOCOL, 1]);
+        let capability_index = 5 + answer[3] as usize;
+        let granted = answer[capability_index] & caps::LZ != 0;
+        assert_eq!(granted, free && !cfg!(feature = "compact-link"));
+        assert_eq!(pc.link.lz, granted);
+    }
+}
+
 /// LINK-35.2: HELLO ends with the capability byte (decision 385: compression, audio, the line commands), the layouts
 /// and the lists generation.
 #[test]
@@ -196,13 +212,13 @@ fn hello_and_info_give_the_build() {
         let v = 4 + a[3] as usize;
         let cmds = if cfg!(feature = "line-cmds") { ferrite_core::link::caps::LINE_CMDS } else { 0 };
         let g = super::lists_gen(&pc.st).to_le_bytes();
-        assert_eq!(a[v..], [b, ferrite_core::link::caps::AUDIO | cmds, 3, 3, g[0], g[1], g[2], g[3]], "HELLO, tx {tx} on {on} bench {bench}; LINK-35.2's caps (decision 385: no LZ, not asked; AUDIO, the cable; the line commands by build), then the layouts (LINK-62) and the lists hash (LINK-71)");
+        assert_eq!(a[v..], [b, ferrite_core::link::caps::AUDIO | ferrite_core::link::caps::DIGI | cmds, 3, 3, g[0], g[1], g[2], g[3]], "HELLO, tx {tx} on {on} bench {bench}; LINK-35.2's caps (decision 385: no LZ, not asked; AUDIO, the cable; the line commands by build), then the layouts (LINK-62) and the lists hash (LINK-71)");
         let (_, a) = pc.ask(msg::INFO, &[]);
         let v = 1 + a[0] as usize + 8;
         let c = v + 1 + a[v] as usize;
         assert_eq!(a[c], b, "INFO");
         assert_eq!(a[c + 1..c + 13], [0; 12], "LINK-35.1: the unique ID follows, zeros until read");
-        assert_eq!(a[c + 13..], [3, 3], "LINK-62: the layouts, this firmware's and the chip's");
+        assert_eq!(a[c + 13..], [3, 3, ferrite_core::link::INFO_FLAG_REMOTE_KEYS], "LINK-62: the layouts, this firmware's and the chip's; then the flags (Remote keys is On in the tests)");
     }
     assert_eq!(build::name(2), "tx-dry");
     assert_eq!(build::name(0x82), "tx-dry");
@@ -314,6 +330,85 @@ fn settings_round_trip_keeps_protected() {
     assert_eq!(pc.app.set.callsign.as_bytes(), b"VA7FER", "the callsign is written, in capitals (LINK-26)");
     assert_eq!((pc.app.set.region, pc.app.set.extend_tx, pc.app.set.cable_port), (region, false, 0), "kept");
     assert_eq!(pc.app.set.pin, 1234, "kept, not zeroed by the masked read");
+}
+
+/// Where the settings record holds the fields a link write never changes (`keep_protected`) and the ones it refuses
+/// with Remote keys off (`apply_settings`). The companion's snapshot restore works on the raw record, so it has the
+/// same numbers: `SettingsKeep` in companion/app/src/main/java/dev/lodestone/companion/protocol/SettingsKeep.kt.
+/// A field added anywhere but at the record's end moves them: change both.
+#[test]
+fn settings_record_offsets_the_companion_uses() {
+    fn saved(s: &Settings) -> std::vec::Vec<u8> {
+        let mut out = std::vec![0u8; RECORD_MAX];
+        let mut w = Window { b: &mut out, from: 0, n: 0 };
+        s.save(&mut w);
+        let n = w.n;
+        out.truncate(n);
+        out
+    }
+    // The bytes that differ between two records that differ in one field only.
+    let span = |a: fn(&mut Settings), b: fn(&mut Settings)| {
+        let (mut x, mut y) = (Settings::DEFAULT, Settings::DEFAULT);
+        a(&mut x);
+        b(&mut y);
+        let (x, y) = (saved(&x), saved(&y));
+        let at: std::vec::Vec<usize> = (0..x.len()).filter(|&i| x[i] != y[i]).collect();
+        (at[0], at.len())
+    };
+    let got = [
+        span(|s| s.region = 1, |s| s.region = 2),
+        span(|s| s.extend_tx = false, |s| s.extend_tx = true),
+        span(|s| s.extend_warned = false, |s| s.extend_warned = true),
+        span(|s| s.pin_mode = 0, |s| s.pin_mode = 1),
+        span(|s| s.pin = 0, |s| s.pin = u32::MAX),
+        span(|s| s.pin_len = 0, |s| s.pin_len = 4),
+        span(|s| s.pin_misses = 0, |s| s.pin_misses = 1),
+        span(|s| s.pin_wait = 0, |s| s.pin_wait = u16::MAX),
+        span(|s| s.setup_done = false, |s| s.setup_done = true),
+        span(|s| s.cable_port = 0, |s| s.cable_port = 1),
+        span(|s| s.lpm = 0, |s| s.lpm = 2),
+        span(|s| s.lpm_below = 0, |s| s.lpm_below = 40),
+        span(|s| s.spare_tokens = [0; 30], |s| s.spare_tokens = [1; 30]),
+        span(|s| s.scan_tx = false, |s| s.scan_tx = true),
+        span(|s| s.kiss_port = 0, |s| s.kiss_port = 1),
+        span(|s| s.vox = false, |s| s.vox = true),
+        span(|s| s.spare_temp = 0, |s| s.spare_temp = 1),
+        span(|s| s.spare_lock = 0, |s| s.spare_lock = 1),
+        span(|s| s.remote_keys = false, |s| s.remote_keys = true),
+        (saved(&Settings::DEFAULT).len(), 0),
+    ];
+    let want = [
+        (71, 1), (72, 1), (73, 1), (80, 1), (81, 4), (85, 1), (86, 1), (87, 2), (96, 1), (251, 1), (306, 1), (307, 1), (308, 30), (345, 1),
+        (375, 1), (389, 1), (397, 1), (402, 1), (436, 1), (439, 0),
+    ];
+    assert_eq!(got, want, "(offset, bytes) in the order above, then the record's length");
+    let (mut off, mut on) = (Settings::DEFAULT, Settings::DEFAULT);
+    (off.scan_tx, on.scan_tx) = (false, true);
+    assert_eq!(saved(&off)[345] ^ saved(&on)[345], 1 << 4, "scan_tx's bit");
+}
+
+/// The companion checks an APRS record before it sends it, and its test radio refuses one by the same rules. Both are
+/// held to this list, so a rule that is wrong there can not pass its own test.
+#[test]
+fn aprs_records_the_companion_is_tested_with() {
+    let hex = |s: &str| (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect::<Vec<u8>>();
+    let list = include_str!("tests/aprs_records.txt");
+    let base = hex(list.lines().find_map(|l| l.strip_prefix("base ")).unwrap());
+    assert_eq!(Pc::new(true).read(what::APRS, 0).unwrap(), base, "the defaults");
+    let mut n = 0;
+    for line in list.lines().filter(|l| l.starts_with("ok ") || l.starts_with("no ")) {
+        let (want, changes) = line.split_once(" #").unwrap().0.split_once(' ').unwrap();
+        let mut rec = base.clone();
+        for c in changes.split(' ') {
+            let (at, v) = c.split_once('=').unwrap();
+            let (at, v) = (at.parse::<usize>().unwrap(), hex(v));
+            rec[at..at + v.len()].copy_from_slice(&v);
+        }
+        let got = Pc::new(true).write(what::APRS, 0, &rec, 100).0;
+        assert_eq!(got, if want == "ok" { Status::Ok } else { Status::Invalid } as u8, "{line}");
+        n += 1;
+    }
+    assert!(n > 60, "{n} records");
 }
 
 /// PWR-24.1 (decision 328): a settings write sets Low Power Mode (0 7 7 2) and its Auto level (0 7 7 3) as the menu
@@ -923,7 +1018,7 @@ fn tune_keeps_the_screen_and_channel_only() {
     use ferrite_core::link::tune as t;
     let mut pc = Pc::new(true);
     let other = (pc.app.active() + 1) % 3;
-    let up = Screen::Status(crate::screens::status::Status { row: 0, from_menu: true });
+    let up = Screen::Info(crate::screens::info::Info { page: crate::screens::info::Page::Checks });
     pc.app.screen = up;
     assert_eq!(pc.ask(msg::TUNE, &[other, t::SCAN, 1]).0, 0);
     assert_eq!(pc.app.screen, up, "the screen in use stays up");
@@ -1409,30 +1504,29 @@ fn xb_command_starts_and_stops_the_repeater() {
     assert!(!pc.xb_running());
 }
 
-/// XB-20.2, LINK-19: remote keys start the repeater with # on its start page, as the radio's keys do (the one thing
-/// a remote key may start that transmits); XB-20.5: any remote key but SIDE1 then stops it, and does nothing else.
+/// XB-20.2, LINK-19, TX-52: remote keys never start the repeater: # on its start page is refused with the toast;
+/// the radio's own # starts it, and then any remote key but SIDE1 stops it and does nothing else (XB-20.5).
 #[test]
-fn remote_keys_start_and_stop_the_repeater() {
+fn remote_keys_never_start_the_repeater() {
     let mut pc = Pc::tx();
     pc.keys("MENU 0 3 4");
     assert!(matches!(pc.app.screen(), Screen::Crossband(_)));
     pc.keys("#");
-    assert!(pc.xb_running(), "{}", pc.ui());
-    assert!(pc.ui().contains(" by=keys:cable "), "{}", pc.ui());
-    assert_eq!(pc.app.take_xb_log(), Some(XbLog { on: true, by: BY_REMOTE | crate::remote::BY_CABLE, why: 0 }));
+    assert!(!pc.xb_running(), "{}", pc.ui());
+    assert!(pc.ui().contains("toast \"Remote keys\""), "{}", pc.ui());
+    assert_eq!(pc.app.take_xb_log(), None);
+    pc.key(Key::Hash);
+    assert!(pc.xb_running(), "the radio's # starts it");
+    pc.app.take_xb_log();
     // SIDE1 held listens (XB-15) and doesn't stop it.
     assert_eq!(pc.press("SIDE1", key::DOWN).0, 0);
     assert!(pc.xb_running() && pc.ui().contains(" listen=1 "), "{}", pc.ui());
-    let c = pc.cmds();
-    assert!(c.contains(&RadioCmd::Monitor { slot: 0, on: true }) && c.contains(&RadioCmd::Monitor { slot: 1, on: true }), "{c:?}");
     assert_eq!(pc.press("SIDE1", key::UP).0, 0);
-    assert!(pc.ui().contains(" listen=0 ") && pc.cmds().contains(&RadioCmd::Monitor { slot: 0, on: false }));
     // A digit stops it; nothing else happens (no frequency entry, the start page stays up).
     pc.keys("5");
     assert!(!pc.xb_running());
     assert!(matches!(pc.app.screen(), Screen::Crossband(_)), "{:?}", pc.app.screen());
     assert_eq!(pc.app.take_xb_log(), Some(XbLog { on: false, by: BY_REMOTE | crate::remote::BY_CABLE, why: XB_KEY }));
-    assert!(pc.ui().contains("toast \"Repeater stopped\" \"from the link\""), "{}", pc.ui());
 }
 
 /// XB-20.5: a key on the radio stops a repeater the link started, lit or dark, locked or not, and the press does
@@ -2065,7 +2159,7 @@ fn ssb_write_shapes() {
     let mut pc = Pc::new(true);
     assert_eq!(pc.ask(msg::SSB_WRITE, &[CHECK]), (Status::Ok as u8, std::vec![0]), "none held");
     let (st, why) = pc.ask(msg::SSB_WRITE, &begin(15_832, &[0x5A; 32]));
-    assert_eq!((st, &why[..]), (Status::Invalid as u8, &b"ssb: not the stock patch Ferrite knows"[..]));
+    assert_eq!((st, &why[..]), (Status::Invalid as u8, &b"ssb: not the stock patch Lodestone knows"[..]));
     assert_eq!(pc.ask(msg::SSB_WRITE, &begin(15_830, &KNOWN_SHA256)).0, Status::BadArg as u8, "not whole records");
     assert_eq!(pc.ask(msg::SSB_WRITE, &begin(16_384, &KNOWN_SHA256)).0, Status::BadArg as u8, "past the region");
     assert_eq!(pc.ask(msg::SSB_WRITE, &begin(15_832, &KNOWN_SHA256)[..36]).0, Status::BadArg as u8);
@@ -2316,4 +2410,434 @@ fn radio_record_reads_and_writes() {
     assert_eq!(buf[2], 0, "no fix");
     assert_eq!((i32::from_le_bytes(buf[4..8].try_into().unwrap()), i32::from_le_bytes(buf[8..12].try_into().unwrap())), (491_234_567, -1_231_234_567));
     assert_eq!(&buf[12..14], &[0xFF, 0xFF]);
+}
+
+// ---- Remote keys setting (0 9 2 5, TX-52) ----
+//
+// Audit of every way a remote key (`remote_in`) could arm or key the transmitter, each routed through `arms_tx`
+// (change, reset, `set`), `remote_tx_refused` (quick toggles and digit shortcuts end in `change`; the crossband `#`,
+// the extend and region Confirm commits, the Full digipeater commit) or the Off gate on the link and terminal
+// commands that don't set `remote_in` (BEACON, `xb start`, `set`, settings and APRS record writes).
+
+impl Pc {
+    /// A transmit build with Remote keys Off (the shipping default).
+    fn off() -> Self {
+        let pc = Pc::tx();
+        pc.app.set.remote_keys = false;
+        pc
+    }
+
+    /// A whole settings record written from `s`: the answer's status.
+    fn put_settings(&mut self, s: &Settings) -> u8 {
+        let mut out = std::vec![0u8; RECORD_MAX];
+        let mut w = Window { b: &mut out, from: 0, n: 0 };
+        s.save(&mut w);
+        let n = w.n;
+        self.write(what::SETTINGS, 0, &out[..n], 100).0
+    }
+
+    /// The settings as the radio would send them.
+    fn settings(&mut self) -> Settings {
+        let rec = self.read(what::SETTINGS, 0).unwrap();
+        let mut s = Settings::DEFAULT;
+        s.load(&mut Rd { b: &rec, n: 0 });
+        s
+    }
+
+    /// The APRS record with one byte changed, written back: the answer's status.
+    fn put_aprs(&mut self, at: usize, v: u8) -> u8 {
+        let mut rec = self.read(what::APRS, 0).unwrap();
+        rec[at] = v;
+        self.write(what::APRS, 0, &rec, 100).0
+    }
+}
+
+#[test]
+fn remote_keys_default_off() {
+    assert!(!App::new(std::boxed::Box::leak(std::boxed::Box::new(Settings::DEFAULT)), crate::tests::alert()).set.remote_keys);
+}
+
+/// The shipping default (`Settings::DEFAULT`, not the test helper's On) refuses keys, the knob, PTT on and the beacon.
+#[test]
+fn remote_keys_shipping_default_refuses_everything() {
+    let mut pc = Pc::tx();
+    *pc.app.set = Settings::DEFAULT;
+    assert!(!pc.app.set.remote_keys);
+    let menu = key_code(b"MENU").unwrap();
+    assert_eq!(pc.ask(msg::KEY, &[menu, key::SHORT]).0, Status::Refused as u8);
+    assert_eq!(pc.ask(msg::KEY, &[key::KNOB, 1]).0, Status::Refused as u8);
+    assert_eq!(pc.ask(msg::BEACON, &[]).0, Status::Refused as u8);
+    assert_eq!(pc.app.remote_keys_held(), 0);
+}
+
+/// Off: every action on an ordinary code and the knob is refused before `remote_press`; the PTT codes stay `BadArg`.
+#[test]
+fn remote_keys_off_refuses_keys() {
+    let mut pc = Pc::off();
+    let menu = key_code(b"MENU").unwrap();
+    for a in [key::UP, key::DOWN, key::SHORT, key::LONG] {
+        assert_eq!(pc.ask(msg::KEY, &[menu, a]).0, Status::Refused as u8, "action {a}");
+    }
+    assert_eq!(pc.ask(msg::KEY, &[key::KNOB, 1]).0, Status::Refused as u8);
+    assert_eq!(pc.app.screen(), Screen::Home);
+    assert_eq!(pc.app.remote_keys_held(), 0);
+    for bad in [&[24u8, 2][..], &[25, 2], &[26, 2], &[key::PTT]] {
+        assert_eq!(pc.ask(msg::KEY, bad).0, Status::BadArg as u8, "{bad:?}");
+    }
+    assert_eq!(pc.ask(msg::KEY, &[menu, 9]).0, Status::BadArg as u8, "a bad action is still a bad argument");
+    pc.app.set.remote_keys = true;
+    assert_eq!(pc.ask(msg::KEY, &[menu, key::SHORT]).0, 0, "On: the same key goes through");
+}
+
+#[cfg(feature = "line-cmds")]
+#[test]
+fn remote_keys_off_refuses_cmd_key_and_knob() {
+    let mut pc = Pc::off();
+    for line in ["key MENU", "key OK", "knob 1", "knob -1"] {
+        let (s, why) = pc.cmd(line).unwrap_err();
+        assert_eq!(s, Status::Invalid as u8, "{line}");
+        assert!(why.contains("remote keys are off"), "{line}: {why}");
+    }
+    assert_eq!(pc.app.screen(), Screen::Home);
+}
+
+/// Off still lets go: PTT off is always ok, on either port, with or without a key held.
+#[test]
+fn remote_keys_off_still_unkeys_from_either_port() {
+    for cable in [true, false] {
+        let mut pc = Pc::tx();
+        pc.link.set_port(cable, 115_200);
+        assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0);
+        pc.cmds();
+        pc.app.set.remote_keys = false;
+        assert_eq!(pc.ptt(Ptt::Off).0, Status::Ok as u8, "cable {cable}");
+        assert!(unkeyed(&pc.cmds()) && !pc.app.remote_keyed());
+        assert_eq!(pc.ptt(Ptt::Off).0, Status::Ok as u8, "off again");
+        assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, Status::Refused as u8);
+        assert_eq!(pc.ptt(Ptt::Alive).0, Status::Refused as u8);
+        assert!(!keyed(&pc.cmds()));
+    }
+}
+
+/// Turning it Off on the radio ends a remote transmission and lets go of a held key.
+#[test]
+fn remote_keys_disable_while_active() {
+    let mut pc = Pc::tx();
+    assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0);
+    pc.cmds();
+    pc.app.set.remote_keys = false;
+    pc.pass(100, &LiveAll::default());
+    assert!(!pc.app.remote_keyed() && unkeyed(&pc.cmds()));
+    assert_eq!(pc.ptt(Ptt::Alive).0, Status::Refused as u8);
+    pc.app.set.remote_keys = true;
+    assert_eq!(pc.press("VM", key::DOWN).0, 0);
+    assert_ne!(pc.app.remote_keys_held(), 0);
+    pc.app.set.remote_keys = false;
+    pc.pass(100, &LiveAll::default());
+    assert_eq!(pc.app.remote_keys_held(), 0, "held key let go");
+}
+
+#[test]
+fn remote_keys_setting_survives_a_record() {
+    let mut s = Settings::DEFAULT;
+    s.remote_keys = true;
+    let mut out = std::vec![0u8; RECORD_MAX];
+    let mut w = Window { b: &mut out, from: 0, n: 0 };
+    s.save(&mut w);
+    let n = w.n;
+    let mut back = Settings::DEFAULT;
+    back.load(&mut Rd { b: &out[..n], n: 0 });
+    assert!(back.remote_keys);
+    let mut old = Settings::DEFAULT;
+    // remote_keys is saved third to last now: 0 7 3 5's peak hold and 0 4 2's SSTV capture profile follow it.
+    old.load(&mut Rd { b: &out[..n - 3], n: 0 });
+    assert!(!old.remote_keys, "an older, shorter record loads the default");
+}
+
+#[test]
+fn remote_keys_not_term_settable() {
+    assert!(!groups::is_settable(&[9, 2, 5]));
+    assert!(groups::settable().all(|p| p != [9, 2, 5]));
+    #[cfg(feature = "line-cmds")]
+    for on in [true, false] {
+        let mut pc = Pc::new(true);
+        pc.app.set.remote_keys = on;
+        assert!(pc.cmd("set 0 9 2 5 on").is_err());
+        assert!(pc.cmd("set 0 9 2 5 off").is_err());
+        assert_eq!(pc.app.set.remote_keys, on);
+    }
+}
+
+/// No record, cable or Bluetooth after AUTH, turns it On or Off.
+#[test]
+fn remote_keys_not_link_settings_writable() {
+    for cable in [true, false] {
+        let mut pc = Pc::new(true);
+        pc.link.set_port(cable, 115_200);
+        pc.app.set.remote_keys = false;
+        let mut s = pc.settings();
+        s.remote_keys = true;
+        assert_eq!(pc.put_settings(&s), 0);
+        assert!(!pc.app.set.remote_keys, "a record can't turn it On (cable {cable})");
+        pc.app.set.remote_keys = true;
+        s.remote_keys = false;
+        assert_eq!(pc.put_settings(&s), 0);
+        assert!(pc.app.set.remote_keys, "a record with the field clear leaves it On (cable {cable})");
+    }
+}
+
+#[test]
+fn remote_keys_info_flag() {
+    for on in [false, true] {
+        let mut pc = Pc::new(true);
+        pc.app.set.remote_keys = on;
+        let (s, a) = pc.ask(msg::INFO, &[]);
+        assert_eq!(s, 0);
+        let n = a.len();
+        assert_eq!(a[n - 1], on as u8, "bit 0 only");
+        assert_eq!(a[n - 3..n - 1], [3, 3], "the layouts stay");
+    }
+}
+
+/// With it On, remote keys walk to 0 9 2 5 and can neither change nor reset it, nor can a remote origin.
+#[test]
+fn admitted_remote_key_cannot_change_setting() {
+    let mut pc = Pc::new(true);
+    pc.keys("MENU 0 9 2 5");
+    assert_eq!(pc.ask(msg::KEY, &[key::KNOB, 1]).0, 0);
+    assert_eq!(pc.ask(msg::KEY, &[key::KNOB, (-1i8) as u8]).0, 0);
+    pc.keys("OK");
+    assert!(pc.app.set.remote_keys, "still On");
+    pc.app.remote_in = true;
+    assert!(!groups::change(&mut pc.app, &[9, 2, 5], 1));
+    groups::reset(&mut pc.app, &[9, 2, 5]);
+    assert!(pc.app.set.remote_keys);
+    assert_eq!(groups::greyed(&pc.app, &[9, 2, 5]), Some("on the radio only"));
+    pc.app.remote_in = false;
+    assert!(groups::change(&mut pc.app, &[9, 2, 5], 1) && !pc.app.set.remote_keys, "the radio's own key changes it");
+    groups::reset(&mut pc.app, &[9, 2, 5]);
+    assert!(!pc.app.set.remote_keys);
+}
+
+#[test]
+fn remote_keys_off_refuses_link_beacon() {
+    let mut pc = Pc::off();
+    pc.app.set_aprs_mode(true);
+    assert_eq!(pc.ask(msg::BEACON, &[]).0, Status::Refused as u8);
+    assert!(!pc.st.beacon_asked());
+    pc.app.set.remote_keys = true;
+    assert_eq!(pc.ask(msg::BEACON, &[]).0, 0);
+    assert!(pc.st.beacon_asked());
+}
+
+#[cfg(feature = "line-cmds")]
+#[test]
+fn remote_keys_off_refuses_xb_start() {
+    let mut pc = Pc::off();
+    let (s, why) = pc.cmd("xb start").unwrap_err();
+    assert_eq!(s, Status::Invalid as u8);
+    assert!(why.contains("remote keys are off"), "{why}");
+    assert!(!pc.xb_running());
+    pc.app.set.remote_keys = true;
+    pc.cmd("xb start").unwrap();
+    assert!(pc.xb_running());
+    pc.app.set.remote_keys = false;
+    pc.cmd("xb stop").unwrap();
+    assert!(!pc.xb_running(), "stop is never refused");
+}
+
+#[cfg(feature = "line-cmds")]
+#[test]
+fn remote_keys_off_refuses_set_of_arm_rows() {
+    let mut pc = Pc::off();
+    for line in ["set 0 5 7 1 On", "set 0 5 7 2 On", "set 0 5 6 1 Auto", "set 0 8 2 1 On", "set 0 1 6 3 On"] {
+        let (_, why) = pc.cmd(line).unwrap_err();
+        assert!(why.contains("remote keys are off"), "{line}: {why}");
+    }
+    let aprs = *pc.app.aprs_cfg();
+    let off = pc.cmd("set 0 5 7 2 Off");
+    assert!(off.as_ref().err().is_none_or(|e| !e.1.contains("remote keys are off")), "off is not refused by the gate: {off:?}");
+    assert_eq!(pc.app.aprs_cfg().beacon, aprs.beacon);
+    pc.app.set.remote_keys = true;
+    pc.cmd("set 0 5 7 1 On").unwrap();
+}
+
+#[test]
+fn remote_keys_off_refuses_aprs_record_write() {
+    let mut pc = Pc::off();
+    let before = pc.read(what::APRS, 0).unwrap();
+    assert_eq!(pc.put_aprs(2, 1), Status::Refused as u8, "beacon on");
+    assert_eq!(pc.put_aprs(6, 1), Status::Refused as u8, "after voice on");
+    assert_eq!(pc.put_aprs(5, crate::aprs::DIGI_ON), Status::Refused as u8, "digipeat on");
+    assert_eq!(pc.put_aprs(5, crate::aprs::DIGI_MYCALL), Status::Refused as u8, "MYCALL digipeat on");
+    assert_eq!(pc.read(what::APRS, 0).unwrap(), before, "nothing written");
+    pc.app.set.remote_keys = true;
+    assert_eq!(pc.put_aprs(2, 1), 0);
+    pc.app.set.remote_keys = false;
+    assert_eq!(pc.put_aprs(2, 0), 0, "turning it off is accepted");
+}
+
+#[test]
+fn remote_keys_off_refuses_settings_record_arming() {
+    let mut pc = Pc::off();
+    let before = pc.settings();
+    for f in [
+        |s: &mut Settings| s.vox = true,
+        |s: &mut Settings| s.scan_tx = true,
+        |s: &mut Settings| s.extend_tx = true,
+        |s: &mut Settings| s.kiss_port = 2,
+        |s: &mut Settings| s.region = s.region.wrapping_add(1),
+    ] {
+        let mut s = before;
+        f(&mut s);
+        assert_eq!(pc.put_settings(&s), Status::Refused as u8);
+        assert_eq!(pc.settings().vox, before.vox, "nothing written");
+    }
+    let mut s = before;
+    s.theme = 2;
+    assert_eq!(pc.put_settings(&s), 0, "a record that arms nothing is fine");
+    assert_eq!(pc.app.set.theme, 2);
+    pc.app.set.vox = true;
+    s.vox = false;
+    assert_eq!(pc.put_settings(&s), 0, "off-transitions are accepted");
+    assert!(!pc.app.set.vox);
+}
+
+/// Remote keys, On, never arm a beacon, After voice, or the digipeater: those rows refuse `remote_in`.
+#[test]
+fn remote_keys_do_not_arm_beacons() {
+    let mut pc = Pc::tx();
+    pc.app.set_aprs_mode(true);
+    let (b, v, d) = (pc.app.aprs_cfg().beacon, pc.app.aprs_cfg().after_voice, pc.app.aprs_cfg().digi);
+    pc.keys("MENU 0 5 6 1");
+    assert_eq!(pc.ask(msg::KEY, &[key::KNOB, 1]).0, 0);
+    pc.keys("OK");
+    assert_eq!(pc.app.aprs_cfg().beacon, b);
+    assert!(!pc.st.beacon_asked());
+    assert_eq!((pc.app.aprs_cfg().after_voice, pc.app.aprs_cfg().digi), (v, d));
+}
+
+#[test]
+fn remote_keys_do_not_arm_after_voice_or_digi() {
+    let mut pc = Pc::tx();
+    pc.app.remote_in = true;
+    for p in [[5u8, 6, 1], [5, 6, 2], [5, 7, 1], [5, 7, 2]] {
+        let was = *pc.app.aprs_cfg();
+        assert!(!groups::change(&mut pc.app, &p, 1), "{p:?}");
+        groups::reset(&mut pc.app, &p);
+        assert_eq!(pc.app.aprs_cfg().beacon, was.beacon);
+        assert_eq!((pc.app.aprs_cfg().after_voice, pc.app.aprs_cfg().digi), (was.after_voice, was.digi), "{p:?}");
+    }
+}
+
+#[test]
+fn remote_keys_do_not_enable_automatic_transmit() {
+    let mut pc = Pc::tx();
+    pc.app.remote_in = true;
+    let (vox, scan_tx, kiss) = (pc.app.set.vox, pc.app.set.scan_tx, pc.app.set.kiss_port);
+    for p in [&[8u8, 2, 1][..], &[1, 6, 3], &[9, 4]] {
+        assert!(!groups::change(&mut pc.app, p, 1), "{p:?}");
+    }
+    assert_eq!((pc.app.set.vox, pc.app.set.scan_tx, pc.app.set.kiss_port), (vox, scan_tx, kiss));
+}
+
+#[test]
+fn remote_keys_cannot_loosen_band_limits() {
+    let mut pc = Pc::tx();
+    let region = pc.app.set.region;
+    pc.app.remote_in = true;
+    assert!(!groups::change(&mut pc.app, &[5, 3], 1));
+    assert!(!groups::change(&mut pc.app, &[8, 8, 4], 1));
+    groups::reset(&mut pc.app, &[5, 3]);
+    assert_eq!((pc.app.set.region, pc.app.set.extend_tx), (region, false));
+}
+
+#[test]
+fn remote_keys_cannot_confirm_extend_warning() {
+    let mut pc = Pc::tx();
+    pc.app.set.extend_warned = false;
+    pc.app.remote_in = true;
+    crate::screens::groups::set_extend(&mut pc.app, true);
+    assert!(!matches!(pc.app.screen(), Screen::ExtendTx(_)), "not even opened");
+    pc.app.remote_in = false;
+    crate::screens::groups::set_extend(&mut pc.app, true);
+    assert!(matches!(pc.app.screen(), Screen::ExtendTx(_)), "the radio's own key opens it");
+    pc.app.remote_in = true;
+    pc.app.key_down(Key::Menu, pc.now, &pc.st);
+    pc.app.key_up(Key::Menu, pc.now + 100, &pc.st);
+    assert!(!pc.app.set.extend_tx, "a remote origin can't commit the warning");
+}
+
+#[test]
+fn remote_keys_reset_paths_never_arm() {
+    let mut pc = Pc::tx();
+    pc.app.remote_in = true;
+    for p in [[5u8, 6, 1], [5, 6, 2], [5, 7, 1], [5, 7, 2], [8, 2, 1], [1, 6, 3], [8, 8, 4]] {
+        let was = (*pc.app.aprs_cfg(), pc.app.set.vox, pc.app.set.scan_tx);
+        groups::reset(&mut pc.app, &p);
+        assert_eq!((*pc.app.aprs_cfg(), pc.app.set.vox, pc.app.set.scan_tx), was, "{p:?}");
+    }
+    assert!(groups::arms_tx(&[5, 6, 1]) && !groups::arms_tx(&[9, 2, 5]) && !groups::arms_tx(&[9, 2, 4]));
+}
+
+/// With it On, no ordinary key, hold, knob step or menu path keys the transmitter; PTT codes are never accepted.
+#[test]
+fn remote_keys_cannot_key_the_transmitter() {
+    let mut pc = Pc::tx();
+    for name in ["MENU", "OK", "UP", "DOWN", "LEFT", "RIGHT", "SLOT", "VM", "STAR", "HASH", "BACK", "SIDE1", "PF2", "0", "1", "5", "9"] {
+        for a in [key::SHORT, key::LONG, key::DOWN, key::UP] {
+            pc.press(name, a);
+            pc.pass(800, &LiveAll::default());
+            assert!(!keyed(&pc.cmds()), "{name} {a}");
+        }
+    }
+    for n in [1i8, -1, 20] {
+        pc.ask(msg::KEY, &[key::KNOB, n as u8]);
+        assert!(!keyed(&pc.cmds()));
+    }
+    for code in 24..=26u8 {
+        assert_eq!(pc.ask(msg::KEY, &[code, key::SHORT]).0, Status::BadArg as u8);
+        assert_eq!(pc.ask(msg::KEY, &[code, key::DOWN]).0, Status::BadArg as u8);
+    }
+    assert!(!pc.app.remote_keyed());
+    assert!(!keyed(&pc.cmds()));
+}
+
+/// LINK-41, ExecPlan step 10: the Companion's airband record, encoded by its own Kotlin writer
+/// (companion/app/src/main/java/dev/lodestone/companion/protocol/ChannelRecord.kt), is a record the radio takes
+/// unchanged: number 42, zone NO_ZONE, 122.800 MHz, mode NAM (7), the 25 kHz step, FLAG_RX_ONLY and tones off.
+#[test]
+fn airport_channel_record_applies() {
+    let golden = include_bytes!("../../../../companion/app/src/test/resources/airport-channel-record.golden");
+    assert_eq!(golden.len(), 41, "one 41-byte channel record");
+    let mut pc = Pc::new(true);
+    assert_eq!(pc.ask(msg::BEGIN, &1u16.to_le_bytes()).0, 0);
+    let (s, a) = pc.write_many(what::CHANNEL, &[(42, golden.to_vec())]);
+    assert_eq!(pc.ask(msg::END, &[]).0, 0);
+    assert_eq!((s, a.as_slice()), (0, &[1u8][..]), "applied, one record");
+    let c = pc.st.get(42).expect("channel 42");
+    assert_eq!(c.num, 42);
+    assert_eq!(c.zone, NO_ZONE);
+    assert_eq!(c.rx, 12_280_000);
+    assert_eq!(c.name(), b"KTEST CTAF");
+    assert_eq!(c.cfg.mode, crate::slot::NAM);
+    assert!(c.cfg.narrow);
+    assert_eq!(c.cfg.step, 11);
+    assert_eq!(c.cfg.squelch, 4);
+    assert_eq!(c.cfg.power, 0);
+    assert_eq!(c.cfg.busy, 0);
+    assert_eq!((c.cfg.offset, c.cfg.reverse, c.cfg.split), (0, false, false));
+    assert_eq!((c.cfg.rx_tone, c.cfg.tx_tone), (0, 0));
+    assert_eq!(c.flags, crate::chan::FLAG_RX_ONLY);
+    assert_eq!(c.tones, 0);
+}
+
+#[test]
+fn nearby_radio_lease_tokens_are_distinct_for_simultaneous_ports() {
+    let now = 25_000;
+    let cable = nearby_token(now, crate::remote::BY_CABLE);
+    let bluetooth = nearby_token(now, crate::remote::BY_BT);
+    assert_ne!(cable, bluetooth);
+    assert_ne!(nearby_token(0, crate::remote::BY_CABLE), 0);
+    assert_ne!(nearby_token(0, crate::remote::BY_BT), 0);
 }

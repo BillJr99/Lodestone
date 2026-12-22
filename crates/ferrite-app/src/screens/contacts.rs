@@ -7,7 +7,7 @@ use super::lists::*;
 use super::nav::Dest;
 use super::opts::Of;
 use super::text::TextFor;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::data::{Contact, Data, Draft, Op};
 use crate::keys::{KeyEvent, Press};
@@ -151,6 +151,8 @@ pub struct Contacts {
     pub cur: Cursor,
 }
 
+crate::screens::shared::mix_fields!(Contacts { cur });
+
 const ALL: fn(u16) -> bool = |_| true;
 
 /// A message to `call`: compose with it as the recipient.
@@ -242,8 +244,8 @@ impl View for Contacts {
         app.list_cue(lcd, self.cur, n, ROWS2, ROW2_H, rows, &ALL);
     }
 
-    fn hints(self, _: &App) -> Hints {
-        Hints::new(&[("OK", "Message"), ("#", "New"), ("Hold MENU", "More")])
+    fn hints(self, _: &App) -> HintList {
+        crate::hints!("OK" "Message", "#" "New", "Hold MENU" "More").list()
     }
 }
 
@@ -307,7 +309,7 @@ pub(crate) fn sel(app: &mut App, s: Sel, store: &impl ChannelStore) {
             app.show_toast(c.as_bytes(), done, false);
         }
         (Sel::Station, _) => match heard_at(d, call.unwrap_or_default().as_bytes()) {
-            Some(i) => app.open_screen(Screen::Aprs(super::aprs::Aprs { cur: Cursor { sel: i, top: i }, station: true })),
+            Some(i) => super::aprs::Aprs::open_station(app, i, call.unwrap_or_default().as_bytes()),
             None => app.show_toast(call.unwrap_or_default().as_bytes(), b"not in the heard list", false),
         },
         _ => {}

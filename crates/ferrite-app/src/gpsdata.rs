@@ -280,6 +280,20 @@ impl GpsData {
         Some(f.unix.wrapping_add(self.now.get().wrapping_sub(f.at_ms) / 1000))
     }
 
+    /// Live GPS UTC seconds only while GPS is on, currently has a fix, and that fix is no older than `max_age_ms`.
+    pub fn fresh_gps_utc(&self, max_age_ms: u32) -> Option<u32> {
+        let f = self.fix.get();
+        if !f.on || !f.has_fix() || f.unix == 0 {
+            return None;
+        }
+        let g = self.good.get()?;
+        if !g.has_fix() || g.unix == 0 {
+            return None;
+        }
+        let age = self.now.get().wrapping_sub(g.at_ms);
+        (age <= max_age_ms).then(|| g.unix.wrapping_add(age / 1000))
+    }
+
     /// The position users take (GPS-3): a recent fix, else the fixed position, else none.
     pub fn position(&self) -> Option<Pos> {
         if let Some(f) = self.recent() {
@@ -295,6 +309,33 @@ pub fn local_clock(utc: u32, tz: u8) -> (u16, bool) {
     let q = TIME_ZONES[tz as usize % TIME_ZONES.len()] as i32;
     let min = (utc / 60) as i64 + q as i64 * 15;
     (min.rem_euclid(1440) as u16, q == 0)
+}
+
+/// Local civil date `(year, month, day)` for UTC seconds `utc` in time zone `tz` (quarter-hour [`TIME_ZONES`] offset).
+#[inline(always)]
+pub fn local_date(utc: u32, tz: u8) -> (i32, u32, u32) {
+    let q = TIME_ZONES[tz as usize % TIME_ZONES.len()] as i32;
+    let day0 = (utc / 86_400) as i32;
+    let rem = (utc % 86_400) as i32 + q * 900;
+    let days = day0 + if rem < 0 { -1 } else if rem >= 86_400 { 1 } else { 0 };
+    ferrite_core::gps::civil_from_days(days)
+}
+
+/// Appends `"YYYY-MM-DD"` inline using byte writes so callers avoid `ufmt` frame spills.
+#[inline(always)]
+pub fn push_local_date<const N: usize>(b: &mut ferrite_ui::text::Buf<N>, utc: u32, tz: u8) {
+    let (y, m, d) = local_date(utc, tz);
+    b.push_date_ymd(y as u32, m, d);
+}
+
+/// Write local date as `"YYYY-MM-DD"`, or `"--"` when `now` is `None`.
+#[inline]
+pub fn date_text<const N: usize>(now: Option<u32>, tz: u8, b: &mut ferrite_ui::text::Buf<N>) {
+    b.clear();
+    match now {
+        Some(u) => push_local_date(b, u, tz),
+        None => b.set(b"--"),
+    }
 }
 
 /// A clock typed by hand (GPS-23): 12 digits YYYYMMDDhhmm, years 2000-2099, as seconds since 1970 in the
@@ -881,5 +922,35 @@ mod tests {
         assert!(a.armed(100));
         assert!(!a.armed(0), "the alarm off");
         assert_eq!(a.check(Pos { lat: 0, lon: 0 }, 0), None, "no radius: never fires");
+    }
+
+    #[test]
+    fn fresh_gps_utc_and_gps_demand() {
+        let g = GpsData::new();
+        assert_eq!(g.fresh_gps_utc(15_000), None);
+        g.set_fix(fix_at(1_000));
+        g.tick(15_000);
+        assert_eq!(g.fresh_gps_utc(15_000), Some(1_791_383_544));
+        g.tick(17_000);
+        // `utc_now()` still coasts on cached fix, while `fresh_gps_utc(15_000)` rejects stale fixes.
+        assert!(g.utc_now().is_some());
+        assert_eq!(g.fresh_gps_utc(15_000), None);
+        // Active loss of fix immediately invalidates `fresh_gps_utc` even within age limit.
+        g.set_fix(fix_at(17_000));
+        g.tick(17_500);
+        assert!(g.fresh_gps_utc(15_000).is_some());
+        g.set_fix(GpsFix { on: true, used: 1, unix: 1_791_383_550, at_ms: 17_600, ..GpsFix::default() });
+        assert_eq!(g.fresh_gps_utc(15_000), None);
+
+        struct D;
+        impl Data for D {
+            fn version(&self) -> u32 { 0 }
+            fn aprs_cfg(&self) -> crate::aprs::AprsCfg { crate::aprs::AprsCfg::DEFAULT }
+            fn beacon(&self) -> crate::data::Beacon { crate::data::Beacon::default() }
+        }
+        let mut app = crate::App::new(crate::tests::set(), crate::tests::alert());
+        app.open(crate::screens::nav::Dest::GpsPosition);
+        assert!(needs(&app, false).screen);
+        assert!(demand(&app, &D, false, 0).watch);
     }
 }

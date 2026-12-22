@@ -1,0 +1,43 @@
+// GitHub Codespaces and local dev containers for Lodestone.
+//
+// The image is tools/lodestone/Dockerfile.build, the same image the landing gate uses on the build
+// host, so a gate run here matches a gate run there: Ubuntu 24.04, build-essential, python3 and venv,
+// binutils-arm-none-eabi, OpenJDK 17 for the Companion app, rustup and just 1.40.0. The pinned nightly
+// toolchain, the thumbv7em-none-eabihf and wasm32 targets and the rust-src, llvm-tools and clippy
+// components come from rust-toolchain.toml; postCreateCommand installs them once so the first gate does
+// not pay for it. tools/lodestone/gate.sh installs cargo-nextest itself, and companion-build.sh
+// downloads the Android SDK and Gradle into its cache on first use.
+//
+// The container runs as root because gate.sh expects /root/.cargo/bin. Run the gate with
+//   GATE_WORK=$PWD bash tools/lodestone/gate.sh full
+// after writing the commit under test to merge-revision.txt.
+//
+// No prebuilds: they run on Actions minutes, and this repository is private. No secrets, signing keys
+// or tokens belong in a codespace; release signing happens elsewhere.
+{
+  "name": "Lodestone",
+  "build": {
+    "dockerfile": "../tools/lodestone/Dockerfile.build",
+    "context": ".."
+  },
+  "remoteUser": "root",
+  "containerEnv": {
+    "CARGO_TERM_COLOR": "never"
+  },
+  // `gh codespace ssh` and `gh codespace cp` need an SSH server in the container.
+  "features": { "ghcr.io/devcontainers/features/sshd:1": { "version": "latest" } },
+  "hostRequirements": {
+    "cpus": 4,
+    "memory": "16gb",
+    "storage": "32gb"
+  },
+  "postCreateCommand": "git config --global --add safe.directory \"$PWD\" && rustup show active-toolchain && just --version",
+  "customizations": {
+    "codespaces": {
+      "openFiles": ["DEVELOPING.md"]
+    },
+    "vscode": {
+      "extensions": ["rust-lang.rust-analyzer"]
+    }
+  }
+}

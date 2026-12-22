@@ -115,6 +115,10 @@ impl App {
             }
             return Err(short(Refusal::InProgress));
         }
+        if self.screen.local_cw() {
+            self.cw.cancel(now);
+            return Err("CW practice: transmission disabled");
+        }
         if self.local_ptt | self.ptt_cut != 0 {
             return Err("PTT held on the radio");
         }
@@ -131,9 +135,15 @@ impl App {
             self.show_toast(b"No remote TX", b"APRS frequency", false);
             return Err("APRS frequency: data only: PTT on the radio, twice");
         }
+        // LINK-20.16: never on the satellite screens: their PTT keys the satellite's uplink (SAT_SLOT), not the slot's,
+        // so a remote key-up there went out for a moment and was then let go (black, Nov 30, 2026); PTT on the radio
+        if matches!(self.screen, Screen::Sat(_)) {
+            self.show_toast(b"No remote TX", b"satellites", false);
+            return Err("satellites: PTT on the radio");
+        }
         // APRS-18: a PTT there sends or opens a message; remote PTT is voice only.
         if matches!(self.screen, Screen::Compose(_)) || self.aprs_slot(s) {
-            return Err(if self.pager_on() { "Pager: no voice there" } else { "APRS: no voice there" });
+            return Err("APRS: no voice there");
         }
         self.remote = Some(Remote { ptt, slot: s, last: now, by });
         self.remote_ended = None;
@@ -196,6 +206,11 @@ impl App {
 
     /// Every tick: no keepalive for 2 s ends it; so does the transmission ending on the radio.
     pub(crate) fn remote_tick(&mut self, now: u32, store: &impl ChannelStore) {
+        if !self.set.remote_keys {
+            // Remote keys turned off (0 9 2 5): the keys held are let go and a remote transmission ends.
+            self.remote_keys_release(now, store);
+            self.remote_unkey(RemoteEnd::Off, now, store);
+        }
         let Some(r) = self.remote else { return };
         if now.wrapping_sub(r.last) >= key::KEEPALIVE_MS {
             return self.remote_unkey(RemoteEnd::Keepalive, now, store);
@@ -319,8 +334,8 @@ impl App {
     /// LINK-19: a keypad or side key from the link (stock's `code`), through the same path as the keypad
     /// ([`App::key_down`], [`App::key_up`], the long press, the lights, the wake and the lock). A remote key never
     /// transmits: it is refused while the radio transmits (DTMF and the tone burst are keys then), and any
-    /// transmission it would start (PTT's paths, the dialer, a message, a beacon) is refused while it is handled; the
-    /// crossband repeater's # starts it (XB-20.2) ([`App::remote_tx_refused`]). The PTTs are not keys here (LINK-20 is remote PTT).
+    /// transmission it would start (PTT's paths, the dialer, a message, a beacon, the crossband repeater) is refused
+    /// while it is handled ([`App::remote_tx_refused`]). The PTTs are not keys here (LINK-20 is remote PTT).
     ///
     /// `by` is who presses: while another holds keys, a press is `busy` (LINK-28).
     pub fn remote_press(&mut self, code: u8, how: Press, by: u8, now: u32, store: &impl ChannelStore) -> Result<(), KeyRefusal> {
@@ -438,8 +453,8 @@ impl App {
     }
 
     /// LINK-19: a remote key is being handled and would start a transmission: refused, with a toast. Every
-    /// key-up a key can make (PTT's, the dialer's, a message sent, a beacon now) asks this first. The crossband
-    /// repeater is the exception: remote keys start it as the radio's do (XB-20.2, decision 161).
+    /// key-up a key can make (PTT's, the dialer's, a message sent, a beacon now, the crossband repeater's start) and
+    /// every setting that arms transmit asks this first; a remote key stops the repeater but never starts it.
     pub(crate) fn remote_tx_refused(&mut self) -> bool {
         if self.remote_in {
             self.show_toast(b"Remote keys", b"never transmit", false);

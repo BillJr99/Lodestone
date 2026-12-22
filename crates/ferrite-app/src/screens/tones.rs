@@ -10,7 +10,7 @@
 
 use super::forms::picker;
 use super::shared::*;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::{ChannelStore, END_TONES, TAILS};
 use crate::keys::{KeyEvent, Press};
 use crate::slot::{tone_at, tone_custom, tone_index, tone_text, CTCSS, DCS_FLAG, DCS_INV};
@@ -320,15 +320,15 @@ impl View for Tones {
         app.help_txt(lcd, 250, 46, help, b"MENU 4");
     }
 
-    fn hints(self, app: &App) -> Hints {
+    fn hints(self, app: &App) -> HintList {
         let rows = if self.row < 2 && rows(app) == 2 { "RX/TX" } else { "Row" };
         if self.row < 2 {
             // TONE-2.1: ◀▶ Mode always shows on the tone rows; Undo takes OK's place once there is one
-            Hints::new(&[(ARROWS_UD, rows), (ARROWS_LR, "Mode"), if app.undo.is_some() { ("*", "Undo") } else { ("OK", "Keep") }])
+            HintList::new(&[(ARROWS_UD, rows), (ARROWS_LR, "Mode"), if app.undo.is_some() { ("*", "Undo") } else { ("OK", "Keep") }])
         } else if app.undo.is_some() {
-            Hints::new(&[(ARROWS_UD, rows), ("*", "Undo"), ("OK", "Keep")])
+            HintList::new(&[(ARROWS_UD, rows), ("*", "Undo"), ("OK", "Keep")])
         } else {
-            Hints::new(&[(ARROWS_UD, rows), ("Knob", "Change"), ("OK", "Keep")])
+            HintList::new(&[(ARROWS_UD, rows), ("Knob", "Change"), ("OK", "Keep")])
         }
     }
 }

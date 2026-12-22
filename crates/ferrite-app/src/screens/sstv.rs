@@ -3,7 +3,7 @@
 //! through the pictures, OK opens Send (the knob picks the mode, OK sends), # picks the receive mode (Auto, or one by hand: SSTV-2.5).
 
 use super::shared::*;
-use super::{Cx, Hints, View};
+use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
 use crate::sstv::{headers, mode_secs, views, SEND_MODES, VIEW_CARD};
@@ -204,7 +204,7 @@ impl Sstv {
             let vis = SEND_MODES[i as usize % SEND_MODES.len()];
             let _ = ufmt::uwrite!(l1, "Send in {}", sstv::mode_name(vis));
             let s = mode_secs(vis);
-            let f = w::freq3(app.tuned_freq(app.active));
+            let f = w::freq3(super::transmit::tx_freq(app, app.active));
             let _ = ufmt::uwrite!(l2, "{}:{}{} on {}, {}", s / 60, if s % 60 < 10 { "0" } else { "" }, s % 60, ["A", "B", "C"][app.active as usize % 3], Bytes(f.as_bytes()));
             l3.set(b"OK sends, BACK goes back");
             return;
@@ -248,12 +248,18 @@ impl Sstv {
                 None => l1.set(b"Nothing received yet"),
             }
         }
-        // SSTV-2.5: once # is pressed, the mode it picked (Auto: the VIS picks) and what the next press does
+        // SSTV-2.5: once # is pressed (or the capture profile seeds it, M4), the mode waited for and what the
+        // next press does; M4: with the watch on, this screen pauses it (SSTV-1), and the line says so.
+        let paused = !cfg!(all(feature = "bringup", target_os = "none")) && app.set.sstv_watch;
         match app.sstv.forced_vis() {
-            None if !app.sstv.picked() => listening(l3),
-            None => l3.set(b"Mode: Auto (# next)"),
+            None if !app.sstv.picked() => if paused { l3.set(b"Watch paused") } else { listening(l3) },
+            None => if paused { l3.set(b"Mode: Auto, watch paused") } else { l3.set(b"Mode: Auto (# next)") },
             Some(vis) => {
-                let _ = ufmt::uwrite!(l3, "Mode: {} (# next)", sstv::mode_name(vis));
+                if paused {
+                    let _ = ufmt::uwrite!(l3, "Mode: {}, watch paused", sstv::mode_name(vis));
+                } else {
+                    let _ = ufmt::uwrite!(l3, "Mode: {} (# next)", sstv::mode_name(vis));
+                }
             }
         }
     }
@@ -302,6 +308,20 @@ impl View for Sstv {
                 app.back();
             }
             _ => {}
+        }
+    }
+
+    /// SSTV-5.6: PTT while a picture keys up or goes out is refused: the picture carries on and the screen stays
+    /// (BACK still stops it); otherwise PTT transmits as from any screen (KEY-7).
+    fn ptt(self, app: &mut App, down: bool) {
+        if app.sstv.tx.is_some() || app.sstv.send.is_some() {
+            if down {
+                app.show_toast(b"Sending SSTV", b"BACK stops it", false);
+            }
+            return;
+        }
+        if down {
+            super::nav::transmit(app);
         }
     }
 
@@ -361,13 +381,13 @@ impl View for Sstv {
         }
     }
 
-    fn hints(self, app: &App) -> Hints {
+    fn hints(self, app: &App) -> HintList {
         if app.sstv.tx.is_some() || app.sstv.send.is_some() {
-            Hints::new(&[("BACK", "Stop")])
+            crate::hints!("BACK" "Stop").list()
         } else if self.send.is_some() {
-            Hints::new(&[("Knob", "Mode"), ("OK", "Send"), ("BACK", "Back")])
+            crate::hints!("Knob" "Mode", "OK" "Send", "BACK" "Back").list()
         } else {
-            Hints::new(&[(ARROWS_LR, "Picture"), ("OK", "Send"), ("#", "Mode")])
+            crate::hints!(LR "Picture", "OK" "Send", "#" "Mode").list()
         }
     }
 }

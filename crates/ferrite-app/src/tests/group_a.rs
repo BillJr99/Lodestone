@@ -31,6 +31,17 @@ impl T {
 /// The old start-up queued 33 commands (now 48) into a 16-place ring and the first went missing: every slot's
 /// frequency and settings, and the active slot, watch and Battery Save, must all reach the Radio task.
 #[test]
+fn start_up_sends_saved_mic_gain() {
+    for gain in 10..=12 {
+        let settings = crate::tests::set();
+        settings.mic_gain = gain;
+        let mut app = App::new(settings, crate::tests::alert());
+        let mut cmds = core::iter::from_fn(|| app.pop_cmd());
+        assert!(cmds.any(|cmd| cmd == RadioCmd::MicGain(gain)), "saved gain {gain}");
+    }
+}
+
+#[test]
 fn start_up_sends_every_slot_whole() {
     let mut app = App::new(crate::tests::set(), crate::tests::alert());
     let mut v = Vec::new();
@@ -584,7 +595,7 @@ fn pin_at_unlock() {
 }
 
 /// HOME-8: holding a digit runs its shortcut at the long press, while held, with a popup in the middle; the
-/// release does nothing. The map is a reference page at MENU 0 9 1 3.
+/// release does nothing. The map is a reference page at MENU 0 9 1 2.
 #[test]
 fn shortcut_map() {
     let mut t = T::new();
@@ -614,12 +625,12 @@ fn shortcut_map() {
     assert!(matches!(t.app.screen(), Screen::Scope(_)), "the release stays");
     // The reference page.
     t.app.go_home();
-    t.app.open(crate::screens::nav::menu0(&[9, 1, 3]).expect("0 9 1 3"));
+    t.app.open(crate::screens::nav::menu0(&[9, 1, 2]).expect("0 9 1 2"));
     assert!(matches!(t.app.screen(), Screen::Shortcut(_)));
     t.tap(Key::Exit);
     assert_eq!(t.app.screen(), Screen::Home);
     // KEY-21: OK runs the row from home (nicFW's function menu): 5 opens the tone picker, with its popup.
-    t.app.open(crate::screens::nav::menu0(&[9, 1, 3]).expect("0 9 1 3"));
+    t.app.open(crate::screens::nav::menu0(&[9, 1, 2]).expect("0 9 1 2"));
     t.tap(Key::Down);
     t.tap(Key::Digit(5));
     t.tap(Key::Menu);

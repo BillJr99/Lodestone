@@ -14,8 +14,6 @@ use ferrite_ui::text::Buf;
 
 pub struct RadioData {
     pub aprs: AprsLive,
-    /// ACARS (chapter 27b): the messages heard since power-on.
-    pub acars: crate::acars::AcarsLive,
     cfg: Cell<AprsCfg>,
     callsign: Cell<Buf<10>>,
     /// The GPS as the screens read it: the UI task feeds it the GPS task's watches.
@@ -33,16 +31,33 @@ impl Default for RadioData {
 }
 
 impl RadioData {
-    pub const fn new() -> Self {
-        RadioData {
-            aprs: AprsLive::new(),
-            acars: crate::acars::AcarsLive::new(),
-            cfg: Cell::new(AprsCfg::DEFAULT),
-            callsign: Cell::new(Buf::new()),
-            gps: GpsData::new(),
-            draft: Cell::new(Draft { to: Buf::new(), text: Buf::new() }),
-            ver: Cell::new(0),
-            kiss: Cell::new((0, 0)),
+    pub fn new() -> Self {
+        let mut s = core::mem::MaybeUninit::uninit();
+        // SAFETY: `init_at` writes every field (`init_fields!` checks).
+        unsafe {
+            Self::init_at(s.as_mut_ptr());
+            s.assume_init()
+        }
+    }
+
+    /// [`RadioData::new`] written in place at `p` (SBAR-23: the store holding it is made in its static, never on
+    /// the stack; [`ferrite_core::init_fields!`]).
+    ///
+    /// # Safety
+    /// `p` must be valid for writes and aligned.
+    #[inline(always)]
+    pub unsafe fn init_at(p: *mut Self) {
+        // SAFETY: the caller's.
+        unsafe {
+            ferrite_core::init_fields!(p, RadioData {
+                aprs => |q| AprsLive::init_at(q),
+                cfg: Cell::new(AprsCfg::DEFAULT),
+                callsign: Cell::new(Buf::new()),
+                gps: GpsData::new(),
+                draft: Cell::new(Draft { to: Buf::new(), text: Buf::new() }),
+                ver: Cell::new(0),
+                kiss: Cell::new((0, 0)),
+            })
         }
     }
 
@@ -88,10 +103,6 @@ impl RadioData {
 impl Data for RadioData {
     fn version(&self) -> u32 {
         self.ver.get().wrapping_add(self.gps.version())
-    }
-
-    fn acars(&self) -> Option<&crate::acars::AcarsLive> {
-        Some(&self.acars)
     }
 
     fn stations(&self) -> u16 {
@@ -164,6 +175,10 @@ impl Data for RadioData {
         self.gps.fix()
     }
 
+    fn beacon_inputs(&self) -> Option<(Option<crate::aprs::LastBeacon>, u32)> {
+        Some(self.aprs.beacon_inputs())
+    }
+
     fn phone_position(&self, p: crate::data::PhonePos) {
         self.gps.set_phone(p);
     }
@@ -194,6 +209,9 @@ impl Data for RadioData {
             Op::ClearMessages => self.aprs.clear_out(), // APRS-46: deleted messages are tried no more
             Op::BeaconNow if !crate::data::ax25_call_ok(self.callsign.get().as_bytes()) => return false, // SETUP-13
             Op::BeaconNow => self.aprs.beacon_now(),
+            Op::ArissNow if !crate::data::ax25_call_ok(self.callsign.get().as_bytes()) => return false,
+            Op::ArissNow => self.aprs.ariss_now(),
+            Op::ArissCancel => self.aprs.ariss_cancel(),
             Op::AfterVoice => self.aprs.after_voice(),
             Op::ClearHeard => self.aprs.clear_heard(),
             Op::AprsCfg(c) => self.cfg.set(c),

@@ -25,7 +25,7 @@ fn sat(id: u32, epoch: u32) -> Sat {
     let mut tps = [Transponder::default(); TPS];
     tps[0] = Transponder { up: 14_585_000, down: 43_679_500, tone: 670, arm: 744, kind: Kind::Voice };
     let el = ferrite_core::sat::Elements { epoch, incl: 645_527_000, ecc: 68_979, n: 1_483_296_838, ..Default::default() };
-    Sat { id, name, status: Status::Active, el, tps, ntp: 1, flags: 0 }
+    Sat { id, name, status: Status::Active, el, tps, ntp: 1, flags: 0, phone_pass: Default::default() }
 }
 
 /// Console's whole-list write (LINK-63, LINK-64): clear, each record, the info.
@@ -299,4 +299,51 @@ fn over_the_link() {
     assert_eq!(ask(&mut a, &mut link, &s, &mut now, msg::CLOCK, &5u32.to_le_bytes()).0, wire::Status::BadArg as u8);
     let (st, ans) = ask(&mut a, &mut link, &s, &mut now, msg::CLOCK, &[]);
     assert_eq!((st, ans.len(), ans[4]), (0, 5, 0), "no clock yet in this App");
+}
+
+#[test]
+fn phone_pass_survives_link_and_remount() {
+    use ferrite_core::sat::wire::encode;
+    let s = mount(SimFlash::new());
+    let mut a = app();
+    let mut link = Session::new(true);
+    let mut now = 1_000;
+    assert_eq!(ask(&mut a, &mut link, &s, &mut now, msg::HELLO, &[ferrite_core::link::PROTOCOL, b'T']).0, 0);
+    for (k, rise) in [(0u16, 1_800_000_600u32), (1, 1_800_000_000)] {
+        let mut rec = encode(&sat(27_600 + u32::from(k), 846_000_000));
+        rec[60..64].copy_from_slice(&rise.to_le_bytes());
+        rec[64..72].copy_from_slice(&[44, 1, 150, 0, 45, 10, 100, 1]);
+        let (status, ans) = ask(&mut a, &mut link, &s, &mut now, msg::WRITE_MANY, &many(what::SAT, &[(k, &rec)]));
+        assert_eq!((status, ans.first().copied()), (0, Some(1)));
+        assert_eq!(encode(&StoreSats(&s).get(k as u8).unwrap()), rec);
+    }
+    let s = mount(s.into_parts().0);
+    use ferrite_core::sat::data::SatData;
+    use ferrite_core::sat::track::{PhonePasses, Tracks};
+    let mut tracks = Tracks::new(StoreSats(&s), PhonePasses::default());
+    tracks.tick(Some(1_800_000_001), None, true, 0);
+    assert_eq!(tracks.passes(), 2);
+    assert_eq!(tracks.pass(0).unwrap().sat, 1);
+    assert_eq!(tracks.pass(1).unwrap().sat, 0);
+    assert!(tracks.look(1, 1_800_000_001).is_none());
+    tracks.tick(Some(1_800_000_300), None, true, 0);
+    assert_eq!(tracks.passes(), 1);
+    assert_eq!(tracks.pass(0).unwrap().sat, 0);
+    assert!(s.request(Op::ClearSats));
+    tracks.tick(Some(1_800_000_301), None, true, 0);
+    assert_eq!(tracks.passes(), 0);
+}
+
+#[test]
+fn phone_pass_rejects_invalid_times_and_angles() {
+    use ferrite_core::sat::wire::{decode, encode};
+    let mut rec = encode(&sat(27_600, 846_000_000));
+    rec[60..72].copy_from_slice(&[0, 0, 0, 1, 60, 0, 30, 0, 45, 0, 179, 1]);
+    for (pos, value) in [(64, 0), (66, 61), (68, 91), (69, 180), (70, 180), (71, 2)] {
+        let mut bad = rec;
+        bad[pos] = value;
+        assert!(decode(&bad).is_err(), "accepted byte {pos} = {value}");
+    }
+    rec[60..64].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(decode(&rec).is_err());
 }
