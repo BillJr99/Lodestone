@@ -209,3 +209,5 @@ Changes made in Lodestone on top of Ferrite v0.9.8 (54a1c62). Newest last.
 - The settings menu now checks each field offset at compile time in
   `crates/ferrite-app/src/screens/groups.rs`. If a future field starts beyond
   byte offset 65,535, the build fails before the menu can use a truncated offset.
+
+- GPS Auto keeps its last fix while the module sleeps (port of Ferrite `64d15820`, GPS-25, ferrite#749, v0.9.18): `crates/ferrite-app/src/gpsdata.rs` gains an `enabled` cell and `set_enabled()`, `set_fix()` no longer drops the last fix when the module reports off, and `recent()` keys on `enabled` rather than `fix.on`; `firmware/src/tasks/gps.rs` tells the GPS data each turn of the UI loop whether GPS is on or Auto (not Off, not Low Power Mode). A fix a few seconds old is kept while Auto powers the module down, so Beacon sends it instead of waking the module; GPS Off and Low Power Mode still drop it, and the three-minute age limit is unchanged. Host tests `auto_sleep_keeps_the_fix`, `stale_fix_not_offered_to_the_beacon` and the changed `fix_age_and_state`; bench steps in `docs/lodestone/BENCH-TESTS.md`. Nothing keyed by an agent.
