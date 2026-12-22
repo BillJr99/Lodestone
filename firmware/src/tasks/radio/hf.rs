@@ -38,7 +38,9 @@ impl Radio {
         self.seek_cancel(); // HF-31: a retune or off ends a seek
         if !on {
             self.ssb_load_failed = false;
-            if self.hf.take().is_some_and(|h| h.si) {
+            let was_si = self.hf.as_ref().is_some_and(|h| h.si);
+            self.hf.take();
+            if radio_chip::hf_off_powers_down(was_si) {
                 let _ = self.broadcast(BroadcastCmd::Off).await;
             }
             self.tuned = [None; 2];
@@ -96,6 +98,13 @@ impl Radio {
             if was.is_some_and(|h| h.si) {
                 let _ = self.broadcast(BroadcastCmd::Off).await;
             }
+            if radio_chip::hf_retune_after_mode_change(
+                was.is_some_and(|h| h.si),
+                was.map(|h| h.mode).unwrap_or(0),
+                mode,
+            ) {
+                self.tuned[1] = None;
+            }
             self.tune_chip(1, Some((HF_SLOT, freq))).await;
             self.chip(1).af_out(AfOut::Normal);
             self.speaker(!self.muted, if !self.muted { Why::Hf } else { Why::Off });
@@ -114,7 +123,7 @@ impl Radio {
         let r = self.si_ssb_for(freq, mode).await;
         if r.is_err() {
             self.ssb_at = None;
-            let _ = self.si.power_down(&mut BusyDelay);
+            let _ = super::si_reset(&mut self.si);
         }
         r
     }
