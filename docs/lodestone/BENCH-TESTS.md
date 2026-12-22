@@ -3,7 +3,7 @@
 > [!CAUTION]
 > UNTESTED: Lodestone has never been tested on a real radio. Do not use it on a real radio. If you do, it is at your own risk: there is no warranty, and the author accepts no liability for damage, injury, license violations or legal trouble. Transmit only with a license for the band.
 
-Checks that host tests cannot make. The Companion app's More, Bench tests screen comes preloaded with every pending check and a **Run bench tests** button. The button evaluates only the safe local diagnostics (A01 to A10) from data already in the app: report redaction and shape, the link handshake, the build word, battery, GPS, radio info counts, slot state, no transmit in progress, and the app version. It sends no command and keys nothing; a fact it cannot see is marked UNKNOWN, distinct from FAIL. Manual marks are never overwritten. The 18 radio checks (B01 to B18) carry a Pass, Fail or Skip mark, the remaining repository items (B19 to B27) preload the same way with an extra UNKNOWN on B24, and each manual card has a Start button that times the case. The summary counts Pass, Fail, Skip, Unknown and Unrun with total and elapsed time.
+Checks that host tests cannot make. The Companion app's More, Bench tests screen comes preloaded with every pending check and a **Run bench tests** button. The button evaluates only the safe local diagnostics (A01 to A10) from data already in the app: report redaction and shape, the link handshake, the build word, battery, GPS, radio info counts, slot state, no transmit in progress, and the app version. It sends no command and keys nothing; a fact it cannot see is marked UNKNOWN, distinct from FAIL. Manual marks are never overwritten. The 18 radio checks (B01 to B18) carry a Pass, Fail or Skip mark, the remaining repository items (B19 to B28) preload the same way with an extra UNKNOWN on B24, and each manual card has a Start button that times the case. The summary counts Pass, Fail, Skip, Unknown and Unrun with total and elapsed time.
 
 **Share report** sends a plain-text report with the firmware, build, app version, test IDs, timings and safe measurements. The locally recorded telemetry rides along under switches you set: board revision and JEDEC ID stay out until you turn them on, every shared field is scrubbed like the evidence, and the radio UID is local-only so it never leaves the phone. The B26 Bluetooth throughput line carries only the whole byte count, the duration in milliseconds and the computed B/s; a missing or invalid field reads unknown, and the dump contents are never recorded. Marks, timings and the hand-typed telemetry belong to the connected radio: switching radios starts clean, while the same radio keeps them across rotation and leaving or reopening Bench in the same app session. Sharing consent is asked again on every visit, so a retained value still stays local until you turn its switch on after reopening. Evidence and every shared field are scrubbed of secrets, callsigns, absolute paths, URLs, e-mail addresses, MAC addresses, hyphenated UUIDs, bare host names and IPv4 addresses. No raw log leaves the phone.
 
@@ -45,7 +45,9 @@ Checks B12 to B18, B20 and B21 key the transmitter. Do them by hand into a 50 oh
 | B26 | Bluetooth ordinary data throughput (record bytes and ms) | no |
 | B27 | HF band outlook against WWV | no |
 
-B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. Each stays open until it is run on a radio or a handset.
+B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. B28 is the non-transmit RTTY receive check: a known 45.45 baud, 170 Hz shift signal played into the phone decodes as text, and a mark/space reversed signal decodes the same line with the reverse option on. Each stays open until it is run on a radio or a handset.
+| B28 | RTTY receive on a known 45.45 baud signal | no |
+
 
 The steps and pass criteria for each are in `companion/app/src/main/java/dev/lodestone/companion/data/BenchChecks.kt`.
 
@@ -66,6 +68,15 @@ Verifies B26. It does not key the transmitter and it sends no radio command: it 
 2. Note the duration in milliseconds the readback took.
 3. In Companion, Bench tests, enter the whole byte count and the duration in milliseconds under Bluetooth throughput (B26).
 4. Pass: the report shows the byte count, the duration and the computed B/s; a missing or invalid field reads unknown, and no dump contents appear.
+
+## RTTY receive on a known signal
+
+Verifies B28. It does not key the transmitter and it sends no radio command: it only listens. The signal is a recording or a second radio played into the phone, never an on-air transmission. The decoder is library-only in this slice: the host tests decode the line, and the More, RTTY screen arrives with the UI slice.
+
+1. Play a known 45.45 baud, 170 Hz shift RTTY line into the phone microphone or a cable feed. Use an RYRYRY tuning line, then a callsign line.
+2. Confirm the decode with the host tests (the More, RTTY screen arrives with the UI slice).
+3. Play the same line with mark and space reversed (a second recording, or the reverse option on the sending side) and turn on RTTY reverse.
+4. Pass: the known line decodes as text in both polarities, and silence or noise alone decodes nothing.
 
 ## Cable recovery checks
 

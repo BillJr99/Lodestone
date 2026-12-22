@@ -611,6 +611,12 @@ Tune the radio manually in USB. Example dial frequencies are 7.074 or 14.074 MHz
 
 The feature is receive-only. It processes audio in memory while the screen is open and Listen is on. Audio and decoded messages are never stored or sent.
 
+### RTTY receive
+
+The decoder is library-only in this slice: the host tests decode synthetic AFSK, and the **More, RTTY** screen arrives with the UI slice. RTTY is 45.45 baud with a 170 Hz shift: mark 2125 Hz, space 2295 Hz. Tune the radio in USB or LSB so the two tones land on those frequencies; a signal a few hertz off still decodes. **Reverse** covers a signal whose mark and space are swapped. The decoder reads ITA2 with the US figures arrangement, so letters, digits, and punctuation such as `!` and `?` come out directly; a character that is not in the table reads `?`.
+
+The feature is receive-only and lives on the phone because the radio's flash is nearly full. It processes audio in memory; audio and decoded text are never stored or sent.
+
 ### Channel packs and the local zone
 
 **More, Channel packs** loads the four built-in US packs into the radio's free channel numbers: **Calling** (4 US amateur FM calling frequencies; transmitting requires the license), **Airband** (5 aviation frequencies), **Marine** (51 US VHF marine ship-receive channels) and **US CB** (40 FCC Citizens Band AM channels). The Airband, Marine and US CB records carry the receive-only flag, so the radio refuses to key on them even if Extend TX is on. The phone generates the channel records itself (the radio's own pack screen is gone in this build), and the write uses the existing channel-write session; nothing here tunes a slot or transmits.
@@ -1233,6 +1239,8 @@ workflow takes that number as an input.
 - **ft8_lib**, by Kārlis Goba (YL3JG), MIT, https://github.com/kgoba/ft8_lib, pinned at `9fec6ca39886edbf96f4f5e71edc76da5074e871`. Ported to Kotlin, receive path only. Sample WAVs and accompanying WSJT-X decode text from the pin are used as MIT test fixtures.
 - **kissfft**, by Mark Borgerding, BSD-3-Clause, https://github.com/mborgerding/kissfft. Its FFT code as included in the ft8_lib pin informed the Kotlin FFT port.
 - **WSJT-X** and [The FT4 and FT8 Communication Protocols](https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf) are protocol references. No code from WSJT-X is copied or linked. Working-frequency examples follow the [WSJT-X User Guide](https://wsjtx.github.io/wsjtx/guide-full.html), frequency data only.
+
+- **ITA2 and the US figures arrangement** (American Teletypewriter Code). The RTTY decoder's five-bit code tables follow the ITA2 assignments and the US figures variant: mark 2125 Hz, space 2295 Hz, 170 Hz shift at 45.45 baud. References: [Crypto Museum, ITA-2](https://www.cryptomuseum.com/ref/ita2/) and [RTTY.COM, ITA2 and the American Teletypewriter Code](https://rtty.internet-tty.net/history/ustty.html). Code tables only; no third-party code is copied.
 
 - **Ferrite** by Alex Harvey and contributors, https://github.com/FerriteFW/ferrite, https://ferritefw.dev/. Lodestone is built from Ferrite v0.9.8 (commit 54a1c627d1365f6b0ef0462e8081e4a4d0413a01), imported without Ferrite's history; see [UPSTREAM.md](UPSTREAM.md). Ferrite's own README is kept at [docs/upstream/FERRITE-README.md](docs/upstream/FERRITE-README.md). Lodestone is an unofficial build based on Ferrite and is not supported by the Ferrite project.
 - **Ferrite safety fixes.** Lodestone includes selected fixes from Ferrite v0.9.9 (6dfee849f9b43fed4978e9ded2ab74854a9b57b1) and v0.9.10 (b5fd2a7baa71a3cea2b58ac99e045617849b8c73), by Alex Harvey and Ferrite contributors. The exact upstream changes are listed in [UPSTREAM.md](UPSTREAM.md).

@@ -1,0 +1,249 @@
+package dev.lodestone.companion.rtty
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/**
+ * RTTY from receiver audio: 45.45 baud, 170 Hz shift, ITA2 with the US figures arrangement.
+ *
+ * Receive only. The audio is read and decoded, never stored, and nothing here transmits, keys the radio or
+ * writes storage. The phone side exists because the radio's flash is nearly full.
+ *
+ * A correlator at each tone mixes the signal down and averages over a window a little shorter than a bit, so
+ * the two tone envelopes follow the signal. Their difference is the discriminator. Every zero crossing of
+ * the discriminator resets the bit clock, so a signal a few hertz off frequency, a little noisy, or a little
+ * off speed still decodes; each bit is read half a period after the crossing. A character ends at the first
+ * stop sample, so one stop bit and two stop bits both decode.
+ */
+data class RttyConfig(
+    /** The symbol rate in whole baud. 45 is the amateur 45.45 baud standard rounded down; the decoder follows the measured clock, so the ~1% error is absorbed. */
+    val baud: Int = 45,
+    /** The mark (binary 1) tone in hertz. */
+    val markHz: Int = 2_125,
+    /** The space (binary 0) tone in hertz. */
+    val spaceHz: Int = 2_295,
+    /** The correlator's averaging length, in samples. */
+    val average: Int = 48,
+) {
+    init {
+        require(baud > 0)
+        require(markHz > 0 && spaceHz > 0 && markHz != spaceHz)
+        require(average > 0)
+    }
+}
+
+/** One decoded ITA2 character. [text] is its character, or '?' when the code is not in the table. */
+data class RttyChar(
+    val code: Int,
+    val text: Char,
+    /** The mean distance of the five data bits from zero, as a fraction of the signal level. */
+    val confidence: Double,
+)
+
+/**
+ * Streaming RTTY decoder. Feed PCM at [rateHz] with [push], one buffer at a time, in any split; each
+ * character is handed to [found] as it is decoded. [finish] closes an interrupted transmission.
+ */
+class RttyDecoder(
+    private val rateHz: Int,
+    private val config: RttyConfig = RttyConfig(),
+    /** True when the tones are reversed: the space tone carries mark and the mark tone carries space. */
+    private val reverse: Boolean = false,
+) {
+    private val markStep = phase(config.markHz)
+    private val spaceStep = phase(config.spaceHz)
+    private val period = (rateHz.toDouble() / config.baud).roundToInt().coerceAtLeast(8)
+    private val half = period / 2
+    private val average = config.average.coerceIn(1, 4096)
+
+    private var markPhase = 0L
+    private var spacePhase = 0L
+    private var markI = 0.0
+    private var markQ = 0.0
+    private var spaceI = 0.0
+    private var spaceQ = 0.0
+    private var markPower = 0.0
+    private var spacePower = 0.0
+
+    private var clock = 0
+    private var previous = 0.0
+    private var bits = 0
+    private var word = 0
+    private var shift = LTRS
+    private var confidenceSum = 0.0
+    private var confidenceCount = 0
+
+    /** Characters decoded so far. */
+    var chars = 0
+        private set
+
+    /** Bits taken so far, including start and stop bits. */
+    var bitsDecoded = 0
+        private set
+
+    /** Feed one buffer of 16-bit PCM samples at [rateHz]. */
+    fun push(samples: ShortArray, found: (RttyChar) -> Unit) {
+        for (sample in samples) step(sample.toInt(), found)
+    }
+
+    /** The transmission ended: drop the half character in progress. */
+    fun finish(found: (RttyChar) -> Unit) {
+        bits = 0
+        word = 0
+    }
+
+    private fun step(sample: Int, found: (RttyChar) -> Unit) {
+        correlate(sample)
+        val now = discriminator()
+        if (previous < 0 && now >= 0 || previous > 0 && now <= 0) {
+            // A tone change: the bit period starts here.
+            clock = 0
+        }
+        if (clock == half) {
+            takeBit(now, found)
+        }
+        clock++
+        if (clock >= period) clock -= period
+        previous = now
+    }
+
+    /** The space power minus the mark power, or the reverse when [reverse] is set. */
+    private fun discriminator(): Double = if (reverse) markPower - spacePower else spacePower - markPower
+
+    private fun correlate(sample: Int) {
+        markPhase += markStep
+        spacePhase += spaceStep
+        if (markPhase >= PHASE) markPhase -= PHASE
+        if (spacePhase >= PHASE) spacePhase -= PHASE
+        markI += sample * cosine(markPhase) - markI / average
+        markQ += sample * sine(markPhase) - markQ / average
+        spaceI += sample * cosine(spacePhase) - spaceI / average
+        spaceQ += sample * sine(spacePhase) - spaceQ / average
+        markPower = markI * markI + markQ * markQ
+        spacePower = spaceI * spaceI + spaceQ * spaceQ
+    }
+
+    private fun takeBit(value: Double, found: (RttyChar) -> Unit) {
+        // The discriminator is the space power minus the mark power, so a mark (binary 1) reads negative.
+        val bit = if (value < 0) 1 else 0
+        bitsDecoded++
+        if (bits == 0) {
+            if (bit == 1) return // a start bit must be space
+            bits = 1
+            word = 0
+            confidenceSum = 0.0
+            confidenceCount = 0
+            return
+        }
+        if (bits <= 5) {
+            word = word or (bit shl (bits - 1))
+            confidenceSum += abs(value)
+            confidenceCount++
+        }
+        bits++
+        // The first stop sample ends the character: a second stop bit is ignored, so a 1-stop-bit and a
+        // 1.5-stop-bit transmission decode as well as the 2-stop-bit line format.
+        if (bits < 7) return
+        bits = 0
+        if (bit == 0) return // a stop bit must be mark
+        emit(word, found)
+    }
+
+    private fun emit(code: Int, found: (RttyChar) -> Unit) {
+        when (code) {
+            LTRS -> shift = LTRS
+            FIGS -> shift = FIGS
+            else -> {
+                val table = if (shift == FIGS) FIGURES else LETTERS
+                chars++
+                found(RttyChar(
+                    code,
+                    table[code] ?: '?',
+                    if (confidenceCount == 0) 0.0 else confidenceSum / confidenceCount / (markPower + spacePower + 1.0),
+                ))
+            }
+        }
+    }
+
+    private fun phase(frequency: Int): Long = (frequency.toLong() shl 32) / rateHz
+
+    private fun cosine(phase: Long): Double = cos(2 * PI * phase / PHASE.toDouble())
+
+    private fun sine(phase: Long): Double = sin(2 * PI * phase / PHASE.toDouble())
+
+    companion object {
+        private const val PHASE = 1L shl 32
+
+        /** Shift to letters. */
+        const val LTRS = 0x1F
+
+        /** Shift to figures. */
+        const val FIGS = 0x1B
+
+        /** The figures code for a character with no ITA2 equivalent: a question mark. */
+        const val UNKNOWN_CHAR: Int = 0x19
+
+        /** Carriage return, in both shifts. */
+        const val CR = 0x08
+
+        /** Line feed, in both shifts. */
+        const val LF = 0x02
+
+        /** Code point of the space character. */
+        const val SPACE = 0x04
+
+        /** The letters shift: code point to character. A null entry is not a letter. */
+        val LETTERS: Array<Char?> = arrayOfNulls<Char>(32).also {
+            it[0x03] = 'A'; it[0x19] = 'B'; it[0x0E] = 'C'; it[0x09] = 'D'; it[0x01] = 'E'
+            it[0x0D] = 'F'; it[0x1A] = 'G'; it[0x14] = 'H'; it[0x06] = 'I'; it[0x0B] = 'J'
+            it[0x0F] = 'K'; it[0x12] = 'L'; it[0x1C] = 'M'; it[0x0C] = 'N'; it[0x18] = 'O'
+            it[0x16] = 'P'; it[0x17] = 'Q'; it[0x0A] = 'R'; it[0x05] = 'S'; it[0x10] = 'T'
+            it[0x07] = 'U'; it[0x1E] = 'V'; it[0x13] = 'W'; it[0x1D] = 'X'; it[0x11] = 'Y'
+            it[0x15] = 'Z'; it[SPACE] = ' '; it[0x08] = '\r'; it[0x02] = '\n'
+        }
+
+        /** The figures shift, US arrangement: code point to character. A null entry is not a figure. */
+        val FIGURES: Array<Char?> = arrayOfNulls<Char>(32).also {
+            it[0x03] = '-'; it[0x19] = '?'; it[0x0E] = ':'; it[0x0D] = '!'; it[0x01] = '3'
+            it[0x1A] = '&'; it[0x14] = '#'; it[0x06] = '8'; it[0x0B] = '\''; it[0x0F] = '('
+            it[0x12] = ')'; it[0x1C] = '.'; it[0x0C] = ','; it[0x18] = '9'; it[0x16] = '0'
+            it[0x17] = '1'; it[0x0A] = '4'; it[0x10] = '5'; it[0x07] = '7'; it[0x1E] = ';'
+            it[0x13] = '2'; it[0x1D] = '/'; it[0x11] = '6'; it[0x15] = '+'; it[SPACE] = ' '
+        }
+    }
+}
+
+/**
+ * Encode text as ITA2 with the US figures arrangement: a FIGS shift before each run of figures and an LTRS
+ * shift before each run of letters. Spaces, carriage returns and line feeds need no shift.
+ */
+fun encode(text: String): IntArray {
+    val out = ArrayList<Int>()
+    var figures = false
+    for (character in text) {
+        val upper = if (character in 'a'..'z') character.uppercaseChar() else character
+        val letter = RttyDecoder.LETTERS.indexOfFirst { it == upper }
+        val figure = RttyDecoder.FIGURES.indexOfFirst { it == upper }
+        when {
+            upper == '\r' -> out.add(RttyDecoder.CR)
+            upper == '\n' -> out.add(RttyDecoder.LF)
+            upper == ' ' -> {
+                if (figures) { out.add(RttyDecoder.LTRS); figures = false }
+                out.add(RttyDecoder.SPACE)
+            }
+            letter >= 0 -> {
+                if (figures) { out.add(RttyDecoder.LTRS); figures = false }
+                out.add(letter)
+            }
+            else -> {
+                if (!figures) { out.add(RttyDecoder.FIGS); figures = true }
+                // A character with no ITA2 equivalent reads as a question mark, never an invalid code.
+                out.add(if (figure >= 0) figure else RttyDecoder.UNKNOWN_CHAR)
+            }
+        }
+    }
+    return out.toIntArray()
+}

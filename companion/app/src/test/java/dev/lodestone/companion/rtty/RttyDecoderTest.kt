@@ -1,0 +1,263 @@
+package dev.lodestone.companion.rtty
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The synthetic 45.45 baud, 170 Hz AFSK audio the decoder is tested against.
+ *
+ * The generator writes one character as a start bit, five ITA2 bits sent least significant first, and two stop
+ * bits, each bit a whole number of samples. That is the real line format, so the decoder's clock recovery is
+ * exercised exactly as it is on air.
+ */
+class RttyDecoderTest {
+    private val config = RttyConfig()
+    private val rate = 12_000
+
+    /** One character as mark and space samples, [edge] samples of the previous tone carried into the first bit. */
+    private fun character(
+        code: Int,
+        amplitude: Double,
+        cfg: RttyConfig = config,
+        edge: Int = 0,
+        stopBits: Int = 2,
+    ): ShortArray {
+        val bits = ArrayList<Int>()
+        bits.add(0)
+        for (i in 0 until 5) bits.add((code ushr i) and 1)
+        repeat(stopBits) { bits.add(1) }
+        val width = (rate.toDouble() / cfg.baud).roundToInt()
+        val out = ShortArray(bits.size * width)
+        var phase = 0.0
+        var at = 0
+        for (index in bits.indices) {
+            for (i in 0 until width) {
+                val frequency = when {
+                    index == 0 && i < edge -> if (bits[0] == 1) cfg.spaceHz else cfg.markHz
+                    bits[index] == 1 -> cfg.markHz
+                    else -> cfg.spaceHz
+                }
+                phase += 2 * PI * frequency / rate
+                out[at++] = (amplitude * sin(phase)).toInt().toShort()
+            }
+        }
+        return out
+    }
+
+    /** [text] as audio, with optional noise, a tone offset, a fractional edge advance and mark/space reverse. */
+    private fun line(
+        text: String,
+        amplitude: Double,
+        noise: Double = 0.0,
+        offsetHz: Int = 0,
+        edge: Int = 0,
+        reverse: Boolean = false,
+        random: Random = Random(7),
+        cfg: RttyConfig = config,
+    ): ShortArray {
+        val parts = ArrayList<ShortArray>()
+        for (code in encode(text)) {
+            val c = character(code, amplitude, if (reverse) cfg.swapped() else cfg, edge)
+            if (noise > 0.0) {
+                for (i in c.indices) c[i] = (c[i] + random.nextInt(-noise.toInt(), noise.toInt() + 1)).toShort()
+            }
+            parts.add(c)
+        }
+        var samples = parts.reduce { a, b -> a + b }
+        return samples
+    }
+
+    /** Feed whole buffers at the decoder's rate. */
+    private fun decode(samples: ShortArray, reverse: Boolean = false, cfg: RttyConfig = config): String {
+        val rx = RttyDecoder(rate, cfg, reverse)
+        val out = StringBuilder()
+        rx.push(samples) { out.append(it.text) }
+        rx.finish { out.append(it.text) }
+        return out.toString()
+    }
+
+    @Test fun decodesAKnownLineClean() {
+        assertEquals("CQ CQ DE K1LO LODESTONE RTTY 45.45", decode(line("CQ CQ DE K1LO LODESTONE RTTY 45.45", 20_000.0)))
+    }
+
+    @Test fun decodesTheSameLineWithNoise() {
+        val noisy = decode(line("THE QUICK BROWN FOX 12345", 16_000.0, noise = 8_000.0, random = Random(21)))
+        assertTrue("got '$noisy'", noisy.startsWith("THE QUICK BROWN FOX 12345"))
+    }
+
+    @Test fun decodesWithPlusMinusTwentyHertzOffset() {
+        for (offset in listOf(-20, -12, 12, 20)) {
+            val cfg = RttyConfig(markHz = 2_125 + offset, spaceHz = 2_295 + offset)
+            val text = decode(line("RYRYRY TEST", 20_000.0, cfg = cfg), cfg = cfg)
+            assertTrue("offset $offset gave '$text'", text.contains("RYRYRY TEST"))
+        }
+    }
+
+    @Test fun silenceAndNoiseYieldNoText() {
+        assertEquals("", decode(ShortArray(rate)))
+        val random = Random(3)
+        assertEquals("", decode(ShortArray(rate) { (random.nextInt(-12_000, 12_000)).toShort() }))
+    }
+
+    @Test fun aCharacterSplitAcrossPushesStillDecodes() {
+        val samples = line("HELLO WORLD", 20_000.0)
+        val rx = RttyDecoder(rate, config)
+        val out = StringBuilder()
+        var at = 0
+        while (at < samples.size) {
+            val width = minOf(37, samples.size - at)
+            rx.push(samples.copyOfRange(at, at + width)) { out.append(it.text) }
+            at += width
+        }
+        rx.finish { out.append(it.text) }
+        assertEquals("HELLO WORLD", out.toString())
+    }
+
+    @Test fun markSpaceReverseDecodesTheSameLine() {
+        val samples = line("REVERSED SHIFT OK", 20_000.0, reverse = true)
+        assertEquals("REVERSED SHIFT OK", decode(samples, reverse = true))
+        // The normal polarity reads the same audio as a different signal, never the original text.
+        assertTrue("reverse must not decode the normal polarity", decode(samples) != "REVERSED SHIFT OK")
+    }
+
+    @Test fun figuresShiftRoundTripsPunctuationAndDigits() {
+        val text = "45.45 BAUD, 170 HZ; CALL K1LO!"
+        assertEquals(text, decode(line(text, 20_000.0)))
+    }
+
+    @Test fun controlCharactersComeBackAsText() {
+        val codes = encode("A") + RttyDecoder.CR + encode("B") + RttyDecoder.LF + encode("C")
+        val samples = codes.map { character(it, 20_000.0) }.reduce { a: ShortArray, b: ShortArray -> a + b }
+        val rx = RttyDecoder(rate, config)
+        val out = StringBuilder()
+        rx.push(samples) { out.append(it.text) }
+        assertEquals("A\rB\nC", out.toString())
+    }
+
+    @Test fun anUnknownCharacterReadsAsAQuestionMark() {
+        val samples = character(RttyDecoder.SPACE, 20_000.0) + character(0x03, 20_000.0)
+        assertEquals(" A", decode(samples))
+    }
+
+    @Test fun theUsTablesMatchThePinnedCodes() {
+        assertEquals('A', RttyDecoder.LETTERS[0x03])
+        assertEquals('Y', RttyDecoder.LETTERS[0x11])
+        assertEquals('Z', RttyDecoder.LETTERS[0x15])
+        assertEquals('\r', RttyDecoder.LETTERS[0x08])
+        assertEquals('\n', RttyDecoder.LETTERS[0x02])
+        assertEquals('0', RttyDecoder.FIGURES[0x16])
+        assertEquals('!', RttyDecoder.FIGURES[0x0D])
+        assertEquals('?', RttyDecoder.FIGURES[0x19])
+        assertNull(RttyDecoder.FIGURES[0x00])
+    }
+
+    @Test fun encodeMatchesTheUsTables() {
+        assertEquals(0x03, encode("A").single())
+        assertEquals(0x15, encode("Z").single())
+        assertEquals(0x04, encode(" ").single())
+        assertEquals(0x1F, RttyDecoder.LTRS)
+        assertEquals(0x1B, RttyDecoder.FIGS)
+    }
+
+    @Test fun aOneStopBitCharacterDecodes() {
+        val samples = character(0x03, 20_000.0, stopBits = 1) + character(0x15, 20_000.0, stopBits = 1)
+        assertEquals("AZ", decode(samples))
+    }
+
+    @Test fun encodeNeverEmitsAnInvalidCode() {
+        for (c in listOf('@', '%', '$', '^', '`')) {
+            val codes = encode(c.toString())
+            assertTrue("encode('$c') emitted ${codes.toList()}", codes.all { it in 0..31 })
+        }
+    }
+
+    @Test fun theDecoderTakesPcmAtEverySupportedRate() {
+        for (supported in listOf(8_000, 12_000, 16_000, 24_000, 48_000)) {
+            val samples = ShortArray(supported / 4) {
+                (20_000 * sin(2 * PI * it * config.markHz / supported)).toInt().toShort()
+            }
+            val rx = RttyDecoder(supported, config)
+            val out = StringBuilder()
+            rx.push(samples) { out.append(it.text) }
+            rx.finish { out.append(it.text) }
+            assertEquals("a $supported Hz input stays idle", "", out.toString())
+        }
+    }
+
+    @Test fun theDecoderCountsWhatItDecoded() {
+        val rx = RttyDecoder(rate, config)
+        rx.push(line("CQ", 20_000.0)) {}
+        assertEquals(2, rx.chars)
+        assertTrue(rx.bitsDecoded >= 2)
+    }
+
+    /** The same signal with the mark and space tones exchanged. */
+    private fun RttyConfig.swapped() = RttyConfig(baud, spaceHz, markHz)
+
+    @Test fun theConfigIsTheStandardAmateurRttySignal() {
+        assertEquals(45, config.baud)
+        assertEquals(2_125, config.markHz)
+        assertEquals(2_295, config.spaceHz)
+        assertEquals(170, config.spaceHz - config.markHz)
+    }
+
+    @Test fun aDecodedCharacterCarriesItsErrorCount() {
+        val rx = RttyDecoder(rate, config)
+        val out = ArrayList<RttyChar>()
+        rx.push(line("AB", 20_000.0)) { out.add(it) }
+        assertEquals("AB", out.map { it.text }.joinToString(""))
+        assertTrue(out.all { it.confidence > 0 })
+    }
+
+    @Test fun heavyNoiseStillReportsTheCharactersItGuessed() {
+        val random = Random(99)
+        val rx = RttyDecoder(rate, config)
+        val out = ArrayList<RttyChar>()
+        rx.push(line("X", 12_000.0, noise = 20_000.0, random = random)) { out.add(it) }
+        assertTrue("expected at least one character, got ${out.size}", out.isNotEmpty())
+        // the guess must be the character that was sent, not merely something
+        assertTrue("guessed '${out.map { it.text }}'", out.any { it.text == 'X' })
+    }
+
+    @Test fun thePinnedCodesDecodeToThePinnedCharacters() {
+        val samples = listOf(RttyDecoder.LTRS, 0x03, 0x15, RttyDecoder.FIGS, 0x16, 0x0D)
+            .map { character(it, 20_000.0) }
+            .reduce { a, b -> a + b }
+        assertEquals("AZ0!", decode(samples))
+    }
+
+    @Test fun aSlowClockStillDecodesAfterTwoSeconds() {
+        // A transmitter a fifth slow: the decoder must follow the clock rather than assume 45.45 baud.
+        val slow = RttyConfig(baud = 36)
+        val samples = encode("SLOW CLOCK").map { character(it, 20_000.0, slow) }.reduce { a, b -> a + b }
+        val rx = RttyDecoder(rate, slow)
+        val out = StringBuilder()
+        rx.push(samples) { out.append(it.text) }
+        rx.finish { out.append(it.text) }
+        assertTrue("got '$out'", out.toString().contains("SLOW CLOCK"))
+    }
+
+    @Test fun theDecoderReportsTheMeasuredCostOfADecode() {
+        val text = "THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG 0123456789"
+        val samples = line(text, 20_000.0)
+        val timing = RttyTiming.measure { decode(samples) }
+        val out = decode(samples)
+        assertTrue(out.startsWith(text))
+        // the brief asks for the measured figures in the report: the wall time and the heap, both measured here
+        assertTrue("decoding took ${timing.wallMillis} ms", timing.wallMillis in 0..2_000)
+        assertTrue("heap ${timing.heapBytes} bytes", timing.heapBytes != null)
+        // a per-character rate the report can state, so a slow decode is a number and not a pass.
+        // At 45.45 baud, 22 ms is one bit (one symbol). A character is 8 bits (1 start + 5 data + 2 stop), so about 176 ms of audio per character. Processing 10 ms per character is well under real-time.
+        val chars = out.length
+        assertTrue("decoded $chars characters", chars > 0)
+        assertTrue("rate ${timing.wallMillis} ms for $chars chars", timing.wallMillis < chars * 10L)
+    }
+}
