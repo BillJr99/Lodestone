@@ -272,3 +272,12 @@ bandwidth and receive tone, and the slot's own settings come back when the scan 
    channel. A scan that ends with nothing left puts the slot's own back.
 5. Pass: every stop reads as its own channel, a normal end restores the slot's own, an end on a hit leaves the slot on
    that channel with that channel's settings and transmit plan, and nothing keys.
+## Bounded UART sends still complete
+
+Verifies `lode-uart-bound`. A stuck serial port can no longer hang the radio: a port that stops taking bytes ends the send at its own byte time. It does not key the transmitter and it sends no radio command. GPS set-up, the cable `help` and `dump`, and Bluetooth still complete afterwards.
+
+1. Set the position source to GPS and turn GPS on with a clear view of the sky; wait for a fix. The GPS page shows a position and the bench GPS count rises.
+2. Over the cable, run `help` and a large `dump`. Both complete and the byte counts look whole; a truncated send ends instead of hanging, and `TX_BYTES` (Bluetooth `bt stat`) counts only bytes really sent, so a short send shows a lower count rather than a hang.
+3. Over Bluetooth, run an ordinary data readback and the B26 throughput check. Both complete with sane numbers.
+
+Pass: GPS gets its fix, `help` and `dump` finish, Bluetooth completes, and no step hangs or needs a restart. A step that hangs, a send that never ends, or a counter that counts bytes never sent is a fail; note the step and save the `ui radio` output.
