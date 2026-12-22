@@ -1381,6 +1381,8 @@ fn set(app: &mut App, dev: &Device, t: &mut Toks) -> Result<Done, No> {
             Walk::No(m) => Err(t.said(m)),
         },
         Walk::Set(m) => Ok(Done::Said(m)),
+        // The full list clips mid-name on the terminal.
+        Walk::No(_) if p == [4, 1] => Err(no!(t, "SSTV: Auto, Robot 36, Martin M1/M2, Scottie S1/S2/DX, PD90/PD120/PD50")),
         Walk::No(m) => Err(t.said(m)),
     }
 }

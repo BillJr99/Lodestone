@@ -9,12 +9,14 @@ use ferrite_core::msg::RadioCmd;
 use ferrite_core::sstv::{self, Event, Header, HEADER_LEN, ROW_LEN, SLOTS, WIDTH};
 
 /// The modes a picture is sent in (SSTV-5.1), their VIS codes in the Send page's order. PD120 (95) last,
-/// so the earlier modes keep their places. Its 128 s still has to fit the transmit timeout at Send.
+/// so the earlier modes keep their places. Its 128 s still has to fit the transmit timeout at Send. This slice
+/// receives more modes than it sends, so the Send list is not [`FORCE_MODES`].
 pub const SEND_MODES: [u8; 5] = [8, 44, 60, 99, 95];
-/// The modes # starts by hand (SSTV-2.5), in order, then Auto (the VIS picks).
-pub const FORCE_MODES: [u8; 5] = [8, 44, 60, 99, 95];
+/// The modes # starts by hand (SSTV-2.5), in order, then Auto (the VIS picks). Append new modes to preserve saved profile numbers.
+pub const FORCE_MODES: [u8; 9] = [8, 44, 60, 99, 95, 40, 56, 76, 93];
 /// M4: the capture profile's names (0 4 1), Auto first, then [`FORCE_MODES`] in order.
-pub const PROFILE_NAMES: ferrite_core::strtab::List = ferrite_core::strtab::List("Auto\x00Robot 36\x00Martin M1\x00Scottie S1\x00PD90\x00PD120\x00");
+pub const PROFILE_NAMES: ferrite_core::strtab::List =
+    ferrite_core::strtab::List("Auto\x00Robot 36\x00Martin M1\x00Scottie S1\x00PD90\x00PD120\x00Martin M2\x00Scottie S2\x00Scottie DX\x00PD50\x00");
 
 /// M4: a capture profile's VIS, or None for Auto (and for an out-of-range stored value).
 pub fn profile_vis(profile: u8) -> Option<u8> {
@@ -30,11 +32,16 @@ pub fn force_lease_ok(claim: ferrite_core::decoders::Claim, lease: sstv::Lease, 
         && matches!(lease.owner, sstv::Owner::Manual | sstv::Owner::Watch)
 }
 /// [`SstvState::forced`]'s flag: # has been pressed since the screen opened (one bit, not a field: the App's RAM).
+/// This byte is never persisted: the only SSTV value a record keeps is the capture profile
+/// (`Settings::sstv_profile`), whose numbers are append-only, so an older record still names the same
+/// mode ([`profile_vis`]). [`App::sstv_enter`] drops every pick bit on entry.
 pub const PICKED: u8 = 0x80;
-const MODE_INDEX: u8 = 7;
-const WATCH_CLAIMED: u8 = 1 << 3;
-const WATCH_LAST_SPARE: u8 = 1 << 4;
-const WATCH_WRITES: u8 = 1 << 5;
+/// The mode picked, in the low nibble: an index into [`FORCE_MODES`] plus one, 0 Auto. Nine modes take four bits;
+/// the nibble's top bit is free because [`PICKED`] sits at bit 7.
+const MODE_INDEX: u8 = 0x0F;
+const WATCH_CLAIMED: u8 = 1 << 4;
+const WATCH_LAST_SPARE: u8 = 1 << 5;
+const WATCH_WRITES: u8 = 1 << 6;
 const WATCH_FLAGS: u8 = WATCH_CLAIMED | WATCH_LAST_SPARE | WATCH_WRITES;
 /// What ◀▶ show after the slots: the test card.
 pub const VIEW_CARD: u8 = SLOTS;

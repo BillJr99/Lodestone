@@ -56,6 +56,7 @@ val pendingChecks: List<BenchCheck> = listOf(
     BenchCheck("B25", "K1 Live View keypad and remote key", false, "Open Live View beside the physical K1 keypad, press keys on the handset and on the hardware keypad, and confirm the screen identity and the remote key confirmation.", "Every key matches its label, the remote key confirmation works, and Live View shows the radio's own screen."),
     BenchCheck("B26", "Bluetooth ordinary data throughput", false, "Over Bluetooth, time an ordinary data readback (a large ui radio or dump) and record only the whole byte count and the duration in milliseconds. Never record or share the dump contents.", "The whole byte count and the positive duration in milliseconds are recorded, and the computed B/s is reported; a missing or invalid field reads unknown."),
     BenchCheck("B27", "HF band outlook against WWV", false, "Open the HF outlook and tap Refresh with the radio on a quiet band, and compare the rough low, mid and high band estimates with what you hear.", "The estimates match band conditions within their rough tolerance, including after a failed refresh that keeps the last good numbers."),
+    BenchCheck("B28", "SSTV receive Martin M2, Scottie S2, Scottie DX and PD50", false, "Into a dummy load or a second receiver, send one picture in each of Martin M2, Scottie S2, Scottie DX and PD50 from a bench encoder, and let the radio receive it with the SSTV screen open on Auto.", "Each picture saves whole in its own mode, with its lines and colours right; Scottie DX takes about four and a half minutes."),
 )
 
 /**

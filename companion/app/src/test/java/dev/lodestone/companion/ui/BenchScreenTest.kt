@@ -18,6 +18,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.lodestone.companion.protocol.Hello
 import dev.lodestone.companion.protocol.Info
 import dev.lodestone.companion.data.StorageProbe
+import dev.lodestone.companion.data.benchChecks
+import dev.lodestone.companion.data.pendingChecks
+import dev.lodestone.companion.data.recoveryChecks
+import dev.lodestone.companion.data.safeChecks
 import dev.lodestone.companion.session.ConnectionUi
 import dev.lodestone.companion.session.Stage
 import dev.lodestone.companion.transport.Device
@@ -278,7 +282,9 @@ class BenchScreenTest {
         val ui = AppUiState(connection = ConnectionUi(device = Device("radio-a", "Radio A", -50)))
         rule.setContent { LodestoneTheme(false) { if (open) BenchScreen(ui, {}, clock = { 0L }) else Text("away") } }
         rule.onNodeWithTag("bench-B01-PASS").performScrollTo().performClick()
-        rule.onNodeWithTag("bench-summary").performScrollTo().assertTextContains("Total 48", substring = true)
+        val total = 49
+        assertEquals(total, safeChecks.size + benchChecks.size + pendingChecks.size + recoveryChecks.size)
+        rule.onNodeWithTag("bench-summary").performScrollTo().assertTextContains("Total $total", substring = true)
     }
 
     @Test fun a_pending_check_can_record_unknown_not_just_fail() {
