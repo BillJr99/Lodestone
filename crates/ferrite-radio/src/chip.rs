@@ -460,11 +460,13 @@ pub fn key_mic<B: Bus>(bk: &mut Bk4829<B>, high: bool, want: &TxExpect) -> Resul
 
 /// While keyed (TONE-13, DTMF-7, DTMF-11): the tone burst or a DTMF symbol on the keyed chip, as stock sends any
 /// internal tone: the generator set, REG_30 to tone transmit (the microphone off) and the sidetone as asked; both
-/// None goes back to the microphone with the key-up's AF route (REG_47 0x6142, F14). `narrow`: the keyed slot's
-/// bandwidth, for stock's REG_30 step (F3). Returns (a tone is sending, the microphone read-back is good).
+/// None goes back to the microphone with the key-up's AF route (REG_47 0x6142, F14). `narrow` stays for callers.
+/// Returns (a tone is sending, the microphone read-back is good).
+/// Ported from Ferrite e6f8f483.
 #[cfg(feature = "tx")]
 pub fn keyed_tone<B: Bus>(bk: &mut Bk4829<B>, hz: Option<u16>, dtmf: Option<char>, heard: bool, narrow: bool) -> (bool, bool) {
     use bk4829::tx::Source;
+    let _ = narrow; // the direct write does not depend on bandwidth
     let sending = match (hz, dtmf) {
         (Some(hz), _) => {
             bk.tone_tx(hz as u32);
@@ -475,26 +477,28 @@ pub fn keyed_tone<B: Bus>(bk: &mut Bk4829<B>, hz: Option<u16>, dtmf: Option<char
     };
     if sending {
         bk.tone_deviation(true); // TONE-19: the tones' REG_40 while they play
-        bk.tx_on(Source::Tones, !narrow);
+        bk.tx_source(Source::Tones);
         bk.sidetone(heard);
         return (true, true);
     }
     bk.tone_tx(0);
     bk.tone_deviation(false);
     bk.af_out(AfOut::Normal);
-    bk.tx_on(Source::Mic, !narrow);
+    bk.tx_source(Source::Mic);
     (false, bk.read(0x30) == REG30_TX_MIC)
 }
 
 /// The generator's silent lead-in before a keyed tone sequence (TONE-10, TONE-19): the tone off, the tones' REG_40,
-/// then tone transmit (REG_30 through stock's step, the microphone off). The first tone after entering tone transmit
+/// then one tone-transmit write (the microphone off). The first tone after entering tone transmit
 /// swells (time constant about 80 ms, 90 % at about 190 ms; measured Oct 13, 2026), so the caller waits
 /// [`ferrite_core::tonegen::TONE_LEAD_MS`] before the first step (decision 141).
+/// Ported from Ferrite e6f8f483.
 #[cfg(feature = "tx")]
 pub fn tones_begin<B: Bus>(bk: &mut Bk4829<B>, narrow: bool) {
+    let _ = narrow; // the direct write does not depend on bandwidth
     bk.tone_tx(0);
     bk.tone_deviation(true);
-    bk.tx_on(bk4829::tx::Source::Tones, !narrow);
+    bk.tx_source(bk4829::tx::Source::Tones);
 }
 
 /// After a keyed tone sequence: the tone off and REG_40 back to the key-up's (stock's 0x50A). REG_30 stays at tone
