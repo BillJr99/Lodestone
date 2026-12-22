@@ -1110,7 +1110,7 @@ The screenshots in this manual come from `cargo sim`, which renders 240 by 320 p
 
 ## The flash and RAM budget
 
-The radio reads display prompts from the text pack in SPI flash when it draws them. Install the matching `.ffw` update if the Checks page reports a missing pack. The menu numbers, calibration lock and power-on PTT warnings, update instructions and recovery messages remain in the radio firmware. The cable readback keys and diagnostic messages use compact storage in the firmware and keep their original spelling.
+The radio reads display prompts from the text pack in SPI flash when it draws them. Install the matching `.ffw` update if the Checks page reports a missing pack. The menu numbers, calibration lock and power-on PTT warnings, update instructions and recovery messages remain in the radio firmware. The firmware stores common key names once. The hint bar and cable readback use the same labels, even when the pack is missing. Diagnostic messages also remain in the firmware.
 
 Measured in M0 on the unmodified base ([docs/lodestone/m0/BASELINE.md](docs/lodestone/m0/BASELINE.md)); every later milestone must fit inside it:
 

@@ -26,10 +26,7 @@ sys.path.insert(0, str(TOOLS))
 
 # The bytes the slice may leave in the image. Measured before the slice on
 # the same ELF: 31,938. The slice's goal is about 15 to 25 KB out.
-# Re-measured on the merged master (packed hints and the text pack moved string
-# bytes around): 13,368 B of literal strings. The guard still fails on any
-# increase; lower this only by removing text, never to fit new words.
-CEILING = 13_368
+CEILING = 12_000
 
 
 def rx_elf():
