@@ -104,7 +104,7 @@ class Font:
             recs.append((off, w, h, x, y, adv))
         return first, recs, bytes(bits)
 
-    def rust_source(self, name, section=None, rle=None, shared=None):
+    def rust_source(self, name, section=None, rle=None, shared=None, spi_at=None):
         """Rust statics: the code runs, a glyph record per code point, the 4-bit pixels.
         `section`: a linker section for the data on the radio (host builds ignore it). `rle`: an encoder
         (mkassets.rle) to store each glyph run-length encoded, its rows decoded in turn (font4.rs). `shared`: the
@@ -125,6 +125,7 @@ class Font:
         assert len(bits) < 65536, f"{name}: glyph offsets must fit u16"
         assert max(ord(c) for c in codes) < 65536, f"{name}: code points must fit u16"
         up = name.upper()
+        self.bits_len = len(bits)
         attr = [f'#[cfg_attr(target_os = "none", link_section = "{section}")]'] if section else []
         rows = [", ".join(f"0x{b:02X}" for b in bits[i:i + 16]) + "," for i in range(0, len(bits), 16)]
         g = [f"    Glyph4 {{ off: {o}, w: {w}, h: {h}, x: {x}, y: {y}, adv: {a} }}, // {ch!r}"
@@ -135,13 +136,19 @@ class Font:
         table = [] if shared else [*attr, f"static {up}_CODES: [u16; {len(flat)}] = [",
                                    *("    " + r for r in cp), "];"]
         cref = f"&{shared}" if shared else f"&{up}_CODES"
+        bits_attr, spi = attr, "None"
+        if spi_at is not None:
+            bits_attr = ['#[cfg(any(not(target_os = "none"), feature = "name-fonts"))]', *attr]
+            spi = f"Some(SpiBits {{ at: {spi_at}, len: {len(bits)} }})"
+        empty = ['#[cfg(all(target_os = "none", not(feature = "name-fonts")))]', f"static {up}_BITS: [u8; 0] = [];"]
         return "\n".join([f"// {name}: {self.ttf.split('/')[-1]}, {self.px} px, {len(codes)} characters"
-                          + (", run-length encoded" if rle else ""),
-                          *attr, f"static {up}_BITS: [u8; {len(bits)}] = [", *("    " + r for r in rows), "];",
+                          + (", run-length encoded" if rle else "") + (", pixels on the SPI flash" if spi != "None" else ""),
+                          *bits_attr, f"static {up}_BITS: [u8; {len(bits)}] = [", *("    " + r for r in rows), "];",
+                          *(empty if spi != "None" else []),
                           *attr, f"static {up}_GLYPHS: [Glyph4; {len(recs)}] = [", *g, "];",
                           *table,
                           f"pub static {up}: Font4 = Font4 {{ line_h: {self.ascent + self.descent}, ascent: {self.ascent}, "
-                          f"rle: {str(bool(rle)).lower()}, codes: {cref}, glyphs: &{up}_GLYPHS, bits: &{up}_BITS }};", ""])
+                          f"rle: {str(bool(rle)).lower()}, codes: {cref}, glyphs: &{up}_GLYPHS, bits: &{up}_BITS, spi: {spi} }};", ""])
 
 
 def rgb565(c):

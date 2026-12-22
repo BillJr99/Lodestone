@@ -29,6 +29,7 @@ pub fn slot_colour(slot: u8) -> u16 {
 
 /// The longest start of s (whole UTF-8 characters) that fits in w pixels.
 pub fn fit<'a>(s: &'a [u8], f: &Font4, w: i32) -> &'a [u8] {
+    let f = crate::names::usable(f);
     if text4_width(s, f) <= w {
         return s;
     }
@@ -81,7 +82,7 @@ pub fn field(lcd: &mut impl Panel, x: i32, w: i32, y0: i32, y1: i32, baseline: i
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(feature = "clipcheck", track_caller)]
 fn field_at(lcd: &mut dyn Panel, x: i32, w: i32, y0: i32, y1: i32, baseline: i32, s: &[u8], st: &Style) -> i32 {
-    let (f, fg, bg) = (st.f, st.fg, st.bg);
+    let (f, fg, bg) = (crate::names::usable(st.f), st.fg, st.bg);
     clip_site!();
     let s = cut(s, f, w);
     let tw = text4_width(s, f);
@@ -1159,9 +1160,7 @@ mod tests {
     }
 
     /// UPD-31, HOME-4 (ferrite#636, upstream `56a914b6`): a shorter name clears a longer one in the same field.
-    /// Lodestone has no name-font SPI part and no `names::usable` fallback: `field` measures, cuts and clears
-    /// with `st.f`, the font that draws, so the upstream fault (cleared by the name font's widths while drawing
-    /// in UI_15B) cannot happen here. This test pins the invariant; no production change.
+    /// Measure and clear with the same font that draws the name, including the UI_15B fallback.
     #[test]
     fn a_shorter_name_clears_a_longer_one_in_a_name_field() {
         fn name(fb: &mut FrameBuffer, s: &[u8]) {
