@@ -233,7 +233,7 @@ pub(crate) fn text_row(line: &mut [u16], lut: &[u16; 16], s: &[u8], f: &Font4, x
 /// live in this frame alone (not inlined into each panel's copy of [`Gfx::text4_rows_at`]).
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn text_rows_part(line: &mut [u16], lut: &[u16; 16], s: &[u8], f: &Font4, (x, x0, baseline): (i32, i32, i32), (y0, y1): (i32, i32), at: &mut RleAt, push: &mut dyn FnMut(&[u16])) {
+fn text_rows_part(line: &mut [u16], lut: &[u16; 16], s: &[u8], f: &Font4, (x, x0, baseline): (i32, i32, i32), (y0, y1): (i32, i32), at: &mut RleAt, push: &mut impl FnMut(&[u16])) {
     let mut win = Win::default();
     for row in y0..y1 {
         win.rows = (y1 - row) as u16;
