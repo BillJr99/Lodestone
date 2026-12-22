@@ -69,6 +69,13 @@ impl<B: Bus> Bk4829<B> {
         self.write(reg::POWER, if src == Source::Mic { POWER_TX_MIC } else { POWER_TX_TONE });
     }
 
+    /// While already keyed: one REG_30 write of the microphone (POWER_TX_MIC) or the tone value
+    /// (POWER_TX_TONE). No 0x0200 and no 0 step.
+    /// Ported from Ferrite e6f8f483.
+    pub fn tx_source(&mut self, src: Source) {
+        self.write(reg::POWER, if src == Source::Mic { POWER_TX_MIC } else { POWER_TX_TONE });
+    }
+
     /// The start of stock's TX set-up (0x0801E5EA): REG_30 = 0, then about 50 us, before the frequency and the
     /// rest are written.
     pub fn tx_start(&mut self) {

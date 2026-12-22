@@ -1678,6 +1678,11 @@ impl App {
             if !hf {
                 self.scan_ptt(s, store);
             }
+            // Ported from Ferrite 01680414.
+            if screens::hf::in_hf(self) {
+                screens::hf::transmit(self);
+                return;
+            }
             self.screen.ptt(self, true);
         }
     }
