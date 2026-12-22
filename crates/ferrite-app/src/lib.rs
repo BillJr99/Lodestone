@@ -1260,7 +1260,7 @@ impl App {
         }
         if same::is_test(&h.event) {
             self.log_unread = self.log_unread.saturating_add(1);
-            self.show_toast(b"SAME test", name.as_bytes(), true);
+            self.show_toast(txtr!("SAME test").read().as_bytes(), name.as_bytes(), true);
             return false;
         }
         // WX-10: with location codes set, a warning counts only when one of its areas is in the list; with
@@ -1381,7 +1381,7 @@ impl App {
     pub fn link_write_done(&mut self) {
         if matches!(self.screen, Screen::Link(l) if l.page == screens::link::LinkPage::Progress) {
             self.back();
-            self.show_toast(b"Write done", b"", false);
+            self.show_toast(txtr!("Write done").read().as_bytes(), b"", false);
         }
     }
 
@@ -1575,7 +1575,7 @@ impl App {
                     // reaches the screen's PTT handler.
                     self.ptt_block |= blocked;
                     if matches!(self.screen, Screen::Sstv(_)) {
-                        self.show_toast(b"Sending SSTV", b"BACK stops it", false);
+                        self.show_toast(txtr!("Sending SSTV").read().as_bytes(), txtr!("BACK stops it").read().as_bytes(), false);
                     } else {
                         let slot = self.ptt_target(k);
                         screens::transmit::refuse(self, slot, ferrite_core::txplan::Refusal::InProgress);
@@ -1584,12 +1584,12 @@ impl App {
                 }
                 if self.sstv.send.take().is_some() {
                     self.sstv.stop = false;
-                    screens::transmit::not_sent(self, b"SSTV", b"PTT pressed");
+                    screens::transmit::not_sent(self, b"SSTV", txtr!("PTT pressed").read().as_bytes());
                 }
                 if self.ariss_c_is_keying_or_keyed() || self.ariss_active() && self.ptt_target(k) == aprs::APRS_SLOT {
                     self.ptt_block |= blocked;
                     self.beep_refused();
-                    self.show_toast(b"Not sent", b"ARISS owns slot C", false);
+                    self.show_toast(b"Not sent", txtr!("ARISS owns slot C").read().as_bytes(), false);
                     return;
                 }
             }
@@ -1842,7 +1842,7 @@ impl App {
             }
         }
         if relay != 0 && self.relay_mask == 0 {
-            self.show_toast(b"Watch off", b"HF needs the relay", false); // WATCH-11.2
+            self.show_toast(txtr!("Watch off").read().as_bytes(), txtr!("HF needs the relay").read().as_bytes(), false); // WATCH-11.2
         }
         (self.rx_mask, self.scan_mask, self.relay_mask) = (rx, scan, relay);
         if let Some(t) = self.toast.filter(|t| after(now, t.until)) {
@@ -1996,7 +1996,7 @@ impl App {
         // MENU-25: hold MENU is this screen's options, on every screen the same way.
         if (e.key, e.press) == (Key::Menu, Long) && !self.screen.own_hold_menu() {
             if !self.screen.options(self) {
-                self.show_toast(b"No options here", b"", false);
+                self.show_toast(txtr!("No options here").read().as_bytes(), b"", false);
             }
             return;
         }
@@ -2262,7 +2262,7 @@ impl App {
         if old != self.active && !self.settings().roles && self.monitor & 1 << old != 0 {
             self.monitor &= !(1 << old);
             self.out.push(RadioCmd::Monitor { slot: old, on: false });
-            self.show_toast(b"Monitor off", b"slot changed", false);
+            self.show_toast(txtr!("Monitor off").read().as_bytes(), txtr!("slot changed").read().as_bytes(), false);
         }
     }
 
@@ -2275,7 +2275,7 @@ impl App {
         t.set(b"Slot ");
         t.push(&[b'A' + s]);
         t.push(b" is off");
-        self.show_toast(t.as_bytes(), b"* turns it back on", false);
+        self.show_toast(t.as_bytes(), txtr!("* turns it back on").read().as_bytes(), false);
         true
     }
 
@@ -2426,7 +2426,7 @@ impl App {
         } else {
             slot::clar_text(c, &mut b);
         }
-        self.show_toast(b"Clarifier", b.as_bytes(), false);
+        self.show_toast(txtr!("Clarifier").read().as_bytes(), b.as_bytes(), false);
     }
 
     /// Split on the active slot: transmit on `tx` whatever RX is tuned to (MENU 5's 4th choice). Refused (false,
@@ -2515,14 +2515,14 @@ impl App {
     /// as [`App::relay_toast`].
     pub(crate) fn refusal_toast(&mut self, r: chfield::Refusal) {
         match r.field() {
-            Some(f) => self.show_toast(f.label(false).as_bytes(), r.why().as_bytes(), false),
+            Some(f) => self.show_toast(f.label(false).as_bytes(), r.why().read().as_bytes(), false),
             None => self.relay_toast(),
         }
     }
 
     /// TX-37's refusal when a shift or split is set (the full sentence is on the TX refused screen).
     fn relay_toast(&mut self) {
-        self.show_toast(b"No split TX", b"needs other relay", false);
+        self.show_toast(txtr!("No split TX").read().as_bytes(), txtr!("needs other relay").read().as_bytes(), false);
     }
 
     /// Why an item can't be changed on the active slot right now (MENU-14, EDIT-7), if it can't.
@@ -2552,7 +2552,7 @@ impl App {
             Item::Power if self.aprs_slot(self.active) => None,
             _ if self.aprs_slot(self.active) => Some(self.aprs_holds()),
             Item::Step if s.on_channel() => Some("VFO only"), // VFO-8
-            Item::Power if self.rx_only(self.active) => Some(chfield::Refusal::RxOnly.why()), // CHAN-4, EDIT-7
+            Item::Power if self.rx_only(self.active) => Some("this channel is RX only"), // CHAN-4, EDIT-7
             _ => None,
         }
     }
@@ -2597,7 +2597,7 @@ impl App {
                     // knob can go on past it.
                     let tx = if c.split { c.offset.max(0) as Freq10 } else { (rx as i64 + c.offset as i64).max(0) as Freq10 };
                     if self.set_split(tx) {
-                        self.show_toast(b"Split:", b"OK sets the TX frequency", false);
+                        self.show_toast(b"Split:", txtr!("OK sets the TX frequency").read().as_bytes(), false);
                     }
                     return;
                 }

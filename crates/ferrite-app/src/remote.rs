@@ -60,15 +60,15 @@ pub enum RemoteEnd {
 
 impl RemoteEnd {
     /// For the PC: `invalid` and this.
-    pub fn text(self) -> &'static str {
+    pub fn text(self) -> crate::text::Txt {
         match self {
-            RemoteEnd::Off => "not keyed",
-            RemoteEnd::Keepalive => "ended: no keepalive for 2 s",
-            RemoteEnd::Session => "ended: the link session closed",
-            RemoteEnd::LocalPtt => "ended: PTT pressed on the radio",
-            RemoteEnd::Timeout => "ended: transmit timeout",
+            RemoteEnd::Off => txt!("not keyed"),
+            RemoteEnd::Keepalive => txt!("ended: no keepalive for 2 s"),
+            RemoteEnd::Session => txt!("ended: the link session closed"),
+            RemoteEnd::LocalPtt => txt!("ended: PTT pressed on the radio"),
+            RemoteEnd::Timeout => txt!("ended: transmit timeout"),
             RemoteEnd::Radio(r) => short(r),
-            RemoteEnd::Stopped => "ended on the radio",
+            RemoteEnd::Stopped => txt!("ended on the radio"),
         }
     }
 }
@@ -94,7 +94,7 @@ impl App {
     /// `KEY` on from `by`: key `slot` (`key::ACTIVE` or 0-2) as its PTT would, with every check. Ok: the slot keyed;
     /// Err: why not, for the PC (the radio shows a refusal as a PTT's: the refused screen, or the toast VOX gets).
     /// One keyer at a time (LINK-28): refused while the other port's session holds the key.
-    pub fn remote_key(&mut self, slot: u8, by: u8, now: u32, store: &impl ChannelStore) -> Result<u8, &'static str> {
+    pub fn remote_key(&mut self, slot: u8, by: u8, now: u32, store: &impl ChannelStore) -> Result<u8, crate::text::Txt> {
         self.now = now;
         // The PTT that keys it (KEY-7): PTT B keys B; PTT A and the side connector the active slot. A or C keys only
         // while it is the active slot, since the radio has no PTT for it otherwise.
@@ -102,12 +102,12 @@ impl App {
             key::ACTIVE => (PTT_ACTIVE, self.active),
             1 => (PTT_B, 1),
             s if s == self.active => (PTT_ACTIVE, s),
-            s if (s as usize) < SLOTS => return Err("that slot isn't active: the active slot or B"),
-            _ => return Err("no such slot"),
+            s if (s as usize) < SLOTS => return Err(txt!("that slot isn't active: the active slot or B")),
+            _ => return Err(txt!("no such slot")),
         };
         if let Some(r) = self.remote {
             if r.by != by {
-                return Err(OTHER_PORT);
+                return Err(txt!("keyed from the other port"));
             }
             if r.slot == s {
                 self.remote = Some(Remote { last: now, ..r }); // a repeated key-up is a keepalive
@@ -117,33 +117,33 @@ impl App {
         }
         if self.screen.local_cw() {
             self.cw.cancel(now);
-            return Err("CW practice: transmission disabled");
+            return Err(txt!("CW practice: transmission disabled"));
         }
         if self.local_ptt | self.ptt_cut != 0 {
-            return Err("PTT held on the radio");
+            return Err(txt!("PTT held on the radio"));
         }
         if self.radio.keyed.is_some() {
             return Err(short(Refusal::InProgress));
         }
         // TX-35: not a person pressing PTT, so never an emergency frequency, and never the prompt's second press.
         if matches!(self.screen, Screen::Emergency(_)) || txplan::emergency(transmit::tx_freq(self, s)) {
-            self.show_toast(b"No remote TX", b"emergency frequency", false);
-            return Err("emergency frequency: only PTT on the radio, twice");
+            self.show_toast(crate::text::load(txt!("No remote TX")).as_bytes(), crate::text::load(txt!("emergency frequency")).as_bytes(),  false);
+            return Err(txt!("emergency frequency: only PTT on the radio, twice"));
         }
         // APRS-21.3: the APRS frequency on A or B is data only while C is the APRS slot: PTT on the radio, twice.
         if self.aprs_voice_gate(s) {
-            self.show_toast(b"No remote TX", b"APRS frequency", false);
-            return Err("APRS frequency: data only: PTT on the radio, twice");
+            self.show_toast(crate::text::load(txt!("No remote TX")).as_bytes(), crate::text::load(txt!("APRS frequency")).as_bytes(),  false);
+            return Err(txt!("APRS frequency: data only: PTT on the radio, twice"));
         }
         // LINK-20.16: never on the satellite screens: their PTT keys the satellite's uplink (SAT_SLOT), not the slot's,
         // so a remote key-up there went out for a moment and was then let go (black, Nov 30, 2026); PTT on the radio
         if matches!(self.screen, Screen::Sat(_)) {
-            self.show_toast(b"No remote TX", b"satellites", false);
-            return Err("satellites: PTT on the radio");
+            self.show_toast(crate::text::load(txt!("No remote TX")).as_bytes(), crate::text::load(txt!("satellites")).as_bytes(),  false);
+            return Err(txt!("satellites: PTT on the radio"));
         }
         // APRS-18: a PTT there sends or opens a message; remote PTT is voice only.
         if matches!(self.screen, Screen::Compose(_)) || self.aprs_slot(s) {
-            return Err("APRS: no voice there");
+            return Err(txt!("APRS: no voice there"));
         }
         self.remote = Some(Remote { ptt, slot: s, last: now, by });
         self.remote_ended = None;
@@ -154,7 +154,7 @@ impl App {
         // Refused on the way (the refused screen is up, as for PTT): let go, and say why.
         let why = match self.screen {
             Screen::TxRefused(t) => short(t.why),
-            _ => "not keyed",
+            _ => txt!("not keyed"),
         };
         self.remote = None;
         self.press(Key::Ptt(ptt), false, now, store);
@@ -163,9 +163,9 @@ impl App {
 
     /// `KEY` keepalive from `by`: Ok while its remote transmission holds; Err with why it ended once it has. The
     /// other port's keepalives don't hold it (LINK-28).
-    pub fn remote_keepalive(&mut self, by: u8, now: u32) -> Result<(), &'static str> {
+    pub fn remote_keepalive(&mut self, by: u8, now: u32) -> Result<(), crate::text::Txt> {
         match &mut self.remote {
-            Some(r) if r.by != by => Err(OTHER_PORT),
+            Some(r) if r.by != by => Err(txt!("keyed from the other port")),
             Some(r) => {
                 r.last = now;
                 Ok(())
@@ -190,7 +190,7 @@ impl App {
             RemoteEnd::LocalPtt => b"PTT on the radio",
             _ => return,
         };
-        self.show_toast(b"Remote PTT ended", body, false);
+        self.show_toast(crate::text::load(txt!("Remote PTT ended")).as_bytes(),  body,  false);
     }
 
     /// `by`'s session closed or started over (LINK-20, LINK-28): the remote transmission it keyed ends as a cut, and
@@ -457,7 +457,7 @@ impl App {
     /// every setting that arms transmit asks this first; a remote key stops the repeater but never starts it.
     pub(crate) fn remote_tx_refused(&mut self) -> bool {
         if self.remote_in {
-            self.show_toast(b"Remote keys", b"never transmit", false);
+            self.show_toast(crate::text::load(txt!("Remote keys")).as_bytes(), crate::text::load(txt!("never transmit")).as_bytes(),  false);
         }
         self.remote_in
     }

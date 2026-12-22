@@ -130,8 +130,8 @@ impl View for ChEdit {
         true
     }
 
-    fn name(self) -> &'static str {
-        "Channel editor"
+    fn name(self) -> crate::text::Txt {
+        txt!("Channel editor")
     }
 
     fn mockup(self) -> Option<&'static str> {
@@ -276,17 +276,17 @@ impl View for ChEdit {
         let mut note = Buf::<48>::new();
         let mut col = SUB;
         match (cell, self.at()) {
-            (ZONE, _) => note.set(b"Knob: move it to another zone"),
-            (NAME, _) => note.set(b"OK: type the name, 16 at most"),
-            (FREQ, _) => note.set("Knob: step \u{b7} OK: type it".as_bytes()),
+            (ZONE, _) => note.set(crate::text::load(txt!("Knob: move it to another zone")).as_bytes()),
+            (NAME, _) => note.set(crate::text::load(txt!("OK: type the name, 16 at most")).as_bytes()),
+            (FREQ, _) => note.set(crate::text::load(txt!("Knob: step \u{b7} OK: type it")).as_bytes()),
             (_, Some(Cell::F(ChField::It(it)))) if app.greyed(it).is_some() => {
                 note.set(it.label().as_bytes());
-                note.push(b": ");
+                note.push(crate::text::load(txt!(": ")).as_bytes());
                 note.push(app.greyed(it).unwrap_or("").as_bytes());
                 col = AMBER;
             }
-            (_, Some(Cell::Number)) => note.set(b"Knob: to the next free number"),
-            (_, Some(Cell::F(ChField::Home))) => note.set(b"Hold 0 on home tunes it"),
+            (_, Some(Cell::Number)) => note.set(crate::text::load(txt!("Knob: to the next free number")).as_bytes()),
+            (_, Some(Cell::F(ChField::Home))) => note.set(crate::text::load(txt!("Hold 0 on home tunes it")).as_bytes()),
             _ => {}
         }
         if app.dirty(R_HELP, Mix::new().h(&note).h(&col).get()) {

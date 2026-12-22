@@ -126,7 +126,7 @@ pub(super) fn apply<S: ChannelStore>(st: &S, w: u8, idx: u16, rec: &[u8], o: &mu
             let Some((&f, t)) = rec.split_first() else { return Status::BadArg };
             let new = if f & QUICK_OWN != 0 {
                 if t.len() > 67 || !aprs_text(t) {
-                    return invalid(o, "quick message: up to 67 printable characters, no | ~ {");
+                    return invalid(o, txtr!("quick message: up to 67 printable characters, no | ~ {").read().as_str());
                 }
                 Some(Buf::from(t))
             } else {
@@ -145,16 +145,16 @@ pub(super) fn apply<S: ChannelStore>(st: &S, w: u8, idx: u16, rec: &[u8], o: &mu
             if rec.len() != WAYPOINT_LEN {
                 return Status::BadArg;
             }
-            let Some(nm) = name_of::<16>(&rec[..16]).filter(|n| !n.is_empty()) else { return invalid(o, "name: 1 to 16 printable characters") };
+            let Some(nm) = name_of::<16>(&rec[..16]).filter(|n| !n.is_empty()) else { return invalid(o, txtr!("name: 1 to 16 printable characters").read().as_str()) };
             let at = |k: usize| i32::from_le_bytes([rec[k], rec[k + 1], rec[k + 2], rec[k + 3]]);
             let (lat, lon, src) = (at(16), at(20), rec[24]);
             if lat.unsigned_abs() > 900_000_000 || lon.unsigned_abs() > 1_800_000_000 {
-                return invalid(o, "position: latitude -90 to 90, longitude -180 to 180");
+                return invalid(o, txtr!("position: latitude -90 to 90, longitude -180 to 180").read().as_str());
             }
-            let Some(&src) = SOURCES.get(src as usize) else { return invalid(o, "source: 0 marked, 1 APRS, 2 link, 3 grid") };
+            let Some(&src) = SOURCES.get(src as usize) else { return invalid(o, txtr!("source: 0 marked, 1 APRS, 2 link, 3 grid").read().as_str()) };
             let wp = Waypoint { name: nm, pos: Pos { lat, lon }, src };
             if idx == ADD && d.waypoints() >= WAYPOINTS_MAX {
-                return invalid(o, "2032 waypoints");
+                return invalid(o, txtr!("2032 waypoints").read().as_str());
             }
             if d.waypoint(idx) == Some(wp) {
                 return Status::Ok;
@@ -169,8 +169,8 @@ pub(super) fn apply<S: ChannelStore>(st: &S, w: u8, idx: u16, rec: &[u8], o: &mu
                 return if d.dtmf(i).is_some() { request(st, Op::Dtmf(i, None)) } else { Status::Ok };
             };
             let (Some(sym), Some(name)) = (rest.get(..n as usize), rest.get(n as usize..)) else { return Status::BadArg };
-            let Some(m) = Dtmf::parse(sym).filter(|m| m.len > 0) else { return invalid(o, "symbols: 1 to 16 of 0-9 A-D * #") };
-            let Some(nm) = name_of::<10>(name).filter(|_| name.len() <= 10) else { return invalid(o, "name: up to 10 printable characters") };
+            let Some(m) = Dtmf::parse(sym).filter(|m| m.len > 0) else { return invalid(o, txtr!("symbols: 1 to 16 of 0-9 A-D * #").read().as_str()) };
+            let Some(nm) = name_of::<10>(name).filter(|_| name.len() <= 10) else { return invalid(o, txtr!("name: up to 10 printable characters").read().as_str()) };
             if d.dtmf(i) != Some(m) && request(st, Op::Dtmf(i, Some(m))) != Status::Ok {
                 return Status::Busy;
             }
@@ -188,14 +188,14 @@ pub(super) fn apply<S: ChannelStore>(st: &S, w: u8, idx: u16, rec: &[u8], o: &mu
             }
             let n = rec.len() / 4;
             if n > PRESET_SKIPS_MAX {
-                return invalid(o, "48 skipped frequencies at most");
+                return invalid(o, txtr!("48 skipped frequencies at most").read().as_str());
             }
             let f = |j: usize| u32::from_le_bytes([rec[4 * j], rec[4 * j + 1], rec[4 * j + 2], rec[4 * j + 3]]);
             if (0..n).any(|j| !(p.start..=p.end).contains(&f(j))) {
-                return invalid(o, "skip: within the range's start and end");
+                return invalid(o, txtr!("skip: within the range's start and end").read().as_str());
             }
             if (0..n).any(|j| (0..j).any(|k| f(k) == f(j))) {
-                return invalid(o, "skip: each frequency once");
+                return invalid(o, txtr!("skip: each frequency once").read().as_str());
             }
             if p.skips as usize == n && (0..n).all(|j| d.preset_skip(idx as u8, j as u8) == Some(f(j))) {
                 return Status::Ok;

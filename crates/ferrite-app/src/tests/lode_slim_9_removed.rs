@@ -13,13 +13,13 @@ const GONE: [&str; 7] = ["Event log", "Event detail", "Pages", "Status", "Receiv
 
 #[test]
 fn removed_screens_are_gone_from_the_menu() {
-    let labels: Vec<&str> = ALL.iter().map(|d| d.info().0).collect();
+    let labels: Vec<crate::text::Text> = ALL.iter().map(|d| crate::text::load(d.info().0)).collect();
     for gone in GONE {
-        assert!(!labels.contains(&gone), "the {gone} entry is still in the menu: {labels:?}");
+        assert!(!labels.iter().any(|t| t.as_str() == gone), "the {gone} entry is still in the menu");
     }
-    let menu0: Vec<&str> = MENU0.iter().map(|(_, d)| d.info().0).collect();
+    let menu0: Vec<crate::text::Text> = MENU0.iter().map(|(_, d)| crate::text::load(d.info().0)).collect();
     for gone in GONE {
-        assert!(!menu0.contains(&gone), "a MENU 0 path still opens {gone}: {menu0:?}");
+        assert!(!menu0.iter().any(|t| t.as_str() == gone), "a MENU 0 path still opens {gone}");
     }
 }
 

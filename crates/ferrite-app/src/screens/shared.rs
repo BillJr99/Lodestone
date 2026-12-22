@@ -690,13 +690,13 @@ impl App {
                 crate::aprs::Holder::Ariss => b"ARISS",
             });
         } else if lv.scanning {
-            b.push(b"SCAN");
+            b.push(crate::text::load(txt!("SCAN")).as_bytes());
         } else if sl.on_channel() {
             crate::slot::chan_num(sl.ch.map_or(0, |c| c.num), b);
         } else {
-            b.push(b"VFO");
+            b.push(crate::text::load(txt!("VFO")).as_bytes());
         }
-        b.push(" \u{b7} ".as_bytes());
+        b.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
         let zone = sl.ch.filter(|_| sl.on_channel() && !lv.scanning && !self.aprs_slot(s)).and_then(|c| store.zone_name(c.zone));
         if self.in_bcast_band(s) && !lv.scanning {
             // BCR-21: a slot in the broadcast band says so where the band goes; BCR-26.8: the programme type there
@@ -853,7 +853,7 @@ pub(crate) fn wide_state(state: &str, lv: &ferrite_core::msg::SlotLive, own: u16
     match state {
         "heard" => heard_text(lv.heard_tone, own, b),
         "DTMF" => {
-            b.set(b"DTMF ");
+            b.set(crate::text::load(txt!("DTMF ")).as_bytes());
             for i in 0..lv.dtmf.len() {
                 b.push(&[lv.dtmf.char(i)]);
             }
@@ -867,7 +867,7 @@ pub(crate) fn heard_text(t: u16, own: u16, b: &mut Buf<24>) {
     let mut tone = Buf::<16>::new();
     crate::slot::tone_text(t, &mut tone);
     let tb = tone.as_bytes();
-    b.set(b"Heard ");
+    b.set(crate::text::load(txt!("Heard ")).as_bytes());
     let Some(other) = ferrite_core::dcs::twin(t, &crate::slot::DCS) else {
         b.push(tb.strip_prefix(b"T ").unwrap_or(tb));
         return;
@@ -877,7 +877,7 @@ pub(crate) fn heard_text(t: u16, own: u16, b: &mut Buf<24>) {
     let mine = own & crate::slot::DCS_FLAG != 0 && other & 0x1FF == own & 0x1FF;
     let (first, second) = if mine { (ob.as_bytes(), tb) } else { (tb, ob.as_bytes()) };
     b.push(first);
-    b.push(b"/");
+    b.push(crate::text::load(txt!("/")).as_bytes());
     b.push(second);
 }
 

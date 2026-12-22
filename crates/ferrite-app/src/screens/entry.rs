@@ -63,19 +63,19 @@ crate::screens::shared::mix_variants!(FreqSet { Aprs, RangeStart(n), RangeEnd(n)
 
 impl FreqSet {
     /// The settings among them (not a store's record): [`FreqSet::set`] without the store, for the terminal.
-    pub fn set_setting(self, app: &mut App, f: Freq10) -> Result<(), &'static str> {
+    pub fn set_setting(self, app: &mut App, f: Freq10) -> Result<(), crate::text::Resident> {
         match self {
             FreqSet::Aprs => app.set_aprs_freq(f),
-            _ => Err("Not a setting: a range edge is in the store"),
+            _ => Err(txtr!("Not a setting: a range edge is in the store")),
         }
     }
 }
 
 /// MENU-31: a range preset with its start (or end) at `f`, with the knob's checks: 18-1300 MHz, start under end,
 /// never across 18 or 64 MHz (SCAN-14).
-pub(crate) fn range_edge(mut p: crate::data::RangePreset, start: bool, f: Freq10) -> Result<crate::data::RangePreset, &'static str> {
+pub(crate) fn range_edge(mut p: crate::data::RangePreset, start: bool, f: Freq10) -> Result<crate::data::RangePreset, crate::text::Resident> {
     if !(LO..=HI).contains(&f) {
-        return Err("Out of range: ranges take 18-1300 MHz");
+        return Err(txtr!("Out of range: ranges take 18-1300 MHz"));
     }
     if start {
         p.start = f;
@@ -83,11 +83,11 @@ pub(crate) fn range_edge(mut p: crate::data::RangePreset, start: bool, f: Freq10
         p.end = f;
     }
     if p.start >= p.end {
-        return Err("Start under end: the range runs upward");
+        return Err(txtr!("Start under end: the range runs upward"));
     }
     // SCAN-14: named as the preset editor's knob names it; the toast's head holds 20 characters
     if let Some(e) = [mhz(18), mhz(64)].into_iter().find(|&e| p.start < e && p.end > e) {
-        return Err(if e == mhz(18) { "Can't span 18 MHz: one side only" } else { "Can't span 64 MHz: one side only" });
+        return Err(if e == mhz(18) { txtr!("Can't span 18 MHz: one side only") } else { txtr!("Can't span 64 MHz: one side only") });
     }
     Ok(p)
 }
@@ -100,19 +100,19 @@ pub(crate) fn open_setting(app: &mut App, fs: FreqSet) {
 
 impl FreqSet {
     /// The entry's heading.
-    pub fn label(self) -> &'static [u8] {
+    pub fn label(self) -> crate::text::Txt {
         match self {
-            FreqSet::Aprs => b"APRS frequency, MHz",
-            FreqSet::RangeStart(_) => b"Range start, MHz",
-            FreqSet::RangeEnd(_) => b"Range end, MHz",
+            FreqSet::Aprs => txt!("APRS frequency, MHz"),
+            FreqSet::RangeStart(_) => txt!("Range start, MHz"),
+            FreqSet::RangeEnd(_) => txt!("Range end, MHz"),
         }
     }
 
     /// What it takes, for the entry's row.
-    pub fn takes(self) -> &'static str {
+    pub fn takes(self) -> crate::text::Txt {
         match self {
-            FreqSet::Aprs => "64-300 MHz, 5k",
-            FreqSet::RangeStart(_) | FreqSet::RangeEnd(_) => "18-1300 MHz",
+            FreqSet::Aprs => txt!("64-300 MHz, 5k"),
+            FreqSet::RangeStart(_) | FreqSet::RangeEnd(_) => txt!("18-1300 MHz"),
         }
     }
 
@@ -126,12 +126,12 @@ impl FreqSet {
     }
 
     /// Sets it to `f`, or says why not as "head: body" (nothing changes then).
-    pub fn set(self, app: &mut App, store: &impl ChannelStore, f: Freq10) -> Result<(), &'static str> {
+    pub fn set(self, app: &mut App, store: &impl ChannelStore, f: Freq10) -> Result<(), crate::text::Resident> {
         match self {
             FreqSet::Aprs => self.set_setting(app, f),
             FreqSet::RangeStart(i) | FreqSet::RangeEnd(i) => {
                 let data = store.data();
-                let Some(p) = data.preset(i) else { return Err("No preset: deleted meanwhile") };
+                let Some(p) = data.preset(i) else { return Err(txtr!("No preset: deleted meanwhile")) };
                 let p = range_edge(p, matches!(self, FreqSet::RangeStart(_)), f)?;
                 data.request(crate::data::Op::Preset(i, p));
                 Ok(())
@@ -402,26 +402,27 @@ fn tx_text(app: &App, f: Freq10, tx_built: bool) -> Result<&'static str, &'stati
 
 /// Why a frequency can't be tuned, as "head: body" (the toast splits it): below 18 MHz is HF mode's (VFO-14);
 /// anything else no chip receives names the ranges that are (VFO-21). Each fits the entry's note on one line.
-pub(crate) fn refuse(f: Freq10) -> Option<&'static str> {
+pub(crate) fn refuse(f: Freq10) -> Option<crate::text::Resident> {
     if f < LO {
-        Some("< 18 MHz: HF mode, MENU 0 3 3") // VFO-14
+        Some(txtr!("< 18 MHz: HF mode, MENU 0 3 3")) // VFO-14
     } else if f > HI || !ferrite_core::freq::receivable(f) {
-        Some("Can't tune: 18-630, 756-1300 MHz")
+        Some(txtr!("Can't tune: 18-630, 756-1300 MHz"))
     } else {
         None
     }
 }
 
 impl View for Entry {
-    fn name(self) -> &'static str {
+    fn name(self) -> crate::text::Txt {
         match self.to {
-            EntryFor::Channel => "Channel entry",
-            _ => "Frequency entry",
+            EntryFor::Channel => txt!("Channel entry"),
+            _ => txt!("Frequency entry"),
         }
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(if self.freq_mode() { b"Freq" } else { b"Channel" }); // 8 or fewer (SBAR-5)
+        let t = if self.freq_mode() { crate::text::load(txt!("Freq")) } else { crate::text::load(txt!("Channel")) };
+        b.set(t.as_bytes()); // 8 or fewer (SBAR-5)
     }
 
     fn timeout(self) -> Option<u32> {
@@ -451,7 +452,7 @@ impl View for Entry {
             (Key::Hash, Press::Short) if s.n == 0 && s.to == EntryFor::Setting(FreqSet::Aprs) => {
                 app.edit_aprs(0, |c, _| c.f5k = 0);
                 let f = crate::slot::mhz3(app.aprs_freq());
-                app.show_toast(b"Region default", f.as_bytes(), false);
+                app.show_toast(crate::text::load(txt!("Region default")).as_bytes(),  f.as_bytes(),  false);
                 return app.back();
             }
             (Key::Exit, Press::Short) => {
@@ -476,8 +477,8 @@ impl View for Entry {
         if app.dirty(R_TOP, Mix::new().h(&a).h(&self.to).h(&self.typed()).get()) {
             ferrite_ui::canvas::banded(lcd, 0, 21, 240, 92, BG, |lcd| {
                 w::badge(lcd, 8, 26, a, true, BG);
-                let what = self.what();
-                w::field(lcd, 28, 204, 24, 41, 37, what, const { &w::st(&UI_12, SUB, BG, Align::Left) });
+                let what = crate::text::load(self.what());
+                w::field(lcd, 28, 204, 24, 41, 37, what.as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Left) });
                 // As home shows a frequency: MHz and three decimals big, the 10 Hz digits small, so the size never
                 // changes while typing (a digit lands in the size it will have on the card).
                 let t = self.typed();
@@ -495,10 +496,10 @@ impl View for Entry {
         }
         let Info { rows, note } = self.info(app, cx.store, cx.dev);
         for (i, (label, v, c)) in rows.iter().enumerate() {
-            app.kv(lcd, i, 116 + 22 * i as i32, 22, &w::KV_STATUS, label, v.as_bytes(), *c, false);
+            app.kv(lcd, i, 116 + 22 * i as i32, 22, &w::KV_STATUS, crate::text::load(*label).as_bytes(), v.as_bytes(), *c, false);
         }
-        if app.dirty(R_NOTE, Mix::new().h(&note).get()) {
-            para(lcd, 8, 210, 224, 2, 17, note, &UI_12, AMBER, BG);
+        if app.dirty(R_NOTE, Mix::new().h(note.as_bytes()).get()) {
+            para(lcd, 8, 210, 224, 2, 17, note.as_bytes(), &UI_12, AMBER, BG);
         }
         let tip = self.tip();
         if app.dirty(R_HELP, Mix::new().h(&tip.0).get()) {
@@ -570,7 +571,7 @@ fn commit(e: Entry, app: &mut App, store: &impl ChannelStore) {
             None => {
                 let mut l = Buf::<32>::new();
                 chan_label(num, &mut l);
-                app.show_toast(l.as_bytes(), b"is empty", false);
+                app.show_toast(l.as_bytes(), crate::text::load(txt!("is empty")).as_bytes(),  false);
             }
         }
         return;
@@ -580,7 +581,9 @@ fn commit(e: Entry, app: &mut App, store: &impl ChannelStore) {
         // MENU-31: the setting's own range; a refusal leaves the digits on show to fix
         return match fs.set(app, store, f) {
             Ok(()) => app.back(),
-            Err(why) => {
+            Err(reason) => {
+                let text = reason.read();
+                let why = text.as_str();
                 let (head, body) = why.split_once(": ").unwrap_or((why, ""));
                 app.show_toast(head.as_bytes(), body.as_bytes(), false)
             }
@@ -589,14 +592,16 @@ fn commit(e: Entry, app: &mut App, store: &impl ChannelStore) {
     if e.to == EntryFor::OffsetAmount {
         // VFO-26: an amount, not a frequency; a refusal (range, TX-37's relay, a channel's rules) leaves the digits
         if !(OFFSET_MIN..=OFFSET_MAX).contains(&f) {
-            return app.show_toast(b"Offset", b"10 kHz to 100 MHz", false);
+            return app.show_toast(crate::text::load(txt!("Offset")).as_bytes(), crate::text::load(txt!("10 kHz to 100 MHz")).as_bytes(),  false);
         }
         if app.set_shift(amount_sign(&e, app) * f as i32) {
             app.back();
         }
         return;
     }
-    if let Some(why) = refuse(f) {
+    if let Some(reason) = refuse(f) {
+        let text = reason.read();
+        let why = text.as_str();
         // VFO-21: the entry stays open with its digits, so they can be fixed
         let (head, body) = why.split_once(": ").unwrap_or((why, ""));
         return app.show_toast(head.as_bytes(), body.as_bytes(), false);
@@ -608,7 +613,7 @@ fn commit(e: Entry, app: &mut App, store: &impl ChannelStore) {
         }
         EntryFor::ChannelFreq => {
             if f < crate::chan::HF_TOP {
-                return app.show_toast(b"Below 64 MHz", b"save it in HF mode", false); // CHAN-26
+                return app.show_toast(crate::text::load(txt!("Below 64 MHz")).as_bytes(), crate::text::load(txt!("save it in HF mode")).as_bytes(),  false); // CHAN-26
             }
             // The channel's own rules (CHAN-22: a TX apart from RX within 64-1000 MHz)
             let ch = app.slots[app.active as usize].ch;
@@ -645,71 +650,72 @@ fn commit(e: Entry, app: &mut App, store: &impl ChannelStore) {
 /// What the entry screen shows under the digits (LINK-19.4: drawn and read back alike).
 pub struct Info {
     /// Up to four label, value and colour rows (an empty label: no row).
-    pub rows: [(&'static [u8], Buf<40>, u16); 4],
+    pub rows: [(crate::text::Txt, Buf<40>, u16); 4],
     /// The amber note under them (empty: none).
-    pub note: &'static [u8],
+    pub note: crate::text::Text,
 }
 
 impl Entry {
     /// The header: what is being typed.
-    pub fn what(self) -> &'static [u8] {
-match self.to {
-            EntryFor::Vfo => b"Frequency, MHz",
-            EntryFor::Channel => b"Channel number",
-            EntryFor::ChannelFreq => b"Channel frequency, MHz",
-            EntryFor::Repeater => b"Repeater output, MHz",
-            EntryFor::SplitTx => b"Split: TX frequency, MHz",
-            EntryFor::ScopeCentre => b"Scope centre, MHz",
-            EntryFor::OffsetAmount => b"Offset, MHz",
+    pub fn what(self) -> crate::text::Txt {
+        match self.to {
+            EntryFor::Vfo => txt!("Frequency, MHz"),
+            EntryFor::Channel => txt!("Channel number"),
+            EntryFor::ChannelFreq => txt!("Channel frequency, MHz"),
+            EntryFor::Repeater => txt!("Repeater output, MHz"),
+            EntryFor::SplitTx => txt!("Split: TX frequency, MHz"),
+            EntryFor::ScopeCentre => txt!("Scope centre, MHz"),
+            EntryFor::OffsetAmount => txt!("Offset, MHz"),
             EntryFor::Setting(fs) => fs.label(),
-}
+        }
     }
 
     /// The rows and note for what is typed so far.
     pub fn info(self, app: &App, store: &impl ChannelStore, dev: &ferrite_core::msg::Device) -> Info {
-            let mut rows: [(&'static [u8], Buf<40>, u16); 4] = [(b"", Buf::new(), TEXT), (b"", Buf::new(), TEXT), (b"", Buf::new(), TEXT), (b"", Buf::new(), TEXT)];
-            let mut note: &'static [u8] = b"";
+            let mut rows: [(crate::text::Txt, Buf<40>, u16); 4] = [(txt!(""), Buf::new(), TEXT), (txt!(""), Buf::new(), TEXT), (txt!(""), Buf::new(), TEXT), (txt!(""), Buf::new(), TEXT)];
+            let mut note: crate::text::Text = crate::text::Text::EMPTY;
             if self.to == EntryFor::OffsetAmount {
                 // VFO-26: the offset now, and where this one would transmit
-                rows[0].0 = b"Now";
+                rows[0].0 = txt!("Now");
                 let mut b = Buf::<16>::new();
                 app.item_text(crate::slot::Item::Offset, true, &mut b);
                 rows[0].1.set(b.as_bytes());
                 // VFO-26.5: the sign it goes in with (▲ +, ▼ -), and where it would transmit
                 let sign = amount_sign(&self, app);
-                rows[1].0 = b"Shift";
+                rows[1].0 = txt!("Shift");
                 rows[1].1.set(if sign < 0 { b"-" } else { b"+" });
                 if let Some(f) = self.freq().filter(|f| (OFFSET_MIN..=OFFSET_MAX).contains(f)) {
-                    rows[2].0 = b"TX";
+                    rows[2].0 = txt!("TX");
                     let rx = app.slot(app.active()).freq() as i64;
                     rows[2].1.set(w::freq3((rx + sign as i64 * f as i64).max(0) as Freq10).as_bytes());
                 } else if self.n > 0 {
-                    note = b"10 kHz to 100 MHz";
+                    note = crate::text::load(txt!("10 kHz to 100 MHz"));
                 }
             } else if let EntryFor::Setting(fs) = self.to {
                 // MENU-31: what the setting holds now and what it takes; no band, step or transmit rows
-                rows[0].0 = b"Now";
+                rows[0].0 = txt!("Now");
                 match fs.current(app, store) {
                     Some(f) => rows[0].1.set(w::freq3(f).as_bytes()),
-                    None => rows[0].1.set(b"-"),
+                    None => rows[0].1.set(crate::text::load(txt!("-")).as_bytes()),
                 }
-                rows[1].0 = b"Takes";
-                rows[1].1.set(fs.takes().as_bytes());
+                rows[1].0 = txt!("Takes");
+                rows[1].1.set(crate::text::load(fs.takes()).as_bytes());
             } else if self.freq_mode() {
                 if let Some(f) = self.freq() {
                     // VFO-12: tuned exactly as typed; the step row says whether it sits on the step's grid.
-                    rows[0].0 = b"Band";
+                    rows[0].0 = txt!("Band");
                     rows[0].1.set(band_name(f).as_bytes());
-                    rows[1].0 = b"Step";
+                    rows[1].0 = txt!("Step");
                     let step = step_at(app, f);
                     let name = STEPS.iter().find(|s| s.0 == step).map_or("", |s| s.1);
                     rows[1].1.set(name.as_bytes());
-                    rows[1].1.push(if f % step == 0 { b", on it" } else { b", off it" });
-                    rows[2].0 = b"Transmit";
+                    let t = if f % step == 0 { crate::text::load(txt!(", on it")) } else { crate::text::load(txt!(", off it")) };
+                    rows[1].1.push(t.as_bytes());
+                    rows[2].0 = txt!("Transmit");
                     match refuse(f) {
                         Some(why) => {
-                            rows[2].1.set(b"-");
-                            (rows[2].2, note) = (AMBER, why.as_bytes());
+                            rows[2].1.set(crate::text::load(txt!("-")).as_bytes());
+                            (rows[2].2, note) = (AMBER, why.read());
                         }
                         None => match tx_text(app, f, dev.tx_built) {
                             Ok(t) => (rows[2].1, rows[2].2) = (Buf::from(t.as_bytes()), GREEN),
@@ -718,23 +724,24 @@ match self.to {
                     }
                 }
             } else if let Some(num) = self.number() {
-                rows[0].0 = b"Channel";
+                rows[0].0 = txt!("Channel");
                 let mut l = Buf::<32>::new();
                 chan_label(num, &mut l);
                 rows[0].1.set(l.as_bytes());
-                rows[1].0 = b"Name";
+                rows[1].0 = txt!("Name");
                 match store.get(num) {
                     Some(c) => {
-                        rows[1].1.set(if c.name().is_empty() { b"(no name)" } else { c.name() });
-                        rows[2].0 = b"Zone";
-                        rows[2].1.set(store.zone_label(c.zone, b"None", b"?").as_bytes());
-                        rows[3].0 = b"Frequency";
+                        let t = if c.name().is_empty() { crate::text::load(txt!("(no name)")) } else { crate::text::Text::from_bytes(c.name()) };
+                        rows[1].1.set(t.as_bytes());
+                        rows[2].0 = txt!("Zone");
+                        rows[2].1.set(store.zone_label(c.zone, crate::text::load(txt!("None")).as_bytes(), crate::text::load(txt!("?")).as_bytes()).as_bytes());
+                        rows[3].0 = txt!("Frequency");
                         rows[3].1.set(w::freq3(c.rx).as_bytes());
                     }
-                    None => (rows[1].1, rows[1].2) = (Buf::from(b"empty"), AMBER),
+                    None => (rows[1].1, rows[1].2) = (Buf::from(crate::text::load(txt!("empty")).as_bytes()), AMBER),
                 }
             } else if self.n > 0 {
-                note = b"Channels are 1 to 4000";
+                note = crate::text::load(txt!("Channels are 1 to 4000"));
             }
         Info { rows, note }
     }

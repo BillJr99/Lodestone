@@ -52,7 +52,7 @@ pub(crate) type InfoRow = (&'static str, Val<()>);
 
 /// A page: status-bar name, rows, the note at the foot, hints.
 pub(crate) struct PageDef {
-    pub title: &'static str,
+    pub title: crate::text::Txt,
     pub rows: &'static [InfoRow],
     /// The note at the foot, in the text pack (UPD-22).
     pub note: Note,
@@ -268,13 +268,13 @@ const BACK_ONLY: Hints = crate::hints!("BACK" "Back");
 pub(crate) fn def(p: Page) -> PageDef {
     match p {
         Page::System => PageDef {
-            title: "System",
+            title: txt!("System"),
             rows: &SYSTEM,
             note: Note::Txt(txt!("Live: CPU is the share of the last 10 s the MCU was awake; RAM is the statics and the stack's peak since power-on; Clock is the MCU's speed now and its switches.")),
             hints: crate::hints!(LR "Manual", "BACK" "Back"),
         },
         Page::Checks => PageDef {
-            title: "Self-test",
+            title: txt!("Self-test"),
             rows: &CHECKS,
             note: Note::Txt(txt!("A failed check never stops receive. Transmit needs the MCU and calibration checks to pass.")),
             hints: crate::hints!(LR "System", "BACK" "Back"),
@@ -283,42 +283,42 @@ pub(crate) fn def(p: Page) -> PageDef {
         Page::Help(h) => {
             // HOME-10: # names the help page it goes to; ◀▶ still go round the read-only pages
             let (title, hints) = match h {
-                Help::Digits => ("Holds", crate::hints!("#" "Home keys", "BACK" "Back")),
-                Help::HomeKeys => ("Home keys", crate::hints!("#" "Side keys", "BACK" "Back")),
-                Help::SideKeys => ("Side keys", crate::hints!("#" "Menu numbers", "BACK" "Back")),
-                Help::MenuNos => ("Menu numbers", crate::hints!("#" "Manual", "BACK" "Back")),
-                Help::Manual => ("Manual", crate::hints!("#" "Holds", "BACK" "Back")),
+                Help::Digits => (txt!("Holds"), crate::hints!("#" "Home keys", "BACK" "Back")),
+                Help::HomeKeys => (txt!("Home keys"), crate::hints!("#" "Side keys", "BACK" "Back")),
+                Help::SideKeys => (txt!("Side keys"), crate::hints!("#" "Menu numbers", "BACK" "Back")),
+                Help::MenuNos => (txt!("Menu numbers"), crate::hints!("#" "Manual", "BACK" "Back")),
+                Help::Manual => (txt!("Manual"), crate::hints!("#" "Holds", "BACK" "Back")),
             };
             PageDef { title, rows: &NONE, note: Note::None, hints }
         }
         Page::Calibration => PageDef {
-            title: "Calibrate",
+            title: txt!("Calibrate"),
             rows: &CALIBRATION,
             note: Note::Txt(txt!("Read only: Lodestone never writes the factory calibration. A failed check locks transmit on every band.")),
             hints: BACK_ONLY,
         },
         Page::AdvSquelch => PageDef {
-            title: "Squelch",
+            title: txt!("Squelch"),
             rows: &ADV_SQUELCH,
             note: Note::Txt(txt!("Noise open, ceiling, RSSI open, glitch and hysteresis per band come from the calibration. Editing comes later.")),
             hints: BACK_ONLY,
         },
         Page::SsbPatch => PageDef {
-            title: "SSB patch",
+            title: txt!("SSB patch"),
             rows: &SSB_PATCH,
             note: Note::Txt(txt!("Import it from your own stock firmware with the flasher (--ssb-from) or the web app. Without it HF mode has AM only.")),
             hints: BACK_ONLY,
         },
         Page::SsbConfirm => PageDef {
-            title: "SSB patch",
+            title: txt!("SSB patch"),
             rows: &NONE,
             note: Note::None,
             hints: crate::hints!("OK" "Use it", "BACK" "Not now"),
         },
-        Page::PowerOff | Page::EmptyBattery => PageDef { title: "Power", rows: &NONE, note: Note::None, hints: Hints::NONE },
-        Page::FinishUpdate => PageDef { title: "Update", rows: &NONE, note: Note::None, hints: crate::hints!("BACK" "Use it") },
+        Page::PowerOff | Page::EmptyBattery => PageDef { title: txt!("Power"), rows: &NONE, note: Note::None, hints: Hints::NONE },
+        Page::FinishUpdate => PageDef { title: txt!("Update"), rows: &NONE, note: Note::None, hints: crate::hints!("BACK" "Use it") },
         Page::Mailbox => PageDef {
-            title: "Mailbox",
+            title: txt!("Mailbox"),
             rows: &MAILBOX,
             note: Note::Txt(txt!("Callers connect to your callsign-SSID at 1200 baud to leave and read mail. Settings come with the packet station.")),
             hints: BACK_ONLY,
@@ -382,7 +382,7 @@ impl View for Info {
         true
     }
 
-    fn name(self) -> &'static str {
+    fn name(self) -> crate::text::Txt {
         def(self.page).title
     }
 

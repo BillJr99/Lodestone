@@ -625,7 +625,7 @@ pub fn clock_text(now_min: Option<u16>, ago_s: u32, b: &mut Buf<12>) {
             let t = (n as i32 - (ago_s / 60) as i32).rem_euclid(1440);
             let _ = uwrite!(b, "{}:{}{}", t / 60, if t % 60 < 10 { "0" } else { "" }, t % 60);
         }
-        None => b.set(b"--:--"),
+        None => b.set(crate::text::load(txt!("--:--")).as_bytes()),
     }
 }
 
@@ -640,7 +640,7 @@ pub fn pos_text(p: Pos, fmt: u8, b: &mut Buf<32>) {
     }
     for (v, pos, neg) in [(p.lat, "N", "S"), (p.lon, "E", "W")] {
         if !b.is_empty() {
-            b.push(b" ");
+            b.push(crate::text::load(txt!(" ")).as_bytes());
         }
         let a = (v as i64).unsigned_abs();
         let deg = (a / 10_000_000) as u32;

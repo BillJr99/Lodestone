@@ -460,14 +460,14 @@ impl Aprs {
                     self.tx = Tx::Playing { at_ms: now_ms };
                 } else if let Some(refusal) = transmit::data_refused(&live.tx, refusals) {
                     transmit::data_unkey(app, SLOT_C);
-                    let why = transmit::short(refusal).as_bytes();
-                    transmit::not_sent(app, what.as_bytes(), why);
+                    let why = ferrite_app::text::load(transmit::short(refusal));
+                    transmit::not_sent(app, what.as_bytes(), why.as_bytes());
                     if what == "KISS" {
                         self.kiss.note_refused();
                     } else {
                         let mut detail = Buf::<48>::new();
                         detail.push(b"not sent: ");
-                        detail.push(why);
+                        detail.push(why.as_bytes());
                         store.log(&log_event(app.aprs_freq(), what.as_bytes(), detail.as_bytes()));
                     }
                     self.tx = Tx::Idle;

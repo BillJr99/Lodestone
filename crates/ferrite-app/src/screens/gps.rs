@@ -58,12 +58,12 @@ impl View for Gps {
         true
     }
 
-    fn name(self) -> &'static str {
+    fn name(self) -> crate::text::Txt {
         match self.page {
-            Page::Position => "GPS position",
-            Page::Satellites => "GPS satellites",
-            Page::Waypoints => "Waypoints",
-            Page::Go => "Go to waypoint",
+            Page::Position => txt!("GPS position"),
+            Page::Satellites => txt!("GPS satellites"),
+            Page::Waypoints => txt!("Waypoints"),
+            Page::Go => txt!("Go to waypoint"),
         }
     }
 
@@ -90,9 +90,9 @@ impl View for Gps {
             (Key::Hash, Short, _) => {
                 // GPS-10: a waypoint at this fix
                 if d.request(Op::MarkHere) {
-                    app.show_toast(b"Waypoint marked", b"here", false);
+                    app.show_toast(crate::text::load(txt!("Waypoint marked")).as_bytes(), crate::text::load(txt!("here")).as_bytes(),  false);
                 } else {
-                    app.show_toast(b"No GPS fix", b"can't mark here", false);
+                    app.show_toast(crate::text::load(txt!("No GPS fix")).as_bytes(), crate::text::load(txt!("can't mark here")).as_bytes(),  false);
                 }
             }
             (Key::Exit, Short, Page::Go) => app.screen = to(Page::Waypoints),
@@ -220,22 +220,29 @@ fn position(app: &mut App, lcd: &mut impl Panel, data: &dyn Data, fix: Option<Fi
         w::field(lcd, 232 - aw, aw, HEAD_Y, HEAD_Y + 20, HEAD_Y + 14, age.as_bytes(), &w::st(&UI_12, if stale { AMBER } else { SUB }, BG, Align::Right));
     }
     // Between a fix and none, the page's layout changes: clear it and redraw every part.
-    let none: (&[u8], &[u8]) = if gps == GpsState::Off { (b"GPS is off", b"MENU 0 6 1 turns it on") } else { (b"No fix yet", b"Left or right: the satellites") };
+    let none = if gps == GpsState::Off {
+        (txt!("GPS is off"), txt!("MENU 0 6 1 turns it on"))
+    } else {
+        (txt!("No fix yet"), txt!("Left or right: the satellites"))
+    };
+    let key = Mix::new().h(&none.0.0).h(&none.1.0).get();
     if app.dirty(R_HELP, Mix::new().h(&fix.is_some()).get()) {
         app.drawn.hash[R_ROW..R_ROW + 8].fill(0);
         app.drawn.hash[R_NOTE] = 0;
         // in bands, with the message when the fix went: no blank page between (DISP-25)
         ferrite_ui::canvas::banded(lcd, 0, HEAD_Y + 21, 240, 298 - HEAD_Y - 21, BG, |lcd| {
             if fix.is_none() {
-                App::empty_now(lcd, none.0, none.1);
+                App::empty_now(lcd, crate::text::load(none.0).as_bytes(), crate::text::load(none.1).as_bytes());
             }
         });
         if fix.is_none() {
-            app.dirty(R_NOTE, Mix::new().h(&none).get());
+            app.dirty(R_NOTE, key);
         }
     }
     let Some(f) = fix else {
-        app.empty(lcd, none.0, none.1);
+        if app.dirty(R_NOTE, key) {
+            App::empty_now(lcd, crate::text::load(none.0).as_bytes(), crate::text::load(none.1).as_bytes());
+        }
         return;
     };
     // The position, large (GPS-15): latitude and longitude in the 0 6 3 format; as a grid square, the square
@@ -277,7 +284,7 @@ fn position(app: &mut App, lcd: &mut impl Panel, data: &dyn Data, fix: Option<Fi
                     arrow(lcd, 215, y + 30, 10, deg as i32, BLUE, BG);
                 }
                 None => {
-                    lcd.text4_rows(14, y + 37, b"None: # marks one here", &UI_12, DIM, BG, y + 19, y + 46);
+                    lcd.text4_rows(14, y + 37, crate::text::load(txt!("None: # marks one here")).as_bytes(), &UI_12, DIM, BG, y + 19, y + 46);
                 }
             }
             lcd.frame_r(6, y, 228, 47, 2, LINE);
@@ -290,7 +297,7 @@ fn status_line(gps: GpsState, fix: Option<Fix>, seen: u8) -> (Buf<40>, Buf<12>) 
     let mut l = Buf::<40>::new();
     let mut age = Buf::<12>::new();
     match (gps, fix) {
-        (GpsState::Off, _) => l.set(b"GPS off"),
+        (GpsState::Off, _) => l.set(crate::text::load(txt!("GPS off")).as_bytes()),
         (_, None) => {
             let _ = uwrite!(l, "Searching \u{b7} {} in view", seen);
         }
@@ -311,7 +318,7 @@ fn position_lines(f: Fix, fmt: u8) -> (Buf<48>, Buf<48>) {
         coord(f.pos.lat, "N", "S", 1, &mut la);
         coord(f.pos.lon, "E", "W", 1, &mut lo);
         let mut both = Buf::<48>::from(la.as_bytes());
-        both.push(b"  ");
+        both.push(crate::text::load(txt!("  ")).as_bytes());
         both.push(lo.as_bytes());
         (Buf::from(&grid(f.pos)), both)
     } else {
@@ -331,18 +338,18 @@ fn tile_value(app: &App, f: Fix, dev: &Device, what: u8) -> Buf<40> {
         0 => v.set(&grid(f.pos)),
         1 => alt_u(f.alt_m, units, &mut v),
         2 => speed_u(f.speed_kmh, units, &mut v),
-        3 if f.speed_kmh < MOVING_KMH => v.set(b"stopped"),
+        3 if f.speed_kmh < MOVING_KMH => v.set(crate::text::load(txt!("stopped")).as_bytes()),
         3 => {
             let _ = uwrite!(v, "{} {}\u{b0}", compass_name(f.heading), f.heading);
         }
         // the radio's clock, as the status bar shows it (GPS-7: local time from GPS and the time zone)
         4 => match dev.clock_min {
             Some(m) => hhmm(m as u32 * 60, h12, &mut v),
-            None => v.set(b"--:--"),
+            None => v.set(crate::text::load(txt!("--:--")).as_bytes()),
         },
         _ => {
             hhmm(f.utc_s, false, &mut v);
-            v.push(b" Z");
+            v.push(crate::text::load(txt!(" Z")).as_bytes());
         }
     }
     v
@@ -406,11 +413,11 @@ fn satellites(app: &mut App, lcd: &mut impl Panel, data: &dyn Data, fix: Option<
         Some(f) => {
             let _ = uwrite!(r, "\u{b1}{} m", ((f.hdop_x10 as u32 * 5 + 5) / 10).max(1));
         }
-        None => r.set(b"no fix"),
+        None => r.set(crate::text::load(txt!("no fix")).as_bytes()),
     }
     app.list_head(lcd, l.as_bytes(), r.as_bytes());
     if n == 0 {
-        app.empty(lcd, b"No satellites in view", b"");
+        app.empty(lcd, crate::text::load(txt!("No satellites in view")).as_bytes(),  b"");
         return;
     }
     // The sky plot.
@@ -472,7 +479,7 @@ fn satellites(app: &mut App, lcd: &mut impl Panel, data: &dyn Data, fix: Option<
         });
     }
     if app.dirty(R_NOTE, 1) {
-        w::field(lcd, 8, 224, 278, 296, 291, b"Used: blue GPS, violet BeiDou", const { &w::st(&UI_12, DIM, BG, Align::Left) });
+        w::field(lcd, 8, 224, 278, 296, 291, crate::text::load(txt!("Used: blue GPS, violet BeiDou")).as_bytes(), const { &w::st(&UI_12, DIM, BG, Align::Left) });
     }
 }
 
@@ -508,7 +515,7 @@ fn waypoints(app: &mut App, lcd: &mut impl Panel, data: &dyn Data, fix: Option<F
     app.rows_end(lcd, rows, ROWS2, ROW2_H);
     app.list_cue(lcd, cur, n, ROWS2, ROW2_H, rows, &ALL);
     if n == 0 {
-        app.empty(lcd, b"No waypoints", b"# marks one here");
+        app.empty(lcd, crate::text::load(txt!("No waypoints")).as_bytes(), crate::text::load(txt!("# marks one here")).as_bytes());
     }
 }
 
@@ -539,7 +546,7 @@ fn dial(lcd: &mut impl Panel, cx: i32, cy: i32, r: i32, course: Option<u16>, bea
 /// C15: one waypoint: the dial, its distance big, the bearing and, while moving, the time to get there.
 fn go(app: &mut App, lcd: &mut impl Panel, data: &dyn Data, fix: Option<Fix>, i: u16) {
     let Some(wp) = data.waypoint(i) else {
-        return app.empty(lcd, b"No such waypoint", b"MENU 0 6 7 lists them");
+        return app.empty(lcd, crate::text::load(txt!("No such waypoint")).as_bytes(), crate::text::load(txt!("MENU 0 6 7 lists them")).as_bytes());
     };
     let units = app.set.units;
     let where_ = fix.map(|f| dist_bearing(f.pos, wp.pos));
@@ -554,7 +561,7 @@ fn go(app: &mut App, lcd: &mut impl Panel, data: &dyn Data, fix: Option<Fix>, i:
             coord(wp.pos.lon, "E", "W", fmt, &mut lo);
             let mut b = Buf::<48>::new();
             b.push(la.as_bytes());
-            b.push(b"  ");
+            b.push(crate::text::load(txt!("  ")).as_bytes());
             b.push(lo.as_bytes());
             lcd.text4(8, 60, w::fit(b.as_bytes(), &UI_12, 224), &UI_12, SUB, BG);
         });
@@ -564,10 +571,10 @@ fn go(app: &mut App, lcd: &mut impl Panel, data: &dyn Data, fix: Option<Fix>, i:
         let mut t = Buf::<40>::new();
         match course {
             Some((_, kmh)) => {
-                t.push("Course up \u{b7} ".as_bytes());
+                t.push(crate::text::load(txt!("Course up \u{b7} ")).as_bytes());
                 speed_u(kmh, units, &mut t);
             }
-            None => t.set(b"North up"),
+            None => t.set(crate::text::load(txt!("North up")).as_bytes()),
         }
         w::field(lcd, 8, 224, 204, 221, 217, t.as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Center) });
     }
@@ -592,7 +599,7 @@ fn go(app: &mut App, lcd: &mut impl Panel, data: &dyn Data, fix: Option<Fix>, i:
                     w::field(lcd, 8, 224, 277, 296, 292, b.as_bytes(), const { &w::st(&UI_12B, TEXT, BG, Align::Center) });
                 }
                 None => {
-                    w::field(lcd, 8, 224, 240, 260, 255, b"No GPS fix: no distance", const { &w::st(&UI_12, SUB, BG, Align::Center) });
+                    w::field(lcd, 8, 224, 240, 260, 255, crate::text::load(txt!("No GPS fix: no distance")).as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Center) });
                 }
             }
         });

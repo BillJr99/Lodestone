@@ -39,7 +39,7 @@ fn refused(t: &mut T, why: Refusal) {
 #[test]
 fn every_refusal_has_a_reason_and_maybe_a_fix() {
     let mut t = T::ready();
-    let mut shorts = std::collections::BTreeSet::new();
+    let mut shorts = std::collections::HashSet::new();
     for why in ALL {
         refused(&mut t, why);
         t.shows("Can't transmit");
@@ -47,8 +47,8 @@ fn every_refusal_has_a_reason_and_maybe_a_fix() {
         t.reads("title=\"Refused\"");
         let fixes = tx::fix(&t.app, why);
         if let Some((path, name, _)) = fixes {
-            t.shows(path);
-            t.shows(name);
+            t.shows(crate::text::load(path).as_str());
+            t.shows(crate::text::load(name).as_str());
             t.reads("hints \"OK\" \"Go there\" \"BACK\" \"Close\"");
         } else {
             t.reads("hints \"BACK\" \"Close\"");
@@ -63,6 +63,36 @@ fn every_refusal_has_a_reason_and_maybe_a_fix() {
     t.dev.selftest.mcu_ok = true;
     refused(&mut t, Refusal::Locked);
     t.shows("Which check failed:");
+}
+
+/// Fault and boot guidance stays resident: with the optional text pack unreadable, the lock and the held-PTT
+/// refusal still say what is wrong and how to recover.
+#[test]
+fn fault_and_boot_guidance_survives_an_unreadable_text_pack() {
+    use ferrite_core::msg::{CalFault, CalState};
+    let mut t = T::ready();
+    let _down = crate::text::PackDown::new();
+    t.dev.selftest.mcu_ok = true;
+    for (cal, fault, text) in [
+        (CalState::Blank, CalFault::Unchecked, "Transmit is locked: the calibration is blank."),
+        (CalState::CrcMismatch, CalFault::Unchecked, "Transmit is locked: the calibration couldn't be checked (the store isn't ready)."),
+        (CalState::CrcMismatch, CalFault::Windows, "Transmit is locked: the calibration changed since Lodestone first read it."),
+    ] {
+        (t.dev.selftest.cal, t.dev.selftest.cal_fault) = (cal, fault);
+        t.app.screen = Screen::Home;
+        t.draw();
+        refused(&mut t, Refusal::Locked);
+        t.shows(text);
+    }
+    t.shows("OK on Calibration uses it as it is, if it checks out:");
+    (t.dev.selftest.cal, t.dev.selftest.cal_fault) = (CalState::CrcMismatch, CalFault::Unchecked);
+    refused(&mut t, Refusal::Locked);
+    t.shows("Turn the radio off and on. The check:");
+    t.dev.selftest.mcu_ok = false;
+    refused(&mut t, Refusal::Locked);
+    t.shows("Transmit is locked: the MCU isn't the one this radio has.");
+    refused(&mut t, Refusal::PttAtBoot);
+    t.shows("PTT was held at power-on. Release every PTT, then press it again. (SAFE-14)");
 }
 
 /// CAL-20.1 (issue #40): the lock names the check that failed, as the calibration page does: the MCU, a blank or
@@ -380,9 +410,16 @@ fn aprs_frequency_prompt() {
 fn not_sent_toast_fits() {
     use ferrite_ui::widgets::toast_fits;
     let mut t = T::ready();
-    let refusals = ALL.into_iter().chain([Refusal::WfmRxOnly]).map(tx::short);
-    let whys = refusals.chain(["emergency frequency", "no callsign set", "callsign over 6", "no position", "channel busy"]);
+    let refusals: Vec<crate::text::Text> = ALL.iter().chain([&Refusal::WfmRxOnly]).map(|r| crate::text::load(tx::short(*r))).collect();
+    let whys: Vec<crate::text::Text> = refusals.into_iter().chain([
+        crate::text::load(txt!("emergency frequency")),
+        crate::text::load(txt!("no callsign set")),
+        crate::text::load(txt!("callsign over 6")),
+        crate::text::load(txt!("no position")),
+        crate::text::load(txt!("channel busy")),
+    ]).collect();
     for why in whys {
+        let why = why.as_str();
         for what in ["Beacon", "KISS", "Digipeat", "Message", "Ack", "Query reply", "SSTV"] {
             tx::not_sent(&mut t.app, what.as_bytes(), why.as_bytes());
             let shown = t.toast();

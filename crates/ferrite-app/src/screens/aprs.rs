@@ -31,9 +31,9 @@ use ufmt::uwrite;
 /// GPS-20: station `i`'s last position as a waypoint named with its callsign.
 pub(crate) fn save_waypoint(app: &mut App, d: &dyn Data, i: u16) {
     match d.station(i) {
-        Some(s) if s.pos.is_some() && d.request(Op::SaveStation(i)) => app.show_toast(s.call.as_bytes(), b"saved as a waypoint", false),
-        Some(s) if s.pos.is_none() => app.show_toast(s.call.as_bytes(), b"has no position", false),
-        Some(s) => app.show_toast(s.call.as_bytes(), b"not saved", false),
+        Some(s) if s.pos.is_some() && d.request(Op::SaveStation(i)) => app.show_toast(s.call.as_bytes(), crate::text::load(txt!("saved as a waypoint")).as_bytes(),  false),
+        Some(s) if s.pos.is_none() => app.show_toast(s.call.as_bytes(), crate::text::load(txt!("has no position")).as_bytes(),  false),
+        Some(s) => app.show_toast(s.call.as_bytes(), crate::text::load(txt!("not saved")).as_bytes(),  false),
         None => {}
     }
 }
@@ -110,8 +110,8 @@ impl View for Aprs {
         true
     }
 
-    fn name(self) -> &'static str {
-        if self.station { "APRS station" } else { "APRS heard" }
+    fn name(self) -> crate::text::Txt {
+        if self.station { txt!("APRS station") } else { txt!("APRS heard") }
     }
 
     fn mockup(self) -> Option<&'static str> {
@@ -198,7 +198,7 @@ impl Aprs {
                     last_message(&mut s, data, cx.dev.clock_min);
                     station(app, lcd, &s, data, cx.dev)
                 }
-                None => app.empty(lcd, b"No such station", b"The heard list changed"),
+                None => app.empty(lcd, crate::text::load(txt!("No such station")).as_bytes(), crate::text::load(txt!("The heard list changed")).as_bytes()),
             }
             return;
         }
@@ -230,13 +230,13 @@ impl Aprs {
                     (None, _) => Some(None), // APRS-5
                 };
                 if s.pos.is_none() {
-                    sub.push(b"no position");
+                    sub.push(crate::text::load(txt!("no position")).as_bytes());
                 } else if s.via.is_empty() {
-                    sub.push(b"direct");
+                    sub.push(crate::text::load(txt!("direct")).as_bytes());
                 } else {
                     // the first digipeater, without its used mark
                     let hop = s.via.as_bytes().split(|&c| c == b',').next().unwrap_or(b"");
-                    sub.push(b"via ");
+                    sub.push(crate::text::load(txt!("via ")).as_bytes());
                     sub.push(hop.strip_suffix(b"*").unwrap_or(hop));
                 }
                 let r = Row2 {
@@ -255,7 +255,7 @@ impl Aprs {
         app.rows_end(lcd, rows, ROWS2, ROW2_H);
         app.list_cue(lcd, self.cur, n, ROWS2, ROW2_H, rows, &ALL);
         if n == 0 {
-            app.empty(lcd, b"No stations heard yet", b"APRS listens on the APRS frequency");
+            app.empty(lcd, crate::text::load(txt!("No stations heard yet")).as_bytes(), crate::text::load(txt!("APRS listens on the APRS frequency")).as_bytes());
         }
     }
 }
@@ -280,18 +280,18 @@ pub(crate) fn sent_row(e: &SentBeacon) -> (Buf<16>, Buf<32>, bool) {
     }
     let heard = !by.is_empty();
     if !heard {
-        by.set(b"not heard back");
+        by.set(crate::text::load(txt!("not heard back")).as_bytes());
     }
     (ago, by, heard)
 }
 
 impl View for Sent {
-    fn name(self) -> &'static str {
-        "APRS sent"
+    fn name(self) -> crate::text::Txt {
+        txt!("APRS sent")
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(b"Sent");
+        b.set(crate::text::load(txt!("Sent")).as_bytes());
     }
 
     fn key(self, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
@@ -317,7 +317,7 @@ impl View for Sent {
         let n = data.beacons_sent();
         let mut l = Buf::<16>::new();
         let _ = uwrite!(l, "{} sent", n);
-        app.list_head(lcd, l.as_bytes(), b"newest first");
+        app.list_head(lcd,  l.as_bytes(), crate::text::load(txt!("newest first")).as_bytes());
         let rows = self.cur.rows(n, ROWS2, &ALL, |row, i| {
             if let Some(e) = data.beacon_sent(i) {
                 let (ago, by, heard) = sent_row(&e);
@@ -329,7 +329,7 @@ impl View for Sent {
         app.rows_end(lcd, rows, ROWS2, ROW2_H);
         app.list_cue(lcd, self.cur, n, ROWS2, ROW2_H, rows, &ALL);
         if n == 0 {
-            app.empty(lcd, b"No beacons sent since power-on", b"Beacons show here as they go");
+            app.empty(lcd, crate::text::load(txt!("No beacons sent since power-on")).as_bytes(), crate::text::load(txt!("Beacons show here as they go")).as_bytes());
         }
     }
 
@@ -386,7 +386,7 @@ pub(crate) fn traffic_row(r: &crate::aprs_traffic::Rec, d: &dyn Data) -> (Buf<24
             }
         }
         Kind::Position => {
-            sub.push(b"position");
+            sub.push(crate::text::load(txt!("position")).as_bytes());
             if let (Some((_, s)), Some(f)) = (heard_index(d, r.src.as_bytes()), d.fix()) {
                 if let Some(p) = s.pos {
                     let (m, deg) = dist_bearing(f.pos, p);
@@ -406,12 +406,12 @@ pub(crate) fn traffic_row(r: &crate::aprs_traffic::Rec, d: &dyn Data) -> (Buf<24
 }
 
 impl View for Traffic {
-    fn name(self) -> &'static str {
-        "APRS traffic"
+    fn name(self) -> crate::text::Txt {
+        txt!("APRS traffic")
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(b"Traffic");
+        b.set(crate::text::load(txt!("Traffic")).as_bytes());
     }
 
     fn key(self, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
@@ -430,7 +430,7 @@ impl View for Traffic {
                     let _ = uwrite!(b, "to {}: {}", Txt(r.to.as_bytes()), Txt(r.text.as_bytes()));
                     app.show_toast(r.src.as_bytes(), b.as_bytes(), false);
                 } else {
-                    app.show_toast(r.src.as_bytes(), b"is no longer in the heard list", false);
+                    app.show_toast(r.src.as_bytes(), crate::text::load(txt!("is no longer in the heard list")).as_bytes(),  false);
                 }
             }
             (Key::Exit, Short) => app.back(),
@@ -454,7 +454,7 @@ impl View for Traffic {
         let n = t.map_or(0, |t| t.len());
         let mut l = Buf::<16>::new();
         let _ = uwrite!(l, "{} heard", n);
-        app.list_head(lcd, l.as_bytes(), b"newest first");
+        app.list_head(lcd,  l.as_bytes(), crate::text::load(txt!("newest first")).as_bytes());
         let rows = self.cur.rows(n, ROWS2C, &ALL, |row, i| {
             if let Some(r) = t.and_then(|t| t.get(i)) {
                 let (title, sub, age) = traffic_row(&r, data);
@@ -465,7 +465,7 @@ impl View for Traffic {
         app.rows_end(lcd, rows, ROWS2C, ROW2C_H);
         app.list_cue(lcd, self.cur, n, ROWS2C, ROW2C_H, rows, &ALL);
         if n == 0 {
-            app.empty(lcd, b"Nothing heard yet", b"Every packet shows here, RAM only");
+            app.empty(lcd, crate::text::load(txt!("Nothing heard yet")).as_bytes(), crate::text::load(txt!("Every packet shows here, RAM only")).as_bytes());
         }
     }
 
@@ -492,12 +492,12 @@ impl Ariss {
 }
 
 impl View for Ariss {
-    fn name(self) -> &'static str {
-        "ARISS"
+    fn name(self) -> crate::text::Txt {
+        txt!("ARISS")
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(b"ARISS");
+        b.set(crate::text::load(txt!("ARISS")).as_bytes());
     }
 
     fn key(self, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
@@ -505,24 +505,24 @@ impl View for Ariss {
         match (e.key, e.press) {
             (Key::Menu, Short) if !self.listening => {
                 if let Some(why) = app.ariss_blocked() {
-                    app.show_toast(b"ARISS unavailable", why.as_bytes(), false);
+                    app.show_toast(crate::text::load(txt!("ARISS unavailable")).as_bytes(),  why.as_bytes(),  false);
                 } else {
                     store.data().request(Op::ArissCancel);
                     Self::set(app, true, false);
-                    app.show_toast(b"ARISS listening", b"145.825 MHz", false);
+                    app.show_toast(crate::text::load(txt!("ARISS listening")).as_bytes(), crate::text::load(txt!("145.825 MHz")).as_bytes(),  false);
                 }
             }
             (Key::Menu, Short) if !self.confirm => Self::set(app, true, true),
             (Key::Menu, Short) => {
                 Self::set(app, true, false);
                 if app.remote_tx_refused() {
-                    app.show_toast(b"Not sent", b"link may not transmit", false);
+                    app.show_toast(crate::text::load(txt!("Not sent")).as_bytes(), crate::text::load(txt!("link may not transmit")).as_bytes(),  false);
                 } else if let Some(why) = app.ariss_blocked() {
-                    app.show_toast(b"Not sent", why.as_bytes(), false);
+                    app.show_toast(crate::text::load(txt!("Not sent")).as_bytes(),  why.as_bytes(),  false);
                 } else if store.data().request(Op::ArissNow) {
-                    app.show_toast(b"ARISS position", b"sends once", false);
+                    app.show_toast(crate::text::load(txt!("ARISS position")).as_bytes(), crate::text::load(txt!("sends once")).as_bytes(),  false);
                 } else {
-                    app.show_toast(b"Not sent", if app.set.callsign.as_bytes().is_empty() { b"set a callsign first".as_slice() } else { b"callsign over 6" }, false);
+                    app.show_toast(crate::text::load(txt!("Not sent")).as_bytes(),  crate::text::load(if app.set.callsign.as_bytes().is_empty() { txt!("set a callsign first") } else { txt!("callsign over 6") }).as_bytes(),  false);
                 }
             }
             (Key::Exit, Short) if self.confirm => Self::set(app, true, false),
@@ -542,20 +542,22 @@ impl View for Ariss {
         if !app.gate((self, data.version(), cx.dev.clock_min, app.now / 1000, blocked)) {
             return;
         }
-        app.list_head(lcd, b"ARISS", b"145.825 MHz, ARISS");
-        let (head, sub): (&[u8], &[u8]) = if self.confirm {
-            (b"Send one position?", b"OK sends once, path ARISS")
+        app.list_head(lcd, crate::text::load(txt!("ARISS")).as_bytes(), crate::text::load(txt!("145.825 MHz, ARISS")).as_bytes());
+        let (head, sub) = if self.confirm {
+            (txt!("Send one position?"), Some(txt!("OK sends once, path ARISS")))
         } else if self.listening && app.aprs_holder() == Some(crate::aprs::Holder::Ariss) {
-            (b"Listening on C", b"Packets go to Heard")
+            (txt!("Listening on C"), Some(txt!("Packets go to Heard")))
         } else if self.listening {
-            (b"Profile stopped", app.ariss_blocked().unwrap_or("C was taken").as_bytes())
+            (txt!("Profile stopped"), None)
         } else {
-            match app.ariss_blocked() {
-                Some(why) => (b"Unavailable", why.as_bytes()),
-                None => (b"Not listening", b"OK listens; BACK leaves"),
+            match blocked {
+                Some(_) => (txt!("Unavailable"), None),
+                None => (txt!("Not listening"), Some(txt!("OK listens; BACK leaves"))),
             }
         };
-        app.empty(lcd, head, sub);
+        let detail = sub.map(crate::text::load);
+        let body = detail.as_ref().map_or_else(|| blocked.unwrap_or("C was taken").as_bytes(), |t| t.as_bytes());
+        app.empty(lcd, crate::text::load(head).as_bytes(), body);
     }
 
     fn hints(self, _: &App) -> HintList {
@@ -587,19 +589,19 @@ const ROWS: [(&str, Val<Station>); 8] = [
     ("Course", |c, b| match (c.x.course, crate::aprs::wx(c.x.comment.as_bytes())) {
         // APRS-23: a weather station's course and speed are its wind
         (_, Some(w)) => {
-            b.push(b"wind ");
+            b.push(crate::text::load(txt!("wind ")).as_bytes());
             match w.dir {
                 Some(d) => {
                     let _ = uwrite!(b, "{}\u{b0}", d);
                 }
-                None => b.push(b"-"),
+                None => b.push(crate::text::load(txt!("-")).as_bytes()),
             }
             if let Some(v) = w.wind {
-                b.push(" \u{b7} ".as_bytes());
+                b.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
                 speed(c.app.set.units, v, b);
             }
             if let Some(g) = w.gust {
-                b.push(b", gust ");
+                b.push(crate::text::load(txt!(", gust ")).as_bytes());
                 speed(c.app.set.units, g, b);
             }
             TEXT
@@ -627,11 +629,11 @@ const ROWS: [(&str, Val<Station>); 8] = [
     ("Path", |c, b| {
         let s = c.x;
         if s.via.is_empty() {
-            b.push(b"direct");
+            b.push(crate::text::load(txt!("direct")).as_bytes());
         }
         for (k, hop) in s.via.as_bytes().split(|&ch| ch == b',').filter(|h| !h.is_empty()).enumerate() {
             if k > 0 {
-                b.push(b", ");
+                b.push(crate::text::load(txt!(", ")).as_bytes());
             }
             b.push(hop);
         }
@@ -656,12 +658,12 @@ const ROWS: [(&str, Val<Station>); 8] = [
         // APRS-5.2: the radio its Mic-E codes named, after the comment
         if let Some((_, model)) = c.x.device.and_then(|d| uaprs::parse::MIC_E_DEVICES.get(d as usize)) {
             if !b.is_empty() {
-                b.push(" \u{b7} ".as_bytes());
+                b.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
             }
             b.push(model.as_bytes());
         }
         if b.is_empty() {
-            b.set(b"-");
+            b.set(crate::text::load(txt!("-")).as_bytes());
         }
         TEXT
     }),
@@ -708,7 +710,7 @@ fn speed(units: u8, mph: u16, b: &mut Buf<40>) {
 fn weather(units: u8, w: &crate::aprs::Wx, b: &mut Buf<40>) {
     let sep = |b: &mut Buf<40>| {
         if !b.is_empty() {
-            b.push(" \u{b7} ".as_bytes());
+            b.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
         }
     };
     if let Some(f) = w.temp_f {
@@ -728,7 +730,7 @@ fn weather(units: u8, w: &crate::aprs::Wx, b: &mut Buf<40>) {
         let _ = if units == 1 { uwrite!(b, "rain {}.{}\"", r / 100, ferrite_ui::text::Zero(r as u32 % 100, 2)) } else { uwrite!(b, "rain {} mm", (r as u32 * 254 + 500) / 1000) };
     }
     if b.is_empty() {
-        b.set(b"-");
+        b.set(crate::text::load(txt!("-")).as_bytes());
     }
 }
 
@@ -747,7 +749,7 @@ fn station(app: &mut App, lcd: &mut impl Panel, s: &Station, data: &dyn Data, de
             lcd.text4(8, 42, s.call.as_bytes(), &UI_15B, TEXT, BG);
             let mut t = Buf::<24>::new();
             t.push(s.sym.name().as_bytes());
-            t.push(" \u{b7} ".as_bytes());
+            t.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
             t.push(if moving { b"moving".as_slice() } else if s.course.is_some() { b"stopped" } else { b"fixed" });
             lcd.text4(8, 61, t.as_bytes(), &UI_12, SUB, BG);
             match where_ {
@@ -764,7 +766,7 @@ fn station(app: &mut App, lcd: &mut impl Panel, s: &Station, data: &dyn Data, de
                 }
                 None => {
                     lcd.text4(8, 98, b"-", &DIG_28, SUB, BG);
-                    lcd.text4(8, 117, if s.pos.is_none() { b"No position".as_slice() } else { b"No GPS fix here" }, &UI_12, SUB, BG);
+                    lcd.text4(8, 117, crate::text::load(if s.pos.is_none() { txt!("No position") } else { txt!("No GPS fix here") }).as_bytes(), &UI_12, SUB, BG);
                 }
             }
             // DISP-31, DISP-25: the line under the heading, in its band (y 121), not on the table's first row (122):

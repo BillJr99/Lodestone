@@ -37,7 +37,7 @@ pub enum LinkAnswer {
 const ROWS: [(&str, Val<()>); 5] = [
     ("Bluetooth", |Ctx { app: a, dev: d, .. }, b| {
         if d.bt {
-            b.set(b"Connected");
+            b.set(crate::text::load(txt!("Connected")).as_bytes());
             BLUE
         } else {
             b.set(if a.set.bt { b"On, waiting".as_slice() } else { b"Off" });
@@ -46,10 +46,10 @@ const ROWS: [(&str, Val<()>); 5] = [
     }),
     ("Cable", |Ctx { dev: d, .. }, b| {
         if !d.link.cable {
-            b.set(b"Not connected");
+            b.set(crate::text::load(txt!("Not connected")).as_bytes());
             return SUB;
         }
-        b.set(b"Connected"); // always trusted (LINK-7)
+        b.set(crate::text::load(txt!("Connected")).as_bytes()); // always trusted (LINK-7)
         BLUE
     }),
     ("Writes", |Ctx { dev: d, .. }, b| {
@@ -57,7 +57,7 @@ const ROWS: [(&str, Val<()>); 5] = [
             Some(p) => {
                 let _ = uwrite!(b, "Writing, {} %", p);
             }
-            None => b.set(b"Idle"),
+            None => b.set(crate::text::load(txt!("Idle")).as_bytes()),
         }
         TEXT
     }),
@@ -70,7 +70,7 @@ const ROWS: [(&str, Val<()>); 5] = [
         b.clear();
         match a.cat_port() {
             crate::cat::CatPort::Off => {
-                b.set(b"Off");
+                b.set(crate::text::load(txt!("Off")).as_bytes());
                 SUB
             }
             crate::cat::CatPort::Cable => {
@@ -94,10 +94,10 @@ impl Link {
 }
 
 impl View for Link {
-    fn name(self) -> &'static str {
+    fn name(self) -> crate::text::Txt {
         match self.page {
-            LinkPage::Status => "Link status",
-            LinkPage::Progress => "Writing",
+            LinkPage::Status => txt!("Link status"),
+            LinkPage::Progress => txt!("Writing"),
         }
     }
 
@@ -118,7 +118,7 @@ impl View for Link {
             (LinkPage::Progress, Key::Exit, Short | Long) => {
                 app.link_answer = Some(LinkAnswer::Cancelled);
                 app.back();
-                app.show_toast(b"Write cancelled", b"", false);
+                app.show_toast(crate::text::load(txt!("Write cancelled")).as_bytes(),  b"",  false);
             }
             (LinkPage::Progress, ..) => {}
             (_, Key::Exit, Short) => app.back(),

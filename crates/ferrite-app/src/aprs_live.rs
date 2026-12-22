@@ -604,7 +604,7 @@ impl AprsLive {
         let mut via = Buf::<24>::new();
         if let Some(d) = d.filter(|d| !d.via.is_empty()) {
             via.push(d.via.as_bytes());
-            via.push(b"*");
+            via.push(crate::text::load(txt!("*")).as_bytes());
         }
         Some(Station {
             call: h.call,
@@ -1116,12 +1116,12 @@ impl AprsLive {
         } else if is(b"?APRSS") {
             Answer::Status
         } else if is(b"?APRSD") {
-            b.push(b"Directs=");
+            b.push(crate::text::load(txt!("Directs=")).as_bytes());
             for h in self.heard.iter().filter_map(|h| h.get()).filter(|h| h.flags & HEARD_DIRECT != 0) {
                 if b.len() + 1 + h.call.len() > 67 {
                     break;
                 }
-                b.push(b" ");
+                b.push(crate::text::load(txt!(" ")).as_bytes());
                 b.push(h.call.as_bytes());
             }
             Answer::Text(b)
@@ -1147,7 +1147,7 @@ impl AprsLive {
                 }
                 None => {
                     b.push(call.as_bytes());
-                    b.push(b" not heard");
+                    b.push(crate::text::load(txt!(" not heard")).as_bytes());
                 }
             }
             Answer::Text(b)
@@ -1155,7 +1155,7 @@ impl AprsLive {
             trace(f, &mut b);
             Answer::Text(b)
         } else if is(b"?VER") || is(b"?VER?") {
-            b.push(b"Lodestone ");
+            b.push(crate::text::load(txt!("Lodestone ")).as_bytes());
             b.push(ferrite_core::LODESTONE_VERSION.as_bytes());
             Answer::Text(b)
         } else if starts(b"?APRS") || is(b"?WX?") || is(b"?IGATE?") {
@@ -1580,7 +1580,7 @@ fn position_text(f: &Fix, cfg: &AprsCfg, text: bool, rd: Readings, info: &mut [u
         let mut c = Buf::<{ crate::aprs::COMMENT_LEN + 25 }>::from(if text { cfg.comment_text() } else { b"" });
         if k > 0 {
             if !c.is_empty() {
-                c.push(b" ");
+                c.push(crate::text::load(txt!(" ")).as_bytes());
             }
             c.push(&vals.as_bytes()[..ends[k - 1]]);
         }
@@ -1654,14 +1654,14 @@ fn trace(f: &Frame, b: &mut Buf<67>) {
         })
     };
     put(b, &f.src);
-    b.push(b">");
+    b.push(crate::text::load(txt!(">")).as_bytes());
     put(b, &f.dest);
     let last = f.digis().iter().rposition(|d| d.repeated);
     for (i, d) in f.digis().iter().enumerate() {
-        b.push(b",");
+        b.push(crate::text::load(txt!(",")).as_bytes());
         put(b, d);
         if Some(i) == last {
-            b.push(b"*");
+            b.push(crate::text::load(txt!("*")).as_bytes());
         }
     }
 }
@@ -1783,10 +1783,10 @@ pub fn miss_text(m: &ferrite_core::audio::uafsk::Miss, peak: u16, name: &mut Buf
     name.push(if gt == 0 { b"?" } else { &h[..gt] });
     let _ = uwrite!(text, "Not decoded: {} B, peak {}%", m.len, peak as u32 * 100 / 32767);
     if m.fx25 {
-        text.push(b", FX.25");
+        text.push(crate::text::load(txt!(", FX.25")).as_bytes());
     }
     if gt < h.len() {
-        text.push(b", ");
+        text.push(crate::text::load(txt!(", ")).as_bytes());
         text.push(&h[gt..]);
     }
 }
@@ -1799,7 +1799,7 @@ pub fn kiss_drops_text(now: &uaprs::kiss::Drops, total: &uaprs::kiss::Drops, tex
     for (n, why) in [(now.full, "full"), (now.busy, "busy"), (now.refused, "refused"), (now.short, "short")] {
         if n > 0 {
             if !first {
-                text.push(b", ");
+                text.push(crate::text::load(txt!(", ")).as_bytes());
             }
             first = false;
             let _ = uwrite!(text, "{} {}", n, why);

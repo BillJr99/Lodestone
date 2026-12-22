@@ -487,7 +487,7 @@ impl App {
         }
         if live.relay_held != self.radio.relay_held {
             self.radio.relay_held = live.relay_held;
-            self.show_toast(b"Relay", b"wait a moment, then retune", false);
+            self.show_toast(crate::text::load(txt!("Relay")).as_bytes(), crate::text::load(txt!("wait a moment, then retune")).as_bytes(),  false);
         }
         if self.radio.keyed.is_none() {
             self.radio.dtmf_seen = live.tx.dtmf_sent;

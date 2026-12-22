@@ -247,12 +247,12 @@ pub fn card_tone(c: &SlotCfg, b: &mut Buf<16>) {
     let mut t = Buf::<16>::new();
     let v = b.as_bytes().strip_prefix(b"T ").unwrap_or(b.as_bytes());
     if sent == 0 {
-        t.set(b"R ");
+        t.set(crate::text::load(txt!("R ")).as_bytes());
         t.push(v);
     } else {
         t.set(if sent & DCS_FLAG == 0 { b"T".as_slice() } else { b"" });
         t.push(v);
-        t.push(b"*");
+        t.push(crate::text::load(txt!("*")).as_bytes());
     }
     *b = t;
 }
@@ -274,7 +274,7 @@ pub fn shift_text(c: &SlotCfg, long: bool, b: &mut Buf<16>) {
 pub fn shift_chip(c: &SlotCfg, b: &mut Buf<16>) {
     let mut o = Buf::<16>::new();
     if c.split {
-        o.set(b"SPLIT");
+        o.set(crate::text::load(txt!("SPLIT")).as_bytes());
     } else {
         offset_text(c.offset, false, &mut o);
     }
@@ -581,8 +581,8 @@ impl Item {
     pub fn text(self, c: &SlotCfg, long: bool, b: &mut Buf<16>) {
         b.clear();
         match self {
-            Item::Squelch if c.squelch >= SQ_GLOBAL => b.set(b"Global"),
-            Item::Squelch if c.squelch == 0 && long => b.set(b"0 (open)"), // SQL: level 0 is squelch off
+            Item::Squelch if c.squelch >= SQ_GLOBAL => b.set(crate::text::load(txt!("Global")).as_bytes()),
+            Item::Squelch if c.squelch == 0 && long => b.set(crate::text::load(txt!("0 (open)")).as_bytes()), // SQL: level 0 is squelch off
             Item::Squelch => {
                 let _ = uwrite!(b, "{}", c.squelch);
             }
@@ -590,19 +590,19 @@ impl Item {
             Item::RxTone => {
                 tone_text(c.rx_tone, b);
                 if b.is_empty() {
-                    b.set(b"Off");
+                    b.set(crate::text::load(txt!("Off")).as_bytes());
                 }
             }
             Item::Tones => {
                 tone_text(c.tx_tone, b);
                 if b.is_empty() {
-                    b.set(b"Off");
+                    b.set(crate::text::load(txt!("Off")).as_bytes());
                 }
             }
             Item::Offset => {
                 shift_text(c, long, b);
                 if b.is_empty() {
-                    b.set(b"Simplex");
+                    b.set(crate::text::load(txt!("Simplex")).as_bytes());
                 }
             }
             Item::Step => {
@@ -614,7 +614,7 @@ impl Item {
                     match s.strip_suffix(" kHz") {
                         Some(k) => {
                             b.set(k.as_bytes());
-                            b.push(b"k");
+                            b.push(crate::text::load(txt!("k")).as_bytes());
                         }
                         None => b.set(s.as_bytes()),
                     }
@@ -651,7 +651,7 @@ pub fn mode_chip(c: &SlotCfg, b: &mut Buf<16>) {
 
 /// The clarifier in 100 Hz as "CLR +0.3" (VFO-22).
 pub fn clar_text(c: i8, b: &mut Buf<16>) {
-    b.set(b"CLR ");
+    b.set(crate::text::load(txt!("CLR ")).as_bytes());
     b.push(if c < 0 { b"-" } else { b"+" });
     let _ = uwrite!(b, "{}.{}", c.unsigned_abs() / 10, c.unsigned_abs() % 10);
 }

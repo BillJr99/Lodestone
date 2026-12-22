@@ -48,12 +48,12 @@ impl SameCodes {
 }
 
 impl View for SameCodes {
-    fn name(self) -> &'static str {
-        "Location codes"
+    fn name(self) -> crate::text::Txt {
+        txt!("Location codes")
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(b"Location"); // 8 or fewer (SBAR-5)
+        b.set(crate::text::load(txt!("Location")).as_bytes()); // 8 or fewer (SBAR-5)
     }
 
     fn timeout(self) -> Option<u32> {
@@ -78,7 +78,7 @@ impl View for SameCodes {
             (Key::Menu, Short, false) => (s.edit, s.n) = (true, 0),
             (Key::Star, Short, false) if app.set.same_codes[i] != 0 => {
                 app.set.same_codes[i] = 0;
-                app.show_toast(b"Location code", b"cleared", false);
+                app.show_toast(crate::text::load(txt!("Location code")).as_bytes(), crate::text::load(txt!("cleared")).as_bytes(),  false);
             }
             (Key::Exit, Short, false) => return app.back(),
             (Key::Digit(d), Short, true) if s.n < DIGITS => s = s.typed(d),
@@ -87,9 +87,9 @@ impl View for SameCodes {
                 s.edit = false;
                 let mut b = Buf::<16>::new();
                 let _ = uwrite!(b, "{}", Zero(s.value(), 6));
-                app.show_toast(b"Location code", b.as_bytes(), false);
+                app.show_toast(crate::text::load(txt!("Location code")).as_bytes(),  b.as_bytes(),  false);
             }
-            (Key::Menu, Short, true) => app.show_toast(b"Bad code", b"six digits, not all 0", false),
+            (Key::Menu, Short, true) => app.show_toast(crate::text::load(txt!("Bad code")).as_bytes(), crate::text::load(txt!("six digits, not all 0")).as_bytes(),  false),
             (Key::Exit, Short, true) if s.n > 0 => s.n -= 1,
             (Key::Exit, Short, true) => s.edit = false,
             _ => return,
@@ -100,8 +100,8 @@ impl View for SameCodes {
     fn render(self, app: &mut App, lcd: &mut impl Panel, _: &Cx<impl ChannelStore>) {
         app.page(lcd, app.set.wx_region());
         if !app.set.wx_region() {
-            app.list_head(lcd, b"Location codes", b"");
-            app.empty(lcd, b"US and Canada only", b"SAME alerts aren't sent here");
+            app.list_head(lcd, crate::text::load(txt!("Location codes")).as_bytes(),  b"");
+            app.empty(lcd, crate::text::load(txt!("US and Canada only")).as_bytes(), crate::text::load(txt!("SAME alerts aren't sent here")).as_bytes());
             return;
         }
         let used = app.set.same_codes.iter().filter(|&&c| c != 0).count();
@@ -120,7 +120,7 @@ impl View for SameCodes {
                 }
             } else {
                 match app.set.same_codes[k] {
-                    0 => v.set(b"-"),
+                    0 => v.set(crate::text::load(txt!("-")).as_bytes()),
                     c => {
                         let _ = uwrite!(v, "{}", Zero(c, 6));
                     }

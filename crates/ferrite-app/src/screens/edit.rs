@@ -29,8 +29,8 @@ impl View for Edit {
         true
     }
 
-    fn name(self) -> &'static str {
-        "Edit"
+    fn name(self) -> crate::text::Txt {
+        txt!("Edit")
     }
 
     fn mockup(self) -> Option<&'static str> {
@@ -96,7 +96,7 @@ impl View for Edit {
             item.text(&cfg, false, &mut v);
             if item == crate::slot::Item::Offset && cfg.split {
                 // "TX 145.920" is 70 px in the 62 px cell: "Split" here; hold 7 shows its TX (VFO-26.6)
-                v.set(b"Split");
+                v.set(crate::text::load(txt!("Split")).as_bytes());
             }
             let focused = i as u8 == cell;
             let grey = app.greyed(item).is_some();
@@ -111,7 +111,7 @@ impl View for Edit {
                 Some(t) => {
                     let mut b = Buf::<40>::new();
                     b.push(GRID[cell as usize].label().as_bytes());
-                    b.push(b": ");
+                    b.push(crate::text::load(txt!(": ")).as_bytes());
                     b.push(t.as_bytes());
                     w::field(lcd, 7, 226, 190, 207, 202, b.as_bytes(), const { &w::st(&UI_12, AMBER, BG, Align::Left) });
                 }
@@ -146,11 +146,11 @@ pub(crate) fn other_slots(app: &mut App, lcd: &mut impl Panel, live: &ferrite_co
             let _ = uwrite!(t, " \u{b7} {} \u{b7} {} hits", crate::slot::band_name(lv.freq), lv.hits);
         } else {
             if let Some(c) = sl.ch.filter(|_| sl.on_channel()) {
-                t.push(" \u{b7} ".as_bytes());
+                t.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
                 t.push(c.name());
             }
             let (st, _) = app.state(s, live);
-            t.push(" \u{b7} ".as_bytes());
+            t.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
             t.push(st.as_bytes());
         }
         if app.dirty(R_LINE + k, Mix::new().h(&s).h(&t).get()) {
