@@ -38,3 +38,6 @@ keystore/
 *.jks
 *.keystore
 signing.properties
+# Folders for one checkout only: release signing files and private helper scripts. check.py fails if git tracks one.
+/local-signing/
+/local-scripts/

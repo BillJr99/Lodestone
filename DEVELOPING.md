@@ -133,6 +133,8 @@ Each branch gets a quick check and reviews. Ready branches land on `master` toge
 
 ## Lodestone releases
 
+`local-signing/` and `local-scripts/` at the top of a checkout are for that machine only. Git ignores both, and `check.py source` fails if a file in either one is staged.
+
 1. **Bump.** `tools/lodestone/release.sh bump [patch|minor|major]` raises `LODESTONE_VERSION` and the phone app's build number and commits.
 2. **Build offline on the build host** (see the `docker build` example at the top of `release.sh`; never on GitHub's minutes): `release-build.sh` writes `dist/lodestone-<version>/` with the firmware images, the phone app, the install tools and `SHA256SUMS`. Without the signing key mounted read-only the app is left out (or built unsigned with `--with-companion`).
 3. **Publish.** `tools/lodestone/release.sh publish dist/lodestone-<version>` refuses an unsigned phone app (an `-unsigned.apk` file, or `COMPANION-BUILD.txt` with `signed=no`) instead of publishing it as signed. It copies the version's two `.ffw` files and a `release/SHA256SUMS-<version>` into the committed `release/` folder and commits them (refusing to overwrite a version's files with different bytes), tags `v<version>`, pushes the tag and creates the GitHub release with every dist file. The GitHub release is a **prerelease** by default, while the firmware is not bench-verified; pass `--final` to turn that off. Publishing needs `gh` signed in with write access.

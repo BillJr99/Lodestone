@@ -50,6 +50,22 @@ class ChecksTest(unittest.TestCase):
             "docs/readme.md: literal home path", "docs/readme.md: em dash",
         ])
 
+    def test_local_only_folders_are_ignored_and_fail_when_staged(self):
+        repo = Path(check.__file__).resolve().parents[3]
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        self.put(".gitignore", (repo / ".gitignore").read_text(encoding="utf-8"))
+        self.put("ok.txt", "")
+        inside = ["local-scripts/get.sh", "local-signing/anything.txt"]
+        for name in inside:
+            self.put(name, "invented")
+        git = ["git", "-C", str(self.root), "add"]
+        subprocess.run(git + ["-A"], check=True)
+        self.assertEqual(check.files(self.root)[0], [".gitignore", "ok.txt"])
+        subprocess.run(git + ["-f", *inside], check=True)
+        with patch.object(Path, "read_bytes", side_effect=AssertionError("opened a local-only file")):
+            self.assertEqual(check.hygiene(self.root, check.files(self.root)[0]),
+                             [f"{name}: local-only folder must not be tracked" for name in inside])
+
     def test_private_patterns_come_from_the_shared_git_folder(self):
         clone, linked = self.root / "clone", self.root / "linked"
         subprocess.run(["git", "init", "-q", str(clone)], check=True)

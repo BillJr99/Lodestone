@@ -31,6 +31,7 @@ HOST = re.compile(r"\b(?:[a-z0-9-]+\.local|ec2-[\w.-]+\.amazonaws\.com)\b", re.I
 HOME = re.compile(r"(?<![\w./-])(?:/home/|/Users/|[A-Z]:\\Users\\)[\w.-]+", re.I)
 BRAND = re.compile(r"(?:ferrite.*(?:logo|wordmark)|(?:logo|wordmark).*ferrite)", re.I)
 ENV_MARKER = "." + "env"
+LOCAL_ONLY = ("local-signing", "local-scripts")  # ignored folders of one checkout: never tracked, never opened
 
 
 def files(root):
@@ -44,7 +45,7 @@ def files(root):
         return sorted(set(os.fsdecode(result).split("\0")) - {""}), "Git index"
     paths = []
     for directory, dirs, names in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if d not in GENERATED)
+        dirs[:] = sorted(d for d in dirs if d not in GENERATED and not (Path(directory) == root and d in LOCAL_ONLY))
         paths.extend((Path(directory) / n).relative_to(root).as_posix() for n in names if n != ".git")
     return sorted(paths), "copied source tree"
 
@@ -85,6 +86,9 @@ def hygiene(root, names, private=()):
     findings = []
     blocked = set()
     for name in names:
+        if PurePosixPath(name).parts[0].lower() in LOCAL_ONLY:
+            findings.append(f"{name}: local-only folder must not be tracked")
+            continue
         leaf = PurePosixPath(name).name
         if protected_name(leaf):
             blocked.add(name)
