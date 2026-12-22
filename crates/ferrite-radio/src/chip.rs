@@ -338,6 +338,19 @@ pub fn hf_keeps_speaker(si: bool, was_si: bool, up: SiUp, want_ssb: bool) -> boo
     si && was_si && up == if want_ssb { SiUp::Ssb } else { SiUp::Am }
 }
 
+/// Whether leaving HF mode powers the SI4732 down: only when it was the receiver. The caller's
+/// shared reset helper then holds the chip in reset and restores the input switches.
+pub fn hf_off_powers_down(was_si: bool) -> bool {
+    was_si
+}
+
+/// Whether an HF mode change at the same frequency on chip 1 needs a fresh tune: the `tuned` slot
+/// compares only slot and frequency, so without this the chip keeps the old mode and only the label
+/// changes (ferrite#757, AM to FM at 18 to 64 MHz).
+pub fn hf_retune_after_mode_change(was_si: bool, was_mode: u8, mode: u8) -> bool {
+    !was_si && was_mode != mode
+}
+
 /// What the transmitting chip is set to before the path plan keys it (TX-23).
 #[cfg(feature = "tx")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

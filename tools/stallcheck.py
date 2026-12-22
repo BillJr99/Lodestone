@@ -31,8 +31,10 @@ BUDGET_MS = 40
 ALLOWED = {
     ("mod.rs", "task"): (2, 0, "the main loop's own wait for its next tick (or a command): the tick is what reads the decoders"),
     ("mod.rs", "si_probe"): (3, 10, "the SI4732's boot check, once, before the first tick; 5 ms polls, at most 500 ms"),
-    ("mod.rs", "broadcast"): (4, 10, "the SI4732's answer and tune, polled: tens of ms; a chip that does not answer holds "
-                                     "the task 500 ms, and SAME words are lost then. The crystal's 500 ms is sound_wait's"),
+    ("mod.rs", "broadcast"): (1, 10, "the SI4732's tune, polled: tens of ms; a chip that does not answer holds "
+                                     "the task 500 ms, and SAME words are lost then."),
+    ("mod.rs", "si_start"): (3, 10, "the SI4732's power-up: a 10 ms reset pulse and 5 ms ready polls, tens of ms; "
+                                  "the crystal's 500 ms is sound_wait's"),
     ("hf.rs", "part_read_wait"): (1, 1, "HF mode: no slot has a chip, so no decoder runs"),
     ("hf.rs", "si_ssb_for"): (4, 10, "HF mode: no slot has a chip, so no decoder runs"),
     ("hf.rs", "ssb_patch"): (1, 3, "HF mode: no slot has a chip, so no decoder runs (the UI's turn in the patch load)"),

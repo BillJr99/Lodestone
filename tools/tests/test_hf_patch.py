@@ -45,7 +45,13 @@ class HfPatch(unittest.TestCase):
         src = body("si_ssb")
         self.assertIn("self.si_ssb_for(freq, mode).await", src)
         self.assertIn("self.ssb_at = None;", src)
-        self.assertLess(src.index("self.ssb_at = None;"), src.index("self.si.power_down(&mut BusyDelay);"))
+        self.assertLess(src.index("self.ssb_at = None;"), src.index("super::si_reset(&mut self.si);"))
+
+    def test_reset_skips_power_down_when_already_off_but_always_restores_pins(self):
+        src = Path(HF).with_name("mod.rs").read_text().split("fn si_reset(", 1)[1].split("\n}", 1)[0]
+        self.assertEqual(src.count("si.power_down("), 1)
+        self.assertRegex(src, r"if si\.mode\(\)\.is_some\(\) \{\s*si\.power_down\(d\)\s*\} else \{\s*Ok\(\(\)\)\s*\};"
+                              r"\s*SI_RST\.write\(false\);\s*SI_IN\[0\]\.write\(true\);\s*SI_IN\[1\]\.write\(false\);")
 
     def test_a_failed_load_waits_for_an_empty_queue_before_it_tries_again(self):
         self.assertIn("ssb_load_failed: bool", Path(HF).with_name("mod.rs").read_text())
@@ -57,6 +63,12 @@ class HfPatch(unittest.TestCase):
         doc = (Path(__file__).parent.parent.parent / "docs/lodestone/BENCH-TESTS.md").read_text()
         self.assertIn("reset line low", doc)
         self.assertIn("across 28 kHz twice", doc)
+
+    def test_si4732_recovery_has_a_separate_manual_check_id(self):
+        doc = (Path(__file__).parents[2] / "docs/lodestone/BENCH-TESTS.md").read_text()
+        section = doc.split("## HF mode change and SI4732 recovery", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("HF-SI4732-01", section)
+        self.assertNotRegex(section, r"\bB[0-9]+\b")
 
     def test_upstream_credit_names_the_author_and_the_real_license(self):
         root = Path(__file__).parent.parent.parent

@@ -1501,6 +1501,19 @@ fn hf_36_same_mode_retune_keeps_the_speaker() {
     assert!(!keep(false, true, SiUp::Am, false), "onto a BK4829 (18 MHz and up in AM): quiet first");
 }
 
+/// ferrite#757: an HF mode change at the same frequency on chip 1 needs a fresh tune, because the
+/// `tuned` slot compares only slot and frequency.
+#[test]
+fn hf_mode_change_on_chip_1_needs_a_retune() {
+    // The app's HF modes: FM = 1, AM = 2.
+    assert!(chip::hf_retune_after_mode_change(false, 2, 1), "AM to FM on chip 1");
+    assert!(chip::hf_retune_after_mode_change(false, 1, 2), "FM to AM on chip 1");
+    assert!(!chip::hf_retune_after_mode_change(false, 2, 2), "same mode");
+    assert!(!chip::hf_retune_after_mode_change(true, 2, 1), "the SI4732 path");
+    assert!(chip::hf_off_powers_down(true), "leaving HF from the SI4732 powers it down");
+    assert!(!chip::hf_off_powers_down(false), "leaving HF from chip 1 does not");
+}
+
 /// TX-49.1: a receive decoder's set-up left on the keyed chip (the SAME FSK modem, with tone generator 2 on in
 /// REG_70) is turned off by the transmit set-up, as stock's "tones off": it went out as a steady tone under the voice.
 #[cfg(feature = "tx")]
