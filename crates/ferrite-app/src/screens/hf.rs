@@ -1019,6 +1019,8 @@ impl View for Hf {
         let marker = band_i.map_or(0, |b| strip_x(h.freq, BANDS[b].1, BANDS[b].2));
         let shown = if loading { 2 } else { 0 };
         if !popup && app.dirty(R_TOP, Mix::new().h(&shown).h(&h.mode).h(&band_i.map_or(99, |b| b as u32)).h(&marker).get()) {
+            // The patch box covers the meter and clears the progress bar even when its value is unchanged.
+            app.forget(R_SUB, 1);
             if loading {
                 patch_box(lcd);
             } else {
