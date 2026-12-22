@@ -51,4 +51,6 @@ Required Notice: Copyright 2026 Alex Harvey (https://ferritefw.dev)
 - Ferrite [v0.9.13](https://github.com/FerriteFW/ferrite/tree/8b2aa383) commit [61fe9e47](https://github.com/FerriteFW/ferrite/commit/61fe9e47f583351e596e53692b7aa48341099b38) supplied the settings storage table. Lodestone keeps its field order and HF memory migration.
 - Ferrite v0.9.13 commits [71a76bb4](https://github.com/FerriteFW/ferrite/commit/71a76bb4), [5771eb6d](https://github.com/FerriteFW/ferrite/commit/5771eb6d), [38ae5f02](https://github.com/FerriteFW/ferrite/commit/38ae5f02) and [3653e62c](https://github.com/FerriteFW/ferrite/commit/3653e62c) supplied the settings menu table, packed value lists and field offsets. Lodestone keeps its menu paths, hue selector, SSTV profiles and local labels.
 
+- Ferrite v0.9.17 (Alex Harvey): [681a0e4f57699fe4f65f3c125991062c88a31d58](https://github.com/FerriteFW/ferrite/commit/681a0e4f57699fe4f65f3c125991062c88a31d58) (WATCH-8.1, #615: a chip whose slots Battery Save turned off parks the slot it was on and resumes it first when they return, so two watched slots sharing one chip take the short on-phases in turn instead of every wake returning the chip to the active slot). Ported here; host tests only, nothing transmitted.
+
 These changes retain Ferrite's Required Notice and [PolyForm Noncommercial License 1.0.0](LICENSE.md).
