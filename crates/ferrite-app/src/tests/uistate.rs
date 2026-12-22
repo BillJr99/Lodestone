@@ -564,6 +564,7 @@ fn readback_enum_words_and_helpers() {
 
 /// LINK-19, LINK-19.6: the readback's lines with every counter set are pinned byte for byte (Console's Live View and
 /// the UI tests parse them; written by shared helpers, so a change there must not move a byte).
+/// The test settings start with Remote keys On (tests::set), so the status bar line reads rmt=1.
 #[test]
 fn readback_lines_pinned() {
     let t = T::new();
