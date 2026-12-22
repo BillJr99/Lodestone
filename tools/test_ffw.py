@@ -161,6 +161,13 @@ class Check(unittest.TestCase):
         self.assertTrue(any("outside" in p for p in problems(b, pub)))
         self.assertFalse(hasattr(ffw, "airline_rows"))
 
+    def test_the_names_fonts_part_packs_and_checks(self):
+        """ferrite#463, UPD-31: names.bin at the fonts region's first 32 KB is an ordinary part."""
+        names = part(b"FNMF", b"\x00" * 100)
+        b, pub = make(parts=[("names.bin", names, 0x280000, 0x8000)])
+        m, entries, _ = ffw.check(b, pubkey_text=pub)
+        self.assertEqual([(n, a) for n, a, _ in ffw.spi_parts(m, entries)], [("spi/names.bin", 0x280000)])
+
     def test_one_part_alone(self):
         """flash.py --parts-only --part: ffw.pick keeps only the named part."""
         b, pub = make()

@@ -12,6 +12,7 @@ Required Notice: Copyright 2026 Alex Harvey (https://ferritefw.dev)
 
 ## Selected safety fixes
 
+- Ferrite v0.9.13 [9eac4696](https://github.com/FerriteFW/ferrite/commit/9eac4696e51581039c9e95fb0005ca49f1b3613d) by Alex Harvey (UPD-31, #463). Adapted the SPI channel name fonts to Lodestone’s glyph runs and VU meter. Applied the HOME-4 field clearing rule from 56a914b6 to the fallback font.
 - Ferrite v0.9.13 [18f3f31c](https://github.com/FerriteFW/ferrite/commit/18f3f31c4cbf4a477e4ac38ef2f86636d5df64b4) by Alex Harvey (KEY-9, ferrite#470). Lodestone uses packed strings for fixed hint bars and builds a list at runtime for labels that depend on the current screen.
 
 - Ferrite [v0.9.9](https://github.com/FerriteFW/ferrite/tree/6dfee849f9b43fed4978e9ded2ab74854a9b57b1): #300 (APRS-27 only), #302, #306 (render guard and host test), #325/#326, #332/#337 (TX-49 without bench logging), #339, #342, #344 (runtime stack guard), #345, #348 (watch scheduler), #358 (watch and satellite pass-list behavior), #360, and #362.
