@@ -214,3 +214,7 @@ Changes made in Lodestone on top of Ferrite v0.9.8 (54a1c62). Newest last.
 - The settings menu now checks each field offset at compile time in
   `crates/ferrite-app/src/screens/groups.rs`. If a future field starts beyond
   byte offset 65,535, the build fails before the menu can use a truncated offset.
+- Clarified when HF mode clears a pending sideband patch request in
+  `crates/ferrite-app/src/screens/activity.rs`. The first-frame test in
+  `crates/ferrite-app/src/screens/cov/hf.rs` now explains the distinction
+  between verifying a stored patch and loading it into the receiver.

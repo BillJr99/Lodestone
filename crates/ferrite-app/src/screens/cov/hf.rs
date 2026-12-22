@@ -75,6 +75,8 @@ fn ssb_that_did_not_start_says_so() {
 #[test]
 fn sideband_entry_loads_from_the_first_frame() {
     let mut t = T::ready();
+    // Model the firmware self-test after it verifies a patch in storage.
+    // The receiver has yet to load it. hf_live supplies that progress below.
     t.dev.selftest.ssb_patch = true;
     t.draw();
     (t.app.set.hf.freq, t.app.set.hf.mode) = (707_400, 4); // 7.074 MHz LSB
