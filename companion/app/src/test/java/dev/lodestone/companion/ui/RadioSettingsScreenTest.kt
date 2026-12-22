@@ -103,7 +103,7 @@ class RadioSettingsScreenTest {
             }
         }
         show(radio)
-        val buttons = listOf("Save watch and battery", "Save message sound", "Save APRS settings", "Save GPS and time", "Save display", "Save callsign", "Save system")
+        val buttons = listOf("Save watch and battery", "Save message sound", "Save APRS settings", "Save GPS and time", "Save display", "Save callsign", "Save system", "Save FM broadcast")
         rule.onNodeWithText("Save display").performScrollTo().performClick()
         rule.waitForIdle()
         for (b in buttons) rule.onNodeWithText(b).assertIsNotEnabled()
@@ -113,4 +113,78 @@ class RadioSettingsScreenTest {
         for (b in buttons) rule.onNodeWithText(b).assertIsEnabled()
         assertEquals(1, radio.written.size)
     }
+
+    /** The radio's record is read again before a save, so a change made there since the screen loaded is kept. */
+    @Test fun aChangeOnTheRadioSurvivesSavingAnFmField() {
+        val radio = object : Radio() {
+            var theme = 3
+            override suspend fun readSettingRecord(session: Long, what: Int): ByteArray = when (what) {
+                SettingWhat.SETTINGS -> ByteArray(439).also {
+                    it[GeneralSettings.REGION_AT] = 1
+                    it[GeneralSettings.THEME_AT] = theme.toByte()
+                }
+                SettingWhat.APRS -> aprs
+                else -> RadioSettings(1, 1, 0, 0, 0, 0, 0).encode()
+            }
+        }
+        show(radio)
+        radio.theme = 5 // changed on the radio after the screen read it
+        rule.onNodeWithText("100 kHz").performScrollTo().performClick()
+        rule.onNodeWithText("Save FM broadcast").performScrollTo().performClick()
+        rule.waitForIdle()
+        val saved = radio.written.single().second
+        assertEquals(5, saved[GeneralSettings.THEME_AT].toInt() and 0xFF)
+        assertEquals(1, saved[GeneralSettings.FM_STEP_AT].toInt() and 0xFF)
+    }
+
+    @Test fun aChangedFmFieldIsWrittenAndReadBack() {
+        val radio = Radio()
+        show(radio)
+        rule.onNodeWithText("Fixed 5").performScrollTo().performClick()
+        rule.onNodeWithText("Save FM broadcast").performScrollTo().performClick()
+        rule.waitForIdle()
+        val saved = radio.written.single().second
+        assertEquals(5, saved[GeneralSettings.FM_AGC_AT].toInt() and 0xFF)
+    }
+
+    /** An FM value this app does not know is kept as it is, not rewritten to a choice. */
+    @Test fun anUnknownStoredFmValueIsNotRewritten() {
+        val radio = object : Radio() {
+            override suspend fun readSettingRecord(session: Long, what: Int): ByteArray = when (what) {
+                SettingWhat.SETTINGS -> ByteArray(439).also {
+                    it[GeneralSettings.REGION_AT] = 1
+                    it[GeneralSettings.FM_AGC_AT] = 200.toByte()
+                }
+                SettingWhat.APRS -> aprs
+                else -> RadioSettings(1, 1, 0, 0, 0, 0, 0).encode()
+            }
+        }
+        show(radio)
+        rule.onNodeWithText("100 kHz").performScrollTo().performClick()
+        rule.onNodeWithText("Save FM broadcast").performScrollTo().performClick()
+        rule.waitForIdle()
+        val saved = radio.written.single().second
+        assertEquals(1, saved[GeneralSettings.FM_STEP_AT].toInt() and 0xFF)
+        assertEquals(200, saved[GeneralSettings.FM_AGC_AT].toInt() and 0xFF)
+    }
+
+    /** L2: a record from an older radio ends before the FM block; group 2 must not throw. */
+    @Test fun aShortGeneralRecordShowsNoFmRows() {
+        val radio = object : Radio() {
+            override suspend fun readSettingRecord(session: Long, what: Int): ByteArray = when (what) {
+                SettingWhat.SETTINGS -> ByteArray(GeneralSettings.MIN_LEN)
+                SettingWhat.APRS -> aprs
+                else -> RadioSettings(1, 1, 0, 0, 0, 0, 0).encode()
+            }
+        }
+        show(radio)
+        rule.onNodeWithText(
+            "FM broadcast settings need a radio with the newer general settings.",
+            substring = true,
+        ).performScrollTo().assertExists()
+        rule.onNodeWithText("Save FM broadcast").assertDoesNotExist()
+    }
+
 }
+
+
