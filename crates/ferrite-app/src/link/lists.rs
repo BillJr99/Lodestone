@@ -18,6 +18,25 @@ pub const WAYPOINTS_MAX: u16 = 2032;
 /// A waypoint's sources in their record order (GPS-10).
 const SOURCES: [WpSrc; 4] = [WpSrc::Marked, WpSrc::Aprs, WpSrc::Link, WpSrc::Grid];
 
+/// A satellite decoder's reason as a pack text (LINK-5, UPD-22): the same words the
+/// terminal shows, so an answer from the link reads them from the pack like every other refusal.
+pub(super) fn sat_txt(why: &str) -> crate::text::Txt {
+    match why {
+        "a satellite record is 152 bytes" => txt!("a satellite record is 152 bytes"),
+        "status: 0 active, 1 inactive, 2 unknown" => txt!("status: 0 active, 1 inactive, 2 unknown"),
+        "5 transponders at most" => txt!("5 transponders at most"),
+        "name: 1 to 16 printable characters" => txt!("name: 1 to 16 printable characters"),
+        "elements out of range" => txt!("elements out of range"),
+        "transponder kind: 0 voice, 1 APRS, 2 beacon" => txt!("transponder kind: 0 voice, 1 APRS, 2 beacon"),
+        "transponders: 144-148 and 430-440 MHz only (SAT-13)" => txt!("transponders: 144-148 and 430-440 MHz only (SAT-13)"),
+        "tones: 254.1 Hz at most" => txt!("tones: 254.1 Hz at most"),
+        "invalid phone pass" => txt!("invalid phone pass"),
+        "the satellite info is 16 bytes" => txt!("the satellite info is 16 bytes"),
+        "declination: -180.0 to 180.0 degrees" => txt!("declination: -180.0 to 180.0 degrees"),
+        _ => txt!("bad satellite data"),
+    }
+}
+
 /// How many indexes `w` has, None if it isn't one of these.
 pub(super) fn indexes<S: ChannelStore>(st: &S, w: u8) -> Option<u16> {
     match w {
@@ -114,10 +133,6 @@ fn aprs_text(t: &[u8]) -> bool {
 /// the radio has it.
 #[inline(never)] // one copy (flash)
 pub(super) fn apply<S: ChannelStore>(st: &S, w: u8, idx: u16, rec: &[u8], o: &mut Out) -> Status {
-    let invalid = |o: &mut Out, why: &str| {
-        o.put(why.as_bytes());
-        Status::Invalid
-    };
     let d = st.data();
     match w {
         // LINK-54: flag clear, the factory text back (the text is ignored); set, the owner's (TEXT-7: empty stays
@@ -126,7 +141,7 @@ pub(super) fn apply<S: ChannelStore>(st: &S, w: u8, idx: u16, rec: &[u8], o: &mu
             let Some((&f, t)) = rec.split_first() else { return Status::BadArg };
             let new = if f & QUICK_OWN != 0 {
                 if t.len() > 67 || !aprs_text(t) {
-                    return invalid(o, "quick message: up to 67 printable characters, no | ~ {");
+                    return o.invalid(txt!("quick message: up to 67 printable characters, no | ~ {"));
                 }
                 Some(Buf::from(t))
             } else {
@@ -145,16 +160,16 @@ pub(super) fn apply<S: ChannelStore>(st: &S, w: u8, idx: u16, rec: &[u8], o: &mu
             if rec.len() != WAYPOINT_LEN {
                 return Status::BadArg;
             }
-            let Some(nm) = name_of::<16>(&rec[..16]).filter(|n| !n.is_empty()) else { return invalid(o, "name: 1 to 16 printable characters") };
+            let Some(nm) = name_of::<16>(&rec[..16]).filter(|n| !n.is_empty()) else { return o.invalid(txt!("name: 1 to 16 printable characters")) };
             let at = |k: usize| i32::from_le_bytes([rec[k], rec[k + 1], rec[k + 2], rec[k + 3]]);
             let (lat, lon, src) = (at(16), at(20), rec[24]);
             if lat.unsigned_abs() > 900_000_000 || lon.unsigned_abs() > 1_800_000_000 {
-                return invalid(o, "position: latitude -90 to 90, longitude -180 to 180");
+                return o.invalid(txt!("position: latitude -90 to 90, longitude -180 to 180"));
             }
-            let Some(&src) = SOURCES.get(src as usize) else { return invalid(o, "source: 0 marked, 1 APRS, 2 link, 3 grid") };
+            let Some(&src) = SOURCES.get(src as usize) else { return o.invalid(txt!("source: 0 marked, 1 APRS, 2 link, 3 grid")) };
             let wp = Waypoint { name: nm, pos: Pos { lat, lon }, src };
             if idx == ADD && d.waypoints() >= WAYPOINTS_MAX {
-                return invalid(o, "2032 waypoints");
+                return o.invalid(txt!("2032 waypoints"));
             }
             if d.waypoint(idx) == Some(wp) {
                 return Status::Ok;
@@ -169,8 +184,8 @@ pub(super) fn apply<S: ChannelStore>(st: &S, w: u8, idx: u16, rec: &[u8], o: &mu
                 return if d.dtmf(i).is_some() { request(st, Op::Dtmf(i, None)) } else { Status::Ok };
             };
             let (Some(sym), Some(name)) = (rest.get(..n as usize), rest.get(n as usize..)) else { return Status::BadArg };
-            let Some(m) = Dtmf::parse(sym).filter(|m| m.len > 0) else { return invalid(o, "symbols: 1 to 16 of 0-9 A-D * #") };
-            let Some(nm) = name_of::<10>(name).filter(|_| name.len() <= 10) else { return invalid(o, "name: up to 10 printable characters") };
+            let Some(m) = Dtmf::parse(sym).filter(|m| m.len > 0) else { return o.invalid(txt!("symbols: 1 to 16 of 0-9 A-D * #")) };
+            let Some(nm) = name_of::<10>(name).filter(|_| name.len() <= 10) else { return o.invalid(txt!("name: up to 10 printable characters")) };
             if d.dtmf(i) != Some(m) && request(st, Op::Dtmf(i, Some(m))) != Status::Ok {
                 return Status::Busy;
             }
@@ -188,14 +203,14 @@ pub(super) fn apply<S: ChannelStore>(st: &S, w: u8, idx: u16, rec: &[u8], o: &mu
             }
             let n = rec.len() / 4;
             if n > PRESET_SKIPS_MAX {
-                return invalid(o, "48 skipped frequencies at most");
+                return o.invalid(txt!("48 skipped frequencies at most"));
             }
             let f = |j: usize| u32::from_le_bytes([rec[4 * j], rec[4 * j + 1], rec[4 * j + 2], rec[4 * j + 3]]);
             if (0..n).any(|j| !(p.start..=p.end).contains(&f(j))) {
-                return invalid(o, "skip: within the range's start and end");
+                return o.invalid(txt!("skip: within the range's start and end"));
             }
             if (0..n).any(|j| (0..j).any(|k| f(k) == f(j))) {
-                return invalid(o, "skip: each frequency once");
+                return o.invalid(txt!("skip: each frequency once"));
             }
             if p.skips as usize == n && (0..n).all(|j| d.preset_skip(idx as u8, j as u8) == Some(f(j))) {
                 return Status::Ok;
@@ -228,7 +243,7 @@ pub(super) fn apply<S: ChannelStore>(st: &S, w: u8, idx: u16, rec: &[u8], o: &mu
             }
             let s = match wire::decode(rec) {
                 Ok(s) => s,
-                Err(why) => return invalid(o, why),
+                Err(why) => return o.invalid(sat_txt(why)),
             };
             if d.sat_rec(k) == Some(s) {
                 return Status::Ok;
@@ -244,7 +259,7 @@ pub(super) fn apply<S: ChannelStore>(st: &S, w: u8, idx: u16, rec: &[u8], o: &mu
                 0 => None,
                 SAT_INFO_LEN => match wire::Info::decode(rec) {
                     Ok(i) => Some(i),
-                    Err(why) => return invalid(o, why),
+                    Err(why) => return o.invalid(sat_txt(why)),
                 },
                 _ => return Status::BadArg,
             };

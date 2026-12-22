@@ -859,7 +859,7 @@ impl App {
             let _ = uwrite!(b, "C held by {}", h.name());
             self.show_toast(b"APRS mode off", b.as_bytes(), false); // KISS-9, APRS-29
         } else {
-            self.show_toast(b"APRS mode off", b"slot C restored", false);
+            self.toast_t(b"APRS mode off", txt!("slot C restored"));
         }
     }
 
@@ -891,7 +891,7 @@ impl App {
                 self.beacon_mode_text(&mut b);
                 self.show_toast(b"Tracker on", b.as_bytes(), false);
             }
-            0 if was == 3 => self.show_toast(b"KISS off", b"slot C restored", false),
+            0 if was == 3 => self.toast_t(b"KISS off", txt!("slot C restored")),
             3 => self.show_toast(b"KISS on", crate::settings::KISS_VIA[(port as usize).saturating_sub(1) % 2].as_bytes(), false),
             _ => {}
         }
@@ -1112,7 +1112,7 @@ impl App {
             self.c_follow();
             match self.aprs_holder() {
                 Some(h) => self.show_toast(b"Slot C held by", h.name().as_bytes(), false),
-                None => self.show_toast(b"Slot C", b"restored", false),
+                None => self.toast_t(b"Slot C", txt!("restored")),
             }
         }
         if self.aprs_st & DIRTY != 0 {
