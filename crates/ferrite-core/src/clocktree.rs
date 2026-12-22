@@ -343,6 +343,7 @@ pub fn flush_cycles(sysclk: u32, baud: u32, queued: u32) -> u32 {
 /// FIFO: `hal::uart::write`'s own unbounded spin, upstream 895d4801). Only polls that see no clock advance count
 /// toward `MAX_POLLS`, so a slow-but-moving clock (a low baud rate, a long flush) always gets its full budget
 /// and the clock is what ends a normal wait.
+#[inline(never)]
 pub fn wait_cycles(now: &mut dyn FnMut() -> u32, budget: u32, done: &mut dyn FnMut() -> bool) -> bool {
     const MAX_POLLS: u32 = 1 << 16;
     let t0 = now();
