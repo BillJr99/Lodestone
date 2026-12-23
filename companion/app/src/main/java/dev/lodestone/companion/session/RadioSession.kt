@@ -199,18 +199,18 @@ class RadioSession(
             ask(Msg.SUBSCRIBE, Requests.subscribe(Msg.SUB_STATE or Msg.SUB_MSGS), generation).requireOk()
             refreshState()
             refreshMessages()
-            runCatching { refreshChannels() }
-            runCatching { refreshHeard() }
-            runCatching { refreshQuick() }
-            runCatching { refreshRadioContacts() }
-            runCatching { refreshAutoReply() }
+            bestEffort { refreshChannels() }
+            bestEffort { refreshHeard() }
+            bestEffort { refreshQuick() }
+            bestEffort { refreshRadioContacts() }
+            bestEffort { refreshAutoReply() }
             if (generation != session) return
             _connection.update { it.copy(stage = Stage.Ready) }
             jobs = listOf(scope.launch {
                 while (isActive && generation == session) {
                     delay(keepaliveMs)
-                    runCatching { ask(Msg.SUBSCRIBE, Requests.subscribe(Msg.SUB_STATE or Msg.SUB_MSGS, renew = true), generation) }
-                    if (_radio.value?.confirmed == false) runCatching { refreshState() }
+                    bestEffort { ask(Msg.SUBSCRIBE, Requests.subscribe(Msg.SUB_STATE or Msg.SUB_MSGS, renew = true), generation) }
+                    if (_radio.value?.confirmed == false) bestEffort { refreshState() }
                 }
             })
         } catch (e: CancellationException) {
@@ -359,7 +359,7 @@ class RadioSession(
     } catch (e: Exception) {
         describe(e)
     } finally {
-        runCatching { refreshQuick() } // the result above is what the screen waits for
+        bestEffort { refreshQuick() } // the result above is what the screen waits for
     }
 
     /** Adds or renames the radio contact [call] (the callsign is the key). Returns null or why the radio refused. */
@@ -372,7 +372,7 @@ class RadioSession(
     } catch (e: Exception) {
         describe(e)
     } finally {
-        runCatching { refreshRadioContacts() } // the result above is what the screen waits for
+        bestEffort { refreshRadioContacts() } // the result above is what the screen waits for
     }
 
     /** Deletes the radio contact by its callsign. Returns null or why the radio refused. */
@@ -385,7 +385,7 @@ class RadioSession(
     } catch (e: Exception) {
         describe(e)
     } finally {
-        runCatching { refreshRadioContacts() } // the result above is what the screen waits for
+        bestEffort { refreshRadioContacts() } // the result above is what the screen waits for
     }
 
     /**
@@ -420,7 +420,7 @@ class RadioSession(
     } catch (e: Exception) {
         describe(e)
     } finally {
-        runCatching { refreshAutoReply() } // the result above is what the screen waits for
+        bestEffort { refreshAutoReply() } // the result above is what the screen waits for
     }
 
     /**
@@ -447,6 +447,8 @@ class RadioSession(
                 first += (LinkCodec.MAX_PAYLOAD - 5) * 8
             }
             bits
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -474,6 +476,8 @@ class RadioSession(
                 onProgress(from, ChannelRecord.MAX_CHANNELS)
             }
             if (session != generation) null else out
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -555,7 +559,7 @@ class RadioSession(
         } finally {
             // A session left open would keep the radio in its write screens: end it whatever happened.
             withContext(NonCancellable) { runCatching { ask(Msg.END, ByteArray(0), generation) } }
-            if (session == generation) runCatching { refreshChannels() }
+            if (session == generation) bestEffort { refreshChannels() }
         }
     }
 
@@ -789,7 +793,7 @@ class RadioSession(
         } finally {
             // Also when BEGIN got no answer: the radio may have opened the session.
             withContext(NonCancellable) { runCatching { ask(Msg.END, ByteArray(0), generation) } }
-            if (session == generation) runCatching { refreshChannels() }
+            if (session == generation) bestEffort { refreshChannels() }
         }
     }
 
@@ -839,7 +843,7 @@ class RadioSession(
     /** Starts a refresh unless the previous tick is still reading, so slow links can finish a full snapshot. */
     fun launchRefreshScreen() {
         if (refreshJob?.isActive == true) return
-        refreshJob = scope.launch { runCatching { refreshScreen() } }
+        refreshJob = scope.launch { bestEffort { refreshScreen() } }
     }
 
     /**
@@ -1015,16 +1019,16 @@ class RadioSession(
 
     suspend fun tuneChannel(slot: Int, channelNumber: Int): String? = try {
         val a = ask(Msg.TUNE, Requests.tuneChannel(slot, channelNumber)); changed(a)
-    } catch (e: Exception) { describe(e) }
+    } catch (e: CancellationException) { throw e } catch (e: Exception) { describe(e) }
 
     suspend fun setFrequency(slot: Int, mhz: Double): String? = try {
         val a = ask(Msg.SLOT, Requests.setFrequency(slot, Math.round(mhz * 100_000)))
         changed(a)
-    } catch (e: Exception) { describe(e) }
+    } catch (e: CancellationException) { throw e } catch (e: Exception) { describe(e) }
 
     suspend fun setMode(slot: Int, mode: Int): String? = try {
         val a = ask(Msg.SLOT, Requests.setMode(slot, mode)); changed(a)
-    } catch (e: Exception) { describe(e) }
+    } catch (e: CancellationException) { throw e } catch (e: Exception) { describe(e) }
 
     suspend fun getRad950Cal(): Rad950CalStatus =
         Rad950CalStatus.parse(ask(Msg.RAD950_CAL, Requests.rad950CalGet()).requireOk().data)
@@ -1057,6 +1061,9 @@ class RadioSession(
             }
             _rad950.value = Rad950Ui(status = st, attempts = all, totalAttempts = total, busy = false)
             null
+        } catch (e: CancellationException) {
+            _rad950.update { it.copy(busy = false) } // or the buttons stay off
+            throw e
         } catch (e: Exception) {
             val msg = describe(e)
             _rad950.update { it.copy(busy = false, error = msg) }
@@ -1090,6 +1097,9 @@ class RadioSession(
                 }
             }
             refreshErr
+        } catch (e: CancellationException) {
+            _rad950.update { it.copy(busy = false) } // or the buttons stay off
+            throw e
         } catch (e: Exception) {
             val msg = describe(e)
             _rad950.update { it.copy(busy = false, message = null, error = msg) }
@@ -1111,6 +1121,9 @@ class RadioSession(
                 error = null,
             )
             null
+        } catch (e: CancellationException) {
+            _rad950.update { it.copy(busy = false) } // or the buttons stay off
+            throw e
         } catch (e: Exception) {
             val msg = describe(e)
             _rad950.update { it.copy(busy = false, message = null, error = msg) }
@@ -1172,7 +1185,8 @@ class RadioSession(
         }
         val total = records.size + 2
         return try {
-            val keep = if (info.decl == null) runCatching { readSatInfo()?.decl }.getOrNull() else null
+            var keep: Int? = null
+            if (info.decl == null) bestEffort { keep = readSatInfo()?.decl }
             val toWrite = if (keep != null) info.copy(decl = keep) else info
             try { // END goes even when the answer to BEGIN was lost: the radio may have opened the session
                 ask(Msg.BEGIN, Requests.begin(total)).requireOk()
@@ -1225,27 +1239,33 @@ class RadioSession(
             val a = ask(Msg.MSG_SEND, Requests.msgSend(t, text.trim()))
             if (!a.ok) SendResult.Failed(a.reason()) else {
                 // The radio has the message now. A list that can not be read must not make it look unsent.
-                runCatching { refreshMessages() }
+                bestEffort { refreshMessages() }
                 SendResult.Queued(a.data.firstOrNull()?.toInt() == 1)
             }
-        } catch (e: Exception) { SendResult.Failed(describe(e)) }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { SendResult.Failed(describe(e)) }
     }
 
     suspend fun deleteMessage(m: AprsMessage) {
-        runCatching { ask(Msg.MSG_DELETE, Requests.msgDelete(m.inbound, m.peer, m.text)); refreshMessages() }
+        try {
+            ask(Msg.MSG_DELETE, Requests.msgDelete(m.inbound, m.peer, m.text)); refreshMessages()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Best effort, as before: the next refresh shows the truth. Cancellation is never swallowed.
+        }
     }
 
     suspend fun step(slot: Int, steps: Int): String? = try {
         val a = ask(Msg.TUNE, Requests.tuneStep(slot, steps)); changed(a)
-    } catch (e: Exception) { describe(e) }
+    } catch (e: CancellationException) { throw e } catch (e: Exception) { describe(e) }
 
     suspend fun makeActive(slot: Int): String? = try {
         val a = ask(Msg.SLOT, Requests.makeActive(slot)); changed(a)
-    } catch (e: Exception) { describe(e) }
+    } catch (e: CancellationException) { throw e } catch (e: Exception) { describe(e) }
 
     suspend fun beacon(): String? = try {
         val a = ask(Msg.BEACON); if (a.ok) null else a.reason()
-    } catch (e: Exception) { describe(e) }
+    } catch (e: CancellationException) { throw e } catch (e: Exception) { describe(e) }
 
     // KISS side
 
@@ -1280,6 +1300,20 @@ class RadioSession(
 
     private suspend fun writeIf(bytes: ByteArray, allowed: () -> Boolean) =
         runAdmitted(allowed) { transport.write(bytes) } != null
+
+    /**
+     * Runs a best-effort refresh, letting a cancellation through. Swallowing it (as `runCatching` does) would let a
+     * cancelled call keep going and publish state as if it had finished.
+     */
+    private suspend fun bestEffort(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The refresh is optional; the connection state and the next refresh show the failure.
+        }
+    }
 
     // Plumbing
 
@@ -1339,10 +1373,11 @@ class RadioSession(
                             notified.values.removeAll { now - it >= NOTIFY_DEDUP_MS }
                             notified.put(message.peer to message.text, now) == null
                         }
+                        // Not a suspend call, so there is no cancellation to let through here.
                         if (fresh) runCatching { notifier.onInbound(message) }
                     }
                 }
-                Msg.EV_MSG_STATE -> scope.launch { runCatching { refreshMessages() } }
+                Msg.EV_MSG_STATE -> scope.launch { bestEffort { refreshMessages() } }
             }
         } catch (_: IllegalArgumentException) { /* a short record: ignored, the next refresh fixes it */ }
     }

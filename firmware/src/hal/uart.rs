@@ -193,16 +193,25 @@ pub fn deinit(id: usize) {
     super::modify_shared(u.en_reg, u.en_bit, 0);
 }
 
-pub fn write(id: usize, data: &[u8]) {
+/// SAFE-8.7 (#559, upstream 895d4801): sends `data`, one byte when the port's data register is empty. A port that
+/// stops taking bytes ends the send at its own byte time instead of hanging the caller; [`TX_BYTES`] counts only
+/// what really went. Returns how many bytes were sent (the bench's `bt stat` and the GPS line read the counter).
+pub fn write(id: usize, data: &[u8]) -> usize {
     let base = HW[id].base;
     if rd(base + USART_CTRL1) & USART_CTRL1_UEN == 0 {
-        return;
+        return 0;
     }
-    TX_BYTES[id].fetch_add(data.len() as u32, Relaxed);
-    for &b in data {
-        while rd(base + USART_STS) & USART_STS_TDBE == 0 {}
-        wr(base + USART_DT, b as u32);
-    }
+    let budget = ferrite_core::clocktree::send_cycles(clock::sysclk_hz(), RATE[id].load(Relaxed));
+    let mut put = |b: u8| wr(base + USART_DT, b as u32);
+    let sent = ferrite_core::clocktree::send_bounded(
+        &mut super::time::cycles,
+        budget,
+        &mut || rd(base + USART_STS) & USART_STS_TDBE != 0,
+        &mut put,
+        data,
+    );
+    TX_BYTES[id].fetch_add(sent as u32, Relaxed);
+    sent
 }
 
 /// The transmit data register is free: a byte written now goes without waiting. Bluetooth's 9600 baud takes about
@@ -278,9 +287,24 @@ static TX_TO: [AtomicU32; UART_COUNT] = [const { AtomicU32::new(0) }; UART_COUNT
 
 /// Sends `data` from the interrupt, byte by byte, and returns at once (the reader's `fdumpz` compresses the next
 /// chunk meanwhile). Static data only; it must stay as it is until [`tx_busy`] says false: the caller's promise.
+///
+/// SAFE-8.7 (#559): a previous send still running is waited for within its own byte time, not forever. On timeout
+/// the active buffer stays in place. Only an accepted buffer adds its length to [`TX_BYTES`].
+/// The interrupt drains that buffer later, so the counter does not confirm delivery.
 pub fn send_async(id: usize, data: &'static [u8]) {
-    while tx_busy(id) {}
     let base = HW[id].base;
+    let budget = ferrite_core::clocktree::send_cycles(clock::sysclk_hz(), RATE[id].load(Relaxed));
+    let mut noop = |_b: u8| {};
+    let ready = ferrite_core::clocktree::send_bounded(
+        &mut super::time::cycles,
+        budget,
+        &mut || !tx_busy(id),
+        &mut noop,
+        &[0],
+    );
+    if ready == 0 {
+        return;
+    }
     TX_BYTES[id].fetch_add(data.len() as u32, Relaxed);
     TX_RING[id].store(core::ptr::null_mut(), Relaxed);
     TX_FROM[id].store(data.as_ptr() as u32, Relaxed);

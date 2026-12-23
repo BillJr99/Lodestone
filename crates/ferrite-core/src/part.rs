@@ -1,5 +1,5 @@
 //! SPI parts (decision 335, UPD-20 – UPD-23): data the firmware keeps on the SPI flash instead of its own, installed
-//! from the `.ffw` update file with every update (the text pack, the terminal's page templates, the boot logo, predictive text's words).
+//! from the `.ffw` update file with every update (the text pack, the terminal's page templates, the boot logo, predictive text's words, the channel-name fonts).
 //!
 //! Each part starts with a 32-byte header (little-endian):
 //!
@@ -43,8 +43,11 @@ pub const TERM: Kind = Kind { magic: *b"FVTP", file: "term-vt.bin", slot: crate:
 /// Predictive text's words (decision 345): layout 3's dictionary region (64 KB at 0x0B0000).
 pub const DICT: Kind = Kind { magic: *b"FDIC", file: "words-en.bin", slot: crate::layout::DICTIONARY };
 
+/// The channel-name fonts' pixels (ferrite#463, UPD-31): the first 32 KB of layout 3's fonts region (0x280000).
+pub const NAMES: Kind = Kind { magic: *b"FNMF", file: "names.bin", slot: crate::layout::FONTS.start..crate::layout::FONTS.start + 0x8000 };
+
 /// Every kind, in the order [`mount`]'s bits and the `.ffw`'s parts list them.
-pub const KINDS: [Kind; 4] = [TEXT, LOGO, TERM, DICT];
+pub const KINDS: [Kind; 5] = [TEXT, LOGO, TERM, DICT, NAMES];
 
 /// A part's header for `body`, as the packer writes it (`build`: the firmware's build ID, at most 16 bytes).
 pub fn header(kind: &Kind, build: &str, body: &[u8]) -> [u8; HEADER] {
@@ -231,6 +234,12 @@ mod tests {
             assert!(crate::layout::writable(k.slot.start, k.slot.len() as u32), "{}", k.file);
             assert!(k.slot.start % 4096 == 0 && k.slot.end % 4096 == 0);
         }
+        let fonts = crate::layout::FONTS;
+        assert_eq!(NAMES.slot, fonts.start..fonts.start + 0x8000);
+        assert!(NAMES.slot.end <= fonts.end);
+        let mut inside = KINDS.iter().filter(|k| k.slot.start < fonts.end && fonts.start < k.slot.end);
+        assert_eq!(inside.next().map(|k| k.magic), Some(NAMES.magic));
+        assert!(inside.next().is_none());
         assert!(TEXT.slot == crate::layout::TEXT_PACK);
         const { assert!(LOGO.slot.end <= TERM.slot.start && TERM.slot.end <= crate::layout::SCREENS.end) };
     }

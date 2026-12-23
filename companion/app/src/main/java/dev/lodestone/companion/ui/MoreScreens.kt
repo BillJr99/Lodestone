@@ -47,11 +47,14 @@ fun ChannelsScreen(channels: List<Channel>, radio: RadioState?, c: ConnectionUi,
         }
         OutlinedTextField(query, { query = it }, label = { Text("Find a channel") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
         val shown = channels.filter { query.isBlank() || it.name.contains(query, true) || Format.frequency(it.freq10Hz).contains(query) }
-        Text("${shown.size} of ${channels.size} channels. Tap one to tune slot ${"ABC"[radio?.activeSlot ?: 0]}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 6.dp))
+        // Null until the radio has told which slot is in use: a tap must not tune another one.
+        val slot = radio?.activeSlot?.takeIf { it in radio.slots.indices }
+        Text("${shown.size} of ${channels.size} channels." + (slot?.let { " Tap one to tune slot ${"ABC"[it]}." } ?: ""),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 6.dp))
         LazyColumn(Modifier.weight(1f)) {
             items(shown) { ch ->
-                val current = radio?.slots?.getOrNull(radio.activeSlot)?.channel == ch.number
-                Card(Modifier.fillMaxWidth().padding(vertical = 3.dp).clickable { a.tuneChannel(radio?.activeSlot ?: 0, ch.number) },
+                val current = slot != null && radio.slots[slot].channel == ch.number
+                Card(Modifier.fillMaxWidth().padding(vertical = 3.dp).clickable(enabled = slot != null) { slot?.let { a.tuneChannel(it, ch.number) } },
                     colors = CardDefaults.cardColors(containerColor = if (current) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("${ch.number + 1}", fontFamily = Mono, modifier = Modifier.width(36.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)

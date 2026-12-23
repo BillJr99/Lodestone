@@ -145,7 +145,11 @@ pub fn mode_name(vis: u8) -> &'static str {
     match vis {
         8 => "Robot 36",
         44 => "Martin M1",
+        40 => "Martin M2",
         60 => "Scottie S1",
+        56 => "Scottie S2",
+        76 => "Scottie DX",
+        93 => "PD50",
         99 => "PD90",
         95 => "PD120",
         _ => "",

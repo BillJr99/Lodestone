@@ -364,6 +364,9 @@ fn settings_record_offsets_the_companion_uses() {
         span(|s| s.pin_len = 0, |s| s.pin_len = 4),
         span(|s| s.pin_misses = 0, |s| s.pin_misses = 1),
         span(|s| s.pin_wait = 0, |s| s.pin_wait = u16::MAX),
+        span(|s| s.fm_step = 0, |s| s.fm_step = 1),
+        span(|s| s.fm_agc = 0, |s| s.fm_agc = 1),
+        span(|s| s.fm_monitor = false, |s| s.fm_monitor = true),
         span(|s| s.setup_done = false, |s| s.setup_done = true),
         span(|s| s.cable_port = 0, |s| s.cable_port = 1),
         span(|s| s.lpm = 0, |s| s.lpm = 2),
@@ -372,14 +375,15 @@ fn settings_record_offsets_the_companion_uses() {
         span(|s| s.scan_tx = false, |s| s.scan_tx = true),
         span(|s| s.kiss_port = 0, |s| s.kiss_port = 1),
         span(|s| s.vox = false, |s| s.vox = true),
+        span(|s| s.fm_sleep = 0, |s| s.fm_sleep = 1),
         span(|s| s.spare_temp = 0, |s| s.spare_temp = 1),
         span(|s| s.spare_lock = 0, |s| s.spare_lock = 1),
         span(|s| s.remote_keys = false, |s| s.remote_keys = true),
         (saved(&Settings::DEFAULT).len(), 0),
     ];
     let want = [
-        (71, 1), (72, 1), (73, 1), (80, 1), (81, 4), (85, 1), (86, 1), (87, 2), (96, 1), (251, 1), (306, 1), (307, 1), (308, 30), (345, 1),
-        (375, 1), (389, 1), (397, 1), (402, 1), (436, 1), (439, 0),
+        (71, 1), (72, 1), (73, 1), (80, 1), (81, 4), (85, 1), (86, 1), (87, 2), (93, 1), (94, 1), (95, 1), (96, 1), (251, 1),
+        (306, 1), (307, 1), (308, 30), (345, 1), (375, 1), (389, 1), (392, 1), (397, 1), (402, 1), (436, 1), (439, 0),
     ];
     assert_eq!(got, want, "(offset, bytes) in the order above, then the record's length");
     let (mut off, mut on) = (Settings::DEFAULT, Settings::DEFAULT);
@@ -2840,4 +2844,28 @@ fn nearby_radio_lease_tokens_are_distinct_for_simultaneous_ports() {
     assert_ne!(cable, bluetooth);
     assert_ne!(nearby_token(0, crate::remote::BY_CABLE), 0);
     assert_ne!(nearby_token(0, crate::remote::BY_BT), 0);
+}
+
+/// LINK-5: every satellite wire decoder reason maps to the same pack text, so a
+/// reworded `wire.rs` message fails this test instead of silently falling back.
+#[test]
+fn satellite_wire_reasons_map_to_the_same_text() {
+    const WHY: [&str; 12] = [
+        "a satellite record is 152 bytes",
+        "status: 0 active, 1 inactive, 2 unknown",
+        "5 transponders at most",
+        "name: 1 to 16 printable characters",
+        "elements out of range",
+        "transponder kind: 0 voice, 1 APRS, 2 beacon",
+        "transponders: 144-148 and 430-440 MHz only (SAT-13)",
+        "tones: 254.1 Hz at most",
+        "invalid phone pass",
+        "the satellite info is 16 bytes",
+        "declination: -180.0 to 180.0 degrees",
+        "bad satellite data",
+    ];
+    for why in WHY {
+        let txt = super::lists::sat_txt(why);
+        assert_eq!(crate::text::load(txt).or(crate::term::cmd::NO_PACK), why.as_bytes(), "{why:?}");
+    }
 }
