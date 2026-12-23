@@ -277,7 +277,7 @@ impl View for Browse {
                 let z = self.cur.top;
                 let Some(c) = ch else { return };
                 if z != c.zone && !store.zone_room(z, c.num) {
-                    app.toast_t(b"Zone full", txt!("256 channels at most")); // CHAN-35
+                    app.toast_r(txtr!("Zone full"), txt!("256 channels at most")); // CHAN-35
                 } else if z != c.zone && store.data().request(Op::Move(c.num, z)) {
                     app.show_toast(c.name(), zone_name(store, z).as_bytes(), false);
                 }
@@ -480,7 +480,7 @@ fn play(app: &mut App, c: Channel) {
     if app.radio.bcast.is_some() {
         app.fm_set(f); // the reconciler retunes (MODE-2)
     } else if app.aprs_slot(app.active) {
-        return app.toast_t(b"APRS slot", txt!("pick A or B"));
+        return app.toast_r(txtr!("APRS slot"), txt!("pick A or B"));
     } else {
         super::entry::tune_vfo(app, app.active, f as Freq10 * 1000);
     }

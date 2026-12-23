@@ -74,7 +74,7 @@ impl App {
         if let Some(s) = next.filter(|_| min != 0 && !quiet && self.now.wrapping_sub(self.radio.bcast_since) >= min * 60_000) {
             self.mute |= 1 << s;
             self.send_mute();
-            self.show_toast(b"Sleep timer", b"broadcast muted", false);
+            self.show_toast(txtr!("Sleep timer").read().as_bytes(), txtr!("broadcast muted").read().as_bytes(), false);
         }
         // BCR-4: radio monitor off keeps the other slots quiet while the broadcast plays (it starts, stops, or the
         // setting changes: the mask goes again)

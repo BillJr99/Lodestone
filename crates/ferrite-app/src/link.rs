@@ -1218,7 +1218,8 @@ impl Out<'_> {
     /// terminal's line saying it is missing.
     #[inline(never)]
     fn invalid(&mut self, why: crate::text::Txt) -> Status {
-        self.put(crate::text::load(why).or(crate::term::cmd::NO_PACK));
+        let fallback = crate::term::cmd::no_pack();
+        self.put(crate::text::load(why).or(fallback.as_bytes()));
         Status::Invalid
     }
 
@@ -1226,7 +1227,7 @@ impl Out<'_> {
     /// computed reason: LINK-5 keeps `zone: full`, the field ranges and the channel checks answerable without
     /// the pack, as upstream `a219e8e3` does).
     #[inline(never)]
-    fn invalid_or(&mut self, why: crate::text::Txt, or: &'static [u8]) -> Status {
+    fn invalid_or(&mut self, why: crate::text::Txt, or: &[u8]) -> Status {
         self.put(crate::text::load(why).or(or));
         Status::Invalid
     }
@@ -2122,7 +2123,8 @@ fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o:
                 return o.invalid(txt!("zone: no such zone"));
             }
             if !st.zone_room(c.zone, idx) {
-                return o.invalid_or(crate::term::cmd::ZONE_FULL, crate::term::cmd::ZONE_FULL_OR); // CHAN-35
+                let or = crate::term::cmd::zone_full_or();
+                return o.invalid_or(crate::term::cmd::ZONE_FULL, or.as_bytes()); // CHAN-35
             }
             // LINK-41: the radio's editors' checks: an HF channel (below 64 MHz) takes the modes HF mode has there,
             // USB, LSB and CW included (CHAN-26; Console#50: a CHIRP CSV's SSB channels, even Console's own export,
@@ -2135,6 +2137,7 @@ fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o:
                 return invalid(o, m.read().as_bytes());
             }
             if let Err((or, m)) = crate::term::cmd::check_txt(&c) {
+                let or = or.read();
                 return o.invalid_or(m, or.as_bytes());
             }
             if crate::term::radio_channel(app) == Some(idx) {

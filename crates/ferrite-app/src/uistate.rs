@@ -671,6 +671,7 @@ fn body<S: ChannelStore>(app: &App, cx: &Cx<S>, d: &mut Desc) {
             let mut b = Buf::<40>::new();
             let mut body = Buf::<200>::new();
             if let Some((head, _)) = info::message(i.page, cx.dev, app.transferring(), &mut b, &mut body) {
+                let head = head.read();
                 if let Some(l) = d.ln() {
                     push_text(l, txtr!("message "));
                     q(l, head.as_bytes());
@@ -724,6 +725,8 @@ fn body<S: ChannelStore>(app: &App, cx: &Cx<S>, d: &mut Desc) {
                 kq(l, txtr!("why"), crate::text::load(transmit::short(t.why)).as_bytes());
                 kn(l, txtr!("beeps"), app.refusal_beeps as u32); // SND-4: refusal beeps sent since power-on
                 if let Some((path, name, _)) = transmit::fix(app, t.why) {
+                    let path = path.read();
+                    let name = name.read();
                     kq(l, txtr!("fix"), path.as_bytes()); // TX-20: the menu path that fixes it, and what it is
                     kq(l, txtr!("fixes"), name.as_bytes());
                 }
@@ -1583,7 +1586,7 @@ pub fn key_line(i: u16, out: &mut Line) -> bool {
     out.clear();
     let codes = ferrite_core::link::key::LAST_CODE as u16 + 1;
     if i == codes {
-        out.push(b"knob +N|-N (1-20 steps; + clockwise)");
+        out.push(txtr!("knob +N|-N (1-20 steps; + clockwise)").read().as_bytes());
         return true;
     }
     if i > codes {

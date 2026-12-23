@@ -554,7 +554,7 @@ pub fn shortcut(app: &mut App, d: u8, store: &impl ChannelStore) {
             // WATCH-7: off, or back on as the set it was (A+B or A+B+C)
             let v = if app.watch == 0 { app.watch_on.clamp(1, 2) } else { 0 };
             app.change(Item::Watch, v as i32 - app.watch as i32);
-            app.show_toast(crate::text::load(txt!("Watch")).as_bytes(),  [b"off" as &[u8], b"A+B", b"A+B+C"][v as usize],  false);
+            app.show_toast(crate::text::load(txt!("Watch")).as_bytes(),  [txtr!("off").read().as_bytes() as &[u8], txtr!("A+B").read().as_bytes(), txtr!("A+B+C").read().as_bytes()][v as usize],  false);
         }
         5 => app.open(Dest::Tones),
         6 => cycle(app, Item::Step), // VFO only (VFO-8): on a channel the toast says so
@@ -587,7 +587,7 @@ fn home_channel(app: &mut App, store: &impl ChannelStore) {
             crate::slot::chan_label(c.num, &mut l);
             app.show_toast(crate::text::load(txt!("Home channel")).as_bytes(),  l.as_bytes(),  false);
         }
-        None => app.toast_t(b"No home channel", txt!("channel editor")), // set with its Home field
+        None => app.toast_r(txtr!("No home channel"), txt!("channel editor")), // set with its Home field
     }
 }
 

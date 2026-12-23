@@ -575,7 +575,7 @@ pub(super) fn msg_send<S: ChannelStore>(app: &mut App, st: &S, dev: &Device, p: 
     if !sent {
         return Status::Busy; // the queue is full: try again shortly
     }
-    app.show_toast(b"Message queued", call.as_bytes(), false);
+    app.show_toast(txtr!("Message queued").read().as_bytes(), call.as_bytes(), false);
     o.put(&[app.aprs_on() as u8]);
     Status::Ok
 }

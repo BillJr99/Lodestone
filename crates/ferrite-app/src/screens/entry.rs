@@ -592,7 +592,7 @@ fn commit(e: Entry, app: &mut App, store: &impl ChannelStore) {
     if e.to == EntryFor::OffsetAmount {
         // VFO-26: an amount, not a frequency; a refusal (range, TX-37's relay, a channel's rules) leaves the digits
         if !(OFFSET_MIN..=OFFSET_MAX).contains(&f) {
-            return app.toast_t(b"Offset", txt!("10 kHz to 100 MHz"));
+            return app.toast_r(txtr!("Offset"), txt!("10 kHz to 100 MHz"));
         }
         if app.set_shift(amount_sign(&e, app) * f as i32) {
             app.back();

@@ -1220,8 +1220,9 @@ impl App {
         if screens::xb::running(self) {
             self.alert |= ALERT_WAIT;
             let event = self.alert_info.event;
-            let room = ferrite_ui::widgets::toast_room(b"ALERT", true); // the event cut on purpose, as in notify
-            self.show_toast(b"ALERT", ferrite_ui::widgets::fit(event.as_bytes(), &ferrite_ui::assets::UI_12, room), true);
+            let head = txtr!("ALERT").read();
+            let room = ferrite_ui::widgets::toast_room(head.as_bytes(), true); // the event cut on purpose, as in notify
+            self.show_toast(head.as_bytes(), ferrite_ui::widgets::fit(event.as_bytes(), &ferrite_ui::assets::UI_12, room), true);
         } else {
             self.alert &= !ALERT_WAIT;
             self.open(Dest::Alert);
@@ -1595,7 +1596,7 @@ impl App {
                 if self.ariss_c_is_keying_or_keyed() || self.ariss_active() && self.ptt_target(k) == aprs::APRS_SLOT {
                     self.ptt_block |= blocked;
                     self.beep_refused();
-                    self.show_toast(b"Not sent", txtr!("ARISS owns slot C").read().as_bytes(), false);
+                    self.show_toast(txtr!("Not sent").read().as_bytes(), txtr!("ARISS owns slot C").read().as_bytes(), false);
                     return;
                 }
             }
@@ -1782,7 +1783,7 @@ impl App {
         self.radio.refusals_seen = live.tx.refusals; // TX-50
         self.tick_keys(now, store);
         if core::mem::take(&mut self.pack_notice_due) {
-            self.show_toast(b"No text pack", b"reinstall the .ffw", false); // UPD-22
+            self.show_toast(txtr!("No text pack").read().as_bytes(), txtr!("reinstall the .ffw").read().as_bytes(), false); // UPD-22
         }
         crate::screens::scan::feed_range(self, store); // SCAN-27
         // Decision 333: the store keeps the member lists of the slots' zones (CHAN-36)
@@ -1973,7 +1974,7 @@ impl App {
             }
             (Key::Hash, Long) if self.locked() => {
                 self.unlock();
-                return self.show_toast(b"Keys unlocked", b"", false);
+                return self.show_toast(txtr!("Keys unlocked").read().as_bytes(), b"", false);
             }
             (Key::Hash, Long) => {
                 self.lock_keys(true);
@@ -2145,7 +2146,7 @@ impl App {
         // scan, SIDE1's monitor), as a modifier that was used
         self.keys.used(Key::Side(1));
         self.keys.used(Key::Side(2));
-        self.show_toast(b"Locked:", b"hold # to unlock", false); // KEY-14
+        self.show_toast(txtr!("Locked:").read().as_bytes(), txtr!("hold # to unlock").read().as_bytes(), false); // KEY-14
     }
 
     fn pin_toast(&mut self) {
@@ -2153,7 +2154,7 @@ impl App {
         // used, and the toast says why nothing keyed, as the data path's "PIN locked" refusal does.
         self.keys.used(Key::Side(1));
         self.keys.used(Key::Side(2));
-        self.show_toast(b"PIN locked", b"enter the PIN", false);
+        self.show_toast(txtr!("PIN locked").read().as_bytes(), txtr!("enter the PIN").read().as_bytes(), false);
     }
 
     /// A toast from outside the app (the firmware's bring-up notice at boot).
@@ -2161,11 +2162,16 @@ impl App {
         self.show_toast(head, body, false);
     }
 
-    /// A toast whose body is in the text pack (UPD-22, ferrite#470): without the pack, the head alone. Heads, and
-    /// the bodies of safety and state toasts (locks, transmit, power), stay in the MCU's flash.
+    /// A toast whose body is in the text pack (UPD-22, ferrite#470): without the pack, the head alone.
     #[inline(never)]
     pub(crate) fn toast_t(&mut self, head: &[u8], body: crate::text::Txt) {
         self.show_toast(head, crate::text::load(body).as_bytes(), false);
+    }
+
+    /// [`toast_t`] whose head is resident, so it still shows while the SPI flash is busy or the pack is missing.
+    pub(crate) fn toast_r(&mut self, head: crate::text::Resident, body: crate::text::Txt) {
+        let head = head.read();
+        self.toast_t(head.as_bytes(), body);
     }
 
     /// UPD-22 (ferrite#470): at power on, a missing text pack is said once, so blank toast bodies and notes have a
@@ -2273,7 +2279,9 @@ impl App {
                 self.monitor ^= 1 << a;
                 let on = self.monitor & 1 << a != 0;
                 self.out.push(RadioCmd::Monitor { slot: a, on });
-                self.show_toast(b"Monitor", if on { b"on: tap SIDE1 again" } else { b"off" }, false);
+                let head = txtr!("Monitor").read();
+                let body = if on { txtr!("on: tap SIDE1 again").read() } else { txtr!("off").read() };
+                self.show_toast(head.as_bytes(), body.as_bytes(), false);
             }
             keys::Press::Long if self.monitor & 1 << a == 0 => {
                 self.mon_held = a + 1;
@@ -2624,7 +2632,7 @@ impl App {
                     // knob can go on past it.
                     let tx = if c.split { c.offset.max(0) as Freq10 } else { (rx as i64 + c.offset as i64).max(0) as Freq10 };
                     if self.set_split(tx) {
-                        self.show_toast(b"Split:", txtr!("OK sets the TX frequency").read().as_bytes(), false);
+                        self.show_toast(txtr!("Split:").read().as_bytes(), txtr!("OK sets the TX frequency").read().as_bytes(), false);
                     }
                     return;
                 }
@@ -2761,7 +2769,9 @@ impl App {
         if voice && !self.vox_on && self.radio.keyed.is_none() && (emergency || self.aprs_voice_gate(self.active)) {
             if self.vox_bits & VOX_REFUSED == 0 {
                 self.vox_bits |= VOX_REFUSED;
-                self.show_toast(b"No VOX", if emergency { b"emergency frequency" as &[u8] } else { b"APRS frequency" }, false);
+                let head = txtr!("No VOX").read();
+                let body = if emergency { txtr!("emergency frequency").read() } else { txtr!("APRS frequency").read() };
+                self.show_toast(head.as_bytes(), body.as_bytes(), false);
             }
             return;
         }
@@ -2796,7 +2806,7 @@ impl App {
     pub(crate) fn do_undo(&mut self) {
         if let Some(u) = self.set_undo.take() {
             screens::groups::undo_setting(self, &u);
-            return self.show_toast(b"Undone", b"", false);
+            return self.show_toast(txtr!("Undone").read().as_bytes(), b"", false);
         }
         self.undo_slot();
     }
@@ -2824,7 +2834,7 @@ impl App {
                 self.bsave = u.bsave;
                 self.out.push(RadioCmd::BatterySave(level(self.bsave)));
             }
-            self.show_toast(b"Undone", b"", false);
+            self.show_toast(txtr!("Undone").read().as_bytes(), b"", false);
         }
     }
 

@@ -866,7 +866,7 @@ impl App {
             let _ = uwrite!(b, "C held by {}", h.name());
             self.show_toast(crate::text::load(txt!("APRS mode off")).as_bytes(),  b.as_bytes(),  false); // KISS-9, APRS-29
         } else {
-            self.toast_t(b"APRS mode off", txt!("slot C restored"));
+            self.toast_r(txtr!("APRS mode off"), txt!("slot C restored"));
         }
     }
 
@@ -898,8 +898,8 @@ impl App {
                 self.beacon_mode_text(&mut b);
                 self.show_toast(crate::text::load(txt!("Tracker on")).as_bytes(),  b.as_bytes(),  false);
             }
-            0 if was == 3 => self.toast_t(b"KISS off", txt!("slot C restored")),
-            3 => self.show_toast(b"KISS on", crate::settings::KISS_VIA[(port as usize).saturating_sub(1) % 2].as_bytes(), false),
+            0 if was == 3 => self.toast_r(txtr!("KISS off"), txt!("slot C restored")),
+            3 => self.show_toast(txtr!("KISS on").read().as_bytes(), crate::settings::KISS_VIA[(port as usize).saturating_sub(1) % 2].as_bytes(), false),
             _ => {}
         }
     }
@@ -1118,8 +1118,8 @@ impl App {
         if Holder::bits(self.aprs_holder()) != self.aprs_st & HELD && !self.ariss_c_is_keying_or_keyed() {
             self.c_follow();
             match self.aprs_holder() {
-                Some(h) => self.show_toast(b"Slot C held by", h.name().as_bytes(), false),
-                None => self.toast_t(b"Slot C", txt!("restored")),
+                Some(h) => self.show_toast(txtr!("Slot C held by").read().as_bytes(), h.name().as_bytes(), false),
+                None => self.toast_r(txtr!("Slot C"), txt!("restored")),
             }
         }
         if self.aprs_st & DIRTY != 0 {

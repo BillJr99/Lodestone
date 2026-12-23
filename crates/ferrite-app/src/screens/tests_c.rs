@@ -1693,7 +1693,8 @@ fn pause_toast_and_refusal_fixes_say_the_truth() {
     }
     assert_eq!(fix(&t.app, Refusal::Battery), None);
     t.app.settings_mut().set_region(Some(ferrite_core::txplan::Region::Us));
-    assert_eq!(fix(&t.app, Refusal::OutOfBand).map(|f| (f.0, f.1)), Some((txt!("MENU 0 8 8 4"), txt!("Extend TX"))));
+    let f = fix(&t.app, Refusal::OutOfBand).unwrap();
+    assert_eq!((f.0.read().as_str(), f.1.read().as_str()), ("MENU 0 8 8 4", "Extend TX"));
 }
 
 /// SCAN-17, SCAN-10: # on a range preset scan's hit adds the frequency to the preset's skipped list (kept, up to

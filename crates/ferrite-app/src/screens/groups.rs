@@ -1362,7 +1362,7 @@ pub(crate) fn change(app: &mut App, p: &[u8], d: i32) -> bool {
         [7, 4, 2] => *s.brightness_mut() = (s.brightness() as i32 + d).clamp(1, 10) as u8, // DISP-16, DISP-23
         [8, 2] => return change(app, &[8, 2, 1], d),
         // VOX-10: CW ID needs a callsign
-        [8, 6, 2] if s.callsign.as_bytes().is_empty() => app.show_toast(b"CW ID", CW_ID_NO_CALL.as_bytes(), false),
+        [8, 6, 2] if s.callsign.as_bytes().is_empty() => app.show_toast(txtr!("CW ID").read().as_bytes(), CW_ID_NO_CALL.as_bytes(), false),
         [8, 8, 4] => set_extend(app, !app.set.extend_tx),
         // TX-48: the radio's own keys only, never the link's remote keys (also greyed for them).
         [8, 8, 5] if !app.remote_in => app.set_dry_tx(!app.dry_tx()),
@@ -1629,7 +1629,7 @@ impl View for Group {
                 let g = Group { row: d - 1, ..self };
                 g.open(app, false);
             }
-            (Key::Digit(_), Short) => app.toast_t(b"No item", txt!("with that number")),
+            (Key::Digit(_), Short) => app.toast_r(txtr!("No item"), txt!("with that number")),
             (Key::Menu, Short) => self.open(app, true),
             (Key::Hash, Short) => reset(app, &p[..pl]),
             (Key::Star, Short) => app.do_undo(),

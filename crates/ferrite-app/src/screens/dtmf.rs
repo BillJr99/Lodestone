@@ -52,7 +52,7 @@ impl DtmfPad {
 /// Sends what the dialer holds on the active slot: the transmit checks first (DTMF-1).
 fn send(app: &mut App, d: &Dtmf) {
     if d.len == 0 {
-        return app.toast_t(b"DTMF", txt!("type digits first"));
+        return app.toast_r(txtr!("DTMF"), txt!("type digits first"));
     }
     let mut t = Buf::<16>::new();
     d.text(&mut t);
@@ -69,8 +69,8 @@ fn keep(app: &mut App, s: DtmfPad, store: &impl ChannelStore) {
             let _ = uwrite!(b, "memory {}", i + 1);
             app.show_toast(crate::text::load(txt!("DTMF saved")).as_bytes(),  b.as_bytes(),  false);
         }
-        Some(_) if s.digits.len == 0 => app.toast_t(b"DTMF", txt!("type digits first")),
-        _ => app.toast_t(b"DTMF memories", txt!("all 16 are used")),
+        Some(_) if s.digits.len == 0 => app.toast_r(txtr!("DTMF"), txt!("type digits first")),
+        _ => app.toast_r(txtr!("DTMF memories"), txt!("all 16 are used")),
     }
 }
 
@@ -115,12 +115,12 @@ impl View for DtmfPad {
                 }
                 (Key::Star, Short) if data.dtmf(s.cur).is_some() => {
                     data.request(Op::Dtmf(s.cur, None));
-                    app.toast_t(b"DTMF memory", txt!("cleared"));
+                    app.toast_r(txtr!("DTMF memory"), txt!("cleared"));
                 }
                 (Key::Hash, Short) if data.dtmf(s.cur).is_some() => {
                     return super::text::open(app, super::text::TextFor::DtmfName(s.cur), store);
                 }
-                (Key::Hash, Short) => return app.toast_t(b"Empty memory", txt!("type digits first")),
+                (Key::Hash, Short) => return app.toast_r(txtr!("Empty memory"), txt!("type digits first")),
                 (Key::Exit, Short) => return app.back(),
                 _ => return,
             }

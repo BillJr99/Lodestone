@@ -2866,6 +2866,7 @@ fn satellite_wire_reasons_map_to_the_same_text() {
     ];
     for why in WHY {
         let txt = super::lists::sat_txt(why);
-        assert_eq!(crate::text::load(txt).or(crate::term::cmd::NO_PACK), why.as_bytes(), "{why:?}");
+        let fallback = crate::term::cmd::no_pack();
+        assert_eq!(crate::text::load(txt).or(fallback.as_bytes()), why.as_bytes(), "{why:?}");
     }
 }

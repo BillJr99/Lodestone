@@ -389,7 +389,8 @@ pub(crate) fn stop_or_resend(app: &mut App, store: &impl ChannelStore, stop: boo
     let Some(m) = data.message(k) else { return };
     if stop {
         let ok = data.request(Op::StopMessage(k));
-        return app.show_toast(if ok { b"Sending stopped" } else { b"Not sending" }, m.peer.as_bytes(), false);
+        let head = if ok { txtr!("Sending stopped").read() } else { txtr!("Not sending").read() };
+        return app.show_toast(head.as_bytes(), m.peer.as_bytes(), false);
     }
     if app.remote_tx_refused() {
         return;
@@ -398,17 +399,17 @@ pub(crate) fn stop_or_resend(app: &mut App, store: &impl ChannelStore, stop: boo
         return app.show_toast(crate::text::load(txt!("Not sent")).as_bytes(),  why.as_bytes(),  false);
     }
     if !data.callsign().is_some_and(|c| crate::data::ax25_call_ok(c.as_bytes())) {
-        return app.toast_t(b"Not sent", txt!("MENU 0 8 6 1")); // APRS-8, SETUP-13.1
+        return app.toast_r(txtr!("Not sent"), txt!("MENU 0 8 6 1")); // APRS-8, SETUP-13.1
     }
     if !data.send_room() {
-        return app.toast_t(b"Not sent", txt!("4 messages sending"));
+        return app.toast_r(txtr!("Not sent"), txt!("4 messages sending"));
     }
     if data.request(Op::ResendMessage(k)) {
         // the new one is the newest: back to the thread list's first row
         app.screen = Screen::Msgs(Msgs { cur: Cursor::default(), open: false, thread_idx: None });
         app.show_toast(crate::text::load(txt!("Message queued")).as_bytes(),  m.peer.as_bytes(),  false);
     } else {
-        app.toast_t(b"Not sent", txt!("try again"));
+        app.toast_r(txtr!("Not sent"), txt!("try again"));
     }
 }
 
@@ -419,7 +420,7 @@ pub(crate) fn delete(app: &mut App, store: &impl ChannelStore) {
     let Some(k) = msg_at(data, s.thread_idx, s.cur.sel) else { return };
     let Some(m) = data.message(k) else { return };
     if !data.request(Op::DeleteMessage(k)) {
-        return app.toast_t(b"Not deleted", txt!("try again"));
+        return app.toast_r(txtr!("Not deleted"), txt!("try again"));
     }
     if m.inbound && m.state == MsgState::Unread {
         app.inbox = app.inbox.saturating_sub(1); // INBOX-3.1: one unread fewer
@@ -983,11 +984,11 @@ fn next_case(t: &[u8], pcase: u8) -> u8 {
 fn refuse_full(app: &mut App, s: Compose) {
     app.beep_refused();
     if s.comment_on() {
-        app.toast_t(b"40 characters", txt!("the comment limit"));
+        app.toast_r(txtr!("40 characters"), txt!("the comment limit"));
     } else if s.reply_on() {
-        app.toast_t(b"45 characters", txt!("the reply limit"));
+        app.toast_r(txtr!("45 characters"), txt!("the reply limit"));
     } else {
-        app.toast_t(b"67 characters", txt!("the APRS limit"));
+        app.toast_r(txtr!("67 characters"), txt!("the APRS limit"));
     }
 }
 
@@ -1004,7 +1005,7 @@ fn accept(app: &mut App, s: &mut Compose, t: &mut Buf<67>) -> bool {
     let keys = app.text;
     let (w, ok, drop) = pending(keys.as_bytes(), t.as_bytes(), *s);
     if !ok {
-        app.toast_t(b"No word", txt!("# to spell it")); // TEXT-3
+        app.toast_r(txtr!("No word"), txt!("# to spell it")); // TEXT-3
         return false;
     }
     if t.len() - drop + w.len() > room(*s) {
@@ -1172,24 +1173,24 @@ pub(crate) fn send(app: &mut App, store: &impl ChannelStore) {
     let d = data.draft();
     // APRS-8: nothing sends without a callsign.
     if data.callsign().is_none() {
-        return app.toast_t(b"No callsign", txt!("MENU 0 8 6 1"));
+        return app.toast_r(txtr!("No callsign"), txt!("MENU 0 8 6 1"));
     }
     if !data.callsign().is_some_and(|c| crate::data::ax25_call_ok(c.as_bytes())) {
-        return app.toast_t(b"Callsign over 6", txt!("no APRS")); // SETUP-13.1
+        return app.toast_r(txtr!("Callsign over 6"), txt!("no APRS")); // SETUP-13.1
     }
     let text = full_of(app, store, s);
     if d.to.is_empty() || text.is_empty() {
-        return app.toast_t(b"Nothing to send", if d.to.is_empty() { txt!("add a recipient") } else { txt!("write a message") });
+        return app.toast_r(txtr!("Nothing to send"), if d.to.is_empty() { txt!("add a recipient") } else { txt!("write a message") });
     }
     if !data.send_room() {
         // APRS-13.3: four being tried already; the draft stays for later
-        return app.toast_t(b"Not sent", txt!("4 messages sending"));
+        return app.toast_r(txtr!("Not sent"), txt!("4 messages sending"));
     }
     if data.request(Op::Send) {
         app.back();
         app.show_toast(crate::text::load(txt!("Message queued")).as_bytes(),  d.to.as_bytes(),  false);
     } else {
-        app.toast_t(b"Not sent", txt!("try again"));
+        app.toast_r(txtr!("Not sent"), txt!("try again"));
     }
 }
 
@@ -1349,13 +1350,13 @@ impl View for Compose {
             (Key::Menu, Short) if s.comment_on() => {
                 app.back();
                 let gone = app.aprs_cfg().comment_text().is_empty();
-                return app.toast_t("Comment".as_bytes(), if gone { txt!("cleared") } else { txt!("kept") });
+                return app.toast_r(txtr!("Comment"), if gone { txt!("cleared") } else { txt!("kept") });
             }
             // APRS-57: the reply as typed; an empty one sends none
             (Key::Menu, Short) if s.reply_on() => {
                 app.back();
                 let gone = app.aprs_cfg().reply_text().is_empty();
-                return app.toast_t("Auto reply".as_bytes(), if gone { txt!("cleared") } else { txt!("kept") });
+                return app.toast_r(txtr!("Auto reply"), if gone { txt!("cleared") } else { txt!("kept") });
             }
             (Key::Menu, Short) if s.quick_edit_on() => {
                 app.back();
@@ -1838,10 +1839,11 @@ impl View for QuickMsgs {
             let _ = uwrite!(n, "{}", i + 1);
             let own = cx.store.data().quick(i as usize).is_some();
             let q = quick_text(cx.store, i as usize);
+            let factory = txtr!("factory").read();
             let r2 = Row2 {
                 tag: n.as_bytes(),
                 title: q.as_bytes(),
-                sub: if own { b"yours" } else { b"factory" },
+                sub: if own { b"yours" } else { factory.as_bytes() },
                 selected: i == self.cur.sel,
                 ..Row2::default()
             };
