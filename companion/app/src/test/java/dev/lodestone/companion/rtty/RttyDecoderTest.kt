@@ -5,6 +5,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.pow
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -194,6 +195,16 @@ class RttyDecoderTest {
         assertTrue("substitute $substitute must be a figure code", substitute in 0 until 32)
         assertTrue("substitute must be '?' on the figures page, was ${RttyDecoder.FIGURES[substitute]}",
             RttyDecoder.FIGURES[substitute] == '?')
+    }
+
+    @Test fun aQuietButCleanSignalDecodesAtEveryLevel() {
+        // Phone microphone and line audio is often quiet; the framing gate must depend on how
+        // much of the window's energy is in the two tones, not on an absolute level.
+        for (dbfs in listOf(-20, -35, -50)) {
+            val amplitude = 32767.0 * 10.0.pow(dbfs / 20.0)
+            val text = decode(line("RYRYRY QUIET", amplitude))
+            assertTrue("$dbfs dBFS gave '$text'", text.contains("RYRYRY QUIET"))
+        }
     }
 
     @Test fun silenceFollowedByAnIdleMarkProducesNoText() {

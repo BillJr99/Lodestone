@@ -19,7 +19,11 @@ import kotlin.math.sin
  * stop sample, so one stop bit and two stop bits both decode.
  */
 data class RttyConfig(
-    /** The symbol rate in whole baud. 45 is the amateur 45.45 baud standard rounded down; the decoder follows the measured clock, so the ~1% error is absorbed. */
+    /**
+     * The symbol rate in whole baud. 45 is the amateur 45.45 baud standard rounded down. The bit
+     * period restarts at each tone change, so the clock follows the signal's own edges rather than
+     * free-running at this rate; the ~1% difference is absorbed that way.
+     */
     val baud: Int = 45,
     /** The mark (binary 1) tone in hertz. */
     val markHz: Int = 2_125,
@@ -67,6 +71,8 @@ class RttyDecoder(
     private var spaceQ = 0.0
     private var markPower = 0.0
     private var spacePower = 0.0
+    private var windowPower = 0.0
+    private var noisePower = 0.0
 
     private var clock = 0
     private var previous = 0.0
@@ -98,10 +104,13 @@ class RttyDecoder(
     private fun step(sample: Int, found: (RttyChar) -> Unit) {
         correlate(sample)
         val now = discriminator()
-        val level = markPower + spacePower
-        if (level < SIGNAL_FLOOR) {
-            // No usable signal: silence must not supply start or data bits, and a partial
-            // frame from before the fade is abandoned rather than completed by an idle tone.
+        // Framing needs usable signal. The test is the share of the window's energy that sits in
+        // the two tones, which does not move with the audio level, plus a very low absolute floor
+        // so digital silence is still silence. A quiet but clean signal therefore frames, while
+        // silence cannot supply start or data bits.
+        val toneEnergy = markPower + spacePower
+        val totalEnergy = toneEnergy + noisePower
+        if (toneEnergy < SILENCE_FLOOR || totalEnergy > 0.0 && toneEnergy / totalEnergy < TONE_SHARE) {
             bits = 0
             word = 0
             clock = 0
@@ -134,6 +143,9 @@ class RttyDecoder(
         spaceQ += sample * sine(spacePhase) - spaceQ / average
         markPower = markI * markI + markQ * markQ
         spacePower = spaceI * spaceI + spaceQ * spaceQ
+        // Residual energy: the window's total minus what the two tone bins hold.
+        windowPower += (sample.toLong() * sample - windowPower) / average
+        noisePower = (windowPower - markPower - spacePower).coerceAtLeast(0.0)
     }
 
     private fun takeBit(value: Double, found: (RttyChar) -> Unit) {
@@ -188,7 +200,11 @@ class RttyDecoder(
         private const val PHASE = 1L shl 32
 
         /** Minimum mark-plus-space power for a bit to count as signal; below it the line is silent. */
-        private const val SIGNAL_FLOOR = 1.0e9
+        /** Absolute floor below which the window is treated as digital silence. */
+        private const val SILENCE_FLOOR = 1.0e6
+
+        /** Share of the window's energy that must sit in the two tones for framing to run. */
+        private const val TONE_SHARE = 0.25
 
         /** Shift to letters. */
         const val LTRS = 0x1F
