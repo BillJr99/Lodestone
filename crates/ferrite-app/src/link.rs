@@ -1226,7 +1226,7 @@ impl Out<'_> {
     /// computed reason: LINK-5 keeps `zone: full`, the field ranges and the channel checks answerable without
     /// the pack, as upstream `a219e8e3` does).
     #[inline(never)]
-    fn invalid_or(&mut self, why: crate::text::Txt, or: &[u8]) -> Status {
+    fn invalid_or(&mut self, why: crate::text::Txt, or: &'static [u8]) -> Status {
         self.put(crate::text::load(why).or(or));
         Status::Invalid
     }
