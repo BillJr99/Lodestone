@@ -92,6 +92,21 @@ class RttyDecoderTest {
         return out.toString()
     }
 
+    @Test fun aDecoderReusedAfterFinishStillDecodes() {
+        // finish() marks a half-read frame so a reused decoder starts clean; the mark is one shot,
+        // and the next signal clears it. A parked decoder would stay silent on every later listen.
+        val rx = RttyDecoder(rate, config)
+        val first = StringBuilder()
+        rx.push(line("CQ", 20_000.0)) { first.append(it.text) }
+        rx.finish { first.append(it.text) }
+        assertTrue(first.isNotEmpty())
+
+        val second = StringBuilder()
+        rx.push(line("DE", 20_000.0)) { second.append(it.text) }
+        rx.finish { second.append(it.text) }
+        assertTrue("a decoder reused after finish() decoded '${second}'", second.contains("DE"))
+    }
+
     @Test fun decodesAKnownLineClean() {
         assertEquals("CQ CQ DE K1LO LODESTONE RTTY 45.45", decode(line("CQ CQ DE K1LO LODESTONE RTTY 45.45", 20_000.0)))
     }
