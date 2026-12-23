@@ -10,12 +10,12 @@ import kotlinx.coroutines.CancellationException
  * over: the caller is not really finished, and it publishes state as though it were. This
  * is the shape every best-effort suspend call should use instead.
  */
-internal suspend fun allowThrough(block: suspend () -> Unit) {
+internal suspend fun <T> allowThrough(block: suspend () -> T): T? {
     try {
-        block()
+        return block()
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
-        // The call is optional; the connection state and the next call show the failure.
+        return null
     }
 }
