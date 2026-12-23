@@ -1,5 +1,6 @@
 package dev.lodestone.companion.transport
 
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 
 /** A transport to a [MockRadio]: no Bluetooth, no hardware. Scanning finds the demo radio at once. */
@@ -11,8 +12,8 @@ class MockTransport(
 ) : RadioTransport {
     private val _state = MutableStateFlow(TransportState())
     override val state: StateFlow<TransportState> = _state
-    private val _incoming = MutableSharedFlow<ByteArray>(extraBufferCapacity = 256)
-    override val incoming: Flow<ByteArray> = _incoming
+    private val _incoming = Channel<ByteArray>(Channel.UNLIMITED)
+    override val incoming: Flow<ByteArray> = _incoming.receiveAsFlow()
 
     var writes = 0; private set
 
@@ -31,11 +32,11 @@ class MockTransport(
 
     override suspend fun write(bytes: ByteArray) {
         writes++
-        radio.receive(bytes).forEach { _incoming.tryEmit(it) }
+        radio.receive(bytes).forEach { _incoming.trySend(it) }
     }
 
     /** Frames the radio sends on its own (a message arrived, a state change). */
-    fun push(frames: List<ByteArray>) = frames.forEach { _incoming.tryEmit(it) }
+    fun push(frames: List<ByteArray>) = frames.forEach { _incoming.trySend(it) }
 
     override fun disconnect() { _state.value = TransportState(Phase.Disconnected, emptyList()) }
 
