@@ -307,10 +307,12 @@ Pass: with Battery Save cycling the receivers, B's signal still opens the speake
 
 ## Bounded UART sends still complete
 
-Verifies `lode-uart-bound`. A stuck serial port can no longer hang the radio: a port that stops taking bytes ends the send at its own byte time. It does not key the transmitter and it sends no radio command. GPS set-up, the cable `help` and `dump`, and Bluetooth still complete afterwards.
+Check that the GPS, cable and Bluetooth ports still work after the change to bounded UART waits. Keep the transmitter off.
 
-1. Set the position source to GPS and turn GPS on with a clear view of the sky; wait for a fix. The GPS page shows a position and the bench GPS count rises.
-2. Over the cable, run `help` and a large `dump`. Both complete and the byte counts look whole; a truncated send ends instead of hanging, and `TX_BYTES` (Bluetooth `bt stat`) counts only bytes really sent, so a short send shows a lower count rather than a hang.
-3. Over Bluetooth, run an ordinary data readback and the B26 throughput check. Both complete with sane numbers.
+1. Set the position source to GPS and turn GPS on with a clear view of the sky. Wait for a fix. Check that the GPS page shows a position and the GPS count rises.
+2. Over the cable, run `help`, a large `dump`, then `help` again. Check that each response finishes and the prompt returns. Check the cable output directly because `bt stat` reports a different port.
+3. Over Bluetooth, record `bt stat`, run an ordinary data readback and the B26 throughput check, then record `bt stat` again. Check that the transmit count advances and the receiver got the entire response.
 
-Pass: GPS gets its fix, `help` and `dump` finish, Bluetooth completes, and no step hangs or needs a restart. A step that hangs, a send that never ends, or a counter that counts bytes never sent is a fail; note the step and save the `ui radio` output.
+A polled write counts bytes handed to the UART. An asynchronous send counts the buffer when accepted. A busy port that times out rejects the new buffer without adding its length. The counter alone cannot prove delivery.
+
+Pass if GPS gets a fix, both data transfers finish, and the radio responds afterwards without a restart. A hang or a short response fails the check. Record the port and step and save the `ui radio` output.

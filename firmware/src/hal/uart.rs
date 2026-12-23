@@ -289,7 +289,8 @@ static TX_TO: [AtomicU32; UART_COUNT] = [const { AtomicU32::new(0) }; UART_COUNT
 /// chunk meanwhile). Static data only; it must stay as it is until [`tx_busy`] says false: the caller's promise.
 ///
 /// SAFE-8.7 (#559): a previous send still running is waited for within its own byte time, not forever. On timeout
-/// the new bytes are dropped and [`TX_BYTES`] is left alone: a second DMA is never started over a running one.
+/// the active buffer stays in place. Only an accepted buffer adds its length to [`TX_BYTES`].
+/// The interrupt drains that buffer later, so the counter does not confirm delivery.
 pub fn send_async(id: usize, data: &'static [u8]) {
     let base = HW[id].base;
     let budget = ferrite_core::clocktree::send_cycles(clock::sysclk_hz(), RATE[id].load(Relaxed));
