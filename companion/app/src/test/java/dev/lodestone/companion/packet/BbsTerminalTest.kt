@@ -1,16 +1,23 @@
 package dev.lodestone.companion.packet
 
+import dev.lodestone.companion.protocol.Ax25Frame
+import dev.lodestone.companion.protocol.Kiss
+import dev.lodestone.companion.protocol.KissDecoder
 import dev.lodestone.companion.session.Ax25Session
-import dev.lodestone.companion.session.KissDecoder
 import dev.lodestone.companion.session.KissWire
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -38,9 +45,6 @@ class BbsTerminalTest {
         override fun send(kissBytes: ByteArray) { outgoing.trySend(kissBytes) }
     }
 
-    private fun frame(text: String): ByteArray =
-        Kiss.encode(0, byteArrayOf(0xF0.toByte()) + text.toByteArray(Charsets.ISO_8859_1))
-
     /** One AX.25 address: six shifted characters, then the SSID byte ([last] sets the extension bit). */
     private fun address(name: String, last: Boolean): ByteArray {
         val out = java.io.ByteArrayOutputStream()
@@ -53,6 +57,38 @@ class BbsTerminalTest {
     private fun control(control: Int, source: String = "BBS-1", destination: String = "N0CALL"): ByteArray =
         Kiss.encode(0, address(destination, last = false) + address(source, last = true) + byteArrayOf(control.toByte()))
 
+    /**
+     * A test BBS on [wire]: answers the SABM with UA, acknowledges our I frames with RR, and
+     * answers each with one line of text. It runs on its own dispatcher: the session's clock and
+     * delays are real, so a peer on the test scheduler would never be advanced while connect()
+     * waits. Call [Job.cancel] when the test is done.
+     */
+    private fun startBbs(wire: Wire): Job =
+        CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+            var nrIn = 0
+            for (kiss in wire.outgoing) {
+                val decoded = KissDecoder().feed(kiss).singleOrNull() ?: continue
+                val frame = Ax25Frame.parse(decoded.data) ?: continue
+                when (frame.control and 0x01) {
+                    0 -> { // an I frame from us: acknowledge it, then answer with a line of text
+                        val ns = (frame.control shr 1) and 0x07
+                        nrIn = (ns + 1) and 0x07
+                        wire.incoming.trySend(control(0x01 or (nrIn shl 5)))
+                        wire.incoming.trySend(info("Hello from the BBS", nrIn))
+                    }
+                    else -> when (frame.control and 0xEF) {
+                        0x2F -> wire.incoming.trySend(control(0x63))
+                        else -> Unit
+                    }
+                }
+            }
+        }
+
+    /** An I frame from the peer with [text]: N(S) 0, N(R) [nr]. */
+    private fun info(text: String, nr: Int): ByteArray =
+        Kiss.encode(0, address("N0CALL", last = false) + address("BBS-1", last = true) +
+            byteArrayOf((nr shl 5).toByte(), 0xF0.toByte()) + text.toByteArray(Charsets.ISO_8859_1))
+
     private fun newTerminal(wire: Wire, file: File? = null): Pair<BbsTerminal, Ax25Session> {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val session = Ax25Session(wire, scope, "N0CALL", "BBS-1")
@@ -64,22 +100,21 @@ class BbsTerminalTest {
         val wire = Wire()
         val (terminal, session) = newTerminal(wire, tmp.newFile("transcript.txt"))
         terminal.start()
+        val bbs = startBbs(wire)
 
         assertTrue(session.connect(500))
-        val job = launch {
-            for (kiss in wire.outgoing) {
-                // the peer answers I frames with text and acknowledges
-                val decoded = KissDecoder().feed(kiss).singleOrNull() ?: continue
-                if (decoded.data.size > 0 && decoded.data[0].toInt() == 0xA6) {
-                    wire.incoming.trySend(frame("Hello from the BBS"))
-                }
-            }
-        }
         terminal.sendShortcut(listOf("NAME" to "Bill", "?" to "?"))
-        advanceUntilIdle()
-        assertTrue(terminal.transcript.value.any { it.contains("Hello from the BBS") })
+        // The peer runs on a real dispatcher, so wait real time for its reply rather than
+        // advancing the test scheduler.
+        withTimeoutOrNull(2_000) {
+            while (terminal.transcript.value.none { it.contains("Hello from the BBS") }) delay(20)
+        }
+        assertTrue(
+            "transcript was ${terminal.transcript.value}",
+            terminal.transcript.value.any { it.contains("Hello from the BBS") },
+        )
         session.disconnect()
-        job.cancel()
+        bbs.cancel()
     }
 
     @Test
@@ -87,13 +122,16 @@ class BbsTerminalTest {
         val wire = Wire()
         val (terminal, session) = newTerminal(wire)
         terminal.start()
+        startBbs(wire)
         assertTrue(session.connect(500))
-        // the peer releases the link instead of answering
+        // the peer releases the link
         wire.incoming.trySend(control(0x43))
-        advanceUntilIdle()
+        withTimeoutOrNull(2_000) {
+            while (terminal.transcript.value.none { it.contains("release") || it.contains("ended") }) delay(20)
+        }
         assertTrue(
-            terminal.transcript.value.any { it.contains("release") || it.contains("ended") },
             "expected a visible line, got ${terminal.transcript.value}",
+            terminal.transcript.value.any { it.contains("release") || it.contains("ended") },
         )
     }
 
@@ -102,6 +140,7 @@ class BbsTerminalTest {
         val wire = Wire()
         val (terminal, session) = newTerminal(wire)
         terminal.start()
+        startBbs(wire)
         assertTrue(session.connect(500))
         val long = "x".repeat(400)
         assertFalse(terminal.sendLine(long))
@@ -119,7 +158,7 @@ class BbsTerminalTest {
         repeat(300) { terminal.append("line $it") }
         terminal.saveNow()
         val lines = file.readLines()
-        assertTrue(lines.size <= BbsTerminal.MAX_LINES, "size cap not kept: ${lines.size}")
+        assertTrue("size cap not kept: ${lines.size}", lines.size <= BbsTerminal.MAX_LINES)
         val again = newTerminal(wire, file).first
         again.start()
         assertEquals(lines.size, again.transcript.value.size)

@@ -184,7 +184,7 @@ class Ax25Session(
         }
         sendControl(DISC)
         activeReader?.cancel()
-        if (current != null) emitEvent(LinkEvent("local release"))
+        if (activeReader != null) emitEvent(LinkEvent("local release"))
     }
 
     /** True while a session is open. */
