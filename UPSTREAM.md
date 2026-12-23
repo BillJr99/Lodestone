@@ -10,6 +10,10 @@ Lodestone is an unofficial build based on Ferrite. It is not supported by the Fe
 
 Required Notice: Copyright 2026 Alex Harvey (https://ferritefw.dev)
 
+
+- Ferrite v0.9.17 [ebb3d1bd](https://github.com/FerriteFW/ferrite/commit/ebb3d1bd41c5ba0627c7b136c5d26d3a2d1da65f) (#679, BCR-6, Alex Harvey). A broadcast slot muted or off no longer leaks: `App::bcast_plays` (`crates/ferrite-app/src/bcast.rs`) replaces the two `radio.bcast.is_some()` checks in `wanted_mode` and `reconcile_mode` (`crates/ferrite-app/src/screens/activity.rs`), so an off slot leaves FM and the SI4732 is powered down, and `si_start` (`firmware/src/tasks/radio/mod.rs`) hard-mutes the chip after every start for the broadcast's tick to unmute. Host tests only. Nothing transmitted.
+- Ferrite v0.9.18 [a580dc9f](https://github.com/FerriteFW/ferrite/commit/a580dc9f4637d33597e1425e56f4262e4ff0e89a) (HF-19, BCR-6.1, Alex Harvey). `chip::si_starts_muted` (`crates/ferrite-radio/src/chip.rs`) keeps HF mode's AM unmuted on a start, also on a chip the broadcast already had up in AM; 0.9.17's mute left HF AM silent. Host tests only. Nothing transmitted.
+
 ## Selected safety fixes
 
 - Ferrite v0.9.13 [9eac4696](https://github.com/FerriteFW/ferrite/commit/9eac4696e51581039c9e95fb0005ca49f1b3613d) by Alex Harvey (UPD-31, #463). Adapted the SPI channel name fonts to Lodestone’s glyph runs and VU meter. Applied the HOME-4 field clearing rule from 56a914b6 to the fallback font.
