@@ -85,7 +85,7 @@ class BenchChecksTest {
 
     @Test
     fun the_repo_bench_list_remaining_pending_items_are_preloaded() {
-        assertEquals((19..28).map { "B%02d".format(it) }, pendingChecks.map { it.id })
+        assertEquals((19..27).map { "B%02d".format(it) } + "B30", pendingChecks.map { it.id })
         assertTrue(pendingChecks.all { it.steps.isNotBlank() && it.pass.isNotBlank() })
         assertEquals(listOf("B20", "B21"), pendingChecks.filter { it.needsTx }.map { it.id })
         val titles = pendingChecks.joinToString("\n") { it.title.lowercase() }
@@ -96,9 +96,9 @@ class BenchChecksTest {
 
     @Test
     fun theRttyBenchStepStatesTheDecoderIsLibraryOnlyForThisSlice() {
-        val b28 = pendingChecks.single { it.id == "B28" }
-        val text = (b28.title + " " + b28.steps + " " + b28.pass).lowercase()
-        assertTrue("B28 must state the decoder is library-only: $text", text.contains("library-only"))
+        val b30 = pendingChecks.single { it.id == "B30" }
+        val text = (b30.title + " " + b30.steps + " " + b30.pass).lowercase()
+        assertTrue("B30 must state the decoder is library-only: $text", text.contains("library-only"))
     }
 
     @Test
@@ -305,7 +305,7 @@ class BenchChecksTest {
         assertEquals("B25 UNRUN", lines[7])
         assertEquals("B26 UNRUN", lines[8])
         assertEquals("B27 UNRUN", lines[9])
-        assertEquals("B28 UNRUN", lines[10])
+        assertEquals("B30 UNRUN", lines[10])
         assertEquals("bluetooth_throughput bytes=unknown duration_ms=unknown bps=unknown", lines[11])
     }
 
@@ -319,7 +319,7 @@ class BenchChecksTest {
         assertEquals("B24 UNKNOWN", lines[6])
         assertEquals("B26 UNRUN", lines[8])
         assertEquals("B27 UNRUN", lines[9])
-        assertEquals("B28 UNRUN", lines[10])
+        assertEquals("B30 UNRUN", lines[10])
     }
 
     @Test

@@ -39,6 +39,27 @@ class RttyControllerReviewTest {
         assertEquals(controller.decoderForListen(), controller.decoderForListen())
     }
 
+    @Test fun aToggleDuringAListenTakesEffectAtTheNextStart() {
+        val holder = booleanArrayOf(false)
+        val controller = RttyController({ SilentSource() }, reverse = { holder[0] })
+        controller.startListening()
+        // Wait until the capture has built its decoder (it records the setting when the input starts).
+        var guard = 0
+        while (controller.state.value.rateHz == null && guard++ < 500) Thread.sleep(10)
+        assertTrue("the capture never started", controller.state.value.listening)
+        assertEquals(false, controller.state.value.reverse)
+        holder[0] = true // toggle mid-listen
+        Thread.sleep(200) // let the spinning capture run on
+        assertTrue(controller.state.value.listening)
+        assertEquals("a mid-listen toggle must not swap the running decoder", false, controller.state.value.reverse)
+        controller.stopListening()
+        controller.startListening()
+        guard = 0
+        while (!controller.state.value.reverse && guard++ < 500) Thread.sleep(10)
+        assertEquals("the next start must pick up the toggle", true, controller.state.value.reverse)
+        controller.stopListening()
+    }
+
     @Test fun theTimingTestReportsTheMeasuredFigures() {
         val timing = RttyTiming.measure { }
         assertTrue("no wall figure", RttyTiming.wallMillisOf(timing) >= 0)

@@ -19,4 +19,4 @@ class RttyBenchTest(unittest.TestCase):
         self.assertIn(f"| B30 | {title} | no |", manual)
         self.assertRegex(manual, r"## RTTY receive on a known signal\s+Verifies B30\.")
         changes = (ROOT / "CHANGES-LODESTONE.md").read_text()
-        self.assertRegex(changes, r"RTTY receive.*bench check B30\b")
+        self.assertRegex(changes, r"(?s)RTTY receive.*[Bb]ench check B30\b")

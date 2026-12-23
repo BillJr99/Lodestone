@@ -38,14 +38,14 @@ class RttyController(
     val state = mutableState.asStateFlow()
     private var capture: Capture? = null
 
-    /** The decoder the capture thread reads; the capture thread rebuilds it when reverse changes. */
+    /** Whether the cached decoder below used reverse; a listen takes its own copy at start and never re-reads these mid-listen. */
     @Volatile private var decoderReverse: Boolean? = null
 
     @Volatile private var decoder: RttyDecoder? = null
 
     /**
-     * The decoder for a listen, rebuilt only when the reverse setting changes, so a toggle during a
-     * running listen takes effect at the next start rather than being ignored until a later restart.
+     * The decoder for a listen, rebuilt only when the reverse setting changed since the last build, so a
+     * toggle during a running listen takes effect at the next start (the running capture keeps its copy).
      */
     fun decoderForListen(): RttyDecoder {
         val wanted = reverse()
