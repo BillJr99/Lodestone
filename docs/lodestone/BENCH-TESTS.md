@@ -283,3 +283,12 @@ bandwidth and receive tone, and the slot's own settings come back when the scan 
    channel. A scan that ends with nothing left puts the slot's own back.
 5. Pass: every stop reads as its own channel, a normal end restores the slot's own, an end on a hit leaves the slot on
    that channel with that channel's settings and transmit plan, and nothing keys.
+## Battery Save keeps a watched slot's turns
+
+Verifies WATCH-8.1 (Ferrite `681a0e4f`). Receive only; it does not key the transmitter.
+
+1. Set A and B to channels on the same band and the same chip, with A active.
+2. Turn on APRS mode so C is kept on the other chip, then turn on Battery Save.
+3. Put a steady signal on B's frequency (a second radio into the dummy load, or a shielded coupler) and listen.
+
+Pass: with Battery Save cycling the receivers, B's signal still opens the speaker in its turns, alternating with A. Before this change every wake gave the shared chip back to A, and B was never heard between sleeps.
