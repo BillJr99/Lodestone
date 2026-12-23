@@ -45,6 +45,7 @@ Checks B12 to B18, B20 and B21 key the transmitter. Do them by hand into a 50 oh
 | B26 | Bluetooth ordinary data throughput (record bytes and ms) | no |
 | B27 | HF band outlook against WWV | no |
 | B31 | FM broadcast settings from the phone | no |
+| B32 | Phone-side BBS terminal against a mock peer | no |
 
 B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. Follow [B31](#fm-broadcast-settings-from-the-phone) to compare the phone's FM broadcast settings with the radio menu. Record [HF-SI4732-01](#hf-mode-change-and-si4732-recovery) separately because it has no Companion checklist entry. Each stays open until it is run on a radio or a handset.
 
@@ -101,6 +102,17 @@ Verifies B31. It does not key the transmitter and sends no transmit path: it onl
 4. Change one value on the radio, then save a different FM value from the phone. The value changed on the radio stays.
 
 Pass: the radio's `MENU 0 2 5` matches what the phone saved, and a value changed on the radio is not reverted by a phone save.
+
+## Phone-side BBS terminal against a mock peer
+
+Verifies B32. It keys nothing and drives no radio: the peer is a test BBS on the bench, never a live one.
+
+1. Open the terminal and connect to the test peer. Send a shortcut and read the reply.
+2. End the link from the peer, then reconnect and end it from the phone. Check that each end writes one visible line.
+3. Type a line of more than 256 characters and send it. Check that it is refused with an error and nothing goes out.
+4. Close the app, reopen it and open the same transcript. Check that the exchange is still there and that the oldest lines were dropped once it passed 400.
+
+Pass: the transcript holds the exchange, both link ends are visible, the long line is refused, and the saved transcript reopens with its cap kept.
 
 ## Cable recovery checks
 
