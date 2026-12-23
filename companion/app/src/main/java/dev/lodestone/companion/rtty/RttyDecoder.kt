@@ -3,6 +3,9 @@ package dev.lodestone.companion.rtty
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.round
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -39,7 +42,7 @@ data class RttyConfig(
     }
 }
 
-/** One decoded ITA2 character. [text] is its character, or '?' when the code is not in the table. */
+/** One decoded ITA2 character. A code with no entry on the current page produces nothing at all. */
 data class RttyChar(
     val code: Int,
     val text: Char,
@@ -59,8 +62,26 @@ class RttyDecoder(
 ) {
     private val markStep = phase(config.markHz)
     private val spaceStep = phase(config.spaceHz)
-    private val period = (rateHz.toDouble() / config.baud).roundToInt().coerceAtLeast(8)
-    private val half = period / 2
+    /** Samples per bit at the configured baud. */
+    private val nominalPeriod = (rateHz.toDouble() / config.baud).roundToInt().coerceAtLeast(8)
+
+    /**
+     * The bit period actually in force. Every edge resets the clock but does not move it: a transmitter
+     * whose clock is a few percent slow would otherwise drift its later bits out of the sampling point.
+     * Instead each measured edge spacing eases this toward what the signal says, within a band around
+     * [nominalPeriod], and [half] follows it.
+     */
+    private var period = nominalPeriod
+        private set
+    private var half = period / 2
+        private set
+
+    /** How far [period] may leave [nominalPeriod]: half again, or twice as long. */
+    private val shortestPeriod = max(8, nominalPeriod / 2)
+    private val longestPeriod = nominalPeriod * 2
+
+    /** Sample index of the most recent discriminator zero crossing, used to measure a bit's width. */
+    private var lastEdgeSample = -1
     private val average = config.average.coerceIn(1, 4096)
 
     private var markPhase = 0L
@@ -79,6 +100,9 @@ class RttyDecoder(
     private var bits = 0
     private var word = 0
     private var shift = LTRS
+
+    /** Running sample index; [lastEdgeSample] is one point on it. */
+    private var sampleIndex = 0
     private var confidenceSum = 0.0
     private var confidenceCount = 0
 
@@ -115,10 +139,23 @@ class RttyDecoder(
             word = 0
             clock = 0
             previous = 0.0
+            lastEdgeSample = -1
             return
         }
+        sampleIndex++
         if (previous < 0 && now >= 0 || previous > 0 && now <= 0) {
-            // A tone change: the bit period starts here.
+            // A tone change: the bit period starts here, and a frame already open can measure its spacing.
+            if (bits > 0 && lastEdgeSample >= 0) {
+                val gap = sampleIndex - lastEdgeSample
+                if (gap >= 2) {
+                    val steps = max(1, round(gap.toDouble() / period).toInt())
+                    val measured = gap.toDouble() / steps
+                    period = min(longestPeriod, max(shortestPeriod,
+                        (period * SMOOTHING + measured).toInt() / (SMOOTHING + 1)))
+                    half = period / 2
+                }
+            }
+            lastEdgeSample = sampleIndex
             clock = 0
         }
         if (clock == half) {
@@ -179,11 +216,12 @@ class RttyDecoder(
             LTRS -> shift = LTRS
             FIGS -> shift = FIGS
             else -> {
-                val table = if (shift == FIGS) FIGURES else LETTERS
+                // BEL, NUL and the shift codes print nothing; there is never a substitute character.
+                val text = (if (shift == FIGS) FIGURES else LETTERS)[code] ?: return
                 chars++
                 found(RttyChar(
                     code,
-                    table[code] ?: '?',
+                    text,
                     if (confidenceCount == 0) 0.0 else confidenceSum / confidenceCount / (markPower + spacePower + 1.0),
                 ))
             }
@@ -202,6 +240,9 @@ class RttyDecoder(
         /** Minimum mark-plus-space power for a bit to count as signal; below it the line is silent. */
         /** Absolute floor below which the window is treated as digital silence. */
         private const val SILENCE_FLOOR = 1.0e6
+
+        /** How heavily an edge measurement outweighs the current period: three parts old, one part new. */
+        private const val SMOOTHING = 3
 
         /** Share of the window's energy that must sit in the two tones for framing to run. */
         private const val TONE_SHARE = 0.25

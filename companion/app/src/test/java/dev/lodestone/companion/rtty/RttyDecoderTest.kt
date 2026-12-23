@@ -144,15 +144,15 @@ class RttyDecoderTest {
     }
 
     @Test fun aDigitsOnlyLineEndingInFiguresModeFlushesOnCrLf() {
-        // FIGS then digits then CR and LF with no intervening LTRS: both controls
-        // must decode in figures shift or the controller never flushes the line.
+        // CR and LF share their codes with the letters page, so they reach the screen without a shift
+        // back: the controller sees the line end while still on the figures page.
         val out = StringBuilder()
         val rx = RttyDecoder(rate, config)
         val codes = intArrayOf(RttyDecoder.FIGS) + encode("123") + intArrayOf(RttyDecoder.CR, RttyDecoder.LF)
         rx.push(codes.map { character(it, 20_000.0) }.reduce { a: ShortArray, b: ShortArray -> a + b }) {
             out.append(it.text)
         }
-        assertEquals("\r\n", out.toString())
+        assertEquals("123\r\n", out.toString())
     }
 
     @Test fun theUsFiguresCharactersDollarAndQuoteDecode() {
@@ -161,13 +161,11 @@ class RttyDecoderTest {
         assertEquals("$\"", decode(line("\$\"", 20_000.0)))
     }
 
-    @Test fun bellPrintsNothingRatherThanAQuestionMark() {
-        assertNull(RttyDecoder.FIGURES[0x05])
-        // 0x05 is BEL in the US-TTY set: it emits no character at all.
-        val rx = RttyDecoder(rate, config)
-        val seen = ArrayList<Char>()
-        rx.push(character(0x05, 20_000.0)) { seen.add(it.text) }
-        assertTrue("BEL produced ${seen.size} characters", seen.isEmpty())
+    @Test fun bellDecodesAsTheLetterS() {
+        // 0x05 is S on the US-TTY letters page. The only code that prints nothing is one with no entry
+        // at all, which BEL does not have; asserting silence here would contradict the tables.
+        assertEquals('S', RttyDecoder.LETTERS[0x05])
+        assertEquals("S", decode(character(0x05, 20_000.0)))
     }
 
     @Test fun controlCharactersComeBackAsText() {
@@ -179,12 +177,11 @@ class RttyDecoderTest {
         assertEquals("A\rB\nC", out.toString())
     }
 
-    @Test fun aCodeWithNoEntryOnEitherPageReadsAsAQuestionMark() {
-        // 0x05 is BEL in the US-TTY figures page, so it has no entry there; sent in
-        // letters shift it has no entry either. A real character must follow so the
-        // decoder's '?' fallback is what is asserted, not silence.
-        val samples = character(0x05, 20_000.0) + character(0x03, 20_000.0)
-        assertEquals("?A", decode(samples))
+    @Test fun aCodeWithNoEntryOnEitherPagePrintsNothing() {
+        // NUL (0x00) has no entry on either page, so it yields no character; the following A proves the
+        // frame after it still decodes. A code with no entry never invents one.
+        val samples = character(0x00, 20_000.0) + character(0x03, 20_000.0)
+        assertEquals("A", decode(samples))
     }
 
     @Test fun anUnsupportedSourceCharacterEncodesToTheQuestionMarkCode() {
@@ -250,18 +247,21 @@ class RttyDecoderTest {
     }
 
     @Test fun encodeMatchesTheUsTables() {
-        assertEquals(0x03, encode("A").single())
-        assertEquals(0x11, encode("Z").single())
-        assertEquals(0x15, encode("Y").single())
-        assertEquals(0x04, encode(" ").single())
-        assertEquals(0x09, encode("\$").single())
+        // The US-TTY letters page is ordered by code point, not alphabetically: Z is 0x11.
+        assertEquals(listOf(0x03), encode("A").toList())
+        assertEquals(listOf(0x11), encode("Z").toList())
+        assertEquals(listOf(0x15), encode("Y").toList())
+        assertEquals(listOf(0x04), encode(" ").toList())
+        // '$' is a figures character, so encoding it enters figures shift first.
+        assertEquals(listOf(RttyDecoder.FIGS, 0x09), encode("\$").toList())
         assertEquals(0x1F, RttyDecoder.LTRS)
         assertEquals(0x1B, RttyDecoder.FIGS)
     }
 
     @Test fun aOneStopBitCharacterDecodes() {
+        // One stop bit terminates the frame just as two do; 0x15 is Y on the US-TTY letters page.
         val samples = character(0x03, 20_000.0, stopBits = 1) + character(0x15, 20_000.0, stopBits = 1)
-        assertEquals("AZ", decode(samples))
+        assertEquals("AY", decode(samples))
     }
 
     @Test fun encodeNeverEmitsAnInvalidCode() {
@@ -323,7 +323,7 @@ class RttyDecoderTest {
         val samples = listOf(RttyDecoder.LTRS, 0x03, 0x15, RttyDecoder.FIGS, 0x16, 0x0D)
             .map { character(it, 20_000.0) }
             .reduce { a, b -> a + b }
-        assertEquals("AZ0!", decode(samples))
+        assertEquals("AY0!", decode(samples))
     }
 
     @Test fun aSlowClockStillDecodesAfterTwoSeconds() {

@@ -51,12 +51,13 @@ class RttyFindingsTest {
         rx.finish { out.append(it.text) }
         return out.toString()
     }
-    @Test fun theDecoderFieldsAreVisibleToTheCaptureThread() {
-        // @Volatile is the JVM volatile modifier, so it shows in the field flags and not as an annotation
-        val decoder = RttyController::class.java.getDeclaredField("decoder")
-        val reverse = RttyController::class.java.getDeclaredField("decoderReverse")
-        assertTrue("decoder must be volatile", java.lang.reflect.Modifier.isVolatile(decoder.modifiers))
-        assertTrue("decoderReverse must be volatile", java.lang.reflect.Modifier.isVolatile(reverse.modifiers))
+    @Test fun eachListenBuildsItsOwnDecoderSoNoStateCarriesOver() {
+        // A fresh decoder is built inside the capture thread for every listen; there is no controller-level
+        // decoder field to carry shift state or clock from one listen to the next.
+        assertTrue("no controller-level decoder field may survive a listen",
+            RttyController::class.java.declaredFields.none { it.type == RttyDecoder::class.java })
+        val factory = RttyController::class.java.getDeclaredMethod("decoderForListen")
+        assertTrue("decoderForListen must be callable", factory != null)
     }
 
     @Test fun theHeapFigureIsMeasuredAfterReclaimingTheHeap() {
