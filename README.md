@@ -378,6 +378,16 @@ the session's tests run it against an in-process mock BBS. The radio stays a pla
 FX.25 transmit is untouched. For now it is offline session logic only: no UI, no screen entry,
 no transmit path, and no new dependency.
 
+### Phone-side BBS terminal (Companion, offline)
+
+`companion/app/src/main/java/dev/lodestone/companion/packet/BbsTerminal.kt` is the phone side of
+the same session: it collects the peer's text into a bounded transcript of at most 400 lines,
+writes it to a file through a temporary name and a rename so a half-written transcript is never
+read back, sends the user's shortcuts, and writes one visible line for each link event (linked,
+timeout, peer release, local release, retry limit). A line longer than 256 characters is refused
+locally with an error. It owns no screen and drives no hardware, so its tests run against the same
+in-process mock BBS. The on-radio terminal screen is a later slice.
+
 ### Codec 2 call segments (Companion, offline)
 
 The offline call store counts eight bytes per encoded frame. It keeps the newest clips that fit the byte limit and ignores an oversized arrival. Clearing the store removes its index and the clips it lists. An unreadable index prevents writes, and an incomplete frame is set aside for inspection.
