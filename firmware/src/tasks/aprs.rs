@@ -251,7 +251,8 @@ impl Aprs {
             extra.aprs.ariss_rx_only();
         }
         let paused = app.auto_tx_paused(); // TX-51: HF mode, the scope, the counter, tone search, the satellite screen
-        let decode = on || kiss_on || app.aprs_flag_decode() || app.ariss_active(); // APRS-22; the ARISS profile listens on C
+        // Ported from Ferrite 01680414.
+        let decode = app.aprs_decode_on(); // APRS-22; the ARISS profile listens on C
         crate::chan::DIGI_RX_REQUEST.store(
             on && !kiss_on && !paused && app.full_digi_armed(),
             core::sync::atomic::Ordering::Release,

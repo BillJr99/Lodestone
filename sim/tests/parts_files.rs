@@ -56,8 +56,10 @@ fn parts_from_files_are_used_and_checked() {
     assert_eq!(part::check(&part::TEXT, ferrite_core::BUILD, &mut read_from(&chip)), None, "a damaged text pack");
 
     // The simulator with the files: every part good.
-    assert_eq!(ferrite_sim::parts::load(&dir), 0b1111);
+    assert_eq!(ferrite_sim::parts::load(&dir), 0b1_1111);
     assert!(ferrite_ui::logo::present());
+    // The channel-name fonts from their part (ferrite#463, UPD-31).
+    assert!(ferrite_ui::names::present());
     // Predictive text's words from their part (decision 345).
     assert!(ferrite_app::words::present() && ferrite_app::words::count(b"43") > 0);
     let mut r = Radio::new();
@@ -69,7 +71,7 @@ fn parts_from_files_are_used_and_checked() {
     r.press(ferrite_core::keys::Key::Hash);
     r.press(ferrite_core::keys::Key::Right);
     r.press(ferrite_core::keys::Key::Right);
-    r.expect_text("4 of 4");
+    r.expect_text("5 of 5");
     // The terminal: its pages (the template part), and `help` from the text pack.
     r.sim.term_size(80, 24);
     r.sim.term_feed(b"\r");

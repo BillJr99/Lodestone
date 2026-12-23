@@ -104,6 +104,14 @@ pub struct RadioUi {
     pub hf_counted: bool,
     /// A seek (hold 3 or 1) is running: the receiver's frequency is taken as it lands.
     pub hf_seeking: bool,
+    /// True when the last HF command requested USB, LSB or CW on the SI4732.
+    /// Cleared when HF is left, so the next sideband entry loads the patch again.
+    pub hf_ssb: bool,
+    /// HF-19: the request time of the sideband load the screen shows from its first frame, in
+    /// milliseconds with tick zero stored as one; zero means no load is pending. Set when a command
+    /// asks for a sideband load the Radio task has not reported yet. The first progress report, a
+    /// three-second timeout, or leaving HF clears it.
+    pub hf_patch_at: u32,
     pub hf_entry: u32,
     /// A channel scan's list still going out to the Radio task ([`crate::chanscan`]), the store's channel version
     /// it was last sent for, and the channel-scanning slots whose list goes again (the channels changed).
@@ -181,6 +189,8 @@ impl RadioUi {
             hf_tuned_at: 0,
             hf_counted: false,
             hf_seeking: false,
+            hf_ssb: false,
+            hf_patch_at: 0,
             hf_entry: 0,
             feed: None,
             scan_ver: 0,
@@ -436,7 +446,11 @@ impl App {
             Mode::Tone => self.out.push(RadioCmd::ToneSearch { slot: a, on: false }),
             Mode::Counter => self.out.push(RadioCmd::Counter(false)),
             Mode::Fm => {} // the broadcast's stop is the reconciler's (MODE-5)
-            Mode::Hf => self.out.push(RadioCmd::Hf { freq: self.set.hf.freq, mode: self.set.hf.mode, on: false }),
+            Mode::Hf => {
+                // Leaving HF cancels the pending request. The next sideband entry needs a fresh load.
+                (self.radio.hf_ssb, self.radio.hf_patch_at) = (false, 0);
+                self.out.push(RadioCmd::Hf { freq: self.set.hf.freq, mode: self.set.hf.mode, on: false })
+            }
             Mode::Sat => self.out.push(RadioCmd::SatRx(0)),
             Mode::Xb => {
                 self.out.push(RadioCmd::Crossband(None));
