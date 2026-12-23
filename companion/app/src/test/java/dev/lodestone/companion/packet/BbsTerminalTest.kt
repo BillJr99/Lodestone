@@ -41,6 +41,18 @@ class BbsTerminalTest {
     private fun frame(text: String): ByteArray =
         Kiss.encode(0, byteArrayOf(0xF0.toByte()) + text.toByteArray(Charsets.ISO_8859_1))
 
+    /** One AX.25 address: six shifted characters, then the SSID byte ([last] sets the extension bit). */
+    private fun address(name: String, last: Boolean): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        name.uppercase().padEnd(6, ' ').forEach { out.write(it.code shl 1) }
+        out.write(0x60 or (if (last) 1 else 0))
+        return out.toByteArray()
+    }
+
+    /** A control frame from the peer to us: destination first, source second, then the control byte. */
+    private fun control(control: Int, source: String = "BBS-1", destination: String = "N0CALL"): ByteArray =
+        Kiss.encode(0, address(destination, last = false) + address(source, last = true) + byteArrayOf(control.toByte()))
+
     private fun newTerminal(wire: Wire, file: File? = null): Pair<BbsTerminal, Ax25Session> {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val session = Ax25Session(wire, scope, "N0CALL", "BBS-1")
@@ -77,7 +89,7 @@ class BbsTerminalTest {
         terminal.start()
         assertTrue(session.connect(500))
         // the peer releases the link instead of answering
-        wire.incoming.trySend(dev.lodestone.companion.session.Kiss.encode(0, byteArrayOf(0xFF.toByte())))
+        wire.incoming.trySend(control(0x43))
         advanceUntilIdle()
         assertTrue(
             terminal.transcript.value.any { it.contains("release") || it.contains("ended") },

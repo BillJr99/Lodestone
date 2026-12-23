@@ -81,6 +81,14 @@ class Ax25Session(
      */
     val events = MutableSharedFlow<LinkEvent>(extraBufferCapacity = 16)
 
+    /**
+     * Publish one link event to [events]. Called outside [stateLock]: a collector that
+     * immediately calls back into the session would otherwise deadlock.
+     */
+    private fun emitEvent(event: LinkEvent) {
+        events.tryEmit(event)
+    }
+
     /** Guards mutable link state shared between caller methods and the reader loop. */
     private val stateLock = Any()
 
@@ -134,6 +142,7 @@ class Ax25Session(
                         current
                     }
                     activeReader?.cancel()
+                    emitEvent(LinkEvent("timeout"))
                     return false
                 }
                 delay(20)
@@ -175,6 +184,7 @@ class Ax25Session(
         }
         sendControl(DISC)
         activeReader?.cancel()
+        if (current != null) emitEvent(LinkEvent("local release"))
     }
 
     /** True while a session is open. */
@@ -222,6 +232,7 @@ class Ax25Session(
                                 state.value = Ax25State.Disconnected
                                 reader = null
                                 disconnected = true
+                                emitEvent(LinkEvent("timeout"))
                             } else {
                                 // Give up on this I frame and release the window, so a
                                 // later send() is not permanently blocked.
@@ -288,18 +299,26 @@ class Ax25Session(
                 if (shouldAnswer) sendResponse(UA, finalBit)
             }
             // UA, with or without the final bit echoing our poll (0x73).
-            0x63, 0x73 -> synchronized(stateLock) {
-                if (running && attemptId == myAttempt && state.value == Ax25State.Connecting) {
-                    // conn.rs 6.3.5: only a UA with F completes a polled reset; a bare
-                    // UA is a stray reply to an earlier SABM.
-                    if (!handshakePolled || frame.control and POLL != 0) {
-                        // Clear handshake retry state before publishing Connected so a
-                        // synchronous StateFlow observer calling send() keeps its retry.
-                        clearHandshakeRetryLocked()
-                        handshakePolled = false
-                        state.value = Ax25State.Connected
+            0x63, 0x73 -> {
+                val connected = synchronized(stateLock) {
+                    if (running && attemptId == myAttempt && state.value == Ax25State.Connecting) {
+                        // conn.rs 6.3.5: only a UA with F completes a polled reset; a bare
+                        // UA is a stray reply to an earlier SABM.
+                        if (!handshakePolled || frame.control and POLL != 0) {
+                            // Clear handshake retry state before publishing Connected so a
+                            // synchronous StateFlow observer calling send() keeps its retry.
+                            clearHandshakeRetryLocked()
+                            handshakePolled = false
+                            state.value = Ax25State.Connected
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
                     }
                 }
+                if (connected) emitEvent(LinkEvent("connected", connected = true))
             }
             DISC -> {
                 val shouldAnswer = synchronized(stateLock) {
@@ -316,7 +335,10 @@ class Ax25Session(
                         true
                     }
                 }
-                if (shouldAnswer) sendResponse(UA, frame.control and POLL != 0)
+                if (shouldAnswer) {
+                    sendResponse(UA, frame.control and POLL != 0)
+                    emitEvent(LinkEvent("peer release"))
+                }
             }
             else -> handleInfoOrAck(frame, myAttempt)
         }

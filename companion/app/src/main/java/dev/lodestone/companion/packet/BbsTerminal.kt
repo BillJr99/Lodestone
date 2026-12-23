@@ -3,7 +3,9 @@ package dev.lodestone.companion.packet
 import dev.lodestone.companion.session.Ax25Session
 import dev.lodestone.companion.session.LinkEvent
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
