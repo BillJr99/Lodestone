@@ -242,6 +242,13 @@ class GeneralSettings(val record: ByteArray) {
     val theme: Int get() = record[THEME_AT].toInt() and 0xFF
     val bluetooth: Boolean get() = record[BT_AT].toInt() != 0
     val sameAlerts: Boolean get() = record[SAME_AT].toInt() != 0
+    val fmStep: Int get() = if (fmFieldsPresent) record[FM_STEP_AT].toInt() and 0xFF else -1
+    val fmAgc: Int get() = if (fmFieldsPresent) record[FM_AGC_AT].toInt() and 0xFF else -1
+    val fmMonitor: Boolean get() = fmFieldsPresent && record[FM_MONITOR_AT].toInt() != 0
+    /** The FM broadcast block starts at byte 93; a short record from an older radio has none. */
+    val fmFieldsPresent: Boolean get() = record.size > FM_SLEEP_AT
+
+    val fmSleep: Int get() = if (fmFieldsPresent) record[FM_SLEEP_AT].toInt() and 0xFF else -1
 
     fun regionName(): String = if (region in 1..8) REGIONS[region - 1] else "Not set"
 
@@ -275,6 +282,10 @@ class GeneralSettings(val record: ByteArray) {
     }
 
     private fun withByte(at: Int, v: Int): GeneralSettings {
+        if (record.size <= at) {
+            // Nothing to write into a short record from an older radio.
+            return this
+        }
         val next = record.copyOf()
         next[at] = v.toByte()
         return GeneralSettings(next)
@@ -290,6 +301,10 @@ class GeneralSettings(val record: ByteArray) {
     fun withTheme(v: Int) = withByte(THEME_AT, v)
     fun withBluetooth(on: Boolean) = withFlag(BT_AT, on)
     fun withSameAlerts(on: Boolean) = withFlag(SAME_AT, on)
+    fun withFmStep(v: Int) = withByte(FM_STEP_AT, v)
+    fun withFmAgc(v: Int) = withByte(FM_AGC_AT, v)
+    fun withFmMonitor(on: Boolean) = withFlag(FM_MONITOR_AT, on)
+    fun withFmSleep(v: Int) = withByte(FM_SLEEP_AT, v)
 
     companion object {
         const val CALL_AT = 0
@@ -303,6 +318,10 @@ class GeneralSettings(val record: ByteArray) {
         const val THEME_AT = 79
         const val BT_AT = 89
         const val SAME_AT = 90
+        const val FM_STEP_AT = 93
+        const val FM_AGC_AT = 94
+        const val FM_MONITOR_AT = 95
+        const val FM_SLEEP_AT = 392
         /** The first byte this class does not decode (home_ch ends here; xb follows). */
         const val MIN_LEN = 99
 
@@ -327,6 +346,12 @@ class GeneralSettings(val record: ByteArray) {
         val CLOCKS = listOf("24 h", "12 h")
         val UNITS = listOf("Metric", "Imperial", "Nautical")
         val LAYOUTS = listOf("Watch", "Single + scope", "Watch + activity")
+        /** FM_STEPS in crates/ferrite-app/src/settings.rs (0 2 5 1), the step's names. */
+        val FM_STEPS = listOf("50 kHz", "100 kHz", "200 kHz")
+        /** 0 2 5 2: 0 is Auto, 1-10 a fixed gain, as agc_text() names them. */
+        val FM_AGC = listOf("Auto") + (1..10).map { "Fixed $it" }
+        /** SLEEP_TIMES in crates/ferrite-app/src/settings.rs (0 2 5 4), in minutes. */
+        val FM_SLEEP = listOf("Off", "15 min", "30 min", "45 min", "60 min", "90 min", "120 min")
         val THEMES = listOf(
             "Dark", "Daylight", "Night red", "Cyberpunk", "Green phosphor",
             "Amber", "Oldtimer", "Green LCD", "Custom",

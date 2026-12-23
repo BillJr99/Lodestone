@@ -38,7 +38,9 @@ impl Radio {
         self.seek_cancel(); // HF-31: a retune or off ends a seek
         if !on {
             self.ssb_load_failed = false;
-            if self.hf.take().is_some_and(|h| h.si) {
+            let was_si = self.hf.as_ref().is_some_and(|h| h.si);
+            self.hf.take();
+            if radio_chip::hf_off_powers_down(was_si) {
                 let _ = self.broadcast(BroadcastCmd::Off).await;
             }
             self.tuned = [None; 2];
@@ -53,6 +55,12 @@ impl Radio {
         // HF-10.1 (decision 446): SSB and CW stay on the SI4732 to 30 MHz (chip 1 has no SSB), an experiment past 18
         let si = freq < mhz(18) || matches!(mode, MODE_USB | MODE_LSB | MODE_CW) && freq < mhz(30);
         let was = self.hf.replace(HfOn { freq, mode, si });
+        if si && matches!(mode, MODE_USB | MODE_LSB | MODE_CW) && self.si.mode() != Some(SiMode::Ssb) {
+            // HF-3, HF-19: a load is coming (the power-up, the patch, the crystal's wait): its progress at 0 now, so
+            // the screen shows the load through the power-up, not the tuned screen until the first records go
+            self.live.mode = ModeLive::Hf { freq, rssi: -127, snr: 0, si4732: true, loading: 0 };
+            LIVE.sender().send(self.live);
+        }
         for n in 0..2u8 {
             if !(n == 1 && !si) {
                 self.tune_chip(n, None).await;
@@ -96,6 +104,13 @@ impl Radio {
             if was.is_some_and(|h| h.si) {
                 let _ = self.broadcast(BroadcastCmd::Off).await;
             }
+            if radio_chip::hf_retune_after_mode_change(
+                was.is_some_and(|h| h.si),
+                was.map(|h| h.mode).unwrap_or(0),
+                mode,
+            ) {
+                self.tuned[1] = None;
+            }
             self.tune_chip(1, Some((HF_SLOT, freq))).await;
             self.chip(1).af_out(AfOut::Normal);
             self.speaker(!self.muted, if !self.muted { Why::Hf } else { Why::Off });
@@ -114,7 +129,7 @@ impl Radio {
         let r = self.si_ssb_for(freq, mode).await;
         if r.is_err() {
             self.ssb_at = None;
-            let _ = self.si.power_down(&mut BusyDelay);
+            let _ = super::si_reset(&mut self.si);
         }
         r
     }
