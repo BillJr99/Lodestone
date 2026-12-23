@@ -71,14 +71,15 @@ class RttyControllerReviewTest {
         return out
     }
 
-    @Test fun theControllerRebuildsOnlyWhenReverseChanges() {
+    @Test fun everyListenGetsItsOwnDecoder() {
+        // A listen must not reuse the previous one's decoder: shift state, correlator
+        // phase and bit clock all have to start clean.
         val holder = booleanArrayOf(false)
         val controller = RttyController({ SilentSource() }, reverse = { holder[0] })
         val first = controller.decoderForListen()
-        assertEquals("an unchanged reverse keeps the decoder", first, controller.decoderForListen())
+        assertNotEquals("an unchanged reverse still builds a fresh decoder", first, controller.decoderForListen())
         holder[0] = true
         assertNotEquals(first, controller.decoderForListen())
-        assertEquals(controller.decoderForListen(), controller.decoderForListen())
     }
 
     @Test fun aToggleDuringAListenTakesEffectAtTheNextStart() {
