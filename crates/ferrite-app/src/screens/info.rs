@@ -348,32 +348,25 @@ pub(crate) fn note_text(p: Page, n: Note) -> crate::text::Text {
 
 /// Pages that are a message, not rows: heading, text lines, colour.
 /// `busy`: raw SPI writes are coming over the link (DISP-30's transfer), the update being written (UPD-16.1).
-pub(crate) fn message(p: Page, dev: &Device, busy: bool, b: &mut Buf<40>) -> Option<(&'static str, &'static str, u16)> {
-    Some(match p {
-        Page::SsbConfirm => (
-            "Unknown SSB patch",
-            "The patch in flash doesn't match a known stock version. Use it for USB, LSB and CW? You can change this in MENU 0 9 6.",
-            AMBER,
-        ),
-        Page::PowerOff => ("Saving...", "Finishing writes, then off.", TEXT),
+///
+/// The bodies are resident text ([`crate::text::txtr!`]), read into `body`, so they leave the image. `b` is the
+/// middle line: the battery voltage, or the part being written.
+pub(crate) fn message(p: Page, dev: &Device, busy: bool, b: &mut Buf<40>, body: &mut Buf<200>) -> Option<(&'static str, u16)> {
+    if p == Page::EmptyBattery {
+        volts(b, dev.battery_mv);
+    }
+    let (head, text, c) = match p {
+        Page::SsbConfirm => ("Unknown SSB patch", txtr!("The patch in flash doesn't match a known stock version. Use it for USB, LSB and CW? You can change this in MENU 0 9 6."), AMBER),
+        Page::PowerOff => ("Saving...", txtr!("Finishing writes, then off."), TEXT),
         // UPD-16.1: while Console (or flash.py) writes the radio's flash, say so, with a moving bar
-        Page::FinishUpdate if busy => (
-            "Updating...",
-            "Writing the update to the radio's flash. Keep the cable in; the radio restarts when it's done.",
-            BLUE,
-        ),
+        Page::FinishUpdate if busy => ("Updating...", txtr!("Writing the update to the radio's flash. Keep the cable in; the radio restarts when it's done."), BLUE),
         // UPD-16: nothing is lost; the radio works, but saves nothing until Console has moved the data
-        Page::FinishUpdate => (
-            "Finish the update",
-            "Your channels and settings are waiting in the old layout. Connect the cable and open the web app to finish the update. Until then nothing is saved.",
-            AMBER,
-        ),
-        Page::EmptyBattery => {
-            volts(b, dev.battery_mv);
-            ("Battery empty", "Switching off safely.", RED)
-        }
+        Page::FinishUpdate => ("Finish the update", txtr!("Your channels and settings are waiting in the old layout. Connect the cable and open the web app to finish the update. Until then nothing is saved."), AMBER),
+        Page::EmptyBattery => ("Battery empty", txtr!("Switching off safely."), RED),
         _ => return None,
-    })
+    };
+    body.set(text.read().as_bytes());
+    Some((head, c))
 }
 
 impl View for Info {
@@ -429,13 +422,14 @@ impl View for Info {
             return help::render(app, lcd, h);
         }
         let mut b = Buf::<40>::new();
+        let mut body = Buf::<200>::new();
         let busy = app.transferring();
-        if let Some((head, text, c)) = message(self.page, cx.dev, busy, &mut b) {
+        if let Some((head, c)) = message(self.page, cx.dev, busy, &mut b, &mut body) {
             // UPD-16.2: which part, and whether it is being written or read back (each part's bar runs twice)
             if let (Page::FinishUpdate, true, (i, n @ 1..)) = (self.page, busy, app.update_part) {
                 let _ = uwrite!(b, "Part {} of {}: {}", i, n, if app.update_checking { "checking" } else { "writing" });
             }
-            app.message(lcd, head.as_bytes(), b.as_bytes(), text.as_bytes(), c);
+            app.message(lcd, head.as_bytes(), b.as_bytes(), body.as_bytes(), c);
             if self.page == Page::PowerOff || self.page == Page::FinishUpdate && busy {
                 // A bar that moves while writes finish (PWR-17) or the update is written (UPD-16.1).
                 let pct = ((app.now / 40) % 100) as u8;

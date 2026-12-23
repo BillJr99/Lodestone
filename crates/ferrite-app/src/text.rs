@@ -258,15 +258,18 @@ fn recovery_and_menu_directions_survive_a_missing_pack() {
     use crate::screens::{help, info::{self, Page}};
     let _down = PackDown::new();
     let dev = ferrite_core::msg::Device::default();
-    let mut b = ferrite_ui::text::Buf::new();
-    for (page, busy, body) in [
+    let mut b = ferrite_ui::text::Buf::<40>::new();
+    let mut body = ferrite_ui::text::Buf::<200>::new();
+    for (page, busy, want) in [
         (Page::PowerOff, false, "Finishing writes, then off."),
         (Page::EmptyBattery, false, "Switching off safely."),
         (Page::SsbConfirm, false, "The patch in flash doesn't match a known stock version. Use it for USB, LSB and CW? You can change this in MENU 0 9 6."),
         (Page::FinishUpdate, true, "Writing the update to the radio's flash. Keep the cable in; the radio restarts when it's done."),
         (Page::FinishUpdate, false, "Your channels and settings are waiting in the old layout. Connect the cable and open the web app to finish the update. Until then nothing is saved."),
     ] {
-        assert_eq!(info::message(page, &dev, busy, &mut b).unwrap().1, body);
+        // The message bodies are resident, so they read the same with the text pack down.
+        info::message(page, &dev, busy, &mut b, &mut body).unwrap();
+        assert_eq!(body.as_bytes(), want.as_bytes());
     }
     let menu = help::rows_in(help::MENU_NOS).map(|r| r.parts().1);
     assert!(menu.eq(["SSTV capture", "Channels", "Zones", "FM broadcast", "Band scope", "Frequency counter",

@@ -669,12 +669,13 @@ fn body<S: ChannelStore>(app: &App, cx: &Cx<S>, d: &mut Desc) {
         Screen::Link(l) if l.page == link::LinkPage::Status => table(app, cx, &link::STATUS, None, d),
         Screen::Info(i) => {
             let mut b = Buf::<40>::new();
-            if let Some((head, text, _)) = info::message(i.page, cx.dev, app.transferring(), &mut b) {
+            let mut body = Buf::<200>::new();
+            if let Some((head, _)) = info::message(i.page, cx.dev, app.transferring(), &mut b, &mut body) {
                 if let Some(l) = d.ln() {
                     push_text(l, txtr!("message "));
                     q(l, head.as_bytes());
                     sq(l, b.as_bytes());
-                    sq(l, text.as_bytes());
+                    sq(l, body.as_bytes());
                 }
             } else if !matches!(i.page, info::Page::Help(_)) {
                 let p = info::def(i.page);
