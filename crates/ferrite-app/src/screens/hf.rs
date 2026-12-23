@@ -165,7 +165,7 @@ fn band_strip(lcd: &mut impl Panel, band: Option<usize>, marker: i32) {
     // down to the meter (y 158), so nothing of the mode row (HF-12) is left between them
     ferrite_ui::canvas::banded(lcd, 0, 118, 240, 40, BG, |lcd| {
         let Some(b) = band else {
-            lcd.text4(12, 136, b"Between bands", &UI_12, DIM, BG);
+            lcd.text4(12, 136, crate::text::load(txt!("Between bands")).as_bytes(), &UI_12, DIM, BG);
             return;
         };
         let (name, lo, hi, _, _) = BANDS[b];
@@ -200,9 +200,9 @@ fn patch_box(lcd: &mut impl Panel) {
     ferrite_ui::canvas::banded(lcd, 0, 120, 240, 62, BG, |lcd| {
         lcd.fill_r(8, 121, 224, 59, 4, BLUE);
         lcd.fill_r(9, 122, 222, 57, 4, SURFACE);
-        lcd.text4(16, 140, b"Loading SSB patch", &UI_15B, TEXT, SURFACE);
+        lcd.text4(16, 140, crate::text::load(txt!("Loading SSB patch")).as_bytes(), &UI_15B, TEXT, SURFACE);
         lcd.fill_r(16, 154, 208, 8, 3, LINE);
-        lcd.text4(16, 174, b"For USB, LSB and CW", &UI_12, SUB, SURFACE);
+        lcd.text4(16, 174, crate::text::load(txt!("For USB, LSB and CW")).as_bytes(), &UI_12, SUB, SURFACE);
     });
 }
 
@@ -414,9 +414,9 @@ pub fn recall(app: &mut App, c: &crate::chan::Channel) {
     }
     let mut l = Buf::<32>::new();
     crate::slot::chan_label(c.num, &mut l);
-    l.push(b" ");
+    l.push(crate::text::load(txt!(" ")).as_bytes());
     l.push(c.name());
-    app.show_toast(b"HF mode", l.as_bytes(), false);
+    app.show_toast(crate::text::load(txt!("HF mode")).as_bytes(),  l.as_bytes(),  false);
 }
 
 /// In HF mode now (the status bar).
@@ -427,7 +427,7 @@ pub(crate) fn in_hf(app: &App) -> bool {
 /// MENU 0 3 3 (HF-1): HF mode starts, everything else pauses; refused while transmitting or repeating (HF-2).
 pub fn open(app: &mut App) -> Screen {
     if app.radio.keyed.is_some() || app.radio.mode == Mode::Xb {
-        app.show_toast(b"HF mode", if app.radio.mode == Mode::Xb { b"stop the repeater first" } else { b"not while transmitting" }, false);
+        app.show_toast(crate::text::load(txt!("HF mode")).as_bytes(),  crate::text::load(if app.radio.mode == Mode::Xb { txt!("stop the repeater first") } else { txt!("not while transmitting") }).as_bytes(),  false);
         return app.screen;
     }
     Screen::Hf(Hf::new()) // MODE-2: the reconciler starts HF mode
@@ -476,7 +476,7 @@ const SEEK_MS: u32 = 17_000;
 fn seek(app: &mut App, up: bool) {
     let h = app.set.hf;
     if h.mode != AM || h.freq >= CHIP1_FROM {
-        return app.show_toast(b"Seek", b"AM below 18 MHz only", false);
+        return app.show_toast(crate::text::load(txt!("Seek")).as_bytes(), crate::text::load(txt!("AM below 18 MHz only")).as_bytes(),  false);
     }
     app.radio.hf_seeking = true;
     app.radio.hf_tuned_at = app.now;
@@ -534,7 +534,7 @@ fn tune_vfo(app: &mut App, f: Freq10, mode: Option<u8>, rest: Option<(u8, u8, i1
     }
     // HF-10.1: going into SSB past 18 MHz says it's an experiment, once each way in
     if h.ssb_high() && !was_high {
-        app.show_toast(b"Experimental", b"please report", false);
+        app.show_toast(crate::text::load(txt!("Experimental")).as_bytes(), crate::text::load(txt!("please report")).as_bytes(),  false);
     }
     if app.radio.mode == Mode::Hf {
         send(app); // MODE-2: stopped, the start takes the new frequency
@@ -672,10 +672,10 @@ impl Hf {
             }
             let n = self.n as usize;
             let int = if self.point > 0 { n + 1 - self.point as usize } else { n };
-            ent.push(b"Go to ");
+            ent.push(crate::text::load(txt!("Go to ")).as_bytes());
             ent.push(&digits[..int]);
             if self.point > 0 {
-                ent.push(b".");
+                ent.push(crate::text::load(txt!(".")).as_bytes());
                 ent.push(&digits[int..n]);
             }
             ent.push(if self.point > 0 { b" MHz" } else { b" kHz" });
@@ -741,8 +741,8 @@ impl View for Hf {
         true
     }
 
-    fn name(self) -> &'static str {
-        "HF mode"
+    fn name(self) -> crate::text::Txt {
+        txt!("HF mode")
     }
 
     fn mockup(self) -> Option<&'static str> {
@@ -808,7 +808,7 @@ impl View for Hf {
                 (Key::Menu, Short) | (Key::Star, Short) if e.key == Key::Menu || self.point > 1 => {
                     match self.typed(app.radio.hf_entry) {
                         Some(f) => tune_to(app, f, None),
-                        None => app.show_toast(b"HF mode", b"0.15 to 64 MHz", false),
+                        None => app.show_toast(crate::text::load(txt!("HF mode")).as_bytes(), crate::text::load(txt!("0.15 to 64 MHz")).as_bytes(),  false),
                     }
                     Hf { n: 0, point: 0, ..self }.put(app);
                 }
@@ -871,7 +871,7 @@ impl View for Hf {
                 app.screen = Screen::Save(super::save::Save::hf());
             }
             // HF-13; hold V/M too (KEY-23: no zones in HF mode)
-            (Key::Slot | Key::VfoMem, Short) | (Key::VfoMem, Long) => app.show_toast(b"Not in HF mode", b"BACK leaves", false),
+            (Key::Slot | Key::VfoMem, Short) | (Key::VfoMem, Long) => app.show_toast(crate::text::load(txt!("Not in HF mode")).as_bytes(), crate::text::load(txt!("BACK leaves")).as_bytes(),  false),
             (Key::Exit, Short) => app.back(), // HF-4: BACK leaves HF mode, one level back
             _ => {}
         }
@@ -1053,10 +1053,10 @@ impl View for Hf {
         let mut rec = Buf::<40>::new();
         for (f, m) in recent(&h).filter(|&(f, _)| f != h.freq).take(2) {
             if !rec.is_empty() {
-                rec.push(" \u{b7} ".as_bytes());
+                rec.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
             }
             rec.push(crate::slot::mhz3(f).as_bytes());
-            rec.push(b" ");
+            rec.push(crate::text::load(txt!(" ")).as_bytes());
             rec.push(mode_name(m).as_bytes());
         }
         let failed = status == HF_SSB_FAILED; // HF-19: in the recent list's place; a tune tries the load again

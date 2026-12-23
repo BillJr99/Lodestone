@@ -51,9 +51,9 @@ impl Page {
     }
 
     /// The page's name: its heading and the status bar's.
-    pub(crate) fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> crate::text::Txt {
         match self {
-            Page::Aprs => "APRS",
+            Page::Aprs => txt!("APRS"),
         }
     }
 
@@ -80,7 +80,7 @@ impl QGrid {
     pub(crate) fn help(self, app: &App) -> (Buf<20>, groups::Help) {
         let (_, p) = self.at();
         let mut path = Buf::<20>::new();
-        path.push(b"MENU 0");
+        path.push(crate::text::load(txt!("MENU 0")).as_bytes());
         for x in p {
             let _ = uwrite!(path, " {}", x);
         }
@@ -125,12 +125,12 @@ impl View for QGrid {
         true
     }
 
-    fn name(self) -> &'static str {
-        "Quick page"
+    fn name(self) -> crate::text::Txt {
+        txt!("Quick page")
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(self.page.name().as_bytes());
+        b.set(crate::text::load(self.page.name()).as_bytes());
     }
 
     fn timeout(self) -> Option<u32> {
@@ -166,8 +166,8 @@ impl View for QGrid {
         let page = self.page;
         app.page(lcd, page);
         if app.dirty(R_TOP, Mix::new().h(&(page as u8)).get()) {
-            w::field(lcd, 8, 224, 22, 50, 42, page.name().as_bytes(), const { &w::st(&UI_15B, TEXT, BG, Align::Left) });
-            w::field(lcd, 120, 112, 26, 46, 42, b"Quick settings", const { &w::st(&UI_12, SUB, BG, Align::Right) });
+            w::field(lcd, 8, 224, 22, 50, 42, crate::text::load(page.name()).as_bytes(), const { &w::st(&UI_15B, TEXT, BG, Align::Left) });
+            w::field(lcd, 120, 112, 26, 46, 42, crate::text::load(txt!("Quick settings")).as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Right) });
         }
         for (i, (label, p)) in page.cells().iter().enumerate() {
             let (v, _, grey) = QGrid::value(app, cx.dev, p);

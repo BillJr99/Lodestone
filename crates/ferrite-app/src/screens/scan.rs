@@ -139,16 +139,16 @@ fn preset_skip(app: &mut App, s: u8, i: u8, f: ferrite_core::freq::Freq10, store
     let d = store.data();
     let Some(p) = d.preset(i) else { return };
     if p.skips as usize >= ferrite_core::link::PRESET_SKIPS_MAX {
-        return app.show_toast(b"Skip list full", b"48 per preset", false);
+        return app.show_toast(crate::text::load(txt!("Skip list full")).as_bytes(), crate::text::load(txt!("48 per preset")).as_bytes(),  false);
     }
     let mut fs = [0; SKIP_CHUNK];
     fs[0] = f;
     if !d.request(Op::PresetSkips { preset: i, at: p.skips, count: p.skips + 1, f: fs }) {
-        return app.show_toast(b"Not saved", b"try again", false);
+        return app.show_toast(crate::text::load(txt!("Not saved")).as_bytes(), crate::text::load(txt!("try again")).as_bytes(),  false);
     }
     app.out.push(RadioCmd::ScanRangeSet { slot: s, what: RANGE_SKIP, f });
     app.out.push(RadioCmd::ScanSkip { slot: s });
-    app.show_toast(b"Skipped", crate::slot::mhz3(f).as_bytes(), false);
+    app.show_toast(crate::text::load(txt!("Skipped")).as_bytes(),  crate::slot::mhz3(f).as_bytes(),  false);
 }
 
 /// SCAN-27: skips sent each tick while a preset scan waits to start.
@@ -190,7 +190,7 @@ fn hit_chan_name(app: &App, slot: u8, f: u32, store: &impl ChannelStore) -> Buf<
 pub fn span(s: u32, b: &mut Buf<16>) {
     b.clear();
     if s == 0 {
-        b.set(b"<1 s");
+        b.set(crate::text::load(txt!("<1 s")).as_bytes());
     } else if s < 60 {
         let _ = uwrite!(b, "{} s", s);
     } else {
@@ -212,10 +212,10 @@ fn list_key(s: Scan, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
                 if chan {
                     let sl = *app.slot(s.slot);
                     let name = sl.ch.map_or(Buf::<16>::new(), |c| Buf::from(c.name()));
-                    app.show_toast(b"Channel", name.as_bytes(), false);
+                    app.show_toast(crate::text::load(txt!("Channel")).as_bytes(),  name.as_bytes(),  false);
                 } else {
                     let fq = w::freq3(app.slot(s.slot).freq());
-                    app.show_toast(b"VFO set", fq.as_bytes(), false);
+                    app.show_toast(crate::text::load(txt!("VFO set")).as_bytes(),  fq.as_bytes(),  false);
                 }
             }
         }
@@ -232,8 +232,8 @@ fn list_key(s: Scan, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
 }
 
 impl View for Scan {
-    fn name(self) -> &'static str {
-        "Scan"
+    fn name(self) -> crate::text::Txt {
+        txt!("Scan")
     }
 
     fn own_arrows(self) -> bool {
@@ -248,7 +248,7 @@ impl View for Scan {
         match (e.key, e.press) {
             (Key::Menu, Press::Short) => {
                 if listed(app) == 0 {
-                    return app.show_toast(b"No hits yet", b"", false);
+                    return app.show_toast(crate::text::load(txt!("No hits yet")).as_bytes(),  b"",  false);
                 }
                 app.screen = crate::Screen::Scan(Scan { list: true, sel: 0, ..self });
             }
@@ -321,8 +321,8 @@ impl View for Scan {
             }
         }
         let mut head = Buf::<32>::new();
-        head.push(b"SCAN");
-        head.push(" \u{b7} ".as_bytes());
+        head.push(crate::text::load(txt!("SCAN")).as_bytes());
+        head.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
         head.push(band_name(lv.freq).as_bytes());
         if app.dirty(2, Mix::new().h(&head).h(&s).get()) {
             w::badge(lcd, 14, y + 8, s, true, SURFACE);
@@ -346,7 +346,7 @@ impl View for Scan {
         if sl.on_channel() {
             if let Some(c) = channel_on(cx.store, sl.zone, lv.freq) {
                 chan_label(c.num, &mut name);
-                name.push(" \u{b7} ".as_bytes());
+                name.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
                 name.push(c.name());
             }
         }
@@ -361,7 +361,7 @@ impl View for Scan {
         let mut target = Buf::<28>::new();
         let mut pos = Buf::<28>::new();
         if sl.on_channel() {
-            target.push(b"Zone ");
+            target.push(crate::text::load(txt!("Zone ")).as_bytes());
             target.push(cx.store.zone_label(sl.zone, b"?", b"?").as_bytes());
             let z = app.radio.zones;
             if z != 0 {
@@ -375,11 +375,11 @@ impl View for Scan {
                 Some(i) => {
                     let _ = uwrite!(pos, "{} of {}", i + 1, n);
                 }
-                None => pos.set(b"-"),
+                None => pos.set(crate::text::load(txt!("-")).as_bytes()),
             }
         } else {
             let b = &BANDS[band_near(lv.freq)];
-            target.push(b"Band ");
+            target.push(crate::text::load(txt!("Band ")).as_bytes());
             target.push(b.name.as_bytes());
             let _ = uwrite!(pos, "{} to {} MHz", b.lo / 100_000, b.hi / 100_000);
         }
@@ -422,7 +422,7 @@ impl View for Scan {
                 span(hit.len_s(), &mut len);
                 sig = w::s_text(hit.rssi());
             } else if i == 0 {
-                what.set(b"None yet");
+                what.set(crate::text::load(txt!("None yet")).as_bytes());
             }
             let y = 232 + 18 * i as i32;
             // The age advances even when all of the hit's other columns stay the same.
@@ -460,7 +460,7 @@ fn hit_list(s: Scan, app: &mut App, lcd: &mut impl Panel, store: &impl ChannelSt
     let n = listed(app);
     let mut r = Buf::<16>::new();
     let _ = uwrite!(r, "{} of {}", n, super::activity::HIT_LIST);
-    app.list_head(lcd, b"Scan hits", r.as_bytes());
+    app.list_head(lcd, crate::text::load(txt!("Scan hits")).as_bytes(),  r.as_bytes());
     // 9 rows on the page, scrolled to keep the selection in view
     let top = s.sel.saturating_sub(8);
     for k in 0..9u8 {
@@ -477,10 +477,10 @@ fn hit_list(s: Scan, app: &mut App, lcd: &mut impl Panel, store: &impl ChannelSt
             span(h.len_s(), &mut l);
             let _ = uwrite!(v, "{}x  ", h.n);
             v.push(l.as_bytes());
-            v.push(b"  ");
+            v.push(crate::text::load(txt!("  ")).as_bytes());
             v.push(a.as_bytes());
         } else if i == 0 {
-            name.set(b"None yet");
+            name.set(crate::text::load(txt!("None yet")).as_bytes());
         }
         app.row1(lcd, k as usize, name.as_bytes(), v.as_bytes(), false, h.what != 0 && i == s.sel as usize, false);
     }
@@ -494,26 +494,26 @@ fn hit_list(s: Scan, app: &mut App, lcd: &mut impl Panel, store: &impl ChannelSt
 pub(crate) fn lasting_skip(app: &mut App, s: u8, store: &impl ChannelStore) {
     let f = app.scan_hit[s as usize];
     if f == 0 {
-        return app.show_toast(b"Nothing to skip", b"", false);
+        return app.show_toast(crate::text::load(txt!("Nothing to skip")).as_bytes(),  b"",  false);
     }
     let sl = *app.slot(s);
     if let Some((_, i)) = app.range_scan.filter(|r| r.0 == s && app.scan_mask & 1 << s != 0) {
         return preset_skip(app, s, i, f, store);
     }
     if !sl.on_channel() {
-        return app.show_toast(b"No skip list", b"* skips it once", false);
+        return app.show_toast(crate::text::load(txt!("No skip list")).as_bytes(), crate::text::load(txt!("* skips it once")).as_bytes(),  false);
     }
     let zones = core::iter::once(sl.zone).chain((0..10 as ZoneId).filter(|z| app.radio.zones & 1 << z != 0));
     let Some(mut c) = zones.filter_map(|z| channel_on(store, z, f)).next() else {
-        return app.show_toast(b"Nothing to skip", b"", false);
+        return app.show_toast(crate::text::load(txt!("Nothing to skip")).as_bytes(),  b"",  false);
     };
     c.flags |= FLAG_SKIP;
     app.put_channel(c);
     app.out.push(RadioCmd::ScanSkip { slot: s });
     let mut b = Buf::<32>::new();
     chan_label(c.num, &mut b);
-    b.push(b" skipped");
-    app.show_toast(b.as_bytes(), b"for every scan", false);
+    b.push(crate::text::load(txt!(" skipped")).as_bytes());
+    app.show_toast(b.as_bytes(), crate::text::load(txt!("for every scan")).as_bytes(),  false);
 }
 
 /// The zone's channel on this frequency, if any.
@@ -526,7 +526,7 @@ pub fn ago(ms: u32, b: &mut Buf<16>) {
     let s = ms / 1000;
     b.clear();
     if s == 0 {
-        b.set(b"now"); // "0 s" reads like a fault
+        b.set(crate::text::load(txt!("now")).as_bytes()); // "0 s" reads like a fault
     } else if s < 60 {
         let _ = uwrite!(b, "{} s", s);
     } else if s < 3600 {
@@ -541,8 +541,8 @@ pub fn ago(ms: u32, b: &mut Buf<16>) {
 pub(crate) fn skip(app: &mut App, s: u8) {
     if app.rx_mask & 1 << s != 0 || app.radio.hits[0].what != 0 && app.radio.hits[0].age_ms(app.now) < 6000 {
         app.out.push(RadioCmd::ScanSkip { slot: s });
-        app.show_toast(b"Skipped", b"for this scan", false);
+        app.show_toast(crate::text::load(txt!("Skipped")).as_bytes(), crate::text::load(txt!("for this scan")).as_bytes(),  false);
     } else {
-        app.show_toast(b"Nothing to skip", b"", false);
+        app.show_toast(crate::text::load(txt!("Nothing to skip")).as_bytes(),  b"",  false);
     }
 }

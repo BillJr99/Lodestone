@@ -947,6 +947,8 @@ Releases are published on the repository's GitHub releases page as `v<LODESTONE_
 
 The `.btf` is the firmware image for the stock bootloader. The `.ffw` is Ferrite's update file: the image plus the parts kept in the radio's external flash (text and other data). Flash the `.ffw`, not the bare `.btf`, which leaves those parts out. Check the files before use: `sha256sum -c SHA256SUMS` in the folder.
 
+The text part holds the longer explanations, such as the reasons a transmit is refused and the replies Link sends for a bad message. If the text part cannot be read, those explanations are blank, but the lock after a failed calibration check and the held-PTT refusal are kept in the firmware image and still say what is wrong and how to recover.
+
 Ferrite's own releases are signed with Ferrite's key. Lodestone does not have that key, so **Lodestone's images are unsigned**, and the flasher needs `--dev-unsigned` to take them. The firmware itself shows "Unofficial build" on its boot screen.
 
 ## Backing up your radio and the stock firmware
@@ -1109,6 +1111,8 @@ The screenshots in this manual come from `cargo sim`, which renders 240 by 320 p
 - Before a commit, the full list is in DEVELOPING.md ("Before a commit").
 
 ## The flash and RAM budget
+
+The radio reads display prompts from the text pack in SPI flash when it draws them. Install the matching `.ffw` update if the Checks page reports a missing pack. The menu numbers, calibration lock and power-on PTT warnings, update instructions and recovery messages remain in the radio firmware. The firmware stores common key names once. The hint bar and cable readback use the same labels, even when the pack is missing. Diagnostic messages also remain in the firmware.
 
 Measured in M0 on the unmodified base ([docs/lodestone/m0/BASELINE.md](docs/lodestone/m0/BASELINE.md)); every later milestone must fit inside it:
 

@@ -90,20 +90,20 @@ pub fn single(app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
     mode_chip(&cfg, &mut v[0]);
     card_tone(&cfg, &mut v[1]);
     if v[1].is_empty() {
-        v[1].set(b"None");
+        v[1].set(crate::text::load(txt!("None")).as_bytes());
     }
     v[2].set(super::transmit::power_name(app, a).as_bytes());
     let st = STEPS[cfg.step as usize % STEPS.len()].1;
     match st.strip_suffix(" kHz") {
         Some(k) => {
             v[3].set(k.as_bytes());
-            v[3].push(b"k");
+            v[3].push(crate::text::load(txt!("k")).as_bytes());
         }
         None => v[3].set(st.as_bytes()),
     }
     shift_text(&cfg, false, &mut v[4]);
     if v[4].is_empty() {
-        v[4].set(b"Simplex");
+        v[4].set(crate::text::load(txt!("Simplex")).as_bytes());
     }
     let mut sq = Buf::<16>::new();
     app.item_text(Item::Squelch, false, &mut sq);
@@ -235,7 +235,7 @@ pub fn single(app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
         let sl = app.slot(o);
         let mut t = Buf::<40>::new();
         t.push(w::freq3(app.label(o, app.shown_freq(o, live))).as_bytes());
-        t.push(" \u{b7} ".as_bytes());
+        t.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
         // APRS-15.3: the APRS slot is named for what holds it, never the channel C held before
         let holder = app.aprs_slot(o).then(|| app.aprs_holder()).flatten();
         match (holder, sl.ch.filter(|_| sl.on_channel())) {
@@ -293,7 +293,7 @@ pub fn activity(app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>)
         let mut stt = Buf::<24>::new();
         stt.set(state.as_bytes());
         if state == "RX" {
-            stt.push(b" ");
+            stt.push(crate::text::load(txt!(" ")).as_bytes());
             // SQL-12.3: 0 7 3 1 dBm shows the level as a number here too, the S-reading's place.
             if app.set.smeter_dbm {
                 stt.push(w::dbm_text(lv.rssi).as_bytes());
@@ -344,7 +344,7 @@ pub fn activity(app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>)
         if lv.scanning {
             cols[0].set(crate::slot::MODES[cfg.mode as usize % crate::slot::MODES.len()].as_bytes());
             if lv.hits > 0 && lv.last_hit != f {
-                cols[1].set(b"last ");
+                cols[1].set(crate::text::load(txt!("last ")).as_bytes());
                 let hn = app.hit_name(s, live, cx.store); // HOME-4.1: a channel scan's hit by name
                 if hn.is_empty() {
                     cols[1].push(w::freq3(lv.last_hit).as_bytes());
@@ -354,7 +354,7 @@ pub fn activity(app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>)
             }
         } else if super::home::card_kind(app, s) == 2 {
             // BCR-26: WFM, as much of the RDS text as fits, the stereo pilot
-            cols[0].set(b"WFM");
+            cols[0].set(crate::text::load(txt!("WFM")).as_bytes());
             if let ModeLive::Fm { ps, rt, stereo, .. } = live.mode {
                 if app.bcast_slot() == Some(s) && app.radio.fm_on {
                     cols[1].set(w::fit(crate::bcast::rds_text(&ps, &rt), &UI_12, 104));

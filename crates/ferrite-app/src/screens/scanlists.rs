@@ -82,11 +82,11 @@ impl View for ScanLists {
         true
     }
 
-    fn name(self) -> &'static str {
+    fn name(self) -> crate::text::Txt {
         match self.page {
-            Page::Presets => "Range presets",
-            Page::Edit(_) => "Range preset",
-            Page::Skips => "Skip list",
+            Page::Presets => txt!("Range presets"),
+            Page::Edit(_) => txt!("Range preset"),
+            Page::Skips => txt!("Skip list"),
         }
     }
 
@@ -128,7 +128,7 @@ impl View for ScanLists {
                     s.cur = Cursor { sel: n - 1, top: self.cur.top }.shown(n, ROWS2, &ALL);
                     s.page = Page::Edit(0);
                 } else {
-                    app.show_toast(b"16 presets", b"delete one first", false);
+                    app.show_toast(crate::text::load(txt!("16 presets")).as_bytes(), crate::text::load(txt!("delete one first")).as_bytes(),  false);
                 }
             }
             // MENU-23: the shared confirm asks.
@@ -177,7 +177,7 @@ impl View for ScanLists {
                 // the edge is set, not at scan time (decided Oct 7, 2026). The editor stays open.
                 if let Some(&e) = [mhz(18), mhz(64)].iter().find(|&&e| p.start < e && p.end > e) {
                     let head: &[u8] = if e == mhz(18) { b"Can't span 18 MHz" } else { b"Can't span 64 MHz" };
-                    return app.show_toast(head, b"one side only", false);
+                    return app.show_toast(head, crate::text::load(txt!("one side only")).as_bytes(),  false);
                 }
                 data.request(Op::Preset(i, p));
             }
@@ -204,12 +204,12 @@ impl View for ScanLists {
                 let n = data.presets() as u16;
                 let mut l = Buf::<24>::new();
                 let _ = uwrite!(l, "{} of {} presets", n, PRESETS_MAX);
-                app.list_head(lcd, l.as_bytes(), b"MENU 0 1 4");
+                app.list_head(lcd,  l.as_bytes(), crate::text::load(txt!("MENU 0 1 4")).as_bytes());
                 let rows = self.cur.rows(n, ROWS2, &ALL, |row, i| {
                     if let Some(p) = data.preset(i as u8) {
                         let (mut r, mut sub) = (Buf::<24>::new(), Buf::<40>::new());
                         range_text(&p, &mut r);
-                        r.push(b" MHz");
+                        r.push(crate::text::load(txt!(" MHz")).as_bytes());
                         let _ = uwrite!(sub, "{} \u{b7} {}{}", STEPS[p.step as usize % STEPS.len()].1, MODES[p.mode as usize % MODES.len()], if p.narrow { "" } else { " wide" });
                         let mut sk = Buf::<12>::new();
                         if p.skips > 0 {
@@ -222,16 +222,16 @@ impl View for ScanLists {
                 app.rows_end(lcd, rows, ROWS2, ROW2_H);
                 app.list_cue(lcd, self.cur, n, ROWS2, ROW2_H, rows, &ALL);
                 if n == 0 {
-                    app.empty(lcd, b"No range presets", b"# makes one");
+                    app.empty(lcd, crate::text::load(txt!("No range presets")).as_bytes(), crate::text::load(txt!("# makes one")).as_bytes());
                 }
             }
             Page::Edit(row) => {
                 let Some(p) = data.preset(self.cur.sel as u8) else {
-                    return app.empty(lcd, b"No such preset", b"MENU 0 1 4 lists them");
+                    return app.empty(lcd, crate::text::load(txt!("No such preset")).as_bytes(), crate::text::load(txt!("MENU 0 1 4 lists them")).as_bytes());
                 };
                 let mut r = Buf::<24>::new();
                 range_text(&p, &mut r);
-                r.push(b" MHz");
+                r.push(crate::text::load(txt!(" MHz")).as_bytes());
                 app.list_head(lcd, p.name.as_bytes(), r.as_bytes());
                 for (i, (label, _)) in ROWS.iter().enumerate() {
                     let mut v = Buf::<24>::new();
@@ -272,7 +272,7 @@ impl View for ScanLists {
                 let n = data.skips();
                 let mut l = Buf::<24>::new();
                 let _ = uwrite!(l, "{} skipped", n);
-                app.list_head(lcd, l.as_bytes(), b"this scan only");
+                app.list_head(lcd,  l.as_bytes(), crate::text::load(txt!("this scan only")).as_bytes());
                 let rows = self.cur.rows(n, ROWS2, &ALL, |row, i| {
                     if let Some(f) = data.skip(i) {
                         let mut t = Buf::<16>::new();
@@ -296,7 +296,7 @@ impl View for ScanLists {
                 app.rows_end(lcd, rows, ROWS2, ROW2_H);
                 app.list_cue(lcd, self.cur, n, ROWS2, ROW2_H, rows, &ALL);
                 if n == 0 {
-                    app.empty(lcd, b"Nothing skipped", b"* on a hit skips it this scan");
+                    app.empty(lcd, crate::text::load(txt!("Nothing skipped")).as_bytes(), crate::text::load(txt!("* on a hit skips it this scan")).as_bytes());
                 }
             }
         }

@@ -472,7 +472,7 @@ fn slot_key_opens_the_zone_editor() {
     assert_eq!(t.app.screen().name(), "Zone editor");
     assert_eq!(t.app.active, 0, "SLOT here doesn't change the active slot");
     t.tap(Key::Slot);
-    assert_eq!((t.app.screen().name(), t.zones().cur.sel), ("Zones", 0));
+    assert_eq!((crate::text::load(t.app.screen().name()).as_str(), t.zones().cur.sel), ("Zones", 0));
     t.tap(Key::Up);
     assert!(t.zones().on_nearby());
     t.tap(Key::Slot);

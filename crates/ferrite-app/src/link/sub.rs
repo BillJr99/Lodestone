@@ -546,32 +546,32 @@ pub(super) fn msg_send<S: ChannelStore>(app: &mut App, st: &S, dev: &Device, p: 
     if !r.is_empty() {
         return Status::BadArg;
     }
-    let invalid = |o: &mut Out, why: &str| {
-        o.put(why.as_bytes());
+    let invalid = |o: &mut Out, why: &[u8]| {
+        o.put(why);
         Status::Invalid
     };
     if !dev.tx_built {
-        return invalid(o, "receive-only build: no transmit");
+        return invalid(o, crate::text::load(txt!("receive-only build: no transmit")).as_bytes());
     }
     if app.ariss_active() {
-        return invalid(o, "ARISS listening on C");
+        return invalid(o, crate::text::load(txt!("ARISS listening on C")).as_bytes());
     }
     let d = st.data();
     if d.callsign().is_none() {
-        return invalid(o, "No callsign: MENU 0 8 6 1"); // APRS-8
+        return invalid(o, crate::text::load(txt!("No callsign: MENU 0 8 6 1")).as_bytes()); // APRS-8
     }
     if !d.callsign().is_some_and(|c| crate::data::ax25_call_ok(c.as_bytes())) {
-        return invalid(o, "Callsign over 6: APRS can't carry it"); // SETUP-13.1
+        return invalid(o, crate::text::load(txt!("Callsign over 6: APRS can't carry it")).as_bytes()); // SETUP-13.1
     }
     let mut call = Buf::<9>::new();
     for &c in to {
         call.push(&[c.to_ascii_uppercase()]);
     }
     if to.is_empty() || to.len() > 9 || !call.as_bytes().iter().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'-') {
-        return invalid(o, "to: 1-9 capitals, digits and -");
+        return invalid(o, crate::text::load(txt!("to: 1-9 capitals, digits and -")).as_bytes());
     }
     if text.is_empty() || text.len() > 67 || !text.iter().all(|&c| (0x20..0x7F).contains(&c) && !b"|~{".contains(&c)) {
-        return invalid(o, "message: 1-67 printable characters, no | ~ {");
+        return invalid(o, crate::text::load(txt!("message: 1-67 printable characters, no | ~ {")).as_bytes());
     }
     let keep = d.draft();
     let sent = d.request(Op::Draft(Draft { to: call, text: Buf::from(text) })) && d.request(Op::Send);
@@ -601,7 +601,7 @@ pub(super) fn msg_stop<S: ChannelStore>(st: &S, p: &[u8], o: &mut Out) -> Status
         Some(i) if d.request(Op::StopMessage(i)) => Status::Ok,
         Some(_) => Status::Busy,
         None => {
-            o.put(b"not being sent");
+            o.put(txtr!("not being sent").read().as_bytes());
             Status::Invalid
         }
     }
@@ -623,7 +623,7 @@ pub(super) fn msg_delete<S: ChannelStore>(st: &S, p: &[u8], o: &mut Out) -> Stat
         Some(i) if d.request(Op::DeleteMessage(i)) => Status::Ok,
         Some(_) => Status::Busy,
         None => {
-            o.put(b"no such message");
+            o.put(txtr!("no such message").read().as_bytes());
             Status::Invalid
         }
     }
@@ -655,15 +655,15 @@ pub(super) fn aprs_apply(app: &mut App, rec: &[u8], o: &mut Out) -> Status {
     if rec.len() != APRS_REC && rec.len() != APRS_FMT_AT && rec.len() != APRS_RETRIES_AT && rec.len() != APRS_TEXT_AT && rec.len() != APRS_REPLY_AT && rec.len() != APRS_V1 && rec.len() != APRS_V1 - 1 {
         return Status::BadArg;
     }
-    let invalid = |o: &mut Out, why: &str| {
-        o.put(why.as_bytes());
+    let invalid = |o: &mut Out, why: &[u8]| {
+        o.put(why);
         Status::Invalid
     };
     let mut custom = [0u8; CUSTOM_LEN];
     custom.copy_from_slice(&rec[8..8 + CUSTOM_LEN]);
     let n = custom.iter().position(|&b| b == 0).unwrap_or(CUSTOM_LEN);
     if custom[n..].iter().any(|&b| b != 0) || n > 0 && !path_ok(&custom[..n]) {
-        return invalid(o, "custom path: one or two entries like WIDE2-2");
+        return invalid(o, crate::text::load(txt!("custom path: one or two entries like WIDE2-2")).as_bytes());
     }
     let mut c = AprsCfg { f5k: u16::from_le_bytes([rec[0], rec[1]]), beacon: rec[2], power: rec[3], path: rec[4], digi: rec[5], after_voice: rec[6] == 1, custom, ssid: rec[7], fx25: rec.get(8 + CUSTOM_LEN).copied().unwrap_or(app.aprs_cfg().fx25), ..*app.aprs_cfg() };
     if rec.len() >= APRS_REPLY_AT {
@@ -676,28 +676,28 @@ pub(super) fn aprs_apply(app: &mut App, rec: &[u8], o: &mut Out) -> Status {
         let n = c.comment.iter().position(|&b| b == 0).unwrap_or(COMMENT_LEN);
         // As the menu and the terminal check them (APRS-6.1, APRS-47 - APRS-52, APRS-54).
         if c.sound as usize >= ferrite_core::tonegen::CHIMES.len() || c.symbol as usize >= crate::aprs::SYMBOLS.len() {
-            return invalid(o, "message sound or symbol out of range");
+            return invalid(o, crate::text::load(txt!("message sound or symbol out of range")).as_bytes());
         }
         if !(crate::aprs::TXDELAY_MIN..=crate::aprs::TXDELAY_MAX).contains(&c.txdelay) || c.tx_level > 2 {
-            return invalid(o, "TX delay: 10-100 (in 10 ms); Deviation: 0-2");
+            return invalid(o, crate::text::load(txt!("TX delay: 10-100 (in 10 ms); Deviation: 0-2")).as_bytes());
         }
         if c.comment[n..].iter().any(|&b| b != 0) || !c.comment[..n].iter().all(|&b| (b' '..=b'~').contains(&b)) {
-            return invalid(o, "comment: up to 40 characters");
+            return invalid(o, crate::text::load(txt!("comment: up to 40 characters")).as_bytes());
         }
         if c.ambiguity > 4 || c.mic_e as usize >= crate::aprs::MIC_E_NAMES.len() || last[2] > 1 {
-            return invalid(o, "ambiguity, Mic-E or telemetry out of range");
+            return invalid(o, crate::text::load(txt!("ambiguity, Mic-E or telemetry out of range")).as_bytes());
         }
     }
     // APRS-50.1: the beacon text rate, as 0 5 6 5 steps it
     if rec.len() >= APRS_FMT_AT {
         if rec[APRS_RETRIES_AT] > crate::aprs::RETRIES_DEFAULT {
-            return invalid(o, "message retries: 0-4");
+            return invalid(o, crate::text::load(txt!("message retries: 0-4")).as_bytes());
         }
         c.retries = rec[APRS_RETRIES_AT];
     }
     if rec.len() == APRS_REC {
         if rec[APRS_FMT_AT] > 2 {
-            return invalid(o, "position format: 0 uncompressed, 1 compressed, 2 Mic-E");
+            return invalid(o, crate::text::load(txt!("position format: 0 uncompressed, 1 compressed, 2 Mic-E")).as_bytes());
         }
         c.position_format = rec[APRS_FMT_AT];
     } else if c.mic_e != 0 {
@@ -706,7 +706,7 @@ pub(super) fn aprs_apply(app: &mut App, rec: &[u8], o: &mut Out) -> Status {
     }
     if rec.len() >= APRS_RETRIES_AT {
         if rec[APRS_TEXT_AT] > 3 {
-            return invalid(o, "text rate: 0-3 (all, every 2nd, 4th or 8th)");
+            return invalid(o, crate::text::load(txt!("text rate: 0-3 (all, every 2nd, 4th or 8th)")).as_bytes());
         }
         c.text_every = rec[APRS_TEXT_AT];
     }
@@ -719,13 +719,13 @@ pub(super) fn aprs_apply(app: &mut App, rec: &[u8], o: &mut Out) -> Status {
             t[n..].iter().all(|&b| b == 0) && t[..n].iter().all(|&b| ok(b))
         };
         if r[0] & !0x31 != 0 {
-            return invalid(o, "auto reply: on/off and a delay of 0-3");
+            return invalid(o, crate::text::load(txt!("auto reply: on/off and a delay of 0-3")).as_bytes());
         }
         if !field(to, &|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-' || b == b'*') {
-            return invalid(o, "auto reply to: capitals, digits, - and *, up to 9");
+            return invalid(o, crate::text::load(txt!("auto reply to: capitals, digits, - and *, up to 9")).as_bytes());
         }
         if !field(text, &|b| (b' '..=b'~').contains(&b)) {
-            return invalid(o, "auto reply: up to 45 printable characters");
+            return invalid(o, crate::text::load(txt!("auto reply: up to 45 printable characters")).as_bytes());
         }
         c.reply = r[0];
         c.reply_to.copy_from_slice(to);
@@ -737,43 +737,43 @@ pub(super) fn aprs_apply(app: &mut App, rec: &[u8], o: &mut Out) -> Status {
     if c.f5k != 0 {
         let f = c.f5k as u32 * 500;
         if !(F_MIN..=F_MAX).contains(&f) {
-            return invalid(o, "frequency: APRS takes 64-300 MHz");
+            return invalid(o, crate::text::load(txt!("frequency: APRS takes 64-300 MHz")).as_bytes());
         }
         if f == region_freq(app.set.region()) {
             c.f5k = 0; // the region's, kept as such (0 5 4)
         }
     }
     if c.beacon as usize & 0x7F >= BEACON_MODES {
-        return invalid(o, "beacon mode out of range");
+        return invalid(o, crate::text::load(txt!("beacon mode out of range")).as_bytes());
     }
     if c.power > 2 || rec[6] > 1 {
-        return invalid(o, "power or beacon after voice out of range");
+        return invalid(o, crate::text::load(txt!("power or beacon after voice out of range")).as_bytes());
     }
     if !c.path_ok(c.path) {
-        return invalid(o, "path: none, WIDE1-1, WIDE1-1,WIDE2-1, APRSAT, ARISS, or custom once set");
+        return invalid(o, crate::text::load(txt!("path: none, WIDE1-1, WIDE1-1,WIDE2-1, APRSAT, ARISS, or custom once set")).as_bytes());
     }
     if c.digi & !crate::aprs::DIGI_LEGACY != 0 || c.digi >> 4 & 7 > crate::aprs::DIGI_WAIT_MAX {
-        return invalid(o, "digipeater out of range");
+        return invalid(o, crate::text::load(txt!("digipeater out of range")).as_bytes());
     }
     // Position format compatibility: compressed cannot carry ambiguity; Mic-E needs a status.
     if c.position_format == 1 && c.ambiguity != 0 {
-        return invalid(o, "compressed format needs exact position (ambiguity 0)");
+        return invalid(o, crate::text::load(txt!("compressed format needs exact position (ambiguity 0)")).as_bytes());
     }
     if c.position_format == 2 && !(1..crate::aprs::MIC_E_NAMES.len() as u8).contains(&c.mic_e) {
-        return invalid(o, "Mic-E format needs a Mic-E status");
+        return invalid(o, crate::text::load(txt!("Mic-E format needs a Mic-E status")).as_bytes());
     }
     let old_digi = app.aprs_cfg().digi;
     if old_digi & crate::aprs::DIGI_EXTENDED != 0 {
         if c.digi != old_digi & crate::aprs::DIGI_LEGACY {
-            return invalid(o, "digipeater changed: use the dedicated record");
+            return invalid(o, crate::text::load(txt!("digipeater changed: use the dedicated record")).as_bytes());
         }
         c.digi = old_digi;
     }
     if c.ssid > 15 {
-        return invalid(o, "SSID: 0-15");
+        return invalid(o, crate::text::load(txt!("SSID: 0-15")).as_bytes());
     }
     if !crate::aprs::FX25_CHECKS.contains(&c.fx25) {
-        return invalid(o, "FX.25: 0 (off), 16, 32 or 64 check bytes");
+        return invalid(o, crate::text::load(txt!("FX.25: 0 (off), 16, 32 or 64 check bytes")).as_bytes());
     }
     let old = app.aprs_cfg();
     // Remote keys off: a record that turns a beacon, After voice or the digipeater on is refused whole.
@@ -801,16 +801,16 @@ pub(super) fn digi_apply(app: &mut App, rec: &[u8], o: &mut Out) -> Status {
     let [1, expected, desired] = rec else { return Status::BadArg };
     let mut cfg = *app.aprs_cfg();
     if cfg.digi != *expected {
-        o.put(b"digipeater settings changed: read them again");
+        o.put(txtr!("digipeater settings changed: read them again").read().as_bytes());
         return Status::Invalid;
     }
     if desired >> 4 & 7 > crate::aprs::DIGI_WAIT_MAX {
-        o.put(b"digipeater wait must be 0 to 5 seconds");
+        o.put(txtr!("digipeater wait must be 0 to 5 seconds").read().as_bytes());
         return Status::Invalid;
     }
     let next = crate::aprs::normalize_digi(*desired);
     if next & crate::aprs::DIGI_FULL != 0 && !app.full_digi_available() {
-        o.put(b"Full is unavailable in this build");
+        o.put(txtr!("Full is unavailable in this build").read().as_bytes());
         return Status::Refused;
     }
     if !app.set.remote_keys && digi_arms(cfg.digi, next) {

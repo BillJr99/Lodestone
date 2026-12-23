@@ -67,7 +67,7 @@ impl T {
         self.app.render(&mut self.fb, &LiveAll::default(), &dev, &self.s);
     }
 
-    fn name(&self) -> &'static str {
+    fn name(&self) -> crate::text::Txt {
         self.app.screen().name()
     }
 
@@ -124,7 +124,7 @@ fn menu_paths_reach_the_lists() {
         t.tap(Key::Digit(path[1]));
         assert_eq!(t.name(), name, "MENU 0 {path:?}");
         t.tap(Key::Exit);
-        assert!(t.name().starts_with("Settings") || t.name() == "Settings group", "{path:?}: BACK returns to the group, not {}", t.name());
+        assert!(crate::text::load(t.name()).as_str().starts_with("Settings") || t.name() == "Settings group", "{path:?}: BACK returns to the group, not {}", t.name());
     }
     // MENU 0 2 5 1: the broadcast's step (BCR-3; decision 352: 0 2 5 is its settings group, no screen)
     let mut t = T::new();
@@ -459,7 +459,7 @@ fn ptt_and_hold_back_from_every_list() {
         assert!(matches!(t.app.screen(), Screen::Home), "{d:?}: hold BACK goes home");
         t.open(d);
         t.app.key_down(Key::PTT, t.t, &t.s);
-        assert!(t.name().starts_with("Transmit"), "{d:?}: PTT transmits (or says why not) from any screen (KEY-7)");
+        assert!(crate::text::load(t.name()).as_str().starts_with("Transmit"), "{d:?}: PTT transmits (or says why not) from any screen (KEY-7)");
         t.app.key_up(Key::PTT, t.t + 100, &t.s);
     }
 }
@@ -730,7 +730,7 @@ fn cursor_edits_mid_text() {
         t.tap(Key::Left);
     }
     t.tap(Key::Exit);
-    assert_eq!((text(&t).as_str(), t.name()), ("Home 73mymy 5", "Compose message"));
+    assert_eq!((text(&t).as_str(), crate::text::load(t.name()).as_str()), ("Home 73mymy 5", "Compose message"));
 }
 
 /// TEXT-4: a short form follows its word; Q-codes go in in capitals.
@@ -870,7 +870,7 @@ fn quick_list_put_away() {
         t.tap(Key::Exit);
     }
     t.draw();
-    assert_eq!((text(&t).as_str(), t.name()), ("", "Compose message"));
+    assert_eq!((text(&t).as_str(), crate::text::load(t.name()).as_str()), ("", "Compose message"));
     assert!(hint_keys(&t).contains(&("1", "Mark")), "{:?}", hint_keys(&t));
 }
 
@@ -1693,7 +1693,7 @@ fn pause_toast_and_refusal_fixes_say_the_truth() {
     }
     assert_eq!(fix(&t.app, Refusal::Battery), None);
     t.app.settings_mut().set_region(Some(ferrite_core::txplan::Region::Us));
-    assert_eq!(fix(&t.app, Refusal::OutOfBand).map(|f| (f.0, f.1)), Some(("MENU 0 8 8 4", "Extend TX")));
+    assert_eq!(fix(&t.app, Refusal::OutOfBand).map(|f| (f.0, f.1)), Some((txt!("MENU 0 8 8 4"), txt!("Extend TX"))));
 }
 
 /// SCAN-17, SCAN-10: # on a range preset scan's hit adds the frequency to the preset's skipped list (kept, up to

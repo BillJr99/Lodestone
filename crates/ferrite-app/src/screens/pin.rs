@@ -155,19 +155,19 @@ impl Pin {
 
     fn submit(self, app: &mut App) {
         if self.n < MIN {
-            return app.show_toast(b"PIN", b"4 to 6 digits", false);
+            return app.show_toast(crate::text::load(txt!("PIN")).as_bytes(), crate::text::load(txt!("4 to 6 digits")).as_bytes(),  false);
         }
         if self.purpose >= AGAIN {
             // The second entry must match the first.
             let first = Pin { digits: self.first, n: self.first_n, ..self };
             if first.value() != self.value() || self.first_n != self.n {
                 Pin::set(self.purpose - AGAIN).put(app);
-                return app.show_toast(b"PINs differ", b"type it again", false);
+                return app.show_toast(crate::text::load(txt!("PINs differ")).as_bytes(), crate::text::load(txt!("type it again")).as_bytes(),  false);
             }
             let s = &mut app.set;
             (s.pin, s.pin_len, s.pin_mode) = (self.value(), self.n, self.purpose - AGAIN);
             app.back();
-            return app.show_toast(b"PIN set", b"", false);
+            return app.show_toast(crate::text::load(txt!("PIN set")).as_bytes(),  b"",  false);
         }
         if self.purpose >= SET && self.purpose != LEAVE {
             let again = Pin { digits: [0; 3], n: 0, purpose: self.purpose - SET + AGAIN, first: self.digits, first_n: self.n };
@@ -179,18 +179,18 @@ impl Pin {
                 UNLOCK => {
                     app.unlock();
                     app.back();
-                    app.show_toast(b"Keys unlocked", b"", false);
+                    app.show_toast(crate::text::load(txt!("Keys unlocked")).as_bytes(),  b"",  false);
                 }
                 OFF => {
                     app.set.pin_mode = 0;
                     app.back();
-                    app.show_toast(b"PIN lock off", b"", false);
+                    app.show_toast(crate::text::load(txt!("PIN lock off")).as_bytes(),  b"",  false);
                 }
                 CHANGE => Pin::set(app.set.pin_mode).put(app),
                 LEAVE => {
                     app.set.chan_only = false;
                     app.back();
-                    app.show_toast(b"Channel-only mode", b"off", false);
+                    app.show_toast(crate::text::load(txt!("Channel-only mode")).as_bytes(), crate::text::load(txt!("off")).as_bytes(),  false);
                 }
                 _ => {
                     app.screen = Screen::Home; // PIN-1.1: go_home keeps a power-on PIN up; this one is right
@@ -202,7 +202,7 @@ impl Pin {
         }
         app.pin_miss();
         Pin { n: 0, ..self }.put(app);
-        app.show_toast(b"Wrong PIN", b"", false);
+        app.show_toast(crate::text::load(txt!("Wrong PIN")).as_bytes(),  b"",  false);
     }
 }
 
@@ -258,9 +258,9 @@ impl App {
             return RemotePin::Ok;
         }
         if self.pin_miss() {
-            self.show_toast(b"PIN locked 30 s", b"Bluetooth", false);
+            self.show_toast(crate::text::load(txt!("PIN locked 30 s")).as_bytes(), crate::text::load(txt!("Bluetooth")).as_bytes(),  false);
         } else {
-            self.show_toast(b"Wrong PIN", b"Bluetooth", false);
+            self.show_toast(crate::text::load(txt!("Wrong PIN")).as_bytes(), crate::text::load(txt!("Bluetooth")).as_bytes(),  false);
         }
         RemotePin::Wrong
     }
@@ -316,7 +316,7 @@ impl App {
             }
         }
         self.go_home();
-        self.show_toast(b"Channel-only", b"hold # to leave", false);
+        self.show_toast(crate::text::load(txt!("Channel-only")).as_bytes(), crate::text::load(txt!("hold # to leave")).as_bytes(),  false);
     }
 
     /// PIN-5: hold # leaves channel-only mode (the PIN first when one is set); it isn't the key lock there.
@@ -326,14 +326,14 @@ impl App {
             self.screen = Screen::Pin(Pin::leave());
         } else {
             self.set.chan_only = false;
-            self.show_toast(b"Channel-only mode", b"off", false);
+            self.show_toast(crate::text::load(txt!("Channel-only mode")).as_bytes(), crate::text::load(txt!("off")).as_bytes(),  false);
         }
     }
 
     /// PIN-5: in channel-only mode this is refused, with a toast. True when refused.
     pub(crate) fn chan_only_refuse(&mut self) -> bool {
         if self.set.chan_only {
-            self.show_toast(b"Channel-only", b"hold # to leave", false);
+            self.show_toast(crate::text::load(txt!("Channel-only")).as_bytes(), crate::text::load(txt!("hold # to leave")).as_bytes(),  false);
         }
         self.set.chan_only
     }
@@ -349,12 +349,12 @@ impl View for Pin {
         true
     }
 
-    fn name(self) -> &'static str {
-        "PIN entry"
+    fn name(self) -> crate::text::Txt {
+        txt!("PIN entry")
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(b"PIN");
+        b.set(crate::text::load(txt!("PIN")).as_bytes());
     }
 
     /// At power on and at unlock every key is the PIN's (PIN-1; the keys are locked otherwise, KEY-16).

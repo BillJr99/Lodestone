@@ -87,7 +87,7 @@ fn range_edges() {
     t.app.screen = Screen::Entry(Entry::with_freq(EntryFor::Setting(FreqSet::RangeEnd(0)), f));
     t.tap(Key::Menu);
     assert_eq!(t.s.preset(0).unwrap().end, f);
-    assert_eq!(FreqSet::RangeStart(0).set_setting(&mut t.app, f), Err("Not a setting: a range edge is in the store"));
+    assert_eq!(FreqSet::RangeStart(0).set_setting(&mut t.app, f).unwrap_err().read().as_str(), "Not a setting: a range edge is in the store");
     // A start under 64 MHz with the end above: refused.
     t.app.open_screen(Screen::Entry(Entry::with_freq(EntryFor::Setting(FreqSet::RangeStart(0)), mhz(50))));
     t.tap(Key::Menu);

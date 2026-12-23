@@ -846,7 +846,7 @@ impl Session {
             Ok(Done::Dump) => Run::Dump(DumpPos::default()),
             Ok(Done::Debug(j)) => Run::Debug(j),
             Ok(Done::Load | Done::SatPaste) => {
-                o.put(b"load: not over the link; write the records, or load in the terminal");
+                o.put(txtr!("load: not over the link; write the records, or load in the terminal").read().as_bytes());
                 return Status::Invalid;
             }
             Err(m) => {
@@ -932,11 +932,11 @@ impl Session {
                 }
                 let want = ferrite_core::ssb::Patch { len, sha: sha.try_into().unwrap() };
                 if want.sha != ferrite_core::ssb::KNOWN_SHA256 {
-                    o.put(b"ssb: not the stock patch Lodestone knows");
+                    o.put(txtr!("ssb: not the stock patch Lodestone knows").read().as_bytes());
                     return Status::Invalid;
                 }
                 if d.layout_found() != 0 {
-                    o.put(b"ssb: finish the update in the web app first");
+                    o.put(txtr!("ssb: finish the update in the web app first").read().as_bytes());
                     return Status::Invalid;
                 }
                 if d.ssb() == Some(want) {
@@ -1282,7 +1282,7 @@ fn remote_ptt<S: ChannelStore>(app: &mut App, st: &S, by: u8, now: u32, p: &[u8]
     match res {
         Ok(()) => Status::Ok,
         Err(why) => {
-            o.put(why.as_bytes());
+            o.put(crate::text::load(why).as_bytes());
             Status::Invalid
         }
     }
@@ -1333,7 +1333,7 @@ fn slot<S: ChannelStore>(app: &mut App, st: &S, p: &[u8], o: &mut Out) -> Status
     }
     if !c.is_empty() {
         if let Err(why) = app.slot_apply(s, &c, st) {
-            o.put(why.as_bytes());
+            o.put(why.read().as_bytes());
             return Status::Invalid;
         }
     }
@@ -1381,7 +1381,7 @@ fn tune<S: ChannelStore>(app: &mut App, st: &S, p: &[u8], o: &mut Out) -> Status
     };
     let Some(what) = what else { return Status::BadArg };
     if let Err(why) = app.slot_tune(s, what, st) {
-        o.put(why.as_bytes());
+        o.put(why.read().as_bytes());
         return Status::Invalid;
     }
     slot(app, st, &[s], o)
@@ -1409,7 +1409,7 @@ fn phone_pos<S: ChannelStore>(st: &S, p: &[u8], o: &mut Out) -> Status {
     let alt = i16::from_le_bytes([i, j]);
     let (acc_m, age_s) = (u16::from_le_bytes([k, l]), u16::from_le_bytes([m, n]));
     if lat.unsigned_abs() > 900_000_000 || lon.unsigned_abs() > 1_800_000_000 {
-        o.put(b"position out of range");
+        o.put(txtr!("position out of range").read().as_bytes());
         return Status::Invalid;
     }
     let pos = crate::data::Pos { lat, lon };
@@ -1595,7 +1595,7 @@ fn data_write<S: ChannelStore>(st: &S, p: &[u8], o: &mut Out) -> (Status, bool) 
         }
         [STAMP, v0, v1] => {
             if u16::from_le_bytes([*v0, *v1]) != ferrite_core::layout::LAYOUT_VERSION {
-                o.put(b"layout: this firmware stores layout 3");
+                o.put(txtr!("layout: this firmware stores layout 3").read().as_bytes());
                 return (Status::Invalid, false);
             }
             DataWrite::Stamp
@@ -1611,12 +1611,12 @@ fn data_write<S: ChannelStore>(st: &S, p: &[u8], o: &mut Out) -> (Status, bool) 
     // A write the chip failed is said so, not `busy`. On the radio a write fails after its answer, so the next one
     // tells it (and isn't queued); Console sends that one again for a while, as for `busy` (it once helped).
     if st.data().write_failed() {
-        o.put(b"flash: a write failed");
+        o.put(txtr!("flash: a write failed").read().as_bytes());
         return (Status::Invalid, false);
     }
     if !if pic { st.data().picture_write(w) } else { st.data().data_write(w) } {
         if st.data().write_failed() {
-            o.put(b"flash: a write failed");
+            o.put(txtr!("flash: a write failed").read().as_bytes());
             return (Status::Invalid, false);
         }
         return (Status::Busy, false);
@@ -1999,22 +1999,22 @@ fn log_record(o: &mut Out, seq: u32, e: &crate::data::Event) -> bool {
 /// LINK-41.4 (ferrite#147): what the radio's channel editor can't produce: power past High, busy lockout past On,
 /// squelch past 9 (10 is the slot's own level), a tone word that is neither CTCSS 60.0-260.0 Hz nor DCS D000-D777,
 /// a name ending in a space. Console showed these as other values or refused the row.
-fn out_of_range(c: &Channel, name: &[u8; 16]) -> Option<&'static str> {
+fn out_of_range(c: &Channel, name: &[u8; 16]) -> Option<crate::text::Resident> {
     let g = &c.cfg;
     if g.power > 2 {
-        return Some("power: 0 to 2");
+        return Some(txtr!("power: 0 to 2"));
     }
     if g.busy > 1 {
-        return Some("busy: 0 or 1");
+        return Some(txtr!("busy: 0 or 1"));
     }
     if g.squelch > crate::slot::SQ_GLOBAL {
-        return Some("squelch: 0 to 9, or 10 for the slot's own");
+        return Some(txtr!("squelch: 0 to 9, or 10 for the slot's own"));
     }
     if !tone_word_ok(g.rx_tone) || !tone_word_ok(g.tx_tone) {
-        return Some("tone: CTCSS 60.0-260.0 Hz or DCS D000-D777");
+        return Some(txtr!("tone: CTCSS 60.0-260.0 Hz or DCS D000-D777"));
     }
     if name.iter().rev().find(|&&b| b != 0) == Some(&b' ') {
-        return Some("name: no trailing space");
+        return Some(txtr!("name: no trailing space"));
     }
     None
 }
@@ -2099,10 +2099,10 @@ fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o:
             if r.n != rec.len() {
                 return Status::BadArg;
             }
-            let Some(nm) = name_of::<16>(&name) else { return invalid(o, "name: printable ASCII only".as_bytes()) };
+            let Some(nm) = name_of::<16>(&name) else { return invalid(o, txtr!("name: printable ASCII only").read().as_bytes()) };
             c.set_name(nm.as_bytes());
             if c.zone != NO_ZONE && c.zone >= st.zones() {
-                return invalid(o, "zone: no such zone".as_bytes());
+                return invalid(o, txtr!("zone: no such zone").read().as_bytes());
             }
             if !st.zone_room(c.zone, idx) {
                 return invalid(o, crate::text::load(crate::term::cmd::ZONE_FULL).or(b"zone: full")); // CHAN-35
@@ -2112,10 +2112,10 @@ fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o:
             // were refused)
             let mode_ok = crate::slot::slot_mode_ok(c.cfg.mode) || c.is_hf() && crate::screens::hf::channel_mode_ok(c.rx, c.cfg.mode);
             if !mode_ok || c.cfg.step as usize >= STEPS.len() {
-                return invalid(o, "mode or step out of range".as_bytes());
+                return invalid(o, txtr!("mode or step out of range").read().as_bytes());
             }
             if let Some(m) = out_of_range(&c, &name) {
-                return invalid(o, m.as_bytes());
+                return invalid(o, m.read().as_bytes());
             }
             if let Err(m) = crate::term::cmd::check(&c) {
                 return invalid(o, m.as_bytes());
@@ -2137,7 +2137,7 @@ fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o:
                 [a, b, c, d, e, f, g, h] => {
                     let (lat, lon) = (i32::from_le_bytes([a, b, c, d]), i32::from_le_bytes([e, f, g, h]));
                     if lat.unsigned_abs() > 900_000_000 || lon.unsigned_abs() > 1_800_000_000 {
-                        return invalid(o, "position: latitude -90 to 90, longitude -180 to 180".as_bytes());
+                        return invalid(o, txtr!("position: latitude -90 to 90, longitude -180 to 180").read().as_bytes());
                     }
                     Some(crate::data::Pos { lat, lon })
                 }
@@ -2162,13 +2162,13 @@ fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o:
             c.dwell.load(&mut r);
             0u8.load(&mut r); // reserved
             c.pri.load(&mut r);
-            let Some(nm) = name_of::<16>(&name).filter(|n| !n.as_bytes().is_empty()) else { return invalid(o, "name: 1 to 16 printable characters".as_bytes()) };
+            let Some(nm) = name_of::<16>(&name).filter(|n| !n.as_bytes().is_empty()) else { return invalid(o, txtr!("name: 1 to 16 printable characters").read().as_bytes()) };
             if c.resume > 12 {
-                return invalid(o, "resume out of range".as_bytes());
+                return invalid(o, txtr!("resume out of range").read().as_bytes());
             }
             // LINK-41.3 (ferrite#148): a priority channel is a channel number (0-3999), as the zone editor picks it
             if c.pri.iter().flatten().any(|&n| n >= crate::chan::MAX_CHANNELS) {
-                return invalid(o, "priority channel out of range".as_bytes());
+                return invalid(o, txtr!("priority channel out of range").read().as_bytes());
             }
             request(st, Op::PutZone(idx, nm, c))
         }
@@ -2178,7 +2178,7 @@ fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o:
             if !r.take(&mut name) {
                 return Status::BadArg;
             }
-            let Some(nm) = name_of::<12>(&name) else { return invalid(o, "name: printable ASCII only".as_bytes()) };
+            let Some(nm) = name_of::<12>(&name) else { return invalid(o, txtr!("name: printable ASCII only").read().as_bytes()) };
             let mut p = RangePreset { name: nm, start: 0, end: 0, step: 0, mode: 0, narrow: true, skips: 0, resume: 0 };
             p.start.load(&mut r);
             p.end.load(&mut r);
@@ -2187,13 +2187,13 @@ fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o:
             p.narrow.load(&mut r);
             p.resume.load(&mut r);
             if p.resume > 12 {
-                return invalid(o, "resume out of range".as_bytes());
+                return invalid(o, txtr!("resume out of range").read().as_bytes());
             }
             if !(mhz(18)..=mhz(1300)).contains(&p.start) || p.end <= p.start || p.end > mhz(1300) {
-                return invalid(o, "start and end: 18 to 1300 MHz, end above start".as_bytes());
+                return invalid(o, txtr!("start and end: 18 to 1300 MHz, end above start").read().as_bytes());
             }
             if p.step as usize >= STEPS.len() || !crate::slot::slot_mode_ok(p.mode) {
-                return invalid(o, "step or mode out of range".as_bytes());
+                return invalid(o, txtr!("step or mode out of range").read().as_bytes());
             }
             if let Some(old) = st.data().preset(idx as u8) {
                 p.skips = old.skips;
@@ -2211,7 +2211,7 @@ fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o:
             }
             let call = &rec[..rec[..10].iter().position(|&c| c == 0).unwrap_or(10)];
             if call.len() < 3 || call.len() > 9 || !call.iter().all(|&c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'-') {
-                return invalid(o, "callsign: capitals, digits and -, 3 to 9".as_bytes());
+                return invalid(o, txtr!("callsign: capitals, digits and -, 3 to 9").read().as_bytes());
             }
             let call = Buf::<10>::from(call);
             if rec[22] & 1 != 0 {
@@ -2226,7 +2226,7 @@ fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o:
                 return Status::Ok;
             }
             if st.data().contacts() >= crate::screens::contacts::CONTACT_MAX && st.data().contact_of(call.as_bytes()).is_none() {
-                return invalid(o, "1016 contacts".as_bytes());
+                return invalid(o, txtr!("1016 contacts").read().as_bytes());
             }
             request(st, Op::SaveContact(c))
         }

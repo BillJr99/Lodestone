@@ -62,8 +62,8 @@ impl View for Squelch {
         true
     }
 
-    fn name(self) -> &'static str {
-        "Squelch"
+    fn name(self) -> crate::text::Txt {
+        txt!("Squelch")
     }
 
     fn key(self, app: &mut App, e: KeyEvent, _: &impl ChannelStore) {
@@ -96,7 +96,7 @@ impl View for Squelch {
         let lv = cx.live.slots[a as usize];
         if app.dirty(1, Mix::new().h(&a).h(&sq).get()) {
             w::badge(lcd, 8, 30, a, true, BG);
-            w::field(lcd, 28, 200, 28, 46, 41, b"Squelch, active slot", const { &w::st(&UI_12, SUB, BG, Align::Left) });
+            w::field(lcd, 28, 200, 28, 46, 41, crate::text::load(txt!("Squelch, active slot")).as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Left) });
             ferrite_ui::canvas::banded(lcd, 0, 52, 240, 60, BG, |lcd| {
                 lcd.text4_rows(100, 104, &[b'0' + sq], &DIG_46, TEXT, BG, 60, 106);
                 // 0-9: the level's segments.
@@ -124,7 +124,7 @@ impl View for Squelch {
         }
         if app.dirty(3, 1) {
             let mut b = Buf::<40>::new();
-            b.push(b"Per band: MENU 0 9 8 1");
+            b.push(crate::text::load(txt!("Per band: MENU 0 9 8 1")).as_bytes());
             parts::wrap(lcd, 8, 224, 240, 17, 1, b.as_bytes(), &UI_12, DIM, BG);
         }
     }

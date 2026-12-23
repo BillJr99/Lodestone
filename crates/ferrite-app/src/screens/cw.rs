@@ -297,10 +297,10 @@ pub(crate) fn open(app: &mut App) -> Screen {
 pub(crate) fn keep_draft(app: &mut App) {
     let text = core::str::from_utf8(app.text.as_bytes()).unwrap_or("");
     let Ok(mut steps) = Encoder::new(text, app.cw.wpm) else {
-        return app.show_toast(b"Bad Morse text", b"", false);
+        return app.show_toast(crate::text::load(txt!("Bad Morse text")).as_bytes(),  b"",  false);
     };
     if steps.next().is_none() {
-        return app.show_toast(b"No Morse text", b"", false);
+        return app.show_toast(crate::text::load(txt!("No Morse text")).as_bytes(),  b"",  false);
     }
     app.cw.draft = app.text;
     app.back();
@@ -309,11 +309,11 @@ pub(crate) fn keep_draft(app: &mut App) {
 }
 
 impl View for Practice {
-    fn name(self) -> &'static str {
+    fn name(self) -> crate::text::Txt {
         if self.preview {
-            "Morse preview"
+            txt!("Morse preview")
         } else {
-            "CW practice"
+            txt!("CW practice")
         }
     }
 
@@ -473,7 +473,7 @@ fn render_preview(app: &mut App, lcd: &mut impl Panel) {
     let mut source = Buf::<16>::new();
     for word in draft.as_bytes().split(|&byte| byte == b' ').filter(|word| !word.is_empty()) {
         if !source.is_empty() {
-            source.push(b" ");
+            source.push(crate::text::load(txt!(" ")).as_bytes());
         }
         source.push(word);
     }
@@ -482,14 +482,14 @@ fn render_preview(app: &mut App, lcd: &mut impl Panel) {
         let mut marks = Buf::<24>::new();
         for byte in source.as_bytes().iter().skip(row * 4).take(4) {
             if *byte == b' ' {
-                marks.push(b"/ ");
+                marks.push(crate::text::load(txt!("/ ")).as_bytes());
             } else if let Ok(text) = core::str::from_utf8(core::slice::from_ref(byte)) {
                 if let Ok(steps) = Encoder::new(text, app.cw.wpm) {
                     for mark in steps.filter(|step| step.down) {
                         marks.push(if mark.ms < 2 * ferrite_core::cw::dit_ms(app.cw.wpm) { b"." } else { b"-" });
                     }
                 }
-                marks.push(b" ");
+                marks.push(crate::text::load(txt!(" ")).as_bytes());
             }
         }
         let top = 122 + 19 * row as i32;
@@ -512,18 +512,18 @@ fn message(slot: u8, call: &[u8], draft: Buf<16>, wpm: u16) -> Result<Buf<24>, &
     let mut out = Buf::new();
     match (slot, call) {
         (1, Some(s)) => {
-            out.push(b"CQ CQ DE ");
+            out.push(crate::text::load(txt!("CQ CQ DE ")).as_bytes());
             out.push(s.as_bytes());
-            out.push(b" K");
+            out.push(crate::text::load(txt!(" K")).as_bytes());
         }
-        (1, None) => out.push(b"CQ CQ"),
+        (1, None) => out.push(crate::text::load(txt!("CQ CQ")).as_bytes()),
         (2, Some(s)) => out.push(s.as_bytes()),
         (2, None) => return Err(b"Bad callsign"),
         (3, Some(s)) => {
-            out.push(b"73 DE ");
+            out.push(crate::text::load(txt!("73 DE ")).as_bytes());
             out.push(s.as_bytes());
         }
-        (3, None) => out.push(b"73"),
+        (3, None) => out.push(crate::text::load(txt!("73")).as_bytes()),
         _ => out.push(draft.as_bytes()),
     }
     let txt = core::str::from_utf8(out.as_bytes()).map_err(|_| b"Bad Morse text".as_slice())?;
@@ -548,7 +548,7 @@ fn trigger(app: &mut App, slot: u8) {
     };
     match result {
         Ok(m) if app.cw.play(app.now, m, armed) => (),
-        Ok(_) => app.show_toast(b"Send refused", b"", false),
+        Ok(_) => app.show_toast(crate::text::load(txt!("Send refused")).as_bytes(),  b"",  false),
         Err(reason) => app.show_toast(reason, b"", false),
     }
 }

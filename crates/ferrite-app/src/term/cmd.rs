@@ -668,7 +668,7 @@ const TAIL_WORDS: [&str; 3] = ["global", "off", "on"];
 /// defaults. Every field `load` reads back is here, so a dump and a load give the same channel.
 fn ch_line<S: ChannelStore>(c: &Channel, st: &S, out: &mut Line) {
     if st.nearby_protects(c.num) {
-        out.push(b"# Nearby managed memory");
+        out.push(txtr!("# Nearby managed memory").read().as_bytes());
         return;
     }
     let g = &c.cfg;
@@ -677,7 +677,7 @@ fn ch_line<S: ChannelStore>(c: &Channel, st: &S, out: &mut Line) {
     out.push(mhz5(c.rx).as_bytes());
     if g.split {
         // Split: TX is a frequency of its own (MENU 5's 4th choice)
-        out.push(b" offset=split");
+        out.push(txtr!(" offset=split").read().as_bytes());
     }
     offset_kv(g.split, g.offset, out);
     mode_word(g.mode, out);
@@ -691,7 +691,7 @@ fn ch_line<S: ChannelStore>(c: &Channel, st: &S, out: &mut Line) {
         step_word(g.step, out);
     }
     if g.squelch >= SQ_GLOBAL {
-        out.push(b" squelch=global");
+        out.push(txtr!(" squelch=global").read().as_bytes());
     } else if g.squelch != DEFAULT_CFG.squelch {
         num(out, b" squelch=", g.squelch as u32);
     }
@@ -848,7 +848,7 @@ fn refusal(r: Refusal) -> Msg {
         Some(_) => "name: ",
         None => "",
     };
-    msg!("{}{}", key, r.why())
+    msg!("{}{}", key, r.why().read().as_str())
 }
 
 /// CHAN-35: the refusal for a zone that has its 256 channels already.
@@ -1289,7 +1289,7 @@ fn set(app: &mut App, dev: &Device, t: &mut Toks) -> Result<Done, No> {
             // `get` and `dump` show 3 decimals: the value as shown is the value kept (439.987 stays 439.9875)
             if ferrite_ui::widgets::freq3(now).as_bytes() != want {
                 if let Err(why) = fs.set_setting(app, f) {
-                    return Err(no!(t, "{}: {}", name, why));
+                    return Err(no!(t, "{}: {}", name, why.read().as_str()));
                 }
             }
         }
@@ -1468,10 +1468,10 @@ fn get(app: &App, dev: &Device, t: &mut Toks) -> Result<Done, No> {
     path_text(p, &mut m);
     put!(m, " {}: {}", path_name(p), Bytes(v.as_bytes()));
     if v.as_bytes().is_empty() && !groups::is_settable(p) {
-        m.push(b"a page on the radio, not a setting"); // TERM-12.1: e.g. 0 5 1, the heard list
+        m.push(txtr!("a page on the radio, not a setting").read().as_bytes()); // TERM-12.1: e.g. 0 5 1, the heard list
     }
     if changed {
-        m.push(b" (not the default)");
+        m.push(txtr!(" (not the default)").read().as_bytes());
     }
     Ok(Done::Said(m))
 }
@@ -1526,7 +1526,7 @@ fn sat_list_line<S: ChannelStore>(st: &S, i: u16, out: &mut Line) -> bool {
     let held = d.sat_places();
     if held == 0 {
         if i == 0 {
-            out.push("No satellites. Load them from the web app, or sat add to paste a TLE.".as_bytes());
+            out.push(txtr!("No satellites. Load them from the web app, or sat add to paste a TLE.").read().as_bytes());
         }
         return i == 0;
     }
@@ -2697,10 +2697,10 @@ pub struct DumpPos {
     i: u16,
 }
 
-const HEAD: [&str; 3] = [
-    "# One command per line, as typed after : in the terminal; :load reads it back. # starts a note.",
-    "# Channels and zones are merged by number: lines replace what they name, nothing else is deleted.",
-    "# Settings, by their numbers in the radio's menu",
+const HEAD: [crate::text::Resident; 3] = [
+    txtr!("# One command per line, as typed after : in the terminal; :load reads it back. # starts a note."),
+    txtr!("# Channels and zones are merged by number: lines replace what they name, nothing else is deleted."),
+    txtr!("# Settings, by their numbers in the radio's menu"),
 ];
 
 /// The dump's next line into `out`; false once it is over (TERM-13: streamed, never held whole).
@@ -2712,11 +2712,11 @@ pub fn dump_line<S: ChannelStore>(app: &App, st: &S, dev: &Device, p: &mut DumpP
         p.i += 1;
         match p.sec {
             0 if i == 0 => {
-                put!(out, "# Ferrite dump v1, firmware {}", VERSION.strip_prefix('v').unwrap_or(VERSION));
+                fmt_into(out, txtr!("# Ferrite dump v1, firmware {}").read().as_str(), &[Arg::from(VERSION.strip_prefix('v').unwrap_or(VERSION))]);
                 return true;
             }
             0 if (i as usize) <= HEAD.len() => {
-                out.push(HEAD[i as usize - 1].as_bytes());
+                out.push(HEAD[i as usize - 1].read().as_bytes());
                 return true;
             }
             1 if (i as usize) < settable => {
@@ -2726,17 +2726,17 @@ pub fn dump_line<S: ChannelStore>(app: &App, st: &S, dev: &Device, p: &mut DumpP
                 }
             }
             1 if i as usize == settable => {
-                put!(out, "# 0 9 4 Region: {} (changes only on the radio)", app.set.region_name());
+                fmt_into(out, txtr!("# 0 9 4 Region: {} (changes only on the radio)").read().as_str(), &[Arg::from(app.set.region_name())]);
                 return true;
             }
             1 if i as usize == settable + 1 => {
                 if let Some(c) = app.set.boot_callsign() {
-                    put!(out, "# 0 8 6 Callsign: {} (set on the radio)", Bytes(c));
+                    fmt_into(out, txtr!("# 0 8 6 Callsign: {} (set on the radio)").read().as_str(), &[Arg::from(Bytes(c))]);
                     return true;
                 }
             }
             2 if i == 0 => {
-                out.push("# Zones (a channel's zone=N is one of these)".as_bytes());
+                out.push(txtr!("# Zones (a channel's zone=N is one of these)").read().as_bytes());
                 return true;
             }
             2 if i <= st.zones() => {
@@ -2744,7 +2744,7 @@ pub fn dump_line<S: ChannelStore>(app: &App, st: &S, dev: &Device, p: &mut DumpP
                 return true;
             }
             3 if i == 0 => {
-                out.push("# Range presets (0 1 4)".as_bytes());
+                out.push(txtr!("# Range presets (0 1 4)").read().as_bytes());
                 return true;
             }
             3 if i <= st.data().presets() as u16 => {
@@ -2821,7 +2821,7 @@ pub fn list_line<S: ChannelStore>(app: &App, st: &S, dev: &Device, live: &ferrit
                     true
                 }
                 None if i == 0 => {
-                    out.push("All settings are at their defaults.".as_bytes());
+                    out.push(txtr!("All settings are at their defaults.").read().as_bytes());
                     true
                 }
                 None => false,
@@ -2956,7 +2956,7 @@ fn slot<S: ChannelStore>(app: &mut App, st: &S, t: &mut Toks) -> Result<Done, No
         }
     }
     if !c.is_empty() {
-        app.slot_apply(s, &c, st).map_err(|why| no!(t, "slot {}: {}", Bytes(&[b'A' + s]), why))?;
+        app.slot_apply(s, &c, st).map_err(|why| no!(t, "slot {}: {}", Bytes(&[b'A' + s]), why.read().as_str()))?;
     }
     let mut l = Line::new();
     slot_line(app, st, s, &mut l);
@@ -2989,6 +2989,14 @@ pub fn slot_line<S: ChannelStore>(app: &App, st: &S, s: u8, out: &mut Line) {
     if g.scanning {
         out.push(b" scanning");
     }
+}
+
+#[test]
+fn refusal_without_the_text_pack_names_the_recovery_step() {
+    let _down = crate::text::PackDown::new();
+    let mut t = Toks::new(b"");
+    t.no(txt!("Mode"), &[]);
+    assert_eq!(t.e.as_bytes(), b"refused (the text pack is missing: install this version's update file again)");
 }
 
 #[cfg(test)]

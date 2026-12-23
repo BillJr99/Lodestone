@@ -257,7 +257,7 @@ impl ZoneRow {
     pub(crate) fn chip_words(&self, b: &mut Buf<16>) {
         for c in self.chips.iter().flatten() {
             if !b.is_empty() {
-                b.push(b" ");
+                b.push(crate::text::load(txt!(" ")).as_bytes());
             }
             b.push(c.text().as_bytes());
         }
@@ -387,7 +387,7 @@ fn bands_text(bits: u16, b: &mut Buf<24>) {
             break;
         }
         if shown > 0 {
-            b.push(" \u{b7} ".as_bytes());
+            b.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
         }
         b.push(BAND_LABELS[i].0.as_bytes());
     }
@@ -444,9 +444,9 @@ pub(crate) fn preview_zone(app: &App, store: &impl ChannelStore, z: ZoneId) -> P
         }
     }
     if cfg.scan_all {
-        p.state.set(b"scan on");
+        p.state.set(crate::text::load(txt!("scan on")).as_bytes());
     } else if bits == 0 {
-        p.state.set(b"empty");
+        p.state.set(crate::text::load(txt!("empty")).as_bytes());
     } else {
         bands_text(bits, &mut p.state);
     }
@@ -465,7 +465,7 @@ pub(crate) fn preview_zone(app: &App, store: &impl ChannelStore, z: ZoneId) -> P
     };
     if let Some(t) = tail {
         if !p.foot.is_empty() {
-            p.foot.push(" \u{b7} ".as_bytes());
+            p.foot.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
         }
         p.foot.push(t.as_bytes());
     }
@@ -678,8 +678,8 @@ impl Zones {
 }
 
 impl View for Zones {
-    fn name(self) -> &'static str {
-        if self.edit().is_some() { "Zone editor" } else { "Zones" }
+    fn name(self) -> crate::text::Txt {
+        if self.edit().is_some() { txt!("Zone editor") } else { txt!("Zones") }
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
@@ -720,11 +720,11 @@ impl View for Zones {
                     let made = store.zones() - 1;
                     s.cur = Cursor { sel: made, top: s.cur.top }.shown(n, zone_rows(near), &keep(store));
                     s.mode = 0;
-                    app.show_toast(b"New zone", store.zone_name(made).unwrap_or_default().as_bytes(), false);
+                    app.show_toast(crate::text::load(txt!("New zone")).as_bytes(),  store.zone_name(made).unwrap_or_default().as_bytes(),  false);
                 } else {
                     let mut m = Buf::<24>::new();
                     let _ = uwrite!(m, "{} zones at most", crate::chan::MAX_ZONES);
-                    app.show_toast(b"No room", m.as_bytes(), false);
+                    app.show_toast(crate::text::load(txt!("No room")).as_bytes(),  m.as_bytes(),  false);
                 }
             }
             // CHAN-12, MENU-23: the shared confirm asks.
@@ -833,7 +833,7 @@ impl View for Zones {
         let more = cur.more(n, vis, rows, &k);
         app.scroll_cue(lcd, (first, vis as usize), LIST_Y + first as i32 * ZROW_H, vis as i32 * ZROW_H, more, cur.top as u32, vis as u32, n as u32);
         if rows == 0 {
-            app.empty(lcd, b"No zones", b"# makes one");
+            app.empty(lcd, crate::text::load(txt!("No zones")).as_bytes(), crate::text::load(txt!("# makes one")).as_bytes());
         } else {
             app.drawn.hash[R_NOTE] = 0;
         }
@@ -881,9 +881,9 @@ fn accept(app: &mut App, store: &impl ChannelStore, z: ZoneId) {
     }
     let Some(pos) = accept_pos(app, store, z) else {
         return if store.zone_len(z) == 0 {
-            app.show_toast(b"No channels", b"in this zone", false)
+            app.show_toast(crate::text::load(txt!("No channels")).as_bytes(), crate::text::load(txt!("in this zone")).as_bytes(),  false)
         } else {
-            app.show_toast(b"No channels", b"<18 MHz or hidden", false) // CHAN-26.1: below 18 MHz is HF mode's
+            app.show_toast(crate::text::load(txt!("No channels")).as_bytes(), crate::text::load(txt!("<18 MHz or hidden")).as_bytes(),  false) // CHAN-26.1: below 18 MHz is HF mode's
         };
     };
     let s = *app.slot(a);

@@ -316,7 +316,7 @@ fn aprs_card(app: &mut App, lcd: &mut impl Panel, data: &dyn Data, s: u8, y: i32
                 w::freq(lcd, 15, 130, y + 45, f, &DIG_26, &DIG_17, TEXT, SUB, SURFACE);
                 if k.countdown {
                     // Two lines: a small "Beacon in" over the countdown, bold, in C's colour.
-                    w::field(lcd, 150, 76, y + 24, y + 34, y + 33, b"Beacon in", const { &w::st(&UI_12, SUB, SURFACE, Align::Right) });
+                    w::field(lcd, 150, 76, y + 24, y + 34, y + 33, crate::text::load(txt!("Beacon in")).as_bytes(), const { &w::st(&UI_12, SUB, SURFACE, Align::Right) });
                     w::field(lcd, 150, 76, y + 34, y + 50, y + 48, k.right.as_bytes(), &w::st(&UI_15B, rc, SURFACE, Align::Right));
                 } else {
                     w::field(lcd, 130, 96, y + 29, y + 47, y + 45, k.right.as_bytes(), &w::st(&UI_12B, rc, SURFACE, Align::Right));
@@ -376,8 +376,8 @@ impl View for Home {
         true // MENU-2: advanced settings
     }
 
-    fn name(self) -> &'static str {
-        "Home"
+    fn name(self) -> crate::text::Txt {
+        txt!("Home")
     }
 
     fn mockup(self) -> Option<&'static str> {
@@ -420,7 +420,7 @@ impl View for Home {
                 (Key::VfoMem, Long) => return super::opts::beacon_now(app, store),
                 // a tap says how (KISS holds C with no beacons: its refusal, below)
                 (Key::VfoMem, Short) if app.aprs_holder() != Some(crate::aprs::Holder::Kiss) => {
-                    app.show_toast(b"Hold V/M", b"to send a beacon", false);
+                    app.show_toast(crate::text::load(txt!("Hold V/M")).as_bytes(), crate::text::load(txt!("to send a beacon")).as_bytes(),  false);
                     return;
                 }
                 (Key::Up | Key::Down | Key::Left | Key::Right, Short | Repeat)
@@ -480,9 +480,9 @@ impl View for Home {
                     // receiver; # again sweeps (this view's # is the pause, not the quick help)
                     app.strip_paused = !app.strip_paused;
                     if app.strip_paused {
-                        app.show_toast(b"Scope paused", b"APRS, watch on", false);
+                        app.show_toast(crate::text::load(txt!("Scope paused")).as_bytes(), crate::text::load(txt!("APRS, watch on")).as_bytes(),  false);
                     } else {
-                        app.show_toast(b"Scope on", b"# pauses it", false);
+                        app.show_toast(crate::text::load(txt!("Scope on")).as_bytes(), crate::text::load(txt!("# pauses it")).as_bytes(),  false);
                     }
                 } else if app.watched_rx() {
                     // HOME-10, WATCH-6
@@ -492,7 +492,7 @@ impl View for Home {
                     // WATCH-6: the time 0 1 6 1 set, not always a minute
                     let mut t = Buf::<12>::from(b"for ");
                     t.push(app.set.pause_name().as_bytes());
-                    app.show_toast(b"Watch paused", t.as_bytes(), false);
+                    app.show_toast(crate::text::load(txt!("Watch paused")).as_bytes(),  t.as_bytes(),  false);
                 } else {
                     // HOME-10: the quick help, its first page the holds; # goes on through the help pages,
                     // BACK home (the help opens on # now; the Status page that # used to open is gone, slice 9)
@@ -730,7 +730,7 @@ fn quiet_sent(app: &mut App, s: u8, word: &[u8], then: &[u8]) {
         app.set.aprs_mute = app.mute & 1 << s != 0; // APRS-2: \* on C in APRS mode is 0 5 9 6
     }
     let mut t = Buf::<16>::new();
-    t.set(b"Slot ");
+    t.set(crate::text::load(txt!("Slot ")).as_bytes());
     t.push(&[b'A' + s]);
     t.push(word);
     app.show_toast(t.as_bytes(), then, false);
@@ -760,7 +760,7 @@ fn off_card(app: &mut App, lcd: &mut canvas::Band, cx: &Cx<impl ChannelStore>, s
         let (font, base, hint) = if big { (&NAME_26, y + 70, y + 96) } else { (&NAME_22, y + 45, y + 60) };
         let top = base - font.ascent as i32;
         w::field(lcd, 14, 212, top, top + font.line_h as i32, base, b"OFF", &w::st(font, DIM, BG, Align::Center));
-        w::field(lcd, 14, 212, hint - 13, hint + 4, hint, b"* turns it back on", const { &w::st(&UI_12, SUB, BG, Align::Center) });
+        w::field(lcd, 14, 212, hint - 13, hint + 4, hint, crate::text::load(txt!("* turns it back on")).as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Center) });
         app.drawn.hash[R_HEAD + p] = 0;
         app.drawn.meter[p] = None;
     }
@@ -773,7 +773,7 @@ fn off_card(app: &mut App, lcd: &mut canvas::Band, cx: &Cx<impl ChannelStore>, s
     } else {
         app.head_text(s, cx.live, cx.store, &mut head);
     }
-    head.push(" \u{b7} ".as_bytes());
+    head.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
     if name.is_empty() {
         head.push(slot::mhz3(app.tuned_freq(s)).as_bytes());
     } else {
@@ -854,7 +854,7 @@ fn draw_card(app: &mut App, lcd: &mut canvas::Band, cx: &Cx<impl ChannelStore>, 
         let n = head.as_bytes().iter().position(|&c| c == b' ').unwrap_or(head.len());
         let mut h = Buf::<32>::new();
         h.push(&head.as_bytes()[..n]);
-        h.push(" \u{b7} TX ".as_bytes());
+        h.push(crate::text::load(txt!(" \u{b7} TX ")).as_bytes());
         h.push(slot::mhz3(cfg.offset.max(0) as Freq10).as_bytes());
         head = h;
     }
@@ -1068,7 +1068,7 @@ fn draw_card(app: &mut App, lcd: &mut canvas::Band, cx: &Cx<impl ChannelStore>, 
             c.set(slot::MODES[cfg.mode as usize % slot::MODES.len()].as_bytes());
             if lv.hits > 0 && lv.last_hit != f {
                 let mut b = Buf::<16>::new();
-                b.set(b"last ");
+                b.set(crate::text::load(txt!("last ")).as_bytes());
                 let hn = app.hit_name(s, live, cx.store); // HOME-4.1: a channel scan's hit by name
                 if hn.is_empty() {
                     b.push(w::freq3(lv.last_hit).as_bytes());
@@ -1194,7 +1194,7 @@ pub(crate) fn group(app: &mut App, d: i32, store: &impl ChannelStore) {
 /// (shift or split, tones, mode, power, step, busy lock), and switches to the VFO. The channel is untouched.
 pub(crate) fn copy_to_vfo(app: &mut App) {
     if app.managed_tuned(app.active()) {
-        return app.show_toast(b"Nearby", b"No VFO copy", false);
+        return app.show_toast(crate::text::load(txt!("Nearby")).as_bytes(), crate::text::load(txt!("No VFO copy")).as_bytes(),  false);
     }
     let a = app.active as usize;
     let s = &mut app.slots[a];
@@ -1205,7 +1205,7 @@ pub(crate) fn copy_to_vfo(app: &mut App) {
     }
     (s.vfo, s.cfg, s.vfo_mode) = (c.rx, cfg, true);
     app.send_slot(a as u8);
-    app.show_toast(b"Copied to VFO", b"V/M: channel", false);
+    app.show_toast(crate::text::load(txt!("Copied to VFO")).as_bytes(), crate::text::load(txt!("V/M: channel")).as_bytes(),  false);
 }
 
 /// HOME-15.3: the word muted while receiving shows beside the RX tag.
@@ -1258,7 +1258,7 @@ fn toggle_vfo(app: &mut App, store: &impl ChannelStore) {
                     (s.zone, s.pos) = (z, p);
                     s.ch = store.zone_at(z, p);
                 }
-                None => return app.show_toast(b"No channels yet", b"", false),
+                None => return app.show_toast(crate::text::load(txt!("No channels yet")).as_bytes(),  b"",  false),
             }
         }
         s.vfo_mode = false;

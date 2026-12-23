@@ -145,19 +145,19 @@ fn checks(app: &App, batt: u8, out: &mut [(Check, Buf<40>); 4]) -> Option<usize>
         let _ = uwrite!(b, "Side {} can't transmit there", which);
         put(1, Check::Fail, b.as_bytes(), &mut fail);
     } else if sq0 {
-        put(1, Check::Fail, b"Squelch is 0 on a side", &mut fail);
+        put(1, Check::Fail, txtr!("Squelch is 0 on a side").read().as_bytes(), &mut fail);
     } else if shifted {
-        put(1, Check::Warn, b"Simplex: shifts are ignored", &mut fail);
+        put(1, Check::Warn, txtr!("Simplex: shifts are ignored").read().as_bytes(), &mut fail);
     } else {
-        put(1, Check::Ok, b"Transmit allowed on both", &mut fail);
+        put(1, Check::Ok, txtr!("Transmit allowed on both").read().as_bytes(), &mut fail);
     }
     if c.flags & XbCfg::ID == 0 {
         put(2, Check::Ok, b"ID off", &mut fail);
     } else if app.set.callsign.as_bytes().is_empty() {
-        put(2, Check::Fail, b"ID needs a callsign (setup)", &mut fail);
+        put(2, Check::Fail, txtr!("ID needs a callsign (setup)").read().as_bytes(), &mut fail);
     } else {
         b.clear();
-        b.push(b"ID as ");
+        b.push(crate::text::load(txt!("ID as ")).as_bytes());
         b.push(app.set.callsign.as_bytes());
         put(2, Check::Ok, b.as_bytes(), &mut fail);
     }
@@ -215,13 +215,13 @@ impl XbLog {
     /// The cable log's text after "xb: ".
     pub fn text(self, b: &mut Buf<96>) {
         if self.on {
-            b.push(b"started by ");
+            b.push(crate::text::load(txt!("started by ")).as_bytes());
         } else {
-            b.push(b"stopped by ");
+            b.push(crate::text::load(txt!("stopped by ")).as_bytes());
         }
         b.push(by_word(self.by).as_bytes());
         if !self.on {
-            b.push(b": ");
+            b.push(crate::text::load(txt!(": ")).as_bytes());
             b.push(match self.why {
                 XB_KEY => b"a key".as_slice(),
                 XB_CMD => b"xb stop",
@@ -254,7 +254,7 @@ pub(crate) fn key_stops(app: &mut App, k: Key) -> bool {
 pub(crate) fn stop(app: &mut App, by: u8, why: u8) {
     app.radio.xb_on = false;
     app.radio.xb_log = Some(XbLog { on: false, by, why }); // the reconciler's stop keeps it
-    app.show_toast(b"Repeater stopped", if by & BY_REMOTE != 0 || by & BY_CMD != 0 { b"from the link" } else { b"" }, false);
+    app.show_toast(crate::text::load(txt!("Repeater stopped")).as_bytes(),  crate::text::load(if by & BY_REMOTE != 0 || by & BY_CMD != 0 { txt!("from the link") } else { txt!("") }).as_bytes(),  false);
     app.reconcile_mode();
 }
 
@@ -268,8 +268,8 @@ impl View for Crossband {
         true
     }
 
-    fn name(self) -> &'static str {
-        "Crossband repeater"
+    fn name(self) -> crate::text::Txt {
+        txt!("Crossband repeater")
     }
 
     fn mockup(self) -> Option<&'static str> {
@@ -277,7 +277,7 @@ impl View for Crossband {
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(b"Repeater");
+        b.set(crate::text::load(txt!("Repeater")).as_bytes());
     }
 
     fn key(self, app: &mut App, e: KeyEvent, _: &impl ChannelStore) {
@@ -412,7 +412,7 @@ fn side_card(app: &App, lcd: &mut impl Panel, x: i32, y: i32, slot: u8, side: u8
         let mut t = Buf::<16>::new();
         tone_text(app.slot(slot).cfg().tx_tone, &mut t);
         if t.is_empty() {
-            t.set(b"no tone");
+            t.set(crate::text::load(txt!("no tone")).as_bytes());
         }
         w::field(lcd, x + 6, wd - 10, y + 42, y + 55, y + 53, t.as_bytes(), &w::st(&UI_12, TEXT, fill, Align::Left));
         w::field(lcd, x + 6, wd - 10, y + 55, y + 68, y + 66, last, &w::st(&UI_12, SUB, fill, Align::Left));
@@ -423,7 +423,7 @@ fn render_start(s: Crossband, app: &mut App, lcd: &mut impl Panel, batt: u8) {
     let c = app.set.xb;
     if app.dirty(1, 1) {
         w::field(lcd, 8, 160, 21, 39, 34, b"Crossband repeater", const { &w::st(&UI_12B, TEXT, BG, Align::Left) });
-        w::field(lcd, 168, 64, 21, 39, 34, b"Transmit", const { &w::st(&UI_12, SUB, BG, Align::Right) });
+        w::field(lcd, 168, 64, 21, 39, 34, crate::text::load(txt!("Transmit")).as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Right) });
         lcd.fill(0, 40, 240, 1, LINE);
         parts::arrow2(lcd, 111, 81, 18, SUB);
     }
@@ -437,7 +437,7 @@ fn render_start(s: Crossband, app: &mut App, lcd: &mut impl Panel, batt: u8) {
             let _ = uwrite!(label, "Side {}", side + 1);
             let mut last = Buf::<16>::new();
             if foc {
-                last.set(b"knob: slot");
+                last.set(crate::text::load(txt!("knob: slot")).as_bytes());
             } else {
                 let _ = uwrite!(last, "slot {}", w::LETTERS[slot as usize] as char);
             }
@@ -501,7 +501,7 @@ fn render_running(app: &mut App, lcd: &mut impl Panel, x: &XbLive) {
             lcd.frame_r(6, 25, 228, 22, 2, border);
             parts::dot(lcd, 14, 32, 7, if passing { RED } else { GREEN }, fill);
             if passing {
-                let wd = lcd.text4_rows(26, 41, b"PASSING ", &UI_12B, GREEN, fill, 27, 46);
+                let wd = lcd.text4_rows(26, 41, crate::text::load(txt!("PASSING ")).as_bytes(), &UI_12B, GREEN, fill, 27, 46);
                 dir_label(lcd, 26 + wd, 41, inp, outp, GREEN, fill);
             } else {
                 let wd = lcd.text4_rows(26, 41, b"READY ", &UI_12B, TEXT, fill, 27, 46);
@@ -539,13 +539,13 @@ fn render_running(app: &mut App, lcd: &mut impl Panel, x: &XbLive) {
             // What opens this side: its receive tone (named only when it differs from the TX tone above).
             let cfg = app.slot(slot).cfg();
             if c.flags & XbCfg::TONE_GATE == 0 || cfg.rx_tone == 0 {
-                last.set(b"on carrier");
+                last.set(crate::text::load(txt!("on carrier")).as_bytes());
             } else if cfg.rx_tone == cfg.tx_tone {
-                last.set(b"on its tone");
+                last.set(crate::text::load(txt!("on its tone")).as_bytes());
             } else {
                 let mut tn = Buf::<16>::new();
                 tone_text(cfg.rx_tone, &mut tn);
-                last.push(b"needs ");
+                last.push(crate::text::load(txt!("needs ")).as_bytes());
                 last.push(tn.as_bytes());
             }
         }
@@ -557,10 +557,10 @@ fn render_running(app: &mut App, lcd: &mut impl Panel, x: &XbLive) {
         } else if is_out {
             let mut p = Buf::<16>::new();
             let col = if x.reduced {
-                p.set(b"Power reduced");
+                p.set(crate::text::load(txt!("Power reduced")).as_bytes());
                 AMBER
             } else {
-                p.set(b"TX ");
+                p.set(crate::text::load(txt!("TX ")).as_bytes());
                 let mut l = Buf::<16>::new();
                 grid_value(&c, 0, &mut l);
                 p.push(l.as_bytes());
@@ -582,19 +582,19 @@ fn render_running(app: &mut App, lcd: &mut impl Panel, x: &XbLive) {
     let mut line = Buf::<40>::new();
     if passing {
         mmss(x.pass_s as u32, &mut line);
-        line.push(b" / ");
+        line.push(crate::text::load(txt!(" / ")).as_bytes());
         mmss(c.timeout_10s as u32 * 10, &mut line);
     } else if x.last_dir != 0 {
         let mut a = Buf::<16>::new();
         super::scan::ago(x.idle_s as u32 * 1000, &mut a);
         if a.as_bytes() != b"now" {
-            a.push(b" ago");
+            a.push(crate::text::load(txt!(" ago")).as_bytes());
         }
         let _ = uwrite!(line, ", {}, ", super::activity::txt(a.as_bytes()));
         // (the direction is drawn before it)
         mmss(x.pass_s as u32, &mut line);
     } else {
-        line.set(b"No passes yet");
+        line.set(crate::text::load(txt!("No passes yet")).as_bytes());
     }
     if app.dirty(5, Mix::new().h(&line).get()) {
         ferrite_ui::canvas::banded(lcd, 0, 127, 240, 17, BG, |lcd| {
@@ -633,17 +633,17 @@ pub(crate) fn cells(c: &XbCfg, x: &XbLive) -> [Buf<16>; 4] {
     if c.flags & XbCfg::ID != 0 {
         let _ = uwrite!(v[2], "CW in {} min", x.next_id_s.div_ceil(60));
     } else {
-        v[2].set(b"Off");
+        v[2].set(crate::text::load(txt!("Off")).as_bytes());
     }
     if passing {
-        v[3].set(b"now");
+        v[3].set(crate::text::load(txt!("now")).as_bytes());
     } else if x.last_dir != 0 {
         super::scan::ago(x.idle_s as u32 * 1000, &mut v[3]);
         if v[3].as_bytes() != b"now" {
-            v[3].push(b" ago");
+            v[3].push(crate::text::load(txt!(" ago")).as_bytes());
         }
     } else {
-        v[3].set(b"none yet");
+        v[3].set(crate::text::load(txt!("none yet")).as_bytes());
     }
     v
 }
@@ -689,7 +689,7 @@ fn strip(app: &mut App, lcd: &mut impl Panel, region: usize, x: &XbLive, s1: u8,
     ferrite_ui::canvas::banded(lcd, 6, y, 228, h, BG, |lcd| {
         lcd.fill_r(6, y, 228, h, 3, SURFACE);
         dir_label(lcd, 12, y + 13, s1, s2, SUB, SURFACE);
-        w::field(lcd, 150, 78, y + 2, y + 16, y + 13, b"Last 30 min", const { &w::st(&UI_12, SUB, SURFACE, Align::Right) });
+        w::field(lcd, 150, 78, y + 2, y + 16, y + 13, crate::text::load(txt!("Last 30 min")).as_bytes(), const { &w::st(&UI_12, SUB, SURFACE, Align::Right) });
         dir_label(lcd, 12, y + h - 4, s2, s1, SUB, SURFACE);
         w::field(lcd, 150, 78, y + h - 16, y + h - 1, y + h - 4, b"now", const { &w::st(&UI_12, SUB, SURFACE, Align::Right) });
         let mid = y + h / 2;

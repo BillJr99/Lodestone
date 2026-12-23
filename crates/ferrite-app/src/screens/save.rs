@@ -135,11 +135,11 @@ impl Save {
     }
 
     /// Why it can't be saved, if it can't.
-    fn refuse(self, app: &App) -> Option<&'static str> {
+    fn refuse(self, app: &App) -> Option<crate::text::Txt> {
         if self.kind == Kind::Repeater && self.freq_of(app) < crate::chan::HF_TOP {
-            Some("Below 64 MHz: save it from HF mode (hold 9 there).") // CHAN-26
+            Some(txt!("Below 64 MHz: save it from HF mode (hold 9 there).")) // CHAN-26
         } else if self.num >= MAX_CHANNELS {
-            Some("No free number: all 4000 channels are used.")
+            Some(txt!("No free number: all 4000 channels are used."))
         } else {
             None
         }
@@ -147,8 +147,8 @@ impl Save {
 }
 
 impl View for Save {
-    fn name(self) -> &'static str {
-        if self.repeater() { "Add repeater" } else { "Save as channel" }
+    fn name(self) -> crate::text::Txt {
+        if self.repeater() { txt!("Add repeater") } else { txt!("Save as channel") }
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
@@ -199,12 +199,12 @@ impl View for Save {
         let f = s.freq_of(app);
         if app.dirty(R_TOP, Mix::new().h(&s.kind).h(&f).get()) {
             ferrite_ui::canvas::banded(lcd, 0, 21, 240, 72, BG, |lcd| {
-                let head: &[u8] = match s.kind {
-                    Kind::Repeater => b"Add a repeater",
-                    Kind::Hf => b"Save this HF frequency",
-                    Kind::Vfo => b"Save this VFO as a channel",
+                let head = match s.kind {
+                    Kind::Repeater => txt!("Add a repeater"),
+                    Kind::Hf => txt!("Save this HF frequency"),
+                    Kind::Vfo => txt!("Save this VFO as a channel"),
                 };
-                w::field(lcd, 8, 224, 24, 41, 37, head, const { &w::st(&UI_12B, TEXT, BG, Align::Left) });
+                w::field(lcd, 8, 224, 24, 41, 37, crate::text::load(head).as_bytes(), const { &w::st(&UI_12B, TEXT, BG, Align::Left) });
                 w::freq(lcd, 8, 232, 84, f, &DIG_46, &DIG_28, TEXT, SUB, BG);
                 lcd.fill(0, 92, 240, 1, LINE);
             });
@@ -225,9 +225,9 @@ impl View for Save {
                 }
                 F::Name => v.set(if app.text.is_empty() { b"(none)" } else { app.text.as_bytes() }),
                 F::Number if s.num < MAX_CHANNELS => chan_label(s.num, &mut v),
-                F::Number => v.set(b"none free"),
+                F::Number => v.set(crate::text::load(txt!("none free")).as_bytes()),
                 F::Zone => v.set(cx.store.zone_label(s.zone, b"None", b"?").as_bytes()),
-                F::Save => v.set(b">"),
+                F::Save => v.set(crate::text::load(txt!(">")).as_bytes()),
             }
             let row = Row { num: None, name: r.label().as_bytes(), value: v.as_bytes(), dot: false, selected: i as u8 == s.row, grey: false };
             app.list_row(lcd, i, 96 + 24 * i as i32, 24, &row);
@@ -241,12 +241,12 @@ impl View for Save {
             F::Shift | F::Tone => txt!("Knob: change it. #: back to the usual one."),
             F::Save => txt!("OK saves it."),
         };
-        if app.dirty(R_NOTE, Mix::new().h(&why).h(&tip.0).get()) {
+        if app.dirty(R_NOTE, Mix::new().h(&why.map(|t| t.0)).h(&tip.0).get()) {
             let y = 100 + 24 * s.rows().len() as i32;
             // Add repeater's seven rows leave 28 px: two lines at 14 (at 16 only one, and the notes are two)
             let lh = if s.repeater() { 14 } else { 16 };
             match why {
-                Some(t) => para(lcd, 8, y, 224, (296 - y) / lh, lh, t.as_bytes(), &UI_12, AMBER, BG),
+                Some(t) => para(lcd, 8, y, 224, (296 - y) / lh, lh, crate::text::load(t).as_bytes(), &UI_12, AMBER, BG),
                 None => para(lcd, 8, y, 224, (296 - y) / lh, lh, crate::text::load(tip).as_bytes(), &UI_12, SUB, BG),
             };
         }
@@ -307,11 +307,13 @@ fn change(mut s: Save, app: &App, store: &impl ChannelStore, d: i32) -> Save {
 /// OK: the channel is written; Save stays on the VFO (V/M now reaches it), Add repeater goes to it and ends
 /// in the channel editor (MENU-10).
 fn save(s: Save, app: &mut App, store: &impl ChannelStore) {
-    if let Some(why) = s.refuse(app) {
-        return app.show_toast(b"Not saved:", why.split(':').next().unwrap_or(why).as_bytes(), false);
+    if let Some(reason) = s.refuse(app) {
+        let text = crate::text::load(reason);
+        let why = text.as_str();
+        return app.show_toast(crate::text::load(txt!("Not saved:")).as_bytes(),  why.split(':').next().unwrap_or(why).as_bytes(),  false);
     }
     if !store.zone_room(s.zone, s.num) {
-        return app.show_toast(b"Not saved:", b"zone full (256)", false); // CHAN-35
+        return app.show_toast(crate::text::load(txt!("Not saved:")).as_bytes(), crate::text::load(txt!("zone full (256)")).as_bytes(),  false); // CHAN-35
     }
     let a = app.active as usize;
     let f = s.freq_of(app);
@@ -332,16 +334,16 @@ fn save(s: Save, app: &mut App, store: &impl ChannelStore) {
     app.write(ChanWrite::Put { ch, from: None });
     if s.kind == Kind::Hf {
         let mut l = Buf::<32>::new();
-        l.push(b"Saved as ");
+        l.push(crate::text::load(txt!("Saved as ")).as_bytes());
         chan_label(s.num, &mut l);
-        app.show_toast(l.as_bytes(), b"HF channel", false);
+        app.show_toast(l.as_bytes(), crate::text::load(txt!("HF channel")).as_bytes(),  false);
         return app.back(); // HF mode, as it was
     }
     let pos = (0..store.zone_len(s.zone)).filter_map(|i| store.zone_at(s.zone, i)).filter(|o| o.num < s.num).count() as u16;
     let sl = &mut app.slots[a];
     (sl.ch, sl.zone, sl.pos) = (Some(ch), s.zone, pos);
     let mut l = Buf::<32>::new();
-    l.push(b"Saved as ");
+    l.push(crate::text::load(txt!("Saved as ")).as_bytes());
     chan_label(s.num, &mut l);
     let z = store.zone_label(s.zone, b"no zone", b"");
     app.show_toast(l.as_bytes(), z.as_bytes(), false);
