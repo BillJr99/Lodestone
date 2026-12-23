@@ -351,6 +351,62 @@ fn nack_at_each_step() {
     assert_eq!(si.seek_cancel(&mut d), Err(Error::Nack));
 }
 
+/// A bus that NACKs the `fail_at`-th write once, then passes every write through.
+struct FailOnce<I> {
+    pub inner: I,
+    fail_at: usize,
+    n: usize,
+}
+
+impl<I: uradio_bus::I2c> uradio_bus::I2c for FailOnce<I> {
+    fn write(&mut self, addr: u8, data: &[u8]) -> Result<(), Nack> {
+        if self.n == self.fail_at {
+            self.n += 1;
+            return Err(Nack);
+        }
+        self.n += 1;
+        self.inner.write(addr, data)
+    }
+    fn read(&mut self, addr: u8, buf: &mut [u8]) -> Result<(), Nack> {
+        self.inner.read(addr, buf)
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn fail_once(at: usize) -> FailOnce<MockI2c<impl FnMut(&[I2cTxn], &mut [u8]) -> Result<(), Nack>>> {
+    FailOnce { inner: chip(0, 0, None), fail_at: at, n: 0 }
+}
+
+#[test]
+fn a_rejected_power_down_clears_the_mode_before_restart() {
+    let mut si = Si4732::new(fail_once(1), ADDR);
+    si.power_up_start(Mode::Am).unwrap();
+    assert_eq!(si.mode(), Some(Mode::Am));
+    assert_eq!(si.power_down(&mut MockDelay::default()), Err(Error::Nack));
+    assert_eq!(si.mode(), None);
+    si.power_up_start(Mode::Am).unwrap();
+    assert_eq!(writes(&si.release().inner.txns), vec![vec![0x01, 0x11, 0x05]; 2]);
+}
+
+/// A failure after power-up can leave the mode set. Power-down clears it for a full restart.
+#[test]
+fn a_failed_step_is_recovered_by_power_down_and_a_full_restart() {
+    let mut d = MockDelay::default();
+    for fail_at in 0..4 {
+        let mut si = Si4732::new(fail_once(fail_at), ADDR);
+        let _ = si.power_up_start(Mode::Am);
+        let _ = si.volume(30, &mut d);
+        let _ = si.set_property(prop::RX_VOLUME, 30, &mut d);
+        let _ = si.tune_start(7074, Sideband::Usb, &mut d);
+        si.power_down(&mut d).unwrap();
+        assert_eq!(si.mode(), None, "fail_at {fail_at}: power-down clears the mode");
+        si.power_up_start(Mode::Am).unwrap();
+        let w = writes(&si.release().inner.txns);
+        assert_eq!(w.last(), Some(&vec![0x01, 0x11, 0x05]), "fail_at {fail_at}: the recovery POWER_UP");
+        assert!(w.contains(&vec![0x11]), "fail_at {fail_at}: the recovery POWER_DOWN");
+    }
+}
+
 /// STC set with the chip powered down (no mode): the result can't be asked for, and nothing more is sent.
 #[test]
 fn tune_poll_without_a_mode() {

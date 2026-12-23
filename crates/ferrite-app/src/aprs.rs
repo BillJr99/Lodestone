@@ -604,6 +604,13 @@ impl App {
         self.set.aprs_mode && !self.low_power() && !self.set.kiss_on() && !self.sat_open()
     }
 
+    /// The AFSK decoder runs for APRS, KISS, a flagged channel, or ARISS, and not in HF mode.
+    /// Ported from Ferrite 01680414.
+    pub fn aprs_decode_on(&self) -> bool {
+        (self.aprs_on() || self.kiss_on() || self.aprs_flag_decode() || self.ariss_active())
+            && self.radio.mode != crate::screens::activity::Mode::Hf
+    }
+
     /// APRS-22: without APRS mode, the active slot is on a channel flagged APRS, so what it receives is decoded
     /// (into the heard list and messages; nothing is sent: transmitting is APRS mode's).
     pub fn aprs_flag_decode(&self) -> bool {

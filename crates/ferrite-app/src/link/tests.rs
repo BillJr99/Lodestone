@@ -364,6 +364,9 @@ fn settings_record_offsets_the_companion_uses() {
         span(|s| s.pin_len = 0, |s| s.pin_len = 4),
         span(|s| s.pin_misses = 0, |s| s.pin_misses = 1),
         span(|s| s.pin_wait = 0, |s| s.pin_wait = u16::MAX),
+        span(|s| s.fm_step = 0, |s| s.fm_step = 1),
+        span(|s| s.fm_agc = 0, |s| s.fm_agc = 1),
+        span(|s| s.fm_monitor = false, |s| s.fm_monitor = true),
         span(|s| s.setup_done = false, |s| s.setup_done = true),
         span(|s| s.cable_port = 0, |s| s.cable_port = 1),
         span(|s| s.lpm = 0, |s| s.lpm = 2),
@@ -372,14 +375,15 @@ fn settings_record_offsets_the_companion_uses() {
         span(|s| s.scan_tx = false, |s| s.scan_tx = true),
         span(|s| s.kiss_port = 0, |s| s.kiss_port = 1),
         span(|s| s.vox = false, |s| s.vox = true),
+        span(|s| s.fm_sleep = 0, |s| s.fm_sleep = 1),
         span(|s| s.spare_temp = 0, |s| s.spare_temp = 1),
         span(|s| s.spare_lock = 0, |s| s.spare_lock = 1),
         span(|s| s.remote_keys = false, |s| s.remote_keys = true),
         (saved(&Settings::DEFAULT).len(), 0),
     ];
     let want = [
-        (71, 1), (72, 1), (73, 1), (80, 1), (81, 4), (85, 1), (86, 1), (87, 2), (96, 1), (251, 1), (306, 1), (307, 1), (308, 30), (345, 1),
-        (375, 1), (389, 1), (397, 1), (402, 1), (436, 1), (439, 0),
+        (71, 1), (72, 1), (73, 1), (80, 1), (81, 4), (85, 1), (86, 1), (87, 2), (93, 1), (94, 1), (95, 1), (96, 1), (251, 1),
+        (306, 1), (307, 1), (308, 30), (345, 1), (375, 1), (389, 1), (392, 1), (397, 1), (402, 1), (436, 1), (439, 0),
     ];
     assert_eq!(got, want, "(offset, bytes) in the order above, then the record's length");
     let (mut off, mut on) = (Settings::DEFAULT, Settings::DEFAULT);

@@ -14,6 +14,7 @@ use ferrite_ui::fb::FrameBuffer;
 fn no_parts_every_fallback() {
     assert_eq!(ferrite_sim::parts::none(), 0);
     assert!(!ferrite_ui::logo::present() && !ferrite_app::text::present());
+    assert!(!ferrite_ui::names::present());
     // Without its part predictive text offers no words; the short forms and quick messages stay (decision 345).
     assert!(!ferrite_app::words::present() && ferrite_app::words::count(b"43") == 0);
     assert!(!ferrite_app::words::quick(0).is_empty() && ferrite_app::words::short(b"thanks").is_some());
@@ -35,7 +36,7 @@ fn no_parts_every_fallback() {
     r.press(ferrite_core::keys::Key::Hash);
     r.press(ferrite_core::keys::Key::Right);
     r.press(ferrite_core::keys::Key::Right);
-    r.expect_text("0 of 4").expect_text("Text pack missing");
+    r.expect_text("0 of 5").expect_text("Text pack missing");
     // TX-20, UPD-22 (ferrite#470): a transmit refusal without its text says its number; the fix still shows.
     r.home().run("type 1215; press OK; wait 300ms; down PTT; wait 300ms");
     r.expect_screen("Transmit refused").expect_text("TX refused (code 12)").expect_text("Mode");
