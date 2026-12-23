@@ -89,6 +89,9 @@ class BenchChecksTest {
         val fm = pendingChecks.single { it.id == "B31" }
         assertEquals("FM broadcast settings from the phone", fm.title)
         assertFalse(fm.needsTx)
+        val rtty = pendingChecks.single { it.id == "B30" }
+        assertEquals("RTTY receive on a known 45.45 baud signal", rtty.title)
+        assertFalse(rtty.needsTx)
         assertTrue(pendingChecks.all { it.steps.isNotBlank() && it.pass.isNotBlank() })
         assertEquals(listOf("B20", "B21"), pendingChecks.filter { it.needsTx }.map { it.id })
         val titles = pendingChecks.joinToString("\n") { it.title.lowercase() }
