@@ -127,9 +127,11 @@ fn link_refusal_without_pack(r: &mut Radio) {
     // line too, so without the pack it still shows.
     let mut rxbad = ex;
     rxbad[4..8].copy_from_slice(&1_000_000u32.to_le_bytes());
-    // clear what out_of_range checks first (the tone words and busy lockout), so the
+    // Clear what out_of_range checks first: the tone words, the transmit
+    // offset, the power level (record byte 34) and the busy lockout, so the
     // refusal comes from term::cmd::check's own sentence.
     rxbad[26..30].fill(0);
+    rxbad[34] = 0;
     rxbad[37] = 0;
     let mut p = vec![what::CHANNEL];
     p.extend_from_slice(&300u16.to_le_bytes());
