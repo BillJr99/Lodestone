@@ -85,7 +85,10 @@ class BenchChecksTest {
 
     @Test
     fun the_repo_bench_list_remaining_pending_items_are_preloaded() {
-        assertEquals((19..28).map { "B%02d".format(it) }, pendingChecks.map { it.id })
+        val fm = pendingChecks.single { it.id == "B31" }
+        assertEquals("FM broadcast settings from the phone", fm.title)
+        assertFalse(fm.needsTx)
+        assertEquals((19..27).map { "B%02d".format(it) } + "B31", pendingChecks.map { it.id })
         assertTrue(pendingChecks.all { it.steps.isNotBlank() && it.pass.isNotBlank() })
         assertEquals(listOf("B20", "B21"), pendingChecks.filter { it.needsTx }.map { it.id })
         val titles = pendingChecks.joinToString("\n") { it.title.lowercase() }
@@ -298,7 +301,7 @@ class BenchChecksTest {
         assertEquals("B25 UNRUN", lines[7])
         assertEquals("B26 UNRUN", lines[8])
         assertEquals("B27 UNRUN", lines[9])
-        assertEquals("B28 UNRUN", lines[10])
+        assertEquals("B31 UNRUN", lines[10])
         assertEquals("bluetooth_throughput bytes=unknown duration_ms=unknown bps=unknown", lines[11])
     }
 
@@ -312,7 +315,7 @@ class BenchChecksTest {
         assertEquals("B24 UNKNOWN", lines[6])
         assertEquals("B26 UNRUN", lines[8])
         assertEquals("B27 UNRUN", lines[9])
-        assertEquals("B28 UNRUN", lines[10])
+        assertEquals("B31 UNRUN", lines[10])
     }
 
     @Test
