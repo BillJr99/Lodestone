@@ -152,7 +152,7 @@ remaining parity gap to the phone first and re-measure the saving.
 
 Status: parked at base `7c569047`; no work started.
 
-Measured 2026-12-22 (`outputs/lanes/lode-font-compress/infeasible-1222.md`): the best per-glyph
+Measured 2026-12-22: the best per-glyph
 RLE/nibble choice on the four old-RLE fonts saves 842 B; extending the same choice to all nine fonts saves
 5,908 B gross (about 5.5 KB net after decoder growth), one third of the 16 KiB target, which this design
 family cannot reach.
@@ -161,3 +161,25 @@ Why it is parked: the 930,000 B target is already met and no measured size need 
 
 Reopen condition: the TX release image measures above 930,000 B or Codec 2 needs the room. Then measure the
 win against the `tools/slowcheck.py` fast-flash rule before implementing.
+
+## Upstream ideas not taken (2026-12-22)
+
+These came up in the review of Ferrite 0.9.18 and other upstream firmware. The owner chose the 5-minute transmit
+limit and the louder digital voice from that review and left out the two below.
+
+### Morse station ID decode and hybrid link
+
+Status: not started. The radio would decode a repeater's Morse station ID, and a link could combine two modes.
+
+Why it is parked: not chosen for this round; no owner need recorded yet.
+
+Reopen condition: the owner asks for it, or an upstream release ships it with host tests that can be ported.
+
+### Removing the screen text feed
+
+Status: not started. The feed sends the text on the radio's screen to the phone.
+
+Why it is parked: the owner chose to keep it. Both images are below the 930,000 B size target, so the space is
+not needed.
+
+Reopen condition: the TX release image measures above 930,000 B and the phone app no longer uses the feed.
