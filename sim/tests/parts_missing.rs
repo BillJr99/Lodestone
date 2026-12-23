@@ -17,10 +17,10 @@ fn no_parts_every_fallback() {
     // Without its part predictive text offers no words; the short forms and quick messages stay (decision 345).
     assert!(!ferrite_app::words::present() && ferrite_app::words::count(b"43") == 0);
     assert!(!ferrite_app::words::quick(0).is_empty() && ferrite_app::words::short(b"thanks").is_some());
+    // UPD-22: setup on blank flash and an ordinary power-on both schedule the notice.
+    expect_pack_notice_once(&mut Radio::blank());
     let mut r = Radio::new();
-    // UPD-22 (ferrite#470): power on says the pack is missing, in a toast from the MCU's flash.
-    r.expect_text("No text pack").expect_text("reinstall the .ffw");
-    r.wait(3500);
+    expect_pack_notice_once(&mut r);
     // A toast whose body is in the pack: its head alone.
     r.menu("0 1").type_("9").expect_text("No item").expect_no_text("with that number");
     // PIN-3, UPD-22: a PIN error body stays in MCU flash, so it shows whole without the pack.
@@ -67,6 +67,16 @@ fn no_parts_every_fallback() {
     let bg = fb.at(2, 40);
     assert!((64..176).all(|x| (28..140).all(|y| fb.at(x, y) == bg)), "no mark in code or otherwise");
     assert!((60..180).any(|x| (150..190).any(|y| fb.at(x, y) != bg)), "the wordmark");
+
+    // A boot reset schedules a fresh notice. Leave the reset unconfirmed.
+    r.sim.app_mut().power_on_reset();
+    r.wait(common::FRAME);
+    expect_pack_notice_once(&mut r);
+}
+
+fn expect_pack_notice_once(r: &mut Radio) {
+    r.expect_text("No text pack").expect_text("reinstall the .ffw");
+    r.wait(3500).expect_no_text("No text pack").expect_no_text("reinstall the .ffw");
 }
 
 /// A channel written over the link with a name that isn't ASCII: `Invalid`, and the terminal's missing-pack line
