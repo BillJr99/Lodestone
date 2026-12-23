@@ -454,6 +454,7 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
         return row
 
     def set_memory(self, mem):
+        _check_channel(mem.number)
         if mem.empty:
             self.erase_memory(mem.number)
             return
@@ -563,6 +564,7 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
         return fields + kept
 
     def erase_memory(self, number):
+        _check_channel(number)
         if number in self._channels:
             del self._channels[number]
             self._zone_of.pop(number, None)
@@ -577,6 +579,16 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
 
     def get_mapping_models(self):
         return [self.get_bank_model()] if self._zones else []
+
+
+def _check_channel(number):
+    """Refuse a channel number outside the file's 1 to 4000 range."""
+    try:
+        n = int(number)
+    except (TypeError, ValueError):
+        raise errors.InvalidMemoryLocation(number)
+    if n < 0 or n >= 4000:
+        raise errors.InvalidMemoryLocation(number)
 
 
 class LodestoneBankModel(chirp_common.BankModel):
@@ -603,6 +615,7 @@ class LodestoneBankModel(chirp_common.BankModel):
         return [chirp_common.Bank(self, z, self._radio._zones[z].name)]
 
     def add_memory_to_mapping(self, memory, bank):
+        _check_channel(memory.number)
         self._radio._zone_of[memory.number] = bank.get_index()
         self._radio._dirty = True
 

@@ -82,6 +82,15 @@ class RT950Test(unittest.TestCase):
         with self.assertRaises(errors.InvalidValueError):
             r.set_memory(m)
 
+    def test_out_of_range_channels_are_refused(self):
+        r = self.radio()
+        m = chirp_common.Memory(4000)
+        m.freq = 146_520_000
+        with self.assertRaises(errors.InvalidMemoryLocation):
+            r.set_memory(m)
+        with self.assertRaises(errors.InvalidMemoryLocation):
+            r.erase_memory(4000)
+
     def test_not_a_lodestone_file_is_refused(self):
         bad = os.path.join(self.tmp.name, "bad.txt")
         with open(bad, "w", encoding="utf-8") as f:
