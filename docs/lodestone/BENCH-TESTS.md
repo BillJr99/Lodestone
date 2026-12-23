@@ -68,6 +68,18 @@ Verifies B26. It does not key the transmitter and it sends no radio command: it 
 3. In Companion, Bench tests, enter the whole byte count and the duration in milliseconds under Bluetooth throughput (B26).
 4. Pass: the report shows the byte count, the duration and the computed B/s; a missing or invalid field reads unknown, and no dump contents appear.
 
+## Transmit effect of the compiler size changes
+
+Every step of the size work recompiles the transmit code. After a build that carries the changes, run these on a handheld into a dummy load; never key a real antenna.
+
+1. Key-up and unkey timing: key the PTT, speak a short phrase, release. The carrier is at full power at the first key-up and reads 0 W at release, with no delay and no tail.
+2. APRS into a dummy load: send 20 APRS beacons with the beeps either side; a decode returns after 5 beacons and none is lost.
+3. Voice into a dummy load: send a voice message and cancel it mid-send; the carrier drops at once and the next key-up is clean.
+4. Redraw speed: open a busy channel and the message thread while transmitting; the screen keeps up with no missed frames.
+5. SSTV receive: receive a PD120 image; the picture completes and the mode reads PD120.
+
+Pass: full power at key-up, 0 W at release, no lost beacons, no stuck carrier, a smooth redraw and a complete PD120 image.
+
 ## HF mode change and SI4732 recovery
 
 **HF-SI4732-01** is a manual, receive-only check. Leave the transmitter off.
