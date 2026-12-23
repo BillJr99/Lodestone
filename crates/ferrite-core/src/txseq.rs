@@ -280,9 +280,8 @@ impl TxSeq {
         } else if cfg.tail {
             out.push(Act::TailElim); // inside stock's 400 ms hold (tonegen::TAIL_MS)
         } else if normal {
-            for _ in 0..crate::path::UNKEY_HOLD_MS / 200 {
-                out.push(Act::Wait(200));
-            }
+            // Ported from Ferrite 25610fd3. Tail elimination off is 100 ms, not stock's 400.
+            out.push(Act::Wait(100));
         }
         path.unkey(now, out);
     }
@@ -452,10 +451,11 @@ mod tests {
         assert!(s.is_empty());
     }
 
-    /// TX-47.1, TX-47.4 (TX audit F5): stock's 400 ms carrier hold at every voice unkey, tail or not (the tail plays
-    /// inside it); a cut drops at once. TX-47.6 (decision 296): a data unkey holds nothing, tail on or off.
+    /// TX-47.1 (tail half of 25610fd3, #72): with tail elimination off, a voice unkey holds the carrier 100 ms.
+    /// A cut drops at once. TX-47.6 (decision 296): a data unkey holds nothing, tail on or off. Tail elimination
+    /// on still pushes [`Act::TailElim`] and the firmware waits [`crate::tonegen::TAIL_MS`] (400).
     #[test]
-    fn carrier_held_400_ms_at_every_unkey() {
+    fn carrier_held_100_ms_when_tail_is_off() {
         let mut t = TxSeq::new();
         let mut p = rx_on(mhz(146));
         let r = req(mhz(146) + 52_000);
@@ -466,7 +466,7 @@ mod tests {
             let a = s.as_slice();
             let zero = a.iter().position(|x| *x == Act::PaZero).unwrap();
             let held: u32 = a[..zero].iter().map(|x| if let Act::Wait(ms) = x { *ms as u32 } else { 0 }).sum();
-            let want = if kind == Kind::Data { 0 } else { crate::path::UNKEY_HOLD_MS as u32 };
+            let want = if kind == Kind::Data { 0 } else { 100 };
             assert_eq!(held, want, "{kind:?}");
             assert!(kind == Kind::Voice || !a.contains(&Act::TailElim), "no tail after a data frame");
             assert_eq!(a[zero + 1], Act::Wait(crate::path::UNKEY_WAIT_MS), "then the unkey wait (F4)");

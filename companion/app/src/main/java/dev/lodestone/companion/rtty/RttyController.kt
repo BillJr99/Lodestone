@@ -49,14 +49,16 @@ class RttyController(
      */
     fun decoderForListen(): RttyDecoder {
         val wanted = reverse()
-        val current = decoder
-        if (current == null || decoderReverse != wanted) {
-            val fresh = RttyDecoder(DECODE_RATE, RttyConfig(), wanted)
-            decoder = fresh
-            decoderReverse = wanted
-            return fresh
+        synchronized(this) {
+            val current = decoder
+            if (current == null || decoderReverse != wanted) {
+                val fresh = RttyDecoder(DECODE_RATE, RttyConfig(), wanted)
+                decoder = fresh
+                decoderReverse = wanted
+                return fresh
+            }
+            return current
         }
-        return current
     }
 
     fun startListening() {

@@ -105,3 +105,81 @@ Status: host verification complete at `3928141` (2026-12-09 build-host gate, 2,9
 The host tests cover grouping by callsign-SSID, unread markers and message deletion within a thread. The simulator checks the APRS Messages screen against its reference image.
 
 Reopen condition: hardware validation is authorized. Check the group order, unread marker and thread navigation on the physical display, then confirm that deleting a message in one thread leaves other threads intact.
+
+## Parked size cuts
+
+The M14 target of 930,000 B on both MCU images was already met at base `7c569047` (measured 2026-12-22:
+RX flash 791,116 B with 179,636 B free, TX flash 814,248 B with 156,504 B free, against the 970,752 B
+limit). These removals are parked because they are not needed for the target; each reopens only when the TX
+release image is above 930,000 B again or Codec 2 needs the room.
+
+### lode-slim-4: radio drops the APRS stations list, messaging UI and radar
+
+Status: parked at base `7c569047`; the app slices (lode-slim-3) landed, so the phone has the APRS lists,
+message UI and radar. The radio removal would save an estimated 30 to 67 KB but is not needed now.
+
+Why it is parked: the 930,000 B target is already met with both images below it (RX 791,116 B, TX 814,248 B).
+
+Reopen condition: the TX release image measures above 930,000 B or Codec 2 needs the room. Then port any
+remaining parity gap to the phone first, as the slice rules require, and re-measure the saving.
+
+### lode-slim-15: radio drops the position and waypoint screens
+
+Status: parked at base `7c569047`. The app slice (lode-slim-14) landed: `GpsPositionScreen` and
+`WaypointsScreen` cover fix and no-fix, coordinates, satellite count, nearest waypoint, per-waypoint distance
+and bearing, stored waypoints over Link and the link-loss path.
+
+Phone parity gaps still open before any removal: the radio Position page also shows accuracy (HDOP), fix
+age and its stale flag, grid square, altitude, speed, heading and UTC, and the radio has a satellites sky
+plot and a Go-to-waypoint navigation page. Those need a Link protocol extension and phone screens first.
+
+Why it is parked: the 930,000 B target is already met; the estimated saving is up to 12 KB.
+
+Reopen condition: the TX release image measures above 930,000 B or Codec 2 needs the room. Then close the
+parity gaps listed above, prove them with Companion session and UI tests, and only then remove the radio views.
+
+### lode-slim-17: radio keeps measuring frequency and tone search, result screens removed
+
+Status: parked at base `7c569047`; the app slice (lode-slim-16) landed, so the phone has the frequency
+counter and tone search result screens while the radio keeps measuring.
+
+Why it is parked: the 930,000 B target is already met; the estimated saving is up to 9 KB.
+
+Reopen condition: the TX release image measures above 930,000 B or Codec 2 needs the room. Then port any
+remaining parity gap to the phone first and re-measure the saving.
+
+### lode-font-compress: font compression cut
+
+Status: parked at base `7c569047`; no work started.
+
+Measured 2026-12-22: the best per-glyph
+RLE/nibble choice on the four old-RLE fonts saves 842 B; extending the same choice to all nine fonts saves
+5,908 B gross (about 5.5 KB net after decoder growth), one third of the 16 KiB target, which this design
+family cannot reach.
+
+Why it is parked: the 930,000 B target is already met and no measured size need calls for it yet.
+
+Reopen condition: the TX release image measures above 930,000 B or Codec 2 needs the room. Then measure the
+win against the `tools/slowcheck.py` fast-flash rule before implementing.
+
+## Upstream ideas not taken (2026-12-22)
+
+These came up in the review of Ferrite 0.9.18 and other upstream firmware. The owner chose the 5-minute transmit
+limit and the louder digital voice from that review and left out the two below.
+
+### Morse station ID decode and hybrid link
+
+Status: not started. The radio would decode a repeater's Morse station ID, and a link could combine two modes.
+
+Why it is parked: not chosen for this round; no owner need recorded yet.
+
+Reopen condition: the owner asks for it, or an upstream release ships it with host tests that can be ported.
+
+### Removing the screen text feed
+
+Status: not started. The feed sends the text on the radio's screen to the phone.
+
+Why it is parked: the owner chose to keep it. Both images are below the 930,000 B size target, so the space is
+not needed.
+
+Reopen condition: the TX release image measures above 930,000 B and the phone app no longer uses the feed.

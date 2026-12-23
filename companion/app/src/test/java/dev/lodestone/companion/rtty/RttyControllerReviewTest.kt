@@ -60,6 +60,17 @@ class RttyControllerReviewTest {
         controller.stopListening()
     }
 
+    @Test fun concurrentListensShareOneDecoderBuild() {
+        val controller = RttyController({ SilentSource() }, reverse = { false })
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val seen = java.util.concurrent.ConcurrentHashMap.newKeySet<RttyDecoder>()
+        val threads = List(8) { Thread { gate.await(); repeat(50) { seen.add(controller.decoderForListen()) } } }
+        threads.forEach { it.start() }
+        gate.countDown()
+        threads.forEach { it.join(10_000) }
+        assertEquals("one reverse setting builds one shared decoder", 1, seen.size)
+    }
+
     @Test fun theTimingTestReportsTheMeasuredFigures() {
         val timing = RttyTiming.measure { }
         assertTrue("no wall figure", RttyTiming.wallMillisOf(timing) >= 0)

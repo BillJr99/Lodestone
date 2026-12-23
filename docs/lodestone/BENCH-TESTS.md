@@ -3,7 +3,7 @@
 > [!CAUTION]
 > UNTESTED: Lodestone has never been tested on a real radio. Do not use it on a real radio. If you do, it is at your own risk: there is no warranty, and the author accepts no liability for damage, injury, license violations or legal trouble. Transmit only with a license for the band.
 
-Checks that host tests cannot make. The Companion app's More, Bench tests screen comes preloaded with every pending check and a **Run bench tests** button. The button evaluates only the safe local diagnostics (A01 to A10) from data already in the app: report redaction and shape, the link handshake, the build word, battery, GPS, radio info counts, slot state, no transmit in progress, and the app version. It sends no command and keys nothing; a fact it cannot see is marked UNKNOWN, distinct from FAIL. Manual marks are never overwritten. The 18 radio checks (B01 to B18) carry a Pass, Fail or Skip mark, the remaining repository items (B19 to B27 and B30) preload the same way with an extra UNKNOWN on B24, and each manual card has a Start button that times the case. B30 stays clear of the radio's B28 (CW practice) and B29 (B Tracking). The summary counts Pass, Fail, Skip, Unknown and Unrun with total and elapsed time.
+Checks that host tests cannot make. The Companion app's More, Bench tests screen comes preloaded with the checks listed in the table and a **Run bench tests** button. The button evaluates only the safe local diagnostics (A01 to A10) from data already in the app: report redaction and shape, the link handshake, the build word, battery, GPS, radio info counts, slot state, no transmit in progress, and the app version. It sends no command and keys nothing; a fact it cannot see is marked UNKNOWN, distinct from FAIL. Manual marks are never overwritten. The 18 radio checks (B01 to B18) carry a Pass, Fail or Skip mark, the remaining repository items (B19 to B27, B30 and B31) preload the same way with an extra UNKNOWN on B24, and each manual card has a Start button that times the case. B30 stays clear of the radio's B28 (CW practice) and B29 (B Tracking). The summary counts Pass, Fail, Skip, Unknown and Unrun with total and elapsed time.
 
 **Share report** sends a plain-text report with the firmware, build, app version, test IDs, timings and safe measurements. The locally recorded telemetry rides along under switches you set: board revision and JEDEC ID stay out until you turn them on, every shared field is scrubbed like the evidence, and the radio UID is local-only so it never leaves the phone. The B26 Bluetooth throughput line carries only the whole byte count, the duration in milliseconds and the computed B/s; a missing or invalid field reads unknown, and the dump contents are never recorded. Marks, timings and the hand-typed telemetry belong to the connected radio: switching radios starts clean, while the same radio keeps them across rotation and leaving or reopening Bench in the same app session. Sharing consent is asked again on every visit, so a retained value still stays local until you turn its switch on after reopening. Evidence and every shared field are scrubbed of secrets, callsigns, absolute paths, URLs, e-mail addresses, MAC addresses, hyphenated UUIDs, bare host names and IPv4 addresses. No raw log leaves the phone.
 
@@ -45,9 +45,9 @@ Checks B12 to B18, B20 and B21 key the transmitter. Do them by hand into a 50 oh
 | B26 | Bluetooth ordinary data throughput (record bytes and ms) | no |
 | B27 | HF band outlook against WWV | no |
 | B30 | RTTY receive on a known 45.45 baud signal | no |
+| B31 | FM broadcast settings from the phone | no |
 
-B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. B30 is the non-transmit RTTY receive check: a known 45.45 baud, 170 Hz shift signal played into the phone decodes as text, and a mark/space reversed signal decodes the same line with the reverse option on. Each stays open until it is run on a radio or a handset.
-
+B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. B30 is the non-transmit RTTY receive check: a known 45.45 baud, 170 Hz shift signal played into the phone decodes as text, and a mark/space reversed signal decodes the same line with the reverse option on. Follow [B31](#fm-broadcast-settings-from-the-phone) to compare the phone's FM broadcast settings with the radio menu. Record [HF-SI4732-01](#hf-mode-change-and-si4732-recovery) separately because it has no Companion checklist entry. Each stays open until it is run on a radio or a handset.
 
 The steps and pass criteria for each are in `companion/app/src/main/java/dev/lodestone/companion/data/BenchChecks.kt`.
 
@@ -77,6 +77,28 @@ Verifies B30. It does not key the transmitter and it sends no radio command: it 
 2. Confirm the decode with the host tests (the More, RTTY screen arrives with the UI slice).
 3. Play the same line with mark and space reversed (a second recording, or the reverse option on the sending side) and turn on RTTY reverse.
 4. Pass: the known line decodes as text in both polarities, and silence or noise alone decodes nothing.
+
+## HF mode change and SI4732 recovery
+
+**HF-SI4732-01** is a manual, receive-only check. Leave the transmitter off.
+Record the ID, firmware build and result in your bench notes. Companion excludes
+this check from its checklist and report totals.
+
+1. On the radio, open HF mode (MENU 0 3 3) at 27 to 29 MHz.
+2. Switch AM to FM, and FM back to AM, without moving the frequency; the audio and the mode label must change each time.
+3. Leave HF mode and re-enter it ten times, staying on the same frequency; each entry must tune and play.
+4. Pass: every switch and every re-entry takes effect, with no stuck mode and no silent receiver.
+
+## FM broadcast settings from the phone
+
+Verifies B31. It does not key the transmitter and sends no transmit path: it only reads and writes the settings record over Link.
+
+1. Connect over Link and open More, Radio settings, group 2.
+2. Change the FM step, AGC, monitor and sleep, and tap Save FM broadcast. The screen reports a matching read-back.
+3. On the radio, open `MENU 0 2 5` and compare the four values with what the phone shows.
+4. Change one value on the radio, then save a different FM value from the phone. The value changed on the radio stays.
+
+Pass: the radio's `MENU 0 2 5` matches what the phone saved, and a value changed on the radio is not reverted by a phone save.
 
 ## Cable recovery checks
 
@@ -283,3 +305,12 @@ bandwidth and receive tone, and the slot's own settings come back when the scan 
    channel. A scan that ends with nothing left puts the slot's own back.
 5. Pass: every stop reads as its own channel, a normal end restores the slot's own, an end on a hit leaves the slot on
    that channel with that channel's settings and transmit plan, and nothing keys.
+## Battery Save keeps a watched slot's turns
+
+Verifies WATCH-8.1 (Ferrite `681a0e4f`). Receive only; it does not key the transmitter.
+
+1. Set A and B to channels on the same band and the same chip, with A active.
+2. Turn on APRS mode so C is kept on the other chip, then turn on Battery Save.
+3. Put a steady signal on B's frequency (a second radio into the dummy load, or a shielded coupler) and listen.
+
+Pass: with Battery Save cycling the receivers, B's signal still opens the speaker in its turns, alternating with A. Before this change every wake gave the shared chip back to A, and B was never heard between sleeps.

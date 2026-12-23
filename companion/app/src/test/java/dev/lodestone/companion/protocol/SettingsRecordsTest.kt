@@ -239,6 +239,42 @@ class SettingsRecordsTest {
         assertThrows(IllegalArgumentException::class.java) { GeneralSettings.parse(ByteArray(98)) }
     }
 
+    @Test fun settingsFmFieldsDecodeAtTheirPersistOffsets() {
+        val rec = ByteArray(400)
+        rec[93] = 1 // fm_step: 100 kHz
+        rec[94] = 5 // fm_agc: Fixed 5
+        rec[95] = 1 // fm_monitor on
+        rec[392] = 3 // fm_sleep: 45 min
+        val g = GeneralSettings.parse(rec)
+        assertEquals(1, g.fmStep)
+        assertEquals(5, g.fmAgc)
+        assertTrue(g.fmMonitor)
+        assertEquals(3, g.fmSleep)
+    }
+
+    @Test fun settingsFmEditsKeepEveryOtherByteAndUnknownValuesSurvive() {
+        val rec = ByteArray(400) { (it * 7 % 251 + 1).toByte() }
+        rec[71] = 1 // region
+        rec[74] = 14 // tz: UTC
+        rec[75] = 1 // clock
+        rec[77] = 0 // units
+        rec[78] = 0 // layout
+        rec[79] = 0 // theme
+        rec[93] = 200.toByte() // an FM step this app does not know
+        val edited = GeneralSettings.parse(rec).withFmStep(2).withFmAgc(9).withFmMonitor(true).withFmSleep(6)
+        for (i in rec.indices) {
+            if (i == 93 || i == 94 || i == 95 || i == 392) continue
+            assertEquals("byte $i moved", rec[i], edited.record[i])
+        }
+        assertEquals(2, edited.fmStep)
+        assertEquals(9, edited.fmAgc)
+        assertTrue(edited.fmMonitor)
+        assertEquals(6, edited.fmSleep)
+        assertNull(edited.validate())
+        // An unknown stored value is kept, not clamped to a choice this app knows.
+        assertEquals(200, GeneralSettings.parse(rec).withFmAgc(200).fmAgc)
+    }
+
     // The radio's own limits: RECORD_MAX in crates/ferrite-app/src/link.rs
     // (write() refuses total > 512) and the ETSI path entry rule in aprs.rs
     // path_ok() (ssid 1-15, so "-0" is refused by the radio too).

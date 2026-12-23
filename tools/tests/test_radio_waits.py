@@ -87,7 +87,7 @@ class DecodersTurn(unittest.TestCase):
 
     def test_the_broadcast_crystal_wait_is_through_the_turns(self):
         # ferrite#583: the SI4732's 500 ms crystal wait, awaited whole, is twice what the BK4829's FIFO holds of SAME
-        src = body(source("radio/mod.rs"), "broadcast")
+        src = body(source("radio/mod.rs"), "si_start")
         self.assertEqual(re.findall(r"Timer::after_millis\(\d{3,}\)", src), [])
         self.assertIn("self.sound_wait(500_000).await", src)
 
