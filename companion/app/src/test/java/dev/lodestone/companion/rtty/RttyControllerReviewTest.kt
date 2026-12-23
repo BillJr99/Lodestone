@@ -71,6 +71,17 @@ class RttyControllerReviewTest {
         assertEquals("one reverse setting builds one shared decoder", 1, seen.size)
     }
 
+    @Test fun aStopDropsTheCachedDecoder() {
+        val controller = RttyController({ SilentSource() }, reverse = { false })
+        val first = controller.decoderForListen()
+        controller.startListening()
+        var guard = 0
+        while (controller.state.value.rateHz == null && guard++ < 500) Thread.sleep(10)
+        assertTrue("the capture never started", controller.state.value.listening)
+        controller.stopListening()
+        assertTrue("a stopped decoder is not the cached one", first !== controller.decoderForListen())
+    }
+
     @Test fun theTimingTestReportsTheMeasuredFigures() {
         val timing = RttyTiming.measure { }
         assertTrue("no wall figure", RttyTiming.wallMillisOf(timing) >= 0)

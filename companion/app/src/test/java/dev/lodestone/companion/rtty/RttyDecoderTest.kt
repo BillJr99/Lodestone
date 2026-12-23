@@ -143,25 +143,85 @@ class RttyDecoderTest {
     }
 
     @Test fun anUnknownCharacterReadsAsAQuestionMark() {
-        val samples = character(RttyDecoder.SPACE, 20_000.0) + character(0x03, 20_000.0)
-        assertEquals(" A", decode(samples))
+        // 0x00 has no entry in either shift, so it exercises the '?' path; SPACE then A
+        // would only repeat the covered letters path.
+        val samples = character(RttyDecoder.LTRS, 20_000.0) + character(0x00, 20_000.0)
+        assertEquals("?", decode(samples))
+    }
+
+    @Test fun silenceAfterFinishTakesNoBits() {
+        val rx = RttyDecoder(rate, config)
+        val out = StringBuilder()
+        rx.push(line("A", 20_000.0)) { out.append(it.text) }
+        rx.finish { out.append(it.text) }
+        assertEquals("A", out.toString())
+        val taken = rx.bitsDecoded
+        // Digital silence, then a lone mark blip, then silence: no frame opens while idle,
+        // and the blip alone completes nothing, so nothing is emitted.
+        rx.push(ShortArray(rate)) { out.append(it.text) }
+        assertEquals("A", out.toString())
+        assertEquals("silence after finish must take no bits", taken, rx.bitsDecoded)
+        val mark = ShortArray(rate / 4) {
+            (20_000 * sin(2 * PI * config.markHz * it / rate)).toInt().toShort()
+        }
+        rx.push(mark) { out.append(it.text) }
+        rx.push(ShortArray(rate)) { out.append(it.text) }
+        assertEquals("a lone blip after finish must emit nothing", "A", out.toString())
+    }
+
+    @Test fun finishResetsTheShiftForTheNextListen() {
+        val rx = RttyDecoder(rate, config)
+        val out = StringBuilder()
+        val figsOne = listOf(RttyDecoder.FIGS, 0x17).map { character(it, 20_000.0) }
+            .reduce { a, b -> a + b }
+        rx.push(figsOne) { out.append(it.text) }
+        assertEquals("1", out.toString())
+        rx.finish { out.append(it.text) }
+        // A mark idle wakes the decoder; the next listen starts in letters, not figures.
+        val mark = ShortArray(rate / 2) {
+            (20_000 * sin(2 * PI * config.markHz * it / rate)).toInt().toShort()
+        }
+        rx.push(mark) { out.append(it.text) }
+        rx.push(line("A", 20_000.0)) { out.append(it.text) }
+        assertEquals("1A", out.toString())
+    }
+
+    @Test fun aTransmitterOneStepOffStillDecodes() {
+        // The signal's clock is the transmitter's, not the decoder's: 46 baud against 45.
+        val off = RttyConfig(baud = 46)
+        val samples = encode("RYRYRY TEST").map { character(it, 20_000.0, off) }
+            .reduce { a, b -> a + b }
+        val rx = RttyDecoder(rate, config)
+        val out = StringBuilder()
+        rx.push(samples) { out.append(it.text) }
+        rx.finish { out.append(it.text) }
+        assertTrue("got '$out'", out.toString().contains("RYRYRY TEST"))
     }
 
     @Test fun theUsTablesMatchThePinnedCodes() {
         assertEquals('A', RttyDecoder.LETTERS[0x03])
-        assertEquals('Y', RttyDecoder.LETTERS[0x11])
-        assertEquals('Z', RttyDecoder.LETTERS[0x15])
+        assertEquals('Z', RttyDecoder.LETTERS[0x11])
+        assertEquals('Y', RttyDecoder.LETTERS[0x15])
         assertEquals('\r', RttyDecoder.LETTERS[0x08])
         assertEquals('\n', RttyDecoder.LETTERS[0x02])
         assertEquals('0', RttyDecoder.FIGURES[0x16])
         assertEquals('!', RttyDecoder.FIGURES[0x0D])
         assertEquals('?', RttyDecoder.FIGURES[0x19])
+        assertEquals('"', RttyDecoder.FIGURES[0x11])
+        assertEquals('6', RttyDecoder.FIGURES[0x15])
+        assertEquals('$', RttyDecoder.FIGURES[0x09])
+        assertEquals('\r', RttyDecoder.FIGURES[0x08])
+        assertEquals('\n', RttyDecoder.FIGURES[0x02])
+        assertEquals('\u0007', RttyDecoder.FIGURES[0x05])
         assertNull(RttyDecoder.FIGURES[0x00])
     }
 
     @Test fun encodeMatchesTheUsTables() {
         assertEquals(0x03, encode("A").single())
-        assertEquals(0x15, encode("Z").single())
+        assertEquals(0x11, encode("Z").single())
+        assertEquals(0x15, encode("Y").single())
+        assertEquals(0x09, encode("$").single())
+        assertEquals(0x11, encode("\"").single())
         assertEquals(0x04, encode(" ").single())
         assertEquals(0x1F, RttyDecoder.LTRS)
         assertEquals(0x1B, RttyDecoder.FIGS)
@@ -169,7 +229,7 @@ class RttyDecoderTest {
 
     @Test fun aOneStopBitCharacterDecodes() {
         val samples = character(0x03, 20_000.0, stopBits = 1) + character(0x15, 20_000.0, stopBits = 1)
-        assertEquals("AZ", decode(samples))
+        assertEquals("AY", decode(samples))
     }
 
     @Test fun encodeNeverEmitsAnInvalidCode() {
@@ -231,7 +291,7 @@ class RttyDecoderTest {
         val samples = listOf(RttyDecoder.LTRS, 0x03, 0x15, RttyDecoder.FIGS, 0x16, 0x0D)
             .map { character(it, 20_000.0) }
             .reduce { a, b -> a + b }
-        assertEquals("AZ0!", decode(samples))
+        assertEquals("AY0!", decode(samples))
     }
 
     @Test fun aSlowClockStillDecodesAfterTwoSeconds() {
