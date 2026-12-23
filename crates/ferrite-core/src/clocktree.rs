@@ -336,18 +336,70 @@ pub fn flush_cycles(sysclk: u32, baud: u32, queued: u32) -> u32 {
 
 /// SAFE-8.5 (#559): polls `done` until it says true or `budget` cycles have gone by on `now` (a wrapping cycle
 /// counter): false when it never came. `done` is asked once more at the end, so a flag set just as time ran out
-/// counts. One copy for every caller (`dyn`): the firmware's UART flushes (`hal::uart::flush`).
+/// counts. Static dispatch, one copy per caller type: the TX stack analyzer and slowcheck forbid indirect
+/// calls and slow vtables on this path (the firmware's UART flushes, `hal::uart::flush`).
+///
+/// The cycle budget is the intended bound; the poll count is a backstop only for a clock that never advances
+/// (`now` stuck at one value), which would otherwise spin here without end (the Lode GPS line at a UART with no
+/// FIFO: `hal::uart::write`'s own unbounded spin, upstream 895d4801). Only polls that see no clock advance count
+/// toward `MAX_POLLS`, so a slow-but-moving clock (a low baud rate, a long flush) always gets its full budget
+/// and the clock is what ends a normal wait.
 #[inline(never)]
-pub fn wait_cycles(now: &mut dyn FnMut() -> u32, budget: u32, done: &mut dyn FnMut() -> bool) -> bool {
+pub fn wait_cycles(now: &mut impl FnMut() -> u32, budget: u32, done: &mut impl FnMut() -> bool) -> bool {
+    const MAX_POLLS: u32 = 1 << 16;
     let t0 = now();
+    let mut last = t0;
+    let mut stuck = 0u32;
     loop {
         if done() {
             return true;
         }
-        if now().wrapping_sub(t0) >= budget {
+        let t = now();
+        if t == last {
+            stuck += 1;
+            if stuck >= MAX_POLLS {
+                return done();
+            }
+        } else {
+            last = t;
+            stuck = 0;
+        }
+        if t.wrapping_sub(t0) >= budget {
             return done();
         }
     }
+}
+
+/// SAFE-8.7 (#559, upstream 895d4801): the longest one byte of a polled send may wait for the port to take it: one byte
+/// plus [`FLUSH_SLACK`], each 12 bit times, at the core's speed, at most [`FLUSH_MAX_MS`]. A port never started
+/// (`baud` 0) counts as 1200 baud.
+pub fn send_cycles(sysclk: u32, baud: u32) -> u32 {
+    flush_cycles(sysclk, baud, 1)
+}
+
+/// SAFE-8.7 (#559, upstream 895d4801): hands `data`'s bytes to the port one at a time, when `free` says the data
+/// register is empty, and returns how many really went. Each byte waits at most `budget` cycles on `now`, and `put`
+/// writes the byte before the next wait, so a port that stops taking them ends the send early instead of hanging
+/// (`hal::uart::write`): the caller pays its own byte time per byte attempted, never the caller's future.
+/// Static dispatch, one copy per caller type: the TX stack analyzer and slowcheck forbid indirect calls and
+/// slow vtables on this path.
+#[inline(never)]
+pub fn send_bounded(
+    now: &mut impl FnMut() -> u32,
+    budget: u32,
+    free: &mut impl FnMut() -> bool,
+    put: &mut impl FnMut(u8),
+    data: &[u8],
+) -> usize {
+    let mut sent = 0;
+    for &b in data {
+        if !wait_cycles(&mut *now, budget, &mut *free) {
+            break;
+        }
+        put(b);
+        sent += 1;
+    }
+    sent
 }
 
 /// PWR-26.1: the input reason: a key or the knob `since_input` ms ago, the screen lit.
@@ -580,6 +632,87 @@ mod tests {
         assert!(flush_cycles(240_000_000, 1200, 1000) as u64 <= 240_000_000 / 4);
     }
 
+    /// SAFE-8.7 (#559, upstream 895d4801): a polled send stops when the port stops taking bytes. Red first:
+    /// `send_bounded` does not exist yet. `free` is asked once per byte and reports the first `n` bytes taken;
+    /// `never` never takes one.
+    #[test]
+    fn polled_send_gives_up() {
+        let mut t = 0u32;
+        // never ready: nothing is sent and the wait ends at its budget
+        let mut polls = 0u32;
+        let mut buf = [0u8; 3];
+        let mut n = 0usize;
+        let sent = send_bounded(
+            &mut || { t = t.wrapping_add(1); t },
+            1000,
+            &mut || { polls += 1; false },
+            &mut |b| { if n < 3 { buf[n] = b; n += 1; } },
+            &[1, 2, 3],
+        );
+        assert_eq!(sent, 0, "a port that never takes a byte");
+        assert_eq!(n, 0, "nothing written when the port never takes a byte");
+        assert!(t <= 1000 + 2, "gave up within its budget: {t}");
+        // always ready: every byte goes
+        let mut t = 0u32;
+        let mut buf = [0u8; 3];
+        let mut n = 0usize;
+        assert_eq!(
+            send_bounded(
+                &mut || { t = t.wrapping_add(1); t },
+                1000,
+                &mut || true,
+                &mut |b| { if n < 3 { buf[n] = b; n += 1; } },
+                &[1, 2, 3]
+            ),
+            3
+        );
+        assert_eq!(n, 3, "every byte written");
+        assert_eq!(&buf[..n], &[1, 2, 3], "every byte written in order");
+        assert!(t <= 6, "a byte a poll: {t}");
+        // stops part way: two of three (the clock advances, or the third byte's wait would never end)
+        let mut t = 0u32;
+        let mut taken = 0u32;
+        let mut buf = [0u8; 3];
+        let mut n = 0usize;
+        assert_eq!(
+            send_bounded(
+                &mut || { t = t.wrapping_add(1); t },
+                1000,
+                &mut || { taken = taken.saturating_add(1); taken <= 2 },
+                &mut |b| { if n < 3 { buf[n] = b; n += 1; } },
+                &[1, 2, 3]
+            ),
+            2
+        );
+        assert_eq!(n, 2, "only the taken bytes written");
+        assert_eq!(&buf[..n], &[1, 2], "only the taken bytes written in order");
+    }
+
+    /// SAFE-8.7: the send's wait survives the cycle counter's wrap: the first byte waits while the counter
+    /// crosses the top, and its budget is measured across the wrap, not backwards.
+    #[test]
+    fn polled_send_survives_the_wrap() {
+        let mut t = u32::MAX - 3;
+        let mut polls = 0u32;
+        let mut buf = [0u8; 2];
+        let mut n = 0usize;
+        let sent = send_bounded(
+            &mut || { t = t.wrapping_add(1); t },
+            1000,
+            // The port stays shut for the first five polls, so the first byte's wait runs the counter from
+            // u32::MAX - 3 across zero before the port takes it.
+            &mut || { polls = polls.saturating_add(1); polls > 5 },
+            &mut |b| { if n < 2 { buf[n] = b; n += 1; } },
+            &[1, 2],
+        );
+        assert_eq!(sent, 2, "both bytes went across the wrap");
+        assert_eq!(&buf[..n], &[1, 2], "in order");
+        // The counter went from u32::MAX - 3 to a small number: only a wrap gives that, and the wait still
+        // ended on its budget instead of backwards.
+        assert!(t <= 6, "crossed the wrap during the wait: {t}");
+        assert!(t < u32::MAX - 3, "the counter wrapped: {t}");
+    }
+
     /// SAFE-8.5 (#559): a flag that never sets ends the wait within its budget, false; one that sets ends it true.
     #[test]
     fn bounded_wait_gives_up() {
@@ -596,6 +729,28 @@ mod tests {
         let mut t = 0u32;
         assert!(wait_cycles(&mut || { t += 1; t }, 1_000_000, &mut || { n += 1; n == 5 }));
         assert!(t < 10);
+    }
+
+    /// SAFE-8.7 (#559, upstream 895d4801) fix 2: the poll cap must not end a wait whose clock still
+    /// advances. Red first: `now` advances one cycle per 100 polls, so the old total poll cap fires at
+    /// ~655 cycles, far short of the 10,000-cycle budget. Only a stuck clock may trip the backstop.
+    #[test]
+    fn bounded_wait_survives_a_slow_clock() {
+        let mut polls = 0u32;
+        let mut t = 0u32;
+        let ok = wait_cycles(
+            &mut || {
+                polls += 1;
+                if polls % 100 == 0 {
+                    t = t.wrapping_add(1);
+                }
+                t
+            },
+            10_000,
+            &mut || false,
+        );
+        assert!(!ok, "never ready means false");
+        assert!(t >= 10_000, "the full cycle budget ran: {t}");
     }
 
     /// SAFE-8.4 (#559): a redraw at 24 MHz over half a second raises the clock (the slow reason), held 5 s, then the
