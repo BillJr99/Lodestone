@@ -688,8 +688,8 @@ mod tests {
         assert_eq!(&buf[..n], &[1, 2], "only the taken bytes written in order");
     }
 
-    /// SAFE-8.7: the send's wait survives the cycle counter's wrap: it starts at the top of the counter and its
-    /// budget is measured across the wrap, not backwards.
+    /// SAFE-8.7: the send's wait survives the cycle counter's wrap: the first byte waits while the counter
+    /// crosses the top, and its budget is measured across the wrap, not backwards.
     #[test]
     fn polled_send_survives_the_wrap() {
         let mut t = u32::MAX - 3;
@@ -699,15 +699,18 @@ mod tests {
         let sent = send_bounded(
             &mut || { t = t.wrapping_add(1); t },
             1000,
-            &mut || { polls = polls.saturating_add(1); polls <= 2 },
+            // The port stays shut for the first five polls, so the first byte's wait runs the counter from
+            // u32::MAX - 3 across zero before the port takes it.
+            &mut || { polls = polls.saturating_add(1); polls <= 5 },
             &mut |b| { if n < 2 { buf[n] = b; n += 1; } },
             &[1, 2],
         );
         assert_eq!(sent, 2, "both bytes went across the wrap");
         assert_eq!(&buf[..n], &[1, 2], "in order");
-        // the wait ended inside the first second after the wrap: the counter went up by a small number, which
-        // only a wrapping subtraction gives
-        assert!(t.wrapping_sub(u32::MAX - 3) < 8, "ended just after the wrap: {t}");
+        // The counter went from u32::MAX - 3 to a small number: only a wrap gives that, and the wait still
+        // ended on its budget instead of backwards.
+        assert!(t <= 6, "crossed the wrap during the wait: {t}");
+        assert!(t < u32::MAX - 3, "the counter wrapped: {t}");
     }
 
     /// SAFE-8.5 (#559): a flag that never sets ends the wait within its budget, false; one that sets ends it true.
