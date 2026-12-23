@@ -687,6 +687,22 @@ class RadioSessionTest {
         assertEquals(0, cleared.ringLen)
     }
 
+    /** Cancels [call] while the radio is silent. The page's buttons must work again. */
+    private fun rad950CancelledCallFreesTheButtons(call: suspend RadioSession.() -> String?) = runTest(UnconfinedTestDispatcher()) {
+        val g = Gate(MockTransport(), Msg.RAD950_CAL, swallow = true); val s = mirrorSession(g); s.connect(dev)
+        g.armed = true
+        val job = async { s.call() }
+        assertTrue("the call waits for the radio", s.rad950.value.busy)
+        job.cancelAndJoin()
+        assertFalse(s.rad950.value.busy)
+    }
+
+    @Test fun aCancelledRad950RefreshFreesTheButtons() = rad950CancelledCallFreesTheButtons { refreshRad950() }
+
+    @Test fun aCancelledRad950OffsetFreesTheButtons() = rad950CancelledCallFreesTheButtons { applyRad950Offset(100) }
+
+    @Test fun aCancelledRad950ClearFreesTheButtons() = rad950CancelledCallFreesTheButtons { resetRad950Telemetry() }
+
     @Test fun testReadLogPagesUntilEmpty() = runTest(UnconfinedTestDispatcher()) {
         val radio = MockRadio()
         radio.logScript.add(logPage(30, logRec(20), logRec(10)))
