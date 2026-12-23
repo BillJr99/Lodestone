@@ -1335,6 +1335,7 @@ def main():
             check("map tiles", lambda: (no_tile_urls(root), "no tile URL in the app"))
             check("map transmit", lambda: (map_touches_no_transmit(root), "map files have no transmit reference"))
             check("Live View keypad codes", lambda: runpy.run_path(str(HERE / "keycodes.py"))["check"](root))
+            check("screenshots", lambda: runpy.run_path(str(HERE / "screenshots.py"))["check"](root))
             check("FT8 credits", lambda: (ft8_credits(root), "pinned MIT and BSD-3-Clause ports"))
             check("FT8 receive only", lambda: (ft8_receive_only(root), "receive-only package boundaries"))
     elif args.phase == "size":
