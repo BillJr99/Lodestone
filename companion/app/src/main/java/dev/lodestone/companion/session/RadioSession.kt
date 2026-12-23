@@ -1062,6 +1062,7 @@ class RadioSession(
             _rad950.value = Rad950Ui(status = st, attempts = all, totalAttempts = total, busy = false)
             null
         } catch (e: CancellationException) {
+            _rad950.update { it.copy(busy = false) } // or the buttons stay off
             throw e
         } catch (e: Exception) {
             val msg = describe(e)
@@ -1097,6 +1098,7 @@ class RadioSession(
             }
             refreshErr
         } catch (e: CancellationException) {
+            _rad950.update { it.copy(busy = false) } // or the buttons stay off
             throw e
         } catch (e: Exception) {
             val msg = describe(e)
@@ -1120,6 +1122,7 @@ class RadioSession(
             )
             null
         } catch (e: CancellationException) {
+            _rad950.update { it.copy(busy = false) } // or the buttons stay off
             throw e
         } catch (e: Exception) {
             val msg = describe(e)
