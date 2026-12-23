@@ -49,6 +49,8 @@ fun ChannelsScreen(channels: List<Channel>, radio: RadioState?, c: ConnectionUi,
         val shown = channels.filter { query.isBlank() || it.name.contains(query, true) || Format.frequency(it.freq10Hz).contains(query) }
         // Null until the radio has told which slot is in use: a tap must not tune another one.
         val slot = radio?.activeSlot?.takeIf { it in radio.slots.indices }
+        Text("${shown.size} of ${channels.size} channels." + (slot?.let { " Tap one to tune slot ${"ABC"[it]}." } ?: ""),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 6.dp))
         LazyColumn(Modifier.weight(1f)) {
             items(shown) { ch ->
                 val current = slot != null && radio.slots[slot].channel == ch.number

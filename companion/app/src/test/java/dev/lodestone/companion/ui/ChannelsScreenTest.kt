@@ -21,17 +21,19 @@ import org.robolectric.annotation.Config
 class ChannelsScreenTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
-    /** Shows one channel for [radio], taps it and returns what was tuned. */
-    private fun tap(radio: RadioState?): List<Pair<Int, Int>> {
+    /** Shows one channel for [radio] under the line [hint], taps it and returns what was tuned. */
+    private fun tap(radio: RadioState?, hint: String = "1 of 1 channels."): List<Pair<Int, Int>> {
         val tuned = mutableListOf<Pair<Int, Int>>()
         val actions = object : AppActions() { override fun tuneChannel(slot: Int, number: Int) { tuned += slot to number } }
         rule.setContent { LodestoneTheme(false) { ChannelsScreen(listOf(CHANNEL), radio, ConnectionUi(stage = Stage.Ready), actions) } }
+        rule.onNodeWithText(hint).assertExists()
         rule.onNodeWithText(CHANNEL.name).performClick()
         rule.waitForIdle()
         return tuned
     }
 
-    @Test fun aTapTunesTheSlotInUse() = assertEquals(listOf(1 to CHANNEL.number), tap(MockRadio.demoState().copy(activeSlot = 1)))
+    @Test fun aTapTunesTheSlotInUse() = assertEquals(listOf(1 to CHANNEL.number),
+        tap(MockRadio.demoState().copy(activeSlot = 1), "1 of 1 channels. Tap one to tune slot B."))
 
     @Test fun aTapTunesNothingBeforeTheRadioHasAnswered() = assertEquals(emptyList<Pair<Int, Int>>(), tap(null))
 
