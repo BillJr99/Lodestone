@@ -1055,25 +1055,26 @@ impl Radio {
     }
 
     #[inline(never)]
-    fn publish(&self) {
+    fn publish(r: &Self) {
         // The GPS task's view (GPS-4, GPS-22): keyed, and any slot receiving.
-        let rx = self.live.slots.iter().any(|s| s.squelch_open);
-        let rf = if self.live.tx.keyed { crate::chan::RF_BUSY_KEYED } else { 0 } | if rx { crate::chan::RF_BUSY_RX } else { 0 };
+        let rx = r.live.slots.iter().any(|s| s.squelch_open);
+        let rf = if r.live.tx.keyed { crate::chan::RF_BUSY_KEYED } else { 0 } | if rx { crate::chan::RF_BUSY_RX } else { 0 };
         crate::chan::RF_STATE.store(rf, core::sync::atomic::Ordering::Relaxed);
         // TX-43: the cable's transmit interrupt (decision 290) stops while keyed, as the Link task's own check did.
         let dry = crate::chan::DRY_TX.load(core::sync::atomic::Ordering::Relaxed);
-        crate::hal::uart::tx_hold(crate::report::UART_CPS, crate::hal::uart::HOLD_KEYED, self.live.tx.keyed && !dry);
+        crate::hal::uart::tx_hold(crate::report::UART_CPS, crate::hal::uart::HOLD_KEYED, r.live.tx.keyed && !dry);
         // LINK-13.4, decision 290: what the receive audio carries, for the DSP task: the first slot heard, else the
         // broadcast while it plays (its audio reaches PA2 too), else HF mode's.
-        let open = core::array::from_fn(|i| self.live.slots[i].squelch_open);
-        crate::chan::heard_now(open, self.bcast_slot.filter(|_| self.si_heard), self.hf.is_some());
-        LIVE.sender().send_if_modified(|v| {
-            crate::chan::ROUTE.store(self.route.into_word(), core::sync::atomic::Ordering::Relaxed);
-            let changed = v.as_ref() != Some(&self.live);
+        let open = core::array::from_fn(|i| r.live.slots[i].squelch_open);
+        crate::chan::heard_now(open, r.bcast_slot.filter(|_| r.si_heard), r.hf.is_some());
+        let live = LIVE.sender();
+        live.send_if_modified(|v| {
+            crate::chan::ROUTE.store(r.route.into_word(), core::sync::atomic::Ordering::Relaxed);
+            let changed = v.as_ref() != Some(&r.live);
             if changed {
-                *v = Some(self.live);
+                *v = Some(r.live);
             }
-            super::sstv::put(self.watch_sample);
+            super::sstv::put(r.watch_sample);
             changed
         });
     }
@@ -1221,6 +1222,6 @@ pub async fn task() {
                 continue;
             }
         }
-        r.publish();
+        Radio::publish(r);
     }
 }

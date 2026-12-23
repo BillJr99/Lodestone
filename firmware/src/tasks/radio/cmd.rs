@@ -18,6 +18,8 @@ impl Radio {
 
     /// One command from the UI.
     pub(super) async fn cmd(&mut self, c: RadioCmd) {
+        #[cfg(feature = "tx")]
+        self.tx.unkeys.take(&c); // TX-L1
         let managed = matches!(c, RadioCmd::TuneManaged { .. });
         let Some(c) = self.cmd_now(c) else { return };
         match c {
@@ -164,8 +166,6 @@ impl Radio {
     #[inline(never)]
     fn cmd_now(&mut self, c: RadioCmd) -> Option<RadioCmd> {
         let now = now_ms() as u32;
-        #[cfg(feature = "tx")]
-        self.tx.unkeys.take(&c); // TX-L1
         // The single-receiver command is the active slot's tune.
         let c = match c {
             RadioCmd::Tune(freq) => RadioCmd::TuneSlot { slot: self.active, freq },

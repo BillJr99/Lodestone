@@ -195,7 +195,8 @@ impl Radio {
         let h = self.rx_heard(now);
         // SAME on a weather channel's chip (DEC-19), then DTMF on the others (DEC-6).
         self.decoders_at = decoders_at;
-        self.decoders_turn(now, Some(h.sq)); // DEC-7.2: the same turn as during a sound
+        let sq = h.sq;
+        self.decoders_turn(now, Some(sq)); // DEC-7.2: the same turn as during a sound
         let out = self.rx_turn(now, &h);
         // BCR-23.1: while the broadcast plays both band receive selects stay on (the path machine's hold, SAFE-24:
         // never the HF select or the relay; a key-up clears both first), so a hop between VHF and UHF moves no pin
