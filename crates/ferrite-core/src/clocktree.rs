@@ -701,7 +701,7 @@ mod tests {
             1000,
             // The port stays shut for the first five polls, so the first byte's wait runs the counter from
             // u32::MAX - 3 across zero before the port takes it.
-            &mut || { polls = polls.saturating_add(1); polls <= 5 },
+            &mut || { polls = polls.saturating_add(1); polls > 5 },
             &mut |b| { if n < 2 { buf[n] = b; n += 1; } },
             &[1, 2],
         );
