@@ -252,20 +252,32 @@ fn repeated_quiet_id_still_ends_a_claim_without_rearming() {
 /// M4: the capture profile is Auto (0) or one of the modes # can pick, by its VIS.
 #[test]
 fn sstv_capture_profile_maps_modes_and_defaults_auto() {
-    use crate::sstv::profile_vis;
+    use crate::sstv::{profile_vis, FORCE_MODES, PROFILE_NAMES};
     assert_eq!(profile_vis(0), None);
     assert_eq!(profile_vis(1), Some(8)); // Robot 36
     assert_eq!(profile_vis(2), Some(44)); // Martin M1
+    // Profiles 1 through 5 are stored by number on existing radios.
     assert_eq!(profile_vis(3), Some(60)); // Scottie S1
     assert_eq!(profile_vis(4), Some(99)); // PD90
     assert_eq!(profile_vis(5), Some(95)); // PD120
-    assert_eq!(profile_vis(6), None);
+    assert_eq!(profile_vis(6), Some(40)); // Martin M2
+    assert_eq!(profile_vis(7), Some(56)); // Scottie S2
+    assert_eq!(profile_vis(8), Some(76)); // Scottie DX
+    assert_eq!(profile_vis(9), Some(93)); // PD50
+    assert_eq!(profile_vis(10), None);
     assert_eq!(profile_vis(255), None);
+    // Auto, then the received modes in the order # steps through them.
+    assert_eq!(PROFILE_NAMES.get(0), Some("Auto"));
+    let names: Vec<&str> = FORCE_MODES.iter().map(|&v| ferrite_core::sstv::mode_name(v)).collect();
+    for (k, name) in names.iter().enumerate() {
+        assert_eq!(PROFILE_NAMES.get(k + 1), Some(*name), "profile {}", k + 1);
+    }
+    assert_eq!(PROFILE_NAMES.len(), FORCE_MODES.len() + 1);
     let t = T::new();
     assert_eq!(t.app.sstv_profile_vis(), None);
-    t.app.set.sstv_profile = 5;
-    assert_eq!(t.app.sstv_profile_vis(), Some(95));
     t.app.set.sstv_profile = 9;
+    assert_eq!(t.app.sstv_profile_vis(), Some(93));
+    t.app.set.sstv_profile = 10;
     assert_eq!(t.app.sstv_profile_vis(), None);
 }
 
@@ -280,6 +292,30 @@ fn sstv_enter_seeds_the_capture_profile() {
     t.app.set.sstv_profile = 2; // Martin M1
     t.app.sstv_enter();
     assert_eq!(t.app.sstv.forced_vis(), Some(44));
+    assert_eq!(t.app.sstv.force, Some(44));
+    let mut t = T::new();
+    t.app.set.sstv_profile = 8; // Scottie DX
+    t.app.sstv_enter();
+    assert_eq!(t.app.sstv.forced_vis(), Some(76));
+    assert_eq!(t.app.sstv.force, Some(76));
+}
+
+/// A pick is App RAM, never persisted (the saved capture profile is the only SSTV record field, and its
+/// numbers are append-only). Closing and reopening the screen starts from that profile, not from a leftover
+/// pick, whatever bit layout an older image used.
+#[test]
+fn a_pick_does_not_survive_reopening_the_screen() {
+    let st = store();
+    let mut t = T::new();
+    t.app.set.sstv_profile = 2; // Martin M1
+    t.app.sstv_open(&st);
+    assert_eq!(t.app.sstv.forced_vis(), Some(44));
+    t.app.sstv_force_next(); // Scottie S1, then close and reopen
+    assert_eq!(t.app.sstv.forced_vis(), Some(60));
+    assert!(t.app.sstv.picked());
+    t.app.sstv_close(&st);
+    t.app.sstv_open(&st);
+    assert_eq!(t.app.sstv.forced_vis(), Some(44), "the saved profile, not the old pick");
     assert_eq!(t.app.sstv.force, Some(44));
 }
 

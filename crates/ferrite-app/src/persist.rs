@@ -1373,7 +1373,7 @@ mod tests {
     /// M4: the SSTV capture profile (0 4 1) survives a save; a record from before it reads Auto (0).
     #[test]
     fn sstv_profile_round_trips_and_older_records_read_auto() {
-        for sstv_profile in 0..=5u8 {
+        for sstv_profile in 0..=9u8 {
             let settings = Settings { sstv_profile, ..Settings::DEFAULT };
             let mut v = Vec2(std::vec::Vec::new());
             settings.save(&mut v);
