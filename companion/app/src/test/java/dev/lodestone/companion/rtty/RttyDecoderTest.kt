@@ -147,22 +147,41 @@ class RttyDecoderTest {
         assertEquals(" A", decode(samples))
     }
 
-    @Test fun theUsTablesMatchThePinnedCodes() {
-        assertEquals('A', RttyDecoder.LETTERS[0x03])
-        assertEquals('Y', RttyDecoder.LETTERS[0x11])
-        assertEquals('Z', RttyDecoder.LETTERS[0x15])
-        assertEquals('\r', RttyDecoder.LETTERS[0x08])
-        assertEquals('\n', RttyDecoder.LETTERS[0x02])
-        assertEquals('0', RttyDecoder.FIGURES[0x16])
-        assertEquals('!', RttyDecoder.FIGURES[0x0D])
-        assertEquals('?', RttyDecoder.FIGURES[0x19])
-        assertNull(RttyDecoder.FIGURES[0x00])
+    /**
+     * Every code of both pages, taken from the published ITA2 / US-TTY table rather than from this
+     * code. Source: the US-TTY figures variant as tabulated in the RTTY reproduction spec at
+     * patrick.lidstone.net (full ITA2 table, both pages), which matches fldigi's default figures set.
+     * A null here means the code is not that character on that page.
+     */
+    @Test fun everyCodeOfBothPagesMatchesThePublishedIta2UsTable() {
+        // LTRS page: code -> character. 0x00 NUL, 0x1B FIGS, 0x1F LTRS are non-printing.
+        val letters = mapOf(
+            0x01 to 'E', 0x02 to '\n', 0x03 to 'A', 0x04 to ' ', 0x05 to 'S', 0x06 to 'I',
+            0x07 to 'U', 0x08 to '\r', 0x09 to 'D', 0x0A to 'R', 0x0B to 'J', 0x0C to 'N',
+            0x0D to 'F', 0x0E to 'C', 0x0F to 'K', 0x10 to 'T', 0x11 to 'Z', 0x12 to 'L',
+            0x13 to 'W', 0x14 to 'H', 0x15 to 'Y', 0x16 to 'P', 0x17 to 'Q', 0x18 to 'O',
+            0x19 to 'B', 0x1A to 'G', 0x1C to 'M', 0x1D to 'X', 0x1E to 'V',
+        )
+        // FIGS page, US-TTY: 0x05 is BEL (silent), 0x00 NUL, 0x1B FIGS, 0x1F LTRS non-printing.
+        val figures = mapOf(
+            0x01 to '3', 0x02 to '\n', 0x03 to '-', 0x04 to ' ', 0x06 to '8', 0x07 to '7',
+            0x08 to '\r', 0x09 to '$', 0x0A to '4', 0x0B to '\'', 0x0C to ',',
+            0x0D to '!', 0x0E to ':', 0x0F to '(', 0x10 to '5', 0x11 to '"', 0x12 to ')',
+            0x13 to '2', 0x14 to '#', 0x15 to '6', 0x16 to '0', 0x17 to '1', 0x18 to '9',
+            0x19 to '?', 0x1A to '&', 0x1C to '.', 0x1D to '/', 0x1E to ';',
+        )
+        for (code in 0 until 32) {
+            assertEquals("LTRS $code", letters[code], RttyDecoder.LETTERS[code])
+            assertEquals("FIGS $code", figures[code], RttyDecoder.FIGURES[code])
+        }
     }
 
     @Test fun encodeMatchesTheUsTables() {
         assertEquals(0x03, encode("A").single())
-        assertEquals(0x15, encode("Z").single())
+        assertEquals(0x11, encode("Z").single())
+        assertEquals(0x15, encode("Y").single())
         assertEquals(0x04, encode(" ").single())
+        assertEquals(0x09, encode("\$").single())
         assertEquals(0x1F, RttyDecoder.LTRS)
         assertEquals(0x1B, RttyDecoder.FIGS)
     }
