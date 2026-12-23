@@ -209,8 +209,8 @@ class RadioSession(
             jobs = listOf(scope.launch {
                 while (isActive && generation == session) {
                     delay(keepaliveMs)
-                    runCatching { ask(Msg.SUBSCRIBE, Requests.subscribe(Msg.SUB_STATE or Msg.SUB_MSGS, renew = true), generation) }
-                    if (_radio.value?.confirmed == false) runCatching { refreshState() }
+                    bestEffort { ask(Msg.SUBSCRIBE, Requests.subscribe(Msg.SUB_STATE or Msg.SUB_MSGS, renew = true), generation) }
+                    if (_radio.value?.confirmed == false) bestEffort { refreshState() }
                 }
             })
         } catch (e: CancellationException) {
@@ -359,7 +359,7 @@ class RadioSession(
     } catch (e: Exception) {
         describe(e)
     } finally {
-        runCatching { refreshQuick() } // the result above is what the screen waits for
+        bestEffort { refreshQuick() } // the result above is what the screen waits for
     }
 
     /** Adds or renames the radio contact [call] (the callsign is the key). Returns null or why the radio refused. */
@@ -372,7 +372,7 @@ class RadioSession(
     } catch (e: Exception) {
         describe(e)
     } finally {
-        runCatching { refreshRadioContacts() } // the result above is what the screen waits for
+        bestEffort { refreshRadioContacts() } // the result above is what the screen waits for
     }
 
     /** Deletes the radio contact by its callsign. Returns null or why the radio refused. */
@@ -385,7 +385,7 @@ class RadioSession(
     } catch (e: Exception) {
         describe(e)
     } finally {
-        runCatching { refreshRadioContacts() } // the result above is what the screen waits for
+        bestEffort { refreshRadioContacts() } // the result above is what the screen waits for
     }
 
     /**
@@ -420,7 +420,7 @@ class RadioSession(
     } catch (e: Exception) {
         describe(e)
     } finally {
-        runCatching { refreshAutoReply() } // the result above is what the screen waits for
+        bestEffort { refreshAutoReply() } // the result above is what the screen waits for
     }
 
     /**
@@ -843,7 +843,7 @@ class RadioSession(
     /** Starts a refresh unless the previous tick is still reading, so slow links can finish a full snapshot. */
     fun launchRefreshScreen() {
         if (refreshJob?.isActive == true) return
-        refreshJob = scope.launch { runCatching { refreshScreen() } }
+        refreshJob = scope.launch { bestEffort { refreshScreen() } }
     }
 
     /**
@@ -1185,7 +1185,8 @@ class RadioSession(
         }
         val total = records.size + 2
         return try {
-            val keep = if (info.decl == null) runCatching { readSatInfo()?.decl }.getOrNull() else null
+            var keep: Int? = null
+            if (info.decl == null) bestEffort { keep = readSatInfo()?.decl }
             val toWrite = if (keep != null) info.copy(decl = keep) else info
             try { // END goes even when the answer to BEGIN was lost: the radio may have opened the session
                 ask(Msg.BEGIN, Requests.begin(total)).requireOk()
@@ -1375,7 +1376,7 @@ class RadioSession(
                         if (fresh) runCatching { notifier.onInbound(message) }
                     }
                 }
-                Msg.EV_MSG_STATE -> scope.launch { runCatching { refreshMessages() } }
+                Msg.EV_MSG_STATE -> scope.launch { bestEffort { refreshMessages() } }
             }
         } catch (_: IllegalArgumentException) { /* a short record: ignored, the next refresh fixes it */ }
     }
