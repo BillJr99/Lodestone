@@ -12,6 +12,8 @@ Required Notice: Copyright 2026 Alex Harvey (https://ferritefw.dev)
 
 ## Selected safety fixes
 
+- Ferrite v0.9.13 [1a302285](https://github.com/FerriteFW/ferrite/commit/1a302285670ca210e8103f80fc630a079adfb625) by Alex Harvey moves flash writes into the main loop (SAFE-8.6, #477). Lodestone also uses the channel queue rules from [ba4dfb36](https://github.com/FerriteFW/ferrite/commit/ba4dfb36595cbbee8ef3ed656d05f763831c6ed4) (CHAN-38). A full queue delays a permitted write. A write to a protected channel is refused.
+
 - Ferrite v0.9.13 [9eac4696](https://github.com/FerriteFW/ferrite/commit/9eac4696e51581039c9e95fb0005ca49f1b3613d) by Alex Harvey (UPD-31, #463). Adapted the SPI channel name fonts to Lodestone’s glyph runs and VU meter. Applied the HOME-4 field clearing rule from 56a914b6 to the fallback font.
 - Ferrite v0.9.13 [18f3f31c](https://github.com/FerriteFW/ferrite/commit/18f3f31c4cbf4a477e4ac38ef2f86636d5df64b4) by Alex Harvey (KEY-9, ferrite#470). Lodestone uses packed strings for fixed hint bars and builds a list at runtime for labels that depend on the current screen.
 

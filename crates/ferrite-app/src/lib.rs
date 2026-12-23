@@ -879,6 +879,12 @@ impl App {
         self.write.take()
     }
 
+    /// Return the write just taken by the store when its queue has no room yet.
+    pub fn keep_write(&mut self, w: ChanWrite) {
+        debug_assert!(self.write.is_none());
+        self.write = Some(w);
+    }
+
     /// Queues a write; a later write of the same channel replaces it (keeping where it came from).
     pub(crate) fn write(&mut self, w: ChanWrite) {
         if let (Some(ChanWrite::Put { ch: c, from: f }), ChanWrite::Put { ch, from }) = (self.write, w) {
