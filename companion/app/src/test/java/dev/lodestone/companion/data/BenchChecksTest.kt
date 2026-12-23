@@ -85,17 +85,17 @@ class BenchChecksTest {
 
     @Test
     fun the_repo_bench_list_remaining_pending_items_are_preloaded() {
-        assertEquals((19..27).map { "B%02d".format(it) } + listOf("B30", "B31"), pendingChecks.map { it.id })
         val fm = pendingChecks.single { it.id == "B31" }
         assertEquals("FM broadcast settings from the phone", fm.title)
         assertFalse(fm.needsTx)
         val rtty = pendingChecks.single { it.id == "B30" }
         assertEquals("RTTY receive on a known 45.45 baud signal", rtty.title)
         assertFalse(rtty.needsTx)
+        assertEquals(((19..27) + 29 + 30 + 31).map { "B%02d".format(it) }, pendingChecks.map { it.id })
         assertTrue(pendingChecks.all { it.steps.isNotBlank() && it.pass.isNotBlank() })
         assertEquals(listOf("B20", "B21"), pendingChecks.filter { it.needsTx }.map { it.id })
         val titles = pendingChecks.joinToString("\n") { it.title.lowercase() }
-        for (topic in listOf("stored message", "register changes", "dac control", "chirp", "contact log", "rad950", "live view", "bluetooth", "rtty", "fm broadcast")) {
+        for (topic in listOf("stored message", "register changes", "dac control", "chirp", "contact log", "rad950", "live view", "bluetooth", "sstv receive", "rtty", "fm broadcast")) {
             assertTrue("pending checks miss $topic", titles.contains(topic))
         }
     }
@@ -105,6 +105,16 @@ class BenchChecksTest {
         val b30 = pendingChecks.single { it.id == "B30" }
         val text = (b30.title + " " + b30.steps + " " + b30.pass).lowercase()
         assertTrue("B30 must state the decoder is library-only: $text", text.contains("library-only"))
+    }
+
+    @Test
+    fun b29_is_a_pending_non_tx_sstv_receive_check() {
+        val b29 = pendingChecks.single { it.id == "B29" }
+        assertFalse(b29.needsTx)
+        val text = (b29.title + " " + b29.steps + " " + b29.pass).lowercase()
+        for (topic in listOf("martin m2", "scottie s2", "scottie dx", "pd50", "sstv")) {
+            assertTrue("B29 misses $topic: $text", text.contains(topic))
+        }
     }
 
     @Test
@@ -311,7 +321,7 @@ class BenchChecksTest {
         assertEquals("B25 UNRUN", lines[7])
         assertEquals("B26 UNRUN", lines[8])
         assertEquals("B27 UNRUN", lines[9])
-        assertEquals("B30 UNRUN", lines[10])
+        assertEquals("B29 UNRUN", lines[10])
         assertEquals("B31 UNRUN", lines[11])
         assertEquals("bluetooth_throughput bytes=unknown duration_ms=unknown bps=unknown", lines[12])
     }
@@ -326,7 +336,7 @@ class BenchChecksTest {
         assertEquals("B24 UNKNOWN", lines[6])
         assertEquals("B26 UNRUN", lines[8])
         assertEquals("B27 UNRUN", lines[9])
-        assertEquals("B30 UNRUN", lines[10])
+        assertEquals("B29 UNRUN", lines[10])
         assertEquals("B31 UNRUN", lines[11])
     }
 

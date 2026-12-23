@@ -238,8 +238,8 @@ fn info(a: &App, st: &Store) -> [String; 3] {
     [l1, l2, l3].map(|l| String::from_utf8_lossy(l.as_bytes()).into_owned())
 }
 
-/// SSTV-2.5, SSTV-3, SSTV-3.1 (issue 181): # picks the receive mode and the screen says so: Robot 36, Martin M1,
-/// Scottie S1, PD90, PD120, then Auto, each press the next; the mode picked waits for its sync ("waiting for sync",
+/// SSTV-2.5, SSTV-3, SSTV-3.1 (issue 181): # picks the receive mode and the screen says so: all nine modes,
+/// then Auto, one press per mode; the mode picked waits for its sync ("waiting for sync",
 /// no picture yet) and stays picked while it waits; a pick # leaves before its sync gives no toast and no picture
 /// (the older pictures stay); a picked mode's picture ends back on Auto. Every line fits the screen's 224 px.
 #[test]
@@ -295,7 +295,17 @@ fn hash_picks_the_receive_mode() {
     assert_eq!((l[0].as_str(), l[2].as_str()), ("Martin M1, waiting for sync", "Mode: Martin M1 (# next)"));
     assert_eq!(headers(&st)[1].map(|h| h.vis), Some(8), "the older picture kept");
     // on through the others to Auto (the decoder stopped: VIS again)
-    for (vis, name) in [(60, "Scottie S1"), (99, "PD90"), (95, "PD120")] {
+    let remaining = [
+        (60, "Scottie S1"),
+        (99, "PD90"),
+        (95, "PD120"),
+        (40, "Martin M2"),
+        (56, "Scottie S2"),
+        (76, "Scottie DX"),
+        (93, "PD50"),
+    ];
+    assert_eq!(remaining.len() + 2, ferrite_app::sstv::FORCE_MODES.len());
+    for (vis, name) in remaining {
         press(&mut a, Key::Hash);
         assert_eq!(a.sstv.force.take(), Some(vis));
         a.sstv_event(Event::End(false), &[0; WIDTH], &st);

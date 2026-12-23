@@ -146,7 +146,7 @@ struct Cable;
 
 impl Out for Cable {
     fn put(&mut self, b: &[u8]) {
-        uart::write(UART_CPS, b)
+        uart::write(UART_CPS, b);
     }
 }
 

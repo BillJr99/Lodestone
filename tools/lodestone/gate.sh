@@ -106,7 +106,7 @@ build_and_size() { # $1: rx|tx
     status "== $1 stack build start $(date -u +%H:%M:%S) =="
     # Same flags as the pinned release build (the RUSTFLAGS env overrides the config's
     # target rustflags) plus -Z emit-stack-sizes, as the RAM plan's run-ram-map.sh does.
-    RUSTFLAGS="-C link-arg=-Tlink.x -C target-cpu=cortex-m4 -Zlocation-detail=none -Zunstable-options -Cpanic=immediate-abort -C link-arg=--icf=all -C llvm-args=-enable-machine-outliner=never -Zmir-opt-level=1 -Z emit-stack-sizes" \
+    RUSTFLAGS="-C link-arg=-Tlink.x -C target-cpu=cortex-m4 -Zlocation-detail=none -Zunstable-options -Cpanic=immediate-abort -C link-arg=--icf=all -C llvm-args=-enable-machine-outliner=never -C llvm-args=-disable-machine-licm -Zmir-opt-level=1 -Z emit-stack-sizes" \
       cargo fw --locked "${f[@]}" >"$E/build-$1-stack.log" 2>&1
     local rc=$?
     status "build-$1-stack rc=$rc"
