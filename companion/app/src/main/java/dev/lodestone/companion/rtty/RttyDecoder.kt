@@ -144,7 +144,7 @@ class RttyDecoder(
         markPower = markI * markI + markQ * markQ
         spacePower = spaceI * spaceI + spaceQ * spaceQ
         // Residual energy: the window's total minus what the two tone bins hold.
-        windowPower += (sample.toLong() * sample - windowPower) / average
+        windowPower += (sample.toDouble() * sample - windowPower) / average
         noisePower = (windowPower - markPower - spacePower).coerceAtLeast(0.0)
     }
 

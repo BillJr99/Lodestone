@@ -114,7 +114,7 @@ class RttyController(
                         throw NoSupportedRate()
                     }
                 }
-                mutableState.update { it.copy(inputName = input.routedName(), rateHz = rate, reverse = decoderReverse ?: reverse()) }
+                mutableState.update { it.copy(inputName = input.routedName(), rateHz = rate, reverse = reverse()) }
                 val buffer = ShortArray(rate / 50)
                 val resampler = Resampler(rate)
                 val decoded = ShortArray(DECODE_RATE / 50)
