@@ -44,8 +44,9 @@ class RttyController(
     @Volatile private var decoder: RttyDecoder? = null
 
     /**
-     * The decoder for a listen, rebuilt only when the reverse setting changed since the last build, so a
-     * toggle during a running listen takes effect at the next start (the running capture keeps its copy).
+     * The decoder for a listen, rebuilt when the reverse setting changed since the last build or when
+     * the last listen stopped, so a toggle during a running listen takes effect at the next start
+     * (the running capture keeps its copy) and no shift carries into the next listen.
      */
     fun decoderForListen(): RttyDecoder {
         val wanted = reverse()
@@ -80,6 +81,10 @@ class RttyController(
         synchronized(this) {
             if (capture !== active) return
             if (!active.isAlive) capture = null
+            // A stopped listen never reuses its decoder: the next start builds fresh in
+            // letters, so a FIGS shift at the end of one listen cannot leak into the next.
+            decoder = null
+            decoderReverse = null
             mutableState.update { it.copy(listening = false, inputName = null, rateHz = null) }
         }
     }

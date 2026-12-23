@@ -89,15 +89,31 @@ class RttyDecoder(
         for (sample in samples) step(sample.toInt(), found)
     }
 
-    /** The transmission ended: drop the half character in progress. */
+    /**
+     * Frames never open while idle: [finish] parks the decoder here until a mark
+     * wakes it, so silence after the end of a transmission emits nothing.
+     */
+    private var idle = false
+
+    /**
+     * The transmission ended: drop the half character in progress, return to
+     * letters, and ignore audio until a mark wakes the decoder.
+     */
     fun finish(found: (RttyChar) -> Unit) {
         bits = 0
         word = 0
+        shift = LTRS
+        confidenceSum = 0.0
+        confidenceCount = 0
+        idle = true
     }
 
     private fun step(sample: Int, found: (RttyChar) -> Unit) {
         correlate(sample)
         val now = discriminator()
+        // A mark reads negative: any mark ends the post-finish idle. Space alone
+        // never opens a frame while idle, so post-finish silence takes no bits.
+        if (now < 0) idle = false
         if (previous < 0 && now >= 0 || previous > 0 && now <= 0) {
             // A tone change: the bit period starts here.
             clock = 0
@@ -129,9 +145,9 @@ class RttyDecoder(
     private fun takeBit(value: Double, found: (RttyChar) -> Unit) {
         // The discriminator is the space power minus the mark power, so a mark (binary 1) reads negative.
         val bit = if (value < 0) 1 else 0
+        if (bits == 0 && (bit == 1 || idle)) return // a start bit must be space, and never while idle
         bitsDecoded++
         if (bits == 0) {
-            if (bit == 1) return // a start bit must be space
             bits = 1
             word = 0
             confidenceSum = 0.0
@@ -201,17 +217,22 @@ class RttyDecoder(
             it[0x0D] = 'F'; it[0x1A] = 'G'; it[0x14] = 'H'; it[0x06] = 'I'; it[0x0B] = 'J'
             it[0x0F] = 'K'; it[0x12] = 'L'; it[0x1C] = 'M'; it[0x0C] = 'N'; it[0x18] = 'O'
             it[0x16] = 'P'; it[0x17] = 'Q'; it[0x0A] = 'R'; it[0x05] = 'S'; it[0x10] = 'T'
-            it[0x07] = 'U'; it[0x1E] = 'V'; it[0x13] = 'W'; it[0x1D] = 'X'; it[0x11] = 'Y'
-            it[0x15] = 'Z'; it[SPACE] = ' '; it[0x08] = '\r'; it[0x02] = '\n'
+            it[0x07] = 'U'; it[0x1E] = 'V'; it[0x13] = 'W'; it[0x1D] = 'X'; it[0x11] = 'Z'
+            it[0x15] = 'Y'; it[SPACE] = ' '; it[0x08] = '\r'; it[0x02] = '\n'
         }
 
-        /** The figures shift, US arrangement: code point to character. A null entry is not a figure. */
+        /**
+         * The figures shift, US arrangement: code point to character. A null entry is not a figure.
+         * The US set moves eight figures from ITA2: D, F, G, H, J, S, V and Z; Z is '"' and Y is '6'.
+         * Carriage return, line feed and space read in both shifts, as on the wire.
+         */
         val FIGURES: Array<Char?> = arrayOfNulls<Char>(32).also {
             it[0x03] = '-'; it[0x19] = '?'; it[0x0E] = ':'; it[0x0D] = '!'; it[0x01] = '3'
             it[0x1A] = '&'; it[0x14] = '#'; it[0x06] = '8'; it[0x0B] = '\''; it[0x0F] = '('
             it[0x12] = ')'; it[0x1C] = '.'; it[0x0C] = ','; it[0x18] = '9'; it[0x16] = '0'
             it[0x17] = '1'; it[0x0A] = '4'; it[0x10] = '5'; it[0x07] = '7'; it[0x1E] = ';'
-            it[0x13] = '2'; it[0x1D] = '/'; it[0x11] = '6'; it[0x15] = '+'; it[SPACE] = ' '
+            it[0x13] = '2'; it[0x1D] = '/'; it[0x11] = '"'; it[0x15] = '6'; it[SPACE] = ' '
+            it[0x09] = '$'; it[0x05] = '\u0007'; it[0x08] = '\r'; it[0x02] = '\n'
         }
     }
 }
