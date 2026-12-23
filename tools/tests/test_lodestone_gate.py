@@ -217,7 +217,7 @@ class GateTest(unittest.TestCase):
             self.assertIn(feat, block)
         self.assertIn('cargo fw --locked "$f"', block)
         manifest = open(os.path.join(ROOT, "firmware/Cargo.toml")).read()
-        self.assertRegex(manifest, r'tx-bench = \[[^\]]*"ferrite-app/slim-image"')
+        self.assertRegex(manifest, r'tx-bench = \[[^\]]*"bench-core"')
 
     def test_gate_checks_the_cable_recovery_report_in_both_bench_images(self):
         read = lambda rel: open(os.path.join(ROOT, rel)).read()

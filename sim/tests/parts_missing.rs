@@ -24,7 +24,7 @@ fn no_parts_every_fallback() {
     r.press(ferrite_core::keys::Key::Hash);
     r.press(ferrite_core::keys::Key::Right);
     r.press(ferrite_core::keys::Key::Right);
-    r.expect_text("0 of 5").expect_text("Text pack missing");
+    r.expect_text("0 of 4").expect_text("Text pack missing");
     // The terminal: the plain command line, `help` saying the pack is missing, a refusal's fallback.
     r.sim.term_feed(b"\r");
     r.wait(400);

@@ -12,6 +12,8 @@ Required Notice: Copyright 2026 Alex Harvey (https://ferritefw.dev)
 
 ## Selected safety fixes
 
+- Ferrite v0.9.13 by Alex Harvey. Adapted [5d2d3eac](https://github.com/FerriteFW/ferrite/commit/5d2d3eacdf5d7f1eda51a3949ec068d442306c5e) for the plain terminal, [89743802](https://github.com/FerriteFW/ferrite/commit/897438027b653c5ba2f353d498db2b4a8aa2a659) for the saved colour byte and Lodestone’s 0 9 8 menu, and [d6299129](https://github.com/FerriteFW/ferrite/commit/d6299129d815f011f9c44fd63f7ca5fee0b921da) for the Bluetooth scan test.
+
 - Ferrite v0.9.13 [9eac4696](https://github.com/FerriteFW/ferrite/commit/9eac4696e51581039c9e95fb0005ca49f1b3613d) by Alex Harvey (UPD-31, #463). Adapted the SPI channel name fonts to Lodestone’s glyph runs and VU meter. Applied the HOME-4 field clearing rule from 56a914b6 to the fallback font.
 - Ferrite v0.9.13 [18f3f31c](https://github.com/FerriteFW/ferrite/commit/18f3f31c4cbf4a477e4ac38ef2f86636d5df64b4) by Alex Harvey (KEY-9, ferrite#470). Lodestone uses packed strings for fixed hint bars and builds a list at runtime for labels that depend on the current screen.
 

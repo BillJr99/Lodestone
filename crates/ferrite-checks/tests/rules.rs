@@ -276,7 +276,7 @@ fn bench_is_a_feature() {
     let line = |name: &str| fw.lines().find(|l| l.starts_with(&format!("{name} = "))).unwrap_or_default().to_string();
     // `bench` is `bench-core` (the commands) plus the drawing profile; the bring-up image takes the commands alone
     // because the profile overflows its FLASH region. Either way the commands reach ferrite-core/bench.
-    // tx-bench takes the commands alone too: it leaves out the profile and the terminal's pages (lode-txbench-trim).
+    // tx-bench takes the commands alone too: it leaves out the profile (lode-txbench-trim).
     assert!(line("tx-bench").contains("\"bench-core\"") && line("bringup").contains("\"bench-core\""), "tx-bench and bringup are bench builds");
     assert!(line("bench-core").contains("\"ferrite-core/bench\"") && line("bench").contains("\"bench-core\""), "bench-core carries the commands");
     assert!(!line("tx").contains("bench") && !line("default").contains("bench"), "bench is never a default or in tx");
