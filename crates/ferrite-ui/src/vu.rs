@@ -160,7 +160,7 @@ pub fn draw(lcd: &mut impl Panel, x: i32, y: i32, value: u16, _peak: Option<u16>
             if abs_y >= baseline - UI_12.ascent as i32 && abs_y < baseline - UI_12.ascent as i32 + UI_12.line_h as i32 {
                 let mut cov = [0u16; FACE_W as usize];
                 let mut at = RleAt::default();
-                text_row(&mut cov, &IDENT, s.as_bytes(), &UI_12, pen_x, x0, baseline, abs_y, &mut at);
+                text_row(&mut cov, &IDENT, s.as_bytes(), &UI_12, pen_x, x0, baseline, abs_y, &mut at, None);
                 let col = if over { look.arc_over } else { look.label };
                 for (px, &c) in line.iter_mut().zip(cov.iter()) {
                     if c > 0 {

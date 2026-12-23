@@ -377,7 +377,7 @@ TRADEMARKS.md also allows describing the relation ("works with Ferrite", built f
 
 ## 6. US channel pack frequency sources
 
-Catalogued in [tools/lodestone/checks/credits.toml](tools/lodestone/checks/credits.toml) (accessed 2026-12-03, frequency data only, no text copied):
+Catalogued in [tools/lodestone/checks/credits.toml](../../../tools/lodestone/checks/credits.toml) (accessed 2026-12-03, frequency data only, no text copied):
 
 | Source | URL | Edition / eCFR date | Section / rows | Use |
 |---|---|---|---|---|

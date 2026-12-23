@@ -651,6 +651,18 @@ fn si_input(mode: SiMode) {
     SI_IN[1].write(b);
 }
 
+/// PWR-23, BCR-20: put the SI4732 in reset and restore stock's input path, whatever the power-down
+/// returned. The driver's mode is cleared, so the next start does a full power-up. Returns the
+/// power-down result, so the caller can report the original error.
+pub(super) fn si_reset(si: &mut Si4732<SiBus>) -> Result<(), si4732::Error> {
+    let d = &mut BusyDelay;
+    let r = if si.mode().is_some() { si.power_down(d) } else { Ok(()) };
+    SI_RST.write(false);
+    SI_IN[0].write(true);
+    SI_IN[1].write(false);
+    r
+}
+
 /// The boot check of the SI4732: reset pulse, FM power-up, ready within 500 ms, its revision read, then powered
 /// down and held in reset. True when it answered; its revision goes to `SI_REV` for the checks page.
 async fn si_probe(si: &mut Si4732<SiBus>) -> bool {
@@ -704,14 +716,9 @@ impl Radio {
         let d = &mut BusyDelay;
         let (mode, freq) = match cmd {
             BroadcastCmd::Off => {
-                if self.si.mode().is_some() {
-                    self.si.power_down(d)?;
-                    SI_RST.write(false); // PWR-23: held in reset while off, as after the boot probe
-                    // BCR-20: leaving broadcast puts stock's radio state, PA7 = 1, PC5 = 0 (it stayed 0/0 after FM)
-                    SI_IN[0].write(true);
-                    SI_IN[1].write(false);
-                }
-                return Ok(0);
+                // Always reset, whatever the power-down returned: a chip left half on would
+                // ignore the next start's mode.
+                return si_reset(&mut self.si).map(|_| 0);
             }
             BroadcastCmd::Fm(f) => (SiMode::Fm, Some(f)),
             BroadcastCmd::Am(f) => (SiMode::Am, Some(f)),
@@ -722,30 +729,10 @@ impl Radio {
             }
         };
         if self.si.mode() != Some(mode) {
-            if self.si.mode().is_some() {
-                self.si.power_down(d)?;
+            if let Err(e) = self.si_start(mode).await {
+                let _ = si_reset(&mut self.si);
+                return Err(e);
             }
-            si_input(mode);
-            SI_RST.write(false);
-            Timer::after_millis(10).await;
-            SI_RST.write(true);
-            Timer::after_millis(10).await;
-            self.si.power_up_start(mode)?;
-            let t0 = now_ms();
-            while !self.si.ready()? {
-                if now_ms() - t0 > SI_TUNE_MAX_MS {
-                    return Err(si4732::Error::Timeout);
-                }
-                Timer::after_millis(5).await;
-            }
-            // DEC-7.2 (ferrite#583): the crystal's settling through the decoders' turns, as a sound's wait, so a SAME
-            // header on another slot keeps its FIFO read while the broadcast comes on
-            self.sound_wait(500_000).await;
-            self.si.volume(SI_VOLUME, d)?; // BCR-7: the volume knob is analog, after the chip
-            if mode == SiMode::Fm {
-                let _ = self.si.rds_on(d); // BCR-2: station name and radio text
-            }
-            si_apply(&mut self.si, self.si_opts)?;
         }
         if let Some(f) = freq {
             self.si.tune_start(f, Sideband::Usb, d)?;
@@ -762,6 +749,37 @@ impl Radio {
             Timer::after_millis(10).await;
         }
     }
+
+/// The broadcast start: power down the old mode, reset the chip, power up, wait for the crystal,
+/// set the volume and the mode's options. Any failure leaves the chip half configured; the caller
+/// resets it ([`si_reset`]) so the next start does a full power-up.
+async fn si_start(&mut self, mode: SiMode) -> Result<(), si4732::Error> {
+    let d = &mut BusyDelay;
+    if self.si.mode().is_some() {
+        self.si.power_down(d)?;
+    }
+    si_input(mode);
+    SI_RST.write(false);
+    Timer::after_millis(10).await;
+    SI_RST.write(true);
+    Timer::after_millis(10).await;
+    self.si.power_up_start(mode)?;
+    let t0 = now_ms();
+    while !self.si.ready()? {
+        if now_ms() - t0 > SI_TUNE_MAX_MS {
+            return Err(si4732::Error::Timeout);
+        }
+        Timer::after_millis(5).await;
+    }
+    // DEC-7.2 (ferrite#583): the crystal's settling through the decoders' turns, as a sound's wait, so a SAME
+    // header on another slot keeps its FIFO read while the broadcast comes on
+    self.sound_wait(500_000).await;
+    self.si.volume(SI_VOLUME, d)?; // BCR-7: the volume knob is analog, after the chip
+    if mode == SiMode::Fm {
+        let _ = self.si.rds_on(d); // BCR-2: station name and radio text
+    }
+    si_apply(&mut self.si, self.si_opts)
+}
 }
 
 /// BCR-32, HF-35 (decision 292): the receive settings for the mode the SI4732 runs in. FM: de-emphasis by region

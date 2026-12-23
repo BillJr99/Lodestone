@@ -90,7 +90,7 @@ class StallCheck(unittest.TestCase):
         self.fails(edited("tx.rs", "Timer::after_millis(tonegen::TONE_LEAD_MS as u64)", "Timer::after_millis(5000)"), "play_keyed()", "5000 ms")
 
     def test_the_broadcast_wait_made_long_fails(self):
-        self.fails(edited("mod.rs", "self.sound_wait(500_000).await;", "Timer::after_millis(5000).await;"), "broadcast()")
+        self.fails(edited("mod.rs", "self.sound_wait(500_000).await;", "Timer::after_millis(5000).await;"), "si_start()")
 
     def test_a_named_function_that_lost_a_wait_fails(self):
         self.fails(edited("tx.rs", "Timer::after_millis(tonegen::TAIL_MS as u64).await;", ""), "tail_elim()")

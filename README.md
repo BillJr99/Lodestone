@@ -380,6 +380,8 @@ no transmit path, and no new dependency.
 
 ### Codec 2 call segments (Companion, offline)
 
+The offline call store counts eight bytes per encoded frame. It keeps the newest clips that fit the byte limit and ignores an oversized arrival. Clearing the store removes its index and the clips it lists. An unreadable index prevents writes, and an incomplete frame is set aside for inspection.
+
 `companion/app/src/main/java/dev/lodestone/companion/calls/` is the Codec 2 capture path
 (slice 2): `Resample12to8` is a streaming exact 3:2 rational resampler (12 kHz receive frames to
 8 kHz, low-pass about 3.6 kHz, its filter state kept across calls so a frame edge drops no sample),
