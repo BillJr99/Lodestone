@@ -195,23 +195,37 @@ class RttyDecoder(
         /** Code point of the space character. */
         const val SPACE = 0x04
 
-        /** The letters shift: code point to character. A null entry is not a letter. */
+        /**
+         * The letters shift, ITA2, first data bit as the least significant bit: code point to character.
+         * A null entry is not a letter. NUL (0x00), FIGS (0x1B) and LTRS (0x1F) are non-printing.
+         * Source: the published ITA2 / US-TTY table (patrick.lidstone.net RTTY reproduction spec, both
+         * pages), which matches fldigi's default figures set.
+         */
         val LETTERS: Array<Char?> = arrayOfNulls<Char>(32).also {
-            it[0x03] = 'A'; it[0x19] = 'B'; it[0x0E] = 'C'; it[0x09] = 'D'; it[0x01] = 'E'
-            it[0x0D] = 'F'; it[0x1A] = 'G'; it[0x14] = 'H'; it[0x06] = 'I'; it[0x0B] = 'J'
-            it[0x0F] = 'K'; it[0x12] = 'L'; it[0x1C] = 'M'; it[0x0C] = 'N'; it[0x18] = 'O'
-            it[0x16] = 'P'; it[0x17] = 'Q'; it[0x0A] = 'R'; it[0x05] = 'S'; it[0x10] = 'T'
-            it[0x07] = 'U'; it[0x1E] = 'V'; it[0x13] = 'W'; it[0x1D] = 'X'; it[0x11] = 'Y'
-            it[0x15] = 'Z'; it[SPACE] = ' '; it[0x08] = '\r'; it[0x02] = '\n'
+            it[0x01] = 'E'; it[0x02] = '\n'; it[0x03] = 'A'; it[SPACE] = ' '
+            it[0x05] = 'S'; it[0x06] = 'I'; it[0x07] = 'U'; it[0x08] = '\r'
+            it[0x09] = 'D'; it[0x0A] = 'R'; it[0x0B] = 'J'; it[0x0C] = 'N'
+            it[0x0D] = 'F'; it[0x0E] = 'C'; it[0x0F] = 'K'; it[0x10] = 'T'
+            it[0x11] = 'Z'; it[0x12] = 'L'; it[0x13] = 'W'; it[0x14] = 'H'
+            it[0x15] = 'Y'; it[0x16] = 'P'; it[0x17] = 'Q'; it[0x18] = 'O'
+            it[0x19] = 'B'; it[0x1A] = 'G'; it[0x1C] = 'M'; it[0x1D] = 'X'
+            it[0x1E] = 'V'
         }
 
-        /** The figures shift, US arrangement: code point to character. A null entry is not a figure. */
+        /**
+         * The figures shift, US-TTY arrangement: code point to character. A null entry is not a figure.
+         * NUL (0x00), FIGS (0x1B) and LTRS (0x1F) are non-printing, and 0x05 is BEL, which prints nothing
+         * and is left null so the caller sees no character. CR and LF share codes with the letters page.
+         * Source: the same published table as [LETTERS].
+         */
         val FIGURES: Array<Char?> = arrayOfNulls<Char>(32).also {
-            it[0x03] = '-'; it[0x19] = '?'; it[0x0E] = ':'; it[0x0D] = '!'; it[0x01] = '3'
-            it[0x1A] = '&'; it[0x14] = '#'; it[0x06] = '8'; it[0x0B] = '\''; it[0x0F] = '('
-            it[0x12] = ')'; it[0x1C] = '.'; it[0x0C] = ','; it[0x18] = '9'; it[0x16] = '0'
-            it[0x17] = '1'; it[0x0A] = '4'; it[0x10] = '5'; it[0x07] = '7'; it[0x1E] = ';'
-            it[0x13] = '2'; it[0x1D] = '/'; it[0x11] = '6'; it[0x15] = '+'; it[SPACE] = ' '
+            it[0x01] = '3'; it[0x02] = '\n'; it[0x03] = '-'; it[SPACE] = ' '
+            it[0x06] = '8'; it[0x07] = '7'; it[0x08] = '\r'; it[0x09] = '$'
+            it[0x0A] = '4'; it[0x0B] = '\''; it[0x0C] = ','; it[0x0D] = '!'
+            it[0x0E] = ':'; it[0x0F] = '('; it[0x10] = '5'; it[0x11] = '"'
+            it[0x12] = ')'; it[0x13] = '2'; it[0x14] = '#'; it[0x15] = '6'
+            it[0x16] = '0'; it[0x17] = '1'; it[0x18] = '9'; it[0x19] = '?'
+            it[0x1A] = '&'; it[0x1C] = '.'; it[0x1D] = '/'; it[0x1E] = ';'
         }
     }
 }
