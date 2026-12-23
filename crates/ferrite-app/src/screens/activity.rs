@@ -105,10 +105,12 @@ pub struct RadioUi {
     /// A seek (hold 3 or 1) is running: the receiver's frequency is taken as it lands.
     pub hf_seeking: bool,
     /// True when the last HF command requested USB, LSB or CW on the SI4732.
+    /// Cleared when HF is left, so the next sideband entry loads the patch again.
     pub hf_ssb: bool,
-    /// HF-19: zero means no patch request is awaiting its first progress report.
-    /// Otherwise this is the request time in milliseconds, with tick zero stored as one.
-    /// The first progress report or a three-second timeout clears this timestamp.
+    /// HF-19: the request time of the sideband load the screen shows from its first frame, in
+    /// milliseconds with tick zero stored as one; zero means no load is pending. Set when a command
+    /// asks for a sideband load the Radio task has not reported yet. The first progress report, a
+    /// three-second timeout, or leaving HF clears it.
     pub hf_patch_at: u32,
     pub hf_entry: u32,
     /// A channel scan's list still going out to the Radio task ([`crate::chanscan`]), the store's channel version
