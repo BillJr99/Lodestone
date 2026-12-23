@@ -743,6 +743,27 @@ class RadioSessionTest {
         assertEquals(emptyList<Int>(), mock.radio.requests.drop(before))
     }
 
+    /** Cancels [write] while the radio has not answered BEGIN. END must still go out, or the radio stays in its write screens. */
+    private fun cancelledWriteEndsTheSession(write: suspend RadioSession.() -> Unit) = runTest(UnconfinedTestDispatcher()) {
+        val mock = MockTransport(); val g = Gate(mock, Msg.BEGIN, swallow = true); val s = mirrorSession(g); s.connect(dev)
+        g.armed = true
+        var wentOn = false
+        val job = async { s.write(); wentOn = true }
+        assertEquals("the write waits for the answer to BEGIN", 1, g.held)
+        val before = mock.radio.requests.size
+        job.cancelAndJoin()
+        assertFalse(wentOn)
+        assertEquals(1, mock.radio.requests.drop(before).count { it == Msg.END })
+    }
+
+    @Test fun aCancelledSatelliteSyncEndsTheSession() = cancelledWriteEndsTheSession { syncSatellites(emptyList(), SatWire.Info(0, 0, 0)) }
+
+    @Test fun aCancelledAirbandWriteEndsTheSession() = cancelledWriteEndsTheSession {
+        writeAirbandChannels(listOf(ByteArray(ChannelRecord.LEN)), BooleanArray(ChannelRecord.MAX_CHANNELS))
+    }
+
+    @Test fun aCancelledSnapshotRestoreEndsTheSession() = cancelledWriteEndsTheSession { restoreSettingsSnapshot(readSettingsSnapshot()!!) }
+
     @Test fun testReadLogPagesUntilEmpty() = runTest(UnconfinedTestDispatcher()) {
         val radio = MockRadio()
         radio.logScript.add(logPage(30, logRec(20), logRec(10)))

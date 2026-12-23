@@ -1373,6 +1373,7 @@ class RadioSession(
                             notified.values.removeAll { now - it >= NOTIFY_DEDUP_MS }
                             notified.put(message.peer to message.text, now) == null
                         }
+                        // Not a suspend call, so there is no cancellation to let through here.
                         if (fresh) runCatching { notifier.onInbound(message) }
                     }
                 }
