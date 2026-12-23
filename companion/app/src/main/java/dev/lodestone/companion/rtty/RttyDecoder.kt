@@ -98,6 +98,16 @@ class RttyDecoder(
     private fun step(sample: Int, found: (RttyChar) -> Unit) {
         correlate(sample)
         val now = discriminator()
+        val level = markPower + spacePower
+        if (level < SIGNAL_FLOOR) {
+            // No usable signal: silence must not supply start or data bits, and a partial
+            // frame from before the fade is abandoned rather than completed by an idle tone.
+            bits = 0
+            word = 0
+            clock = 0
+            previous = 0.0
+            return
+        }
         if (previous < 0 && now >= 0 || previous > 0 && now <= 0) {
             // A tone change: the bit period starts here.
             clock = 0
@@ -176,6 +186,9 @@ class RttyDecoder(
 
     companion object {
         private const val PHASE = 1L shl 32
+
+        /** Minimum mark-plus-space power for a bit to count as signal; below it the line is silent. */
+        private const val SIGNAL_FLOOR = 1.0e9
 
         /** Shift to letters. */
         const val LTRS = 0x1F
