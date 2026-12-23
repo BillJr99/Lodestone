@@ -148,7 +148,7 @@ class RttyDecoderTest {
         // must decode in figures shift or the controller never flushes the line.
         val out = StringBuilder()
         val rx = RttyDecoder(rate, config)
-        val codes = RttyDecoder.FIGS + encode("123") + RttyDecoder.CR + RttyDecoder.LF
+        val codes = intArrayOf(RttyDecoder.FIGS) + encode("123") + intArrayOf(RttyDecoder.CR, RttyDecoder.LF)
         rx.push(codes.map { character(it, 20_000.0) }.reduce { a: ShortArray, b: ShortArray -> a + b }) {
             out.append(it.text)
         }
