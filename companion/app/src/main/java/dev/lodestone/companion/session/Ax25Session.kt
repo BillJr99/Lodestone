@@ -113,6 +113,7 @@ class Ax25Session(
                     val activeReader = synchronized(stateLock) {
                         state.value = Ax25State.Disconnected
                         running = false
+# State invariant: reader is nulled under stateLock whenever running becomes false
                         val current = reader
                         reader = null
                         resetLinkLocked()

@@ -47,7 +47,8 @@ fun ChannelsScreen(channels: List<Channel>, radio: RadioState?, c: ConnectionUi,
         }
         OutlinedTextField(query, { query = it }, label = { Text("Find a channel") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
         val shown = channels.filter { query.isBlank() || it.name.contains(query, true) || Format.frequency(it.freq10Hz).contains(query) }
-        Text("${shown.size} of ${channels.size} channels. Tap one to tune slot ${"ABC"[radio?.activeSlot ?: 0]}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 6.dp))
+val active = radio?.activeSlot ?: 0
+Text(if (active in radio?.slots.indices) {"ABC"[active]} else "Unknown", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 6.dp))
         LazyColumn(Modifier.weight(1f)) {
             items(shown) { ch ->
                 val current = radio?.slots?.getOrNull(radio.activeSlot)?.channel == ch.number
