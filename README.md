@@ -34,11 +34,11 @@ The Lodestone companion app (Android) gives the same radios a rich interface: AP
 
 Simulator screens (240 by 320 pixels, synthetic data, no real callsigns or locations). Every picture in this manual is a simulator screen, not a photograph. The full set, grouped by topic, is in the [screenshot gallery](docs/lodestone/SCREENSHOTS.md).
 
-| ![Slot roles on: A large and operating, B tracked and monitored, C scanning](docs/lodestone/screenshots/m1/home-roles-monitor-b.png) | ![Transmitting, with the power dial under the slots](docs/lodestone/screenshots/m1/transmit.png) | ![Green phosphor theme](docs/lodestone/screenshots/m1/home-roles-phosphor.png) |
+| ![Home, receiving](docs/lodestone/screenshots/sim/home.png) | ![SSTV receiving](docs/lodestone/screenshots/sim/sstv-receiving.png) | ![Band scope](docs/lodestone/screenshots/sim/scope.png) |
 | --- | --- | --- |
-| *Slot roles on: A operating, B tracked (MON), C scanning* | *Transmitting, with the power dial* | *Green phosphor theme* |
-| ![Home, daylight palette](docs/lodestone/screenshots/m1/home-day.png) | ![Band scope](docs/lodestone/screenshots/m1/scope.png) | ![APRS slot in KISS mode](docs/lodestone/screenshots/m1/aprskiss-card-big.png) |
-| *Home, daylight palette* | *Band scope* | *APRS slot in KISS mode* |
+| *Home, receiving* | *SSTV receiving* | *Band scope* |
+| ![Home, daylight palette](docs/lodestone/screenshots/sim/home-day.png) | ![HF receive](docs/lodestone/screenshots/sim/hf.png) | ![APRS messages](docs/lodestone/screenshots/sim/aprs-messages.png) |
+| *Home, daylight palette* | *HF receive* | *APRS messages* |
 
 ## Contents
 
