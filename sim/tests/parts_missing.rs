@@ -126,10 +126,10 @@ fn link_refusal_without_pack(r: &mut Radio) {
     // The same record with an RX frequency no channel holds: term::cmd::check keeps its own short
     // line too, so without the pack it still shows.
     let mut rxbad = ex;
-    rxbad[4..8].copy_from_slice(&1_000_000u32.to_le_bytes());
+    // 100 kHz: below every band, so the RX-range check is the one that answers.
+    rxbad[4..8].copy_from_slice(&10_000u32.to_le_bytes());
     // Clear what out_of_range checks first: the tone words, the transmit
-    // offset, the power level (record byte 34) and the busy lockout, so the
-    // refusal comes from term::cmd::check's own sentence.
+    // offset, the power level (record byte 34) and the busy lockout.
     rxbad[26..30].fill(0);
     rxbad[34] = 0;
     rxbad[37] = 0;
