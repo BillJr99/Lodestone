@@ -57,6 +57,7 @@ val pendingChecks: List<BenchCheck> = listOf(
     BenchCheck("B26", "Bluetooth ordinary data throughput", false, "Over Bluetooth, time an ordinary data readback (a large ui radio or dump) and record only the whole byte count and the duration in milliseconds. Never record or share the dump contents.", "The whole byte count and the positive duration in milliseconds are recorded, and the computed B/s is reported; a missing or invalid field reads unknown."),
     BenchCheck("B27", "HF band outlook against WWV", false, "Open the HF outlook and tap Refresh with the radio on a quiet band, and compare the rough low, mid and high band estimates with what you hear.", "The estimates match band conditions within their rough tolerance, including after a failed refresh that keeps the last good numbers."),
     BenchCheck("B31", "FM broadcast settings from the phone", false, "Connect over Link, open More, Radio settings, group 2, and change the FM step, AGC, monitor and sleep; save, then open the radio's MENU 0 2 5 and compare. Change one value on the radio, save another from the phone, and confirm the radio's value stays.", "The radio's MENU 0 2 5 matches what the phone saved, and a value changed on the radio is not reverted by a phone save."),
+    BenchCheck("B32", "Transmit timeout at 300 s", true, "Into a dummy load, never an antenna, set the timeout to 300 s and key up on an unused frequency. Watch the heat throughout.", "The radio unkeys at five minutes by its own timeout, the beep sounds after the unkey, and nothing is hot enough to worry about."),
 )
 
 /**

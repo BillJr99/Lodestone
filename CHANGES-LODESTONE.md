@@ -229,3 +229,5 @@ Changes made in Lodestone on top of Ferrite v0.9.8 (54a1c62). Newest last.
   `crates/ferrite-app/src/screens/activity.rs`. The first-frame test in
   `crates/ferrite-app/src/screens/cov/hf.rs` now explains the distinction
   between verifying a stored patch and loading it into the receiver.
+
+- The transmit time limit (`MENU 0 8 1`) gains a 5 minute (300 s) choice, on the radio and in the phone app (More, Radio settings, group 8); the default stays 120 s. The stored value is unchanged (1-20 in 30 s steps), so older records keep their meaning. The 10 s amber pre-alert and the beep after the unkey work the same at 300 s. Bench check B32 covers the five-minute cut-off on a dummy load (watch the heat).
