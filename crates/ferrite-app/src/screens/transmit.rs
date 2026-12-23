@@ -906,7 +906,7 @@ fn refused_text(app: &App, cx: &Cx<impl ChannelStore>, why: Refusal, f: Freq10) 
                     let mut x = Buf::<96>::new();
                     x.push(txtr!("Transmit is locked on this band: its calibration failed a check (").read().as_bytes());
                     let _ = uwrite!(x, "{}", super::lists::Txt(w.as_bytes()));
-                    x.push(b")");
+                    x.push(b").");
                     (x, txtr!("The other bands transmit. The check:"))
                 }
                 (_, CalState::Invalid) => {
@@ -915,7 +915,7 @@ fn refused_text(app: &App, cx: &Cx<impl ChannelStore>, why: Refusal, f: Freq10) 
                     let mut x = Buf::<96>::new();
                     x.push(txtr!("Transmit is locked: a calibration value failed its check (").read().as_bytes());
                     let _ = uwrite!(x, "{}", super::lists::Txt(w.as_bytes()));
-                    x.push(b")");
+                    x.push(b").");
                     (x, txtr!("The check:"))
                 }
                 (_, CalState::CrcMismatch) if t.cal_fault == ferrite_core::msg::CalFault::Unchecked => (
