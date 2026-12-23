@@ -389,7 +389,10 @@ fn hf_ssb_step_matches_its_golden() {
     r.menu("0 3 3").wait(3000);
     r.expect_screen("HF mode");
     r.type_("7074").press(Key::Menu).wait(300);
-    r.press(Key::Side(2)).press(Key::Digit(3)).press(Key::Menu).wait(200); // USB (starts on 100 Hz)
+    // Let the initial load finish before tuning. USB reloads the patch, so wait one extra
+    // simulated RSSI cycle (about 4.8 s) to sample the same meter level as the reference.
+    r.press(Key::Side(2)).press(Key::Digit(3)).press(Key::Menu).wait(5000); // USB (starts on 100 Hz)
+    r.expect_no_text("Loading SSB patch");
     r.expect_text("USB").expect_text("100 Hz");
     r.press(Key::Right).wait(100);
     r.expect_text("10 Hz");
@@ -397,6 +400,7 @@ fn hf_ssb_step_matches_its_golden() {
     r.expect_text("100 Hz");
     r.press(Key::Left).wait(100);
     r.expect_text("500 Hz");
+    r.expect_no_text("Loading SSB patch");
     let shot_500 = r.sim.screen_rgb();
     r.press(Key::Left).wait(100);
     r.expect_text("1 kHz");

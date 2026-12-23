@@ -11,6 +11,14 @@ fn hf_live(t: &mut T, loading: u8) {
     t.live.mode = ModeLive::Hf { freq: f, rssi: -80, snr: 12, si4732: true, loading };
 }
 
+fn patch_in(t: &mut T) {
+    hf_live(t, 0);
+    t.wait(100);
+    t.reads("hf loading=0");
+    hf_live(t, 255);
+    t.wait(100);
+}
+
 /// HF mode open, with the SSB patch (loaded unless `loading` < 100).
 fn open(loading: u8) -> T {
     let mut t = T::ready();
@@ -59,6 +67,88 @@ fn ssb_that_did_not_start_says_so() {
     assert!(!t.ui().contains("fault="), "started: nothing to say");
 }
 
+/// HF-3, HF-19: entering HF in a sideband with the patch shows the load from the first frame (`hf loading=0`),
+/// before the Radio task's first report, and through the power-up and the crystal's wait, until the patch is in
+/// (on black the tuned screen showed for a second first: the screen waited for the task's progress). The first
+/// sideband after AM loads too; entering in AM, and USB, LSB and CW between them, don't. A load the task never
+/// reports gives way after a few seconds.
+#[test]
+fn sideband_entry_loads_from_the_first_frame() {
+    let mut t = T::ready();
+    // The firmware self-test only verifies a patch in storage; the receiver loads it into the
+    // SI4732 afterwards. Model that split: the stored patch is present here, and hf_live below
+    // supplies the load progress the Radio task would report.
+    t.dev.selftest.ssb_patch = true;
+    t.draw();
+    (t.app.set.hf.freq, t.app.set.hf.mode) = (707_400, 4); // 7.074 MHz LSB
+    t.live.mode = ModeLive::Off; // the Radio task hasn't had the command yet
+    t.open(Dest::HfMode);
+    t.reads("hf loading=0");
+    t.shows("Loading SSB patch");
+    hf_live(&mut t, 0); // the task's 0 as the power-up starts
+    t.wait(500);
+    t.reads("hf loading=0");
+    hf_live(&mut t, 84);
+    t.wait(100);
+    t.reads("hf loading=84");
+    hf_live(&mut t, 255); // in
+    t.wait(100);
+    t.reads("hf freq=7.07400");
+    // USB, LSB, CW between them: no load
+    t.taps(&[Key::Side(2), Key::Down, Key::Menu]); // CW
+    assert_eq!(hf::mode_name(t.app.set.hf.mode), "CW");
+    t.wait(100);
+    t.reads("hf freq=7.07400");
+    // AM, then the first sideband after it loads, the stale "in" from before still reported
+    t.taps(&[Key::Side(2), Key::Digit(2), Key::Menu]);
+    assert_eq!(hf::mode_name(t.app.set.hf.mode), "AM");
+    t.wait(100);
+    t.reads("hf freq=");
+    t.taps(&[Key::Side(2), Key::Down, Key::Menu]);
+    assert_eq!(hf::mode_name(t.app.set.hf.mode), "USB");
+    t.reads("hf loading=0");
+    t.wait(3_000);
+    t.reads("hf freq="); // never reported: the tuned screen after the wait
+    // entering in AM: no load
+    t.hold(Key::Exit);
+    t.live.mode = ModeLive::Off;
+    t.app.set.hf.mode = hf::AM;
+    t.open(Dest::HfMode);
+    t.reads("hf freq=");
+}
+
+/// HF-3, HF-19: the readback taken right after the key that opens HF mode in a sideband (MENU 0 3, then 3), before
+/// any tick or draw, already says the load (`hf loading=0`), and keeps saying it while the Radio task's last
+/// report is still the previous session's "in" (on black the readback 0.05 s after the key showed the tuned screen
+/// with that report's S3); a progress report from before the command (a load left part way) doesn't end it either:
+/// only the task's progress seen, then its end.
+#[test]
+fn sideband_entry_reads_loading_before_any_tick() {
+    for stale in [255, 40] {
+        let mut t = T::ready();
+        t.dev.selftest.ssb_patch = true;
+        t.draw();
+        (t.app.set.hf.freq, t.app.set.hf.mode) = (707_400, 4); // 7.074 MHz LSB
+        t.live.mode = ModeLive::Off;
+        t.taps(&[Key::Menu, Key::Digit(0), Key::Digit(3)]);
+        hf_live(&mut t, stale); // the task's last word, from before this entry
+        t.app.key_down(Key::Digit(3), t.t, &t.s);
+        t.app.key_up(Key::Digit(3), t.t + 50, &t.s);
+        let u = t.ui();
+        assert!(u.contains("screen Hf"), "{u}");
+        let want = if stale < 100 { "hf loading=40" } else { "hf loading=0" };
+        assert!(u.contains(want), "stale {stale}, before any tick: {u}");
+        t.wait(500);
+        t.reads(want);
+        hf_live(&mut t, 0); // the task's 0 as the power-up starts
+        t.wait(1000);
+        t.reads("hf loading=0");
+        hf_live(&mut t, 255);
+        t.wait(100);
+        t.reads("hf freq=7.07400");
+    }
+}
+
 /// HF-20: with the patch, SIDE2 opens the Modulation picker to select AM, USB, LSB, CW (FM only from 18 MHz);
 /// SSB shows its BFO, steps and filters.
 #[test]
@@ -78,6 +168,9 @@ fn ssb_modes() {
         t.tap(Key::Side(2));
         t.tap(Key::Down);
         t.tap(Key::Menu);
+        if m == "USB" {
+            patch_in(&mut t);
+        }
         assert_eq!(hf::mode_name(t.app.set.hf.mode), m);
         t.shows(m);
         t.shows(step);
@@ -193,7 +286,7 @@ fn ssb_past_18_mhz_is_the_si4732_experiment() {
     t.tap(Key::Menu);
     assert_eq!(t.app.set.hf.mode, hf::USB, "picker offers USB on 15 m");
     assert_eq!(t.toast(), "Experimental / please report");
-    t.wait(100);
+    patch_in(&mut t);
     t.shows("SI4732 exp");
     t.reads("SI4732 EXP");
     // 1 MHz steps up (SIDE2 held, the knob) to 30 MHz: USB isn't offered there, chip 1 takes it in FM
