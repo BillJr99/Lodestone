@@ -245,7 +245,7 @@ fn escape_sequences() {
     r.send(b"xyz\x1bhome 4\r"); // Esc clears the line, then the letters
     assert_eq!(r.app.set.home_ch, Some(3));
     r.send(b"\x0c");
-    assert!(r.raw().matches("terminal: type a command").count() == 2, "Ctrl-L: the banner again");
+    assert_eq!(r.raw().matches("Lodestone terminal (based on Ferrite ").count(), 2, "Ctrl-L redraws the banner");
     r.send(&[0x01, 0x80]);
     assert!(r.term.on(), "bytes that are no key are ignored");
 }
