@@ -47,12 +47,12 @@ fun ChannelsScreen(channels: List<Channel>, radio: RadioState?, c: ConnectionUi,
         }
         OutlinedTextField(query, { query = it }, label = { Text("Find a channel") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
         val shown = channels.filter { query.isBlank() || it.name.contains(query, true) || Format.frequency(it.freq10Hz).contains(query) }
-val active = radio?.activeSlot ?: 0
-            active in radio?.slots?.indices ?: false
+        // Null until the radio has told which slot is in use: a tap must not tune another one.
+        val slot = radio?.activeSlot?.takeIf { it in radio.slots.indices }
         LazyColumn(Modifier.weight(1f)) {
             items(shown) { ch ->
-                val current = radio?.slots?.getOrNull(radio.activeSlot)?.channel == ch.number
-                Card(Modifier.fillMaxWidth().padding(vertical = 3.dp).clickable { a.tuneChannel(radio?.activeSlot ?: 0, ch.number) },
+                val current = slot != null && radio.slots[slot].channel == ch.number
+                Card(Modifier.fillMaxWidth().padding(vertical = 3.dp).clickable(enabled = slot != null) { slot?.let { a.tuneChannel(it, ch.number) } },
                     colors = CardDefaults.cardColors(containerColor = if (current) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("${ch.number + 1}", fontFamily = Mono, modifier = Modifier.width(36.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
