@@ -85,30 +85,13 @@ class BenchChecksTest {
 
     @Test
     fun the_repo_bench_list_remaining_pending_items_are_preloaded() {
-        assertEquals((19..28).map { "B%02d".format(it) }, pendingChecks.map { it.id })
+        assertEquals((19..27).map { "B%02d".format(it) }, pendingChecks.map { it.id })
         assertTrue(pendingChecks.all { it.steps.isNotBlank() && it.pass.isNotBlank() })
         assertEquals(listOf("B20", "B21"), pendingChecks.filter { it.needsTx }.map { it.id })
         val titles = pendingChecks.joinToString("\n") { it.title.lowercase() }
         for (topic in listOf("stored message", "register changes", "dac control", "chirp", "contact log", "rad950", "live view", "bluetooth")) {
             assertTrue("pending checks miss $topic", titles.contains(topic))
         }
-    }
-
-    @Test
-    fun b27_stays_the_hf_band_outlook_check_and_this_card_takes_the_next_free_id() {
-        // master already ships B27 for the HF outlook; this card's FM check must not take that id.
-        val b27 = pendingChecks.single { it.id == "B27" }
-        assertTrue("B27 is not the HF outlook: ${b27.title}", b27.title.lowercase().contains("hf band outlook"))
-        val fm = pendingChecks.single { it.title.lowercase().contains("fm broadcast") }
-        assertEquals("B28", fm.id)
-    }
-
-    @Test
-    fun the_fm_broadcast_check_names_a_control_the_app_actually_has() {
-        val fm = pendingChecks.single { it.title.lowercase().contains("fm broadcast") }
-        val text = (fm.steps + " " + fm.pass).lowercase()
-        assertFalse("the app has no Save FM broadcast control", text.contains("save fm broadcast"))
-        assertTrue("the check must say the screen is read-only: $text", text.contains("read-only"))
     }
 
     @Test
@@ -310,25 +293,24 @@ class BenchChecksTest {
     fun pending_report_lists_every_pending_check_with_timings() {
         val text = pendingReport("fw", "build", mapOf("B19" to BenchMark.Pass), mapOf("B19" to 5L), mapOf("B19" to "manual pass"))
         val lines = text.trim().lines()
-        assertEquals("LODESTONE PENDING REPORT fw=fw build=build pass=1 fail=0 skip=0 unrun=9 unknown=0", lines[0])
+        assertEquals("LODESTONE PENDING REPORT fw=fw build=build pass=1 fail=0 skip=0 unrun=8 unknown=0", lines[0])
         assertEquals("B19 PASS time=5s evidence=manual pass", lines[1])
         assertEquals("B25 UNRUN", lines[7])
         assertEquals("B26 UNRUN", lines[8])
         assertEquals("B27 UNRUN", lines[9])
-        assertEquals("B28 UNRUN", lines[10])
-        assertEquals("bluetooth_throughput bytes=unknown duration_ms=unknown bps=unknown", lines[11])
+        assertEquals("bluetooth_throughput bytes=unknown duration_ms=unknown bps=unknown", lines[10])
     }
 
     @Test
     fun an_unknown_pending_check_is_counted_in_the_header_and_kept_in_the_rows() {
         val text = pendingReport("fw", "build", mapOf("B24" to BenchMark.Unknown))
         val lines = text.trim().lines()
-        assertEquals("LODESTONE PENDING REPORT fw=fw build=build pass=0 fail=0 skip=0 unrun=9 unknown=1", lines[0])
-        assertEquals(12, lines.size)
-        assertEquals(11, lines.drop(1).size)
+        assertEquals("LODESTONE PENDING REPORT fw=fw build=build pass=0 fail=0 skip=0 unrun=8 unknown=1", lines[0])
+        assertEquals(11, lines.size)
+        assertEquals(10, lines.drop(1).size)
         assertEquals("B24 UNKNOWN", lines[6])
+        assertEquals("B26 UNRUN", lines[8])
         assertEquals("B27 UNRUN", lines[9])
-        assertEquals("B28 UNRUN", lines[10])
     }
 
     @Test

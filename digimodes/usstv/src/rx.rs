@@ -387,6 +387,7 @@ impl Decoder {
 
     fn bin(&mut self, m: f32, sink: &mut impl Sink) {
         let b = self.nb;
+        // Each bin keeps its tone in 10 Hz steps; `as u8` saturates at 255 (2550 Hz), far above the VIS tones.
         self.bins[b as usize % BINS] = (m / 10.0) as u8;
         self.nb = b.wrapping_add(1);
         let at = |k: u32| self.bins[k as usize % BINS] as f32 * 10.0;
