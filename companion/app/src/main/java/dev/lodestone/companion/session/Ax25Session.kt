@@ -6,6 +6,7 @@ import dev.lodestone.companion.protocol.KissDecoder
 import dev.lodestone.companion.protocol.KissFrame
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ClosedReceiveChannelException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -112,6 +113,7 @@ class Ax25Session(
                     val activeReader = synchronized(stateLock) {
                         state.value = Ax25State.Disconnected
                         running = false
+                        // State invariant: reader is nulled under stateLock whenever running becomes false
                         val current = reader
                         reader = null
                         resetLinkLocked()
@@ -230,7 +232,20 @@ class Ax25Session(
                 if (retryBytes != null) {
                     wire.send(Kiss.encode(0, retryBytes!!))
                 }
-                val kiss = kotlinx.coroutines.withTimeoutOrNull(POLL_MS) { wire.incoming.receive() } ?: continue
+                val kiss = try {
+                    kotlinx.coroutines.withTimeoutOrNull(POLL_MS) { wire.incoming.receive() }
+                } catch (e: ClosedReceiveChannelException) {
+                    // The wire went away (its transport was torn down): end the reader and drop the
+                    // link instead of letting the exception escape and kill the scope.
+                    synchronized(stateLock) {
+                        if (running && attemptId == myAttempt) {
+                            running = false
+                            state.value = Ax25State.Disconnected
+                            reader = null
+                        }
+                    }
+                    break
+                } ?: continue
                 val frame = decode(kiss) ?: continue
                 handle(frame, myAttempt)
             }

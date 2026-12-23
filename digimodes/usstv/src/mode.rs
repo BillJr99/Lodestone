@@ -88,19 +88,43 @@ const M1: [Seg; 8] = [
     Scan(R, 146_432),
     Tone(BLACK_HZ, 572),
 ];
-const S1_LEAD: [Seg; 1] = [Tone(SYNC_HZ, 9000)];
+const M2: [Seg; 8] = [
+    Tone(SYNC_HZ, 4862),
+    Tone(BLACK_HZ, 572),
+    Scan(G, 73_216),
+    Tone(BLACK_HZ, 572),
+    Scan(B, 73_216),
+    Tone(BLACK_HZ, 572),
+    Scan(R, 73_216),
+    Tone(BLACK_HZ, 572),
+];
 const S1: [Seg; 7] = [Tone(BLACK_HZ, 1500), Scan(G, 138_240), Tone(BLACK_HZ, 1500), Scan(B, 138_240), Tone(SYNC_HZ, 9000), Tone(BLACK_HZ, 1500), Scan(R, 138_240)];
+/// Scottie's starting sync, 9 ms at 1200 Hz, the first line only.
+const S_LEAD: [Seg; 1] = [Tone(SYNC_HZ, 9000)];
+/// Scottie S2: 88.064 ms a scan (275.2 us a pixel at 320).
+const S2: [Seg; 7] = [Tone(BLACK_HZ, 1500), Scan(G, 88_064), Tone(BLACK_HZ, 1500), Scan(B, 88_064), Tone(SYNC_HZ, 9000), Tone(BLACK_HZ, 1500), Scan(R, 88_064)];
+/// Scottie DX: 345.6 ms a scan (1.08 ms a pixel at 320).
+const SDX: [Seg; 7] = [Tone(BLACK_HZ, 1500), Scan(G, 345_600), Tone(BLACK_HZ, 1500), Scan(B, 345_600), Tone(SYNC_HZ, 9000), Tone(BLACK_HZ, 1500), Scan(R, 345_600)];
 const PD90: [Seg; 6] = [Tone(SYNC_HZ, 20_000), Tone(BLACK_HZ, 2080), Scan(Y, 170_240), Scan(Ry, 170_240), Scan(By, 170_240), Scan(Y2, 170_240)];
 const PD120: [Seg; 6] = [Tone(SYNC_HZ, 20_000), Tone(BLACK_HZ, 2080), Scan(Y, 121_600), Scan(Ry, 121_600), Scan(By, 121_600), Scan(Y2, 121_600)];
+/// PD50: 128 frames of two lines, 91.52 ms a scan, 20 ms sync and 2.08 ms porch.
+const PD50: [Seg; 6] = [Tone(SYNC_HZ, 20_000), Tone(BLACK_HZ, 2080), Scan(Y, 91_520), Scan(Ry, 91_520), Scan(By, 91_520), Scan(Y2, 91_520)];
 
 pub static ROBOT36: Mode = Mode { name: "Robot 36", vis: 8, frames: 240, lines: 240, layout: Layout::Robot, lead: &[], even: &R36_EVEN, odd: &R36_ODD };
 pub static MARTIN1: Mode = Mode { name: "Martin M1", vis: 44, frames: 256, lines: 256, layout: Layout::Rgb, lead: &[], even: &M1, odd: &M1 };
-pub static SCOTTIE1: Mode = Mode { name: "Scottie S1", vis: 60, frames: 256, lines: 256, layout: Layout::Rgb, lead: &S1_LEAD, even: &S1, odd: &S1 };
+pub static MARTIN2: Mode = Mode { name: "Martin M2", vis: 40, frames: 256, lines: 256, layout: Layout::Rgb, lead: &[], even: &M2, odd: &M2 };
+pub static SCOTTIE1: Mode = Mode { name: "Scottie S1", vis: 60, frames: 256, lines: 256, layout: Layout::Rgb, lead: &S_LEAD, even: &S1, odd: &S1 };
+pub static SCOTTIE2: Mode = Mode { name: "Scottie S2", vis: 56, frames: 256, lines: 256, layout: Layout::Rgb, lead: &S_LEAD, even: &S2, odd: &S2 };
+pub static SCOTTIE_DX: Mode = Mode { name: "Scottie DX", vis: 76, frames: 256, lines: 256, layout: Layout::Rgb, lead: &S_LEAD, even: &SDX, odd: &SDX };
+pub static PD50_MODE: Mode = Mode { name: "PD50", vis: 93, frames: 128, lines: 256, layout: Layout::Pd, lead: &[], even: &PD50, odd: &PD50 };
 pub static PD90_MODE: Mode = Mode { name: "PD90", vis: 99, frames: 128, lines: 256, layout: Layout::Pd, lead: &[], even: &PD90, odd: &PD90 };
 pub static PD120_MODE: Mode = Mode { name: "PD120", vis: 95, frames: 248, lines: 248, layout: Layout::Pd, lead: &[], even: &PD120, odd: &PD120 };
 
-/// Every mode, in the order the radio lists them.
-pub static MODES: [&Mode; 5] = [&ROBOT36, &MARTIN1, &SCOTTIE1, &PD90_MODE, &PD120_MODE];
+/// Every mode the radio receives, in the order it lists them (the mode `#` and the capture profile step through
+/// them). PD180 is not here: its 640 x 496 picture does not fit the 320 x 256 storage.
+pub static MODES: [&Mode; 9] = [
+    &ROBOT36, &MARTIN1, &MARTIN2, &SCOTTIE1, &SCOTTIE2, &SCOTTIE_DX, &PD50_MODE, &PD90_MODE, &PD120_MODE,
+];
 
 impl Mode {
     pub fn by_vis(vis: u8) -> Option<&'static Mode> {

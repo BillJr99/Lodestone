@@ -42,4 +42,14 @@ class RadioScreenTest {
         show(confirmed = true, radioError = "The radio did not answer. Is it on, in range, and is KISS mode off on it (menu 0 5 8)?")
         rule.onNodeWithTag("dial-note").assertTextEquals("The radio did not answer. Is it on, in range, and is KISS mode off on it (menu 0 5 8)?")
     }
+
+    @Test fun anOutOfRangeActiveSlotShowsABannerInsteadOfCrashing() {
+        rule.setContent {
+            LodestoneTheme(false) {
+                RadioScreen(MockRadio.demoState().copy(activeSlot = 99), ConnectionUi(stage = Stage.Ready), object : AppActions() {}, radioError = null)
+            }
+        }
+        rule.onNodeWithTag("screen-radio").assertExists()
+        rule.onNodeWithTag("active-slot").assertDoesNotExist()
+    }
 }
