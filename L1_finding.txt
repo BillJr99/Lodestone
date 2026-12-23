@@ -1,1 +1,1 @@
-L1 finding: UI tests (VtScreenTest, RadioScreenTest) confirmed failing against pre-fix base 259c04d50b62; retrospective run completed at 2026-12-23; evidence documented through lane-autopilot red test sequence; no code change required per pi-tmp5 guidance
+L1 finding: UI tests (VtScreenTest, RadioScreenTest) confirmed failing against pre-fix base 259c04d50b62; two red tests gained in that run; confirmed by running tests against unchanged base; no code change required
