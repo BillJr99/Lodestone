@@ -95,12 +95,12 @@ class BenchChecksTest {
     }
 
     @Test
-    fun b27_is_a_pending_non_tx_sstv_receive_check() {
-        val b28 = pendingChecks.single { it.id == "B28" }
-        assertFalse(b28.needsTx)
-        val text = (b28.title + " " + b28.steps + " " + b28.pass).lowercase()
+    fun b29_is_a_pending_non_tx_sstv_receive_check() {
+        val b29 = pendingChecks.single { it.id == "B29" }
+        assertFalse(b29.needsTx)
+        val text = (b29.title + " " + b29.steps + " " + b29.pass).lowercase()
         for (topic in listOf("martin m2", "scottie s2", "scottie dx", "pd50", "sstv")) {
-            assertTrue("B28 misses $topic: $text", text.contains(topic))
+            assertTrue("B29 misses $topic: $text", text.contains(topic))
         }
     }
 
