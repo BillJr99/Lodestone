@@ -223,6 +223,25 @@ class RadioSessionTest {
         assertTrue("a cancelled read must stay cancelled, not return null", job.isCancelled)
     }
 
+    @Test fun aCancelledConnectDoesNotPublishReady() = runTest(UnconfinedTestDispatcher()) {
+        val g = Gate(MockTransport(), Msg.READ_MANY); val s = mirrorSession(g)
+        g.armed = true
+        val job = async { s.connect(dev) }
+        assertEquals(1, g.held)
+        job.cancelAndJoin()
+        assertTrue("a cancelled connect must stay cancelled", job.isCancelled)
+        assertNotSame(Stage.Ready, s.connection.value.stage)
+    }
+
+    @Test fun aCancelledTuneStaysCancelled() = runTest(UnconfinedTestDispatcher()) {
+        val g = Gate(MockTransport(), Msg.TUNE); val s = mirrorSession(g); s.connect(dev)
+        g.armed = true
+        val job = async { s.tuneChannel(1, 2) }
+        assertEquals(1, g.held)
+        job.cancelAndJoin()
+        assertTrue("a cancelled tune must stay cancelled", job.isCancelled)
+    }
+
     @Test fun readChannelPositionsPaginatesMultiplePagesAndDecodesCoords() = runTest(UnconfinedTestDispatcher()) {
         val mock = MockTransport()
         val transport = PositionTransport(mock) { first, _ ->
