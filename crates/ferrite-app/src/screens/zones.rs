@@ -881,9 +881,9 @@ fn accept(app: &mut App, store: &impl ChannelStore, z: ZoneId) {
     }
     let Some(pos) = accept_pos(app, store, z) else {
         return if store.zone_len(z) == 0 {
-            app.show_toast(crate::text::load(txt!("No channels")).as_bytes(), crate::text::load(txt!("in this zone")).as_bytes(),  false)
+            app.toast_t(b"No channels", txt!("in this zone"))
         } else {
-            app.show_toast(crate::text::load(txt!("No channels")).as_bytes(), crate::text::load(txt!("<18 MHz or hidden")).as_bytes(),  false) // CHAN-26.1: below 18 MHz is HF mode's
+            app.toast_t(b"No channels", txt!("<18 MHz or hidden")) // CHAN-26.1: below 18 MHz is HF mode's
         };
     };
     let s = *app.slot(a);

@@ -205,7 +205,7 @@ impl View for ToneSearch {
                 }
                 app.save_channel(self.slot, None);
                 app.back();
-                app.show_toast(crate::text::load(txt!("Tone saved")).as_bytes(), crate::text::load(txt!("in the channel")).as_bytes(),  false);
+                app.toast_t(b"Tone saved", txt!("in the channel"));
             }
             (Key::Exit, Press::Short, false) => app.back(), // TSRCH-5: tones unchanged
             _ => {}

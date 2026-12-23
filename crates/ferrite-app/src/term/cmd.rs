@@ -53,7 +53,7 @@ macro_rules! no {
 }
 
 /// A refusal or usage line when the text pack is missing (UPD-22).
-const NO_PACK: &[u8] = b"refused (the text pack is missing: install this version's update file again)";
+pub(crate) const NO_PACK: &[u8] = b"refused (the text pack is missing: install this version's update file again)";
 
 /// A message's argument: a number, text as written, or bytes from the user (non-printing ones shown as `?`).
 #[derive(Clone, Copy)]
@@ -851,8 +851,36 @@ fn refusal(r: Refusal) -> Msg {
     msg!("{}{}", key, r.why().read().as_str())
 }
 
-/// CHAN-35: the refusal for a zone that has its 256 channels already.
+/// [`check`] as a pack text and its short line, for surfaces that answer from the pack (the link's
+/// `Out::invalid`, LINK-5). The second field is what shows when the pack is missing.
+pub(crate) fn check_txt(c: &Channel) -> Result<(), (&'static str, Txt)> {
+    match chfield::check(c) {
+        Err(Refusal::Relay | Refusal::TxRange) if c.cfg.split && c.cfg.offset <= 0 => {
+            Err(("offset=split needs its TX frequency: tx=146.52", txt!("offset=split needs its TX frequency: tx=146.52")))
+        }
+        r => r.map_err(refusal_txt),
+    }
+}
+
+/// A channel refusal's sentence as a pack text and its short line (the same words [`refusal`] formats for
+/// the terminal).
+fn refusal_txt(r: Refusal) -> (&'static str, Txt) {
+    match r {
+        Refusal::RxRange => ("rx: 0.15-64 MHz (HF), 64-630 or 756-1300 MHz", txt!("rx: 0.15-64 MHz (HF), 64-630 or 756-1300 MHz")),
+        Refusal::HfMode => ("mode: an HF channel is AM, USB, LSB or CW (FM or NFM from 18 MHz)", txt!("mode: an HF channel is AM, USB, LSB or CW (FM or NFM from 18 MHz)")),
+        Refusal::HfSimplex => ("offset: an HF channel is simplex", txt!("offset: an HF channel is simplex")),
+        Refusal::NotHf => ("mode: USB, LSB and CW are for HF channels", txt!("mode: USB, LSB and CW are for HF channels")),
+        Refusal::Relay => ("Split TX needs the HF relay: not allowed with this RX frequency", txt!("Split TX needs the HF relay: not allowed with this RX frequency")),
+        Refusal::TxRange => ("offset: TX outside 64 to 1000 MHz", txt!("offset: TX outside 64 to 1000 MHz")),
+        Refusal::RxOnly => ("power: this channel is RX only", txt!("power: this channel is RX only")),
+        Refusal::NameChars => ("name: letters, digits and punctuation only", txt!("name: letters, digits and punctuation only")),
+        Refusal::NameLong => ("name: 16 characters at most", txt!("name: 16 characters at most")),
+    }
+}
+
+/// CHAN-35: the refusal for a zone that has its 256 channels already, and its short line without the pack.
 pub(crate) const ZONE_FULL: Txt = txt!("zone: full (256 channels at most)");
+pub(crate) const ZONE_FULL_OR: &[u8] = b"zone: full";
 
 /// Saves a channel (TERM-9) unless the store already holds it exactly: a load of the same dump writes nothing.
 fn save<S: ChannelStore>(app: &mut App, st: &S, c: Channel, t: &mut Toks) -> Result<Msg, No> {
@@ -1381,6 +1409,8 @@ fn set(app: &mut App, dev: &Device, t: &mut Toks) -> Result<Done, No> {
             Walk::No(m) => Err(t.said(m)),
         },
         Walk::Set(m) => Ok(Done::Said(m)),
+        // The full list clips mid-name on the terminal.
+        Walk::No(_) if p == [4, 1] => Err(no!(t, "SSTV: Auto, Robot 36, Martin M1/M2, Scottie S1/S2/DX, PD90/PD120/PD50")),
         Walk::No(m) => Err(t.said(m)),
     }
 }

@@ -257,14 +257,14 @@ impl View for Browse {
                     }
                     5 => {
                         store.data().request(Op::Skip(c.num, !c.skip()));
-                        app.show_toast(c.name(), crate::text::load(if c.skip() { txt!("back in scans") } else { txt!("skipped in scans") }).as_bytes(), false);
+                        app.toast_t(c.name(), if c.skip() { txt!("back in scans") } else { txt!("skipped in scans") });
                         s.mode = Mode::List;
                     }
                     6 => {
                         // Decision 63: hidden from the lists, unless they show hidden ones.
                         let hide = c.flags & FLAG_HIDDEN == 0;
                         store.data().request(Op::Hide(c.num, hide));
-                        app.show_toast(c.name(), crate::text::load(if hide { txt!("hidden from the lists") } else { txt!("shown in the lists") }).as_bytes(), false);
+                        app.toast_t(c.name(), if hide { txt!("hidden from the lists") } else { txt!("shown in the lists") });
                         s.mode = Mode::List;
                     }
                     _ => {
@@ -277,7 +277,7 @@ impl View for Browse {
                 let z = self.cur.top;
                 let Some(c) = ch else { return };
                 if z != c.zone && !store.zone_room(z, c.num) {
-                    app.show_toast(crate::text::load(txt!("Zone full")).as_bytes(), crate::text::load(txt!("256 channels at most")).as_bytes(),  false); // CHAN-35
+                    app.toast_t(b"Zone full", txt!("256 channels at most")); // CHAN-35
                 } else if z != c.zone && store.data().request(Op::Move(c.num, z)) {
                     app.show_toast(c.name(), zone_name(store, z).as_bytes(), false);
                 }
@@ -480,7 +480,7 @@ fn play(app: &mut App, c: Channel) {
     if app.radio.bcast.is_some() {
         app.fm_set(f); // the reconciler retunes (MODE-2)
     } else if app.aprs_slot(app.active) {
-        return app.show_toast(crate::text::load(txt!("APRS slot")).as_bytes(), crate::text::load(txt!("pick A or B")).as_bytes(),  false);
+        return app.toast_t(b"APRS slot", txt!("pick A or B"));
     } else {
         super::entry::tune_vfo(app, app.active, f as Freq10 * 1000);
     }

@@ -480,9 +480,9 @@ impl View for Home {
                     // receiver; # again sweeps (this view's # is the pause, not the quick help)
                     app.strip_paused = !app.strip_paused;
                     if app.strip_paused {
-                        app.show_toast(crate::text::load(txt!("Scope paused")).as_bytes(), crate::text::load(txt!("APRS, watch on")).as_bytes(),  false);
+                        app.toast_t(b"Scope paused", txt!("APRS, watch on"));
                     } else {
-                        app.show_toast(crate::text::load(txt!("Scope on")).as_bytes(), crate::text::load(txt!("# pauses it")).as_bytes(),  false);
+                        app.toast_t(b"Scope on", txt!("# pauses it"));
                     }
                 } else if app.watched_rx() {
                     // HOME-10, WATCH-6
@@ -1205,7 +1205,7 @@ pub(crate) fn copy_to_vfo(app: &mut App) {
     }
     (s.vfo, s.cfg, s.vfo_mode) = (c.rx, cfg, true);
     app.send_slot(a as u8);
-    app.show_toast(crate::text::load(txt!("Copied to VFO")).as_bytes(), crate::text::load(txt!("V/M: channel")).as_bytes(),  false);
+    app.toast_t(b"Copied to VFO", txt!("V/M: channel"));
 }
 
 /// HOME-15.3: the word muted while receiving shows beside the RX tag.

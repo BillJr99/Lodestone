@@ -47,8 +47,8 @@ fn every_refusal_has_a_reason_and_maybe_a_fix() {
         t.reads("title=\"Refused\"");
         let fixes = tx::fix(&t.app, why);
         if let Some((path, name, _)) = fixes {
-            t.shows(crate::text::load(path).as_str());
-            t.shows(crate::text::load(name).as_str());
+            t.shows(path);
+            t.shows(name);
             t.reads("hints \"OK\" \"Go there\" \"BACK\" \"Close\"");
         } else {
             t.reads("hints \"BACK\" \"Close\"");

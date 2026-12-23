@@ -587,7 +587,7 @@ fn home_channel(app: &mut App, store: &impl ChannelStore) {
             crate::slot::chan_label(c.num, &mut l);
             app.show_toast(crate::text::load(txt!("Home channel")).as_bytes(),  l.as_bytes(),  false);
         }
-        None => app.show_toast(crate::text::load(txt!("No home channel")).as_bytes(), crate::text::load(txt!("channel editor")).as_bytes(),  false), // set with its Home field
+        None => app.toast_t(b"No home channel", txt!("channel editor")), // set with its Home field
     }
 }
 

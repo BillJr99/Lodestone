@@ -288,7 +288,7 @@ impl View for Scope {
             app.send_slot(app.active); // the transmit's way home stops the scope (MODE-1)
             super::nav::transmit(app);
         } else {
-            app.show_toast(crate::text::load(txt!("Listen first")).as_bytes(), crate::text::load(txt!("SIDE1 at the marker")).as_bytes(),  false);
+            app.toast_t(b"Listen first", txt!("SIDE1 at the marker"));
         }
     }
 

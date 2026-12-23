@@ -284,7 +284,7 @@ pub(crate) fn sel(app: &mut App, s: Sel, store: &impl ChannelStore) {
                 let note: &[u8] = if app.set.aprs_fixed { w.name.as_bytes() } else { b"used when there's no fix" };
                 app.show_toast(crate::text::load(txt!("Fixed position set")).as_bytes(),  note,  false);
             }
-            None => app.show_toast(crate::text::load(txt!("Waypoint")).as_bytes(), crate::text::load(txt!("none selected")).as_bytes(),  false),
+            None => app.toast_t(b"Waypoint", txt!("none selected")),
         },
         (Sel::Waypoint, Screen::Aprs(a)) => super::aprs::save_waypoint(app, d, a.cur.sel),
         // GPS-10.2: the selected waypoint deleted (the list or the one being gone to); back on the list.
@@ -295,9 +295,9 @@ pub(crate) fn sel(app: &mut App, s: Sel, store: &impl ChannelStore) {
                 None => (Buf::from(&b"Waypoint"[..]), false),
             };
             app.screen = Screen::Gps(super::gps::Gps { page: super::gps::Page::Waypoints, ..g });
-            app.show_toast(name.as_bytes(), if done { b"deleted" } else { b"not deleted" }, false);
+            app.toast_t(name.as_bytes(), if done { txt!("deleted") } else { txt!("not deleted") });
         }
-        (_, _) if call.is_none() => app.show_toast(crate::text::load(txt!("Contacts")).as_bytes(), crate::text::load(txt!("nothing selected")).as_bytes(),  false),
+        (_, _) if call.is_none() => app.toast_t(b"Contacts", txt!("nothing selected")),
         (Sel::Message, _) => write_to(app, d, call.unwrap_or_default().as_bytes()),
         (Sel::Name, _) => {
             app.contact_call.set(call.unwrap_or_default().as_bytes());
@@ -321,7 +321,7 @@ pub(crate) fn typed(app: &mut App, to: TextFor, t: &[u8], store: &impl ChannelSt
     if to == TextFor::ContactCall {
         let ok = t.len() >= 3 && t.iter().all(|&c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'-');
         if !ok {
-            return app.show_toast(crate::text::load(txt!("Callsign")).as_bytes(), crate::text::load(txt!("like VE3KPW-9")).as_bytes(),  false);
+            return app.toast_t(b"Callsign", txt!("like VE3KPW-9"));
         }
         app.contact_call.set(t);
         app.back();
@@ -332,6 +332,6 @@ pub(crate) fn typed(app: &mut App, to: TextFor, t: &[u8], store: &impl ChannelSt
     if store.data().request(Op::SaveContact(c)) {
         app.show_toast(crate::text::load(txt!("Contact saved")).as_bytes(),  c.call.as_bytes(),  false);
     } else {
-        app.show_toast(crate::text::load(txt!("1016 contacts")).as_bytes(), crate::text::load(txt!("delete one first")).as_bytes(),  false);
+        app.toast_t(b"1016 contacts", txt!("delete one first"));
     }
 }

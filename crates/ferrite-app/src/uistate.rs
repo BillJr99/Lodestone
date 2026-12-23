@@ -724,8 +724,8 @@ fn body<S: ChannelStore>(app: &App, cx: &Cx<S>, d: &mut Desc) {
                 kq(l, txtr!("why"), crate::text::load(transmit::short(t.why)).as_bytes());
                 kn(l, txtr!("beeps"), app.refusal_beeps as u32); // SND-4: refusal beeps sent since power-on
                 if let Some((path, name, _)) = transmit::fix(app, t.why) {
-                    kq(l, txtr!("fix"), crate::text::load(path).as_bytes()); // TX-20: the menu path that fixes it, and what it is
-                    kq(l, txtr!("fixes"), crate::text::load(name).as_bytes());
+                    kq(l, txtr!("fix"), path.as_bytes()); // TX-20: the menu path that fixes it, and what it is
+                    kq(l, txtr!("fixes"), name.as_bytes());
                 }
             }
         }

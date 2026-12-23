@@ -90,9 +90,9 @@ impl View for Gps {
             (Key::Hash, Short, _) => {
                 // GPS-10: a waypoint at this fix
                 if d.request(Op::MarkHere) {
-                    app.show_toast(crate::text::load(txt!("Waypoint marked")).as_bytes(), crate::text::load(txt!("here")).as_bytes(),  false);
+                    app.toast_t(b"Waypoint marked", txt!("here"));
                 } else {
-                    app.show_toast(crate::text::load(txt!("No GPS fix")).as_bytes(), crate::text::load(txt!("can't mark here")).as_bytes(),  false);
+                    app.toast_t(b"No GPS fix", txt!("can't mark here"));
                 }
             }
             (Key::Exit, Short, Page::Go) => app.screen = to(Page::Waypoints),

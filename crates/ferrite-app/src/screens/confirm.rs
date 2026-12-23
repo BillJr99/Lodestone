@@ -184,7 +184,7 @@ impl View for Confirm {
                 }
                 Ask::ClearSkips => {
                     store.data().request(Op::ClearSkips);
-                    app.show_toast(crate::text::load(txt!("Skip list")).as_bytes(), crate::text::load(txt!("cleared")).as_bytes(),  false);
+                    app.toast_t(b"Skip list", txt!("cleared"));
                     app.back();
                     if let Screen::ScanLists(s) = app.screen {
                         app.screen = Screen::ScanLists(super::scanlists::ScanLists { cur: Default::default(), ..s });
@@ -192,7 +192,7 @@ impl View for Confirm {
                 }
                 Ask::ClearRecent => {
                     app.set.hf.recent = [0; super::hf::RECENT];
-                    app.show_toast(crate::text::load(txt!("Recent list")).as_bytes(), crate::text::load(txt!("cleared")).as_bytes(),  false);
+                    app.toast_t(b"Recent list", txt!("cleared"));
                     app.back();
                     if let Screen::Recall(_) = app.screen {
                         app.screen = Screen::Recall(super::recall::Recall { cur: Default::default() });
@@ -229,7 +229,7 @@ impl View for Confirm {
             (Key::Hash, Press::Short) if matches!(self.ask, Ask::ToneTx(_)) && app.slot(app.active).on_channel() => {
                 app.save_channel(app.active, None);
                 app.back();
-                app.show_toast(crate::text::load(txt!("Tone saved")).as_bytes(), crate::text::load(txt!("in the channel")).as_bytes(),  false);
+                app.toast_t(b"Tone saved", txt!("in the channel"));
             }
             (Key::Exit, Press::Short) if self.ask == (Ask::Reset { armed: true }) => {
                 app.screen = Screen::Confirm(Confirm { ask: Ask::Reset { armed: false }, since: 0, ..self })
