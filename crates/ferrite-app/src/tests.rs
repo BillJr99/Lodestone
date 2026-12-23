@@ -36,6 +36,7 @@ pub(crate) fn alert() -> &'static mut crate::screens::alert::AlertInfo {
 mod cw;
 mod sstv_watch;
 mod sstv_ptt;
+mod hf_ptt;
 mod late_key;
 
 struct T {

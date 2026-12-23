@@ -60,6 +60,7 @@ SUITE = "tx-behaviour"
 VHF, UHF = 145.495, 446.475
 SPLIT_TX = 145.575  # VFO-16's same-band split: RX 145.495, TX here (approved Oct 15, 2026)
 CALLSIGN, CW_ID = "0 8 6 1", "0 8 6 2"
+TAIL_ELIM = "0 8 8 2"
 CW_HZ, CW_DIT_S = 700, 0.060  # VOX-12: 700 Hz at 20 wpm (tonegen::CW_HZ, dit_ms(20))
 TONE_LEAD_S = 0.2  # tonegen::TONE_LEAD_MS: the silent lead-in before the end tone or the CW ID
 LEDS = "0 7 6"
@@ -995,6 +996,7 @@ def key_off_end_tone(r):
     setting, slug_ = bench.ENDTONE_SETTINGS[0]
     r.setup()
     r.set(END_TONE, setting)
+    r.set(TAIL_ELIM, "Transmit")
     item = dict(steps=dict(bench.END_TONES)[slug_], mode="fm")
     sc = dict(r.cfg["sweeps"], **r.cfg["sweeps"]["endtones"])
     with r.capture(VHF, 1.0 + 1.5 + 2.0, "end tone", key_s=1.5 + sc["extra_tail_s"]) as cap:
@@ -1376,6 +1378,7 @@ def cw_id(r):
     r.setup()
     r.set(END_TONE, "Beep")
     r.set(CW_ID, "Every 10 min")
+    r.set(TAIL_ELIM, "Transmit")
     extra = tone_s + cw_s
     with r.capture(VHF, 1.0 + 1.0 + extra + 0.5 + 1.0, "first unkey: end tone, CW ID", key_s=1.0, kind="timeout",
                    extra_tail=extra) as cap:
@@ -1409,6 +1412,45 @@ def cw_id(r):
     r.check(0.8 <= s2 <= 1.0 + tone_s + 0.9, "the second carrier without the ID's length", f"{s2:.2f} s")
     return (f"{call}: end tone then {len(cw)} CW elements, drop {hold if hold is None else round(hold, 2)} s after; "
             f"second unkey {len(cw2)} CW elements, carrier {s2:.2f} s")
+
+
+@test("txb_tail_off_hold", {}, 1, 1.0, 8)
+def tail_off_hold(r):
+    """Tail elimination off (0 8 8 2 Off) and the end tone off: a 1 s key on VHF leaves about 0.1 s of extra carrier.
+    About 0.02 to 0.25 s passes; 0.4 s fails."""
+    r.setup()
+    r.set(TAIL_ELIM, "Off")
+    r.set(END_TONE, "Off")
+    with r.capture(VHF, 1.0 + 1.0 + 1.0, "tail off", key_s=1.0) as cap:
+        with r.keyup(1.0, "tail elimination off") as k:
+            r.hold(k)
+    secs, _runs = carrier_s(cap.raw)
+    extra = secs - 1.0
+    r.check(k.accepted, "keyed", k.refused)
+    r.check(0.02 <= extra <= 0.25, "about 0.1 s of carrier after the 1 s key (0.4 s would fail)", f"{extra:.3f} s")
+    return f"extra {extra:.3f} s"
+
+
+@test("txb_reg30_mic", {}, 1, 1.5, 8, sdr=False)
+def reg30_mic(r):
+    """A keyed tone is one write of 0xC3FA with no 0x0200 or 0 step, proved by host test
+    keyed_tones_switch_the_source; this suite has no tone-burst key."""
+    r.setup()
+    with r.keyup(1.5, "REG_30 mic") as k:
+        r.check(k.accepted, "keyed", k.refused)
+        got = r.bk(0, 0x30)
+        r.check(got == 0xC1FE, "REG_30 is 0xC1FE while keyed on VHF", f"0x{got:04X}")
+        r.hold(k)
+    return f"REG_30 0x{got:04X}"
+
+
+@test("txb_hf_ptt_not_keyed", {}, 0, 0, 8, sdr=False)
+def hf_ptt_not_keyed(r):
+    """Routing is host test hf_ptt; this suite does not key HF."""
+    r.home()
+    u = r.ui()
+    r.check(u["id"] not in ("Transmit", "Emergency"), "the screen is not Transmit and not Emergency", u["id"])
+    return u["id"]
 
 
 # ---- The run ----
@@ -1603,7 +1645,7 @@ class FakeRadio(bench.FakeRadio):
         self.slots[2] = dict(ch=None, freq=446.0, mode="FM", power="low", tx="off", rx="off", offset=0)
         self.set.update({LEDS: "RX, TX and heartbeat", SCREEN_TIMEOUT: "1 min", ON_TRANSMIT: "On",
                          WAKE_ON: "Keys and RX", BATTERY_SAVE: "Level 1", TRIM: "0 ppm", CALLSIGN: "VE7TEST",
-                         CW_ID: "Off"})
+                         CW_ID: "Off", TAIL_ELIM: "Off"})
         self.set0 = dict(self.set)
         self.screen, self.locked, self.toast, self.last_key = "Home", False, None, clock.time()
         self.rxboth = False
@@ -1738,6 +1780,8 @@ class FakeRadio(bench.FakeRadio):
         if reg in (0x38, 0x39):
             f = mhz10(self.slots[self.active]["freq"]) + int(self._trim_ppm() * self.slots[self.active]["freq"] * 10)
             return (f & 0xFFFF) if reg == 0x38 else (f >> 16)
+        if reg == 0x30:
+            return 0xC1FE if k else 0xBFF1
         base = {0x19: 0x1040, 0x7D: 0xE900, 0x50: 0xBB20, 0x2B: 0x0000}
         v = base.get(reg, 0x1234)
         f = k and k["sig"].get("filters")
@@ -1884,6 +1928,16 @@ class FakeRadio(bench.FakeRadio):
             cw_s = sum(x for _, x in steps)
             self.carriers[-1] = (on, t + seq + cw_s + 0.5, mhz, kind, dict(sig, cw_t0=t - on + seq, cw=steps))
             self.last_id = t
+        elif was and was["kind"] != "suite" and self.set.get(TAIL_ELIM) == "Off" and self.carriers:
+            # Tail elimination off: the carrier after KEY off is 0.1 s, not the 0.5 s of Transmit or Both.
+            on, _end, mhz, kind, sig = self.carriers[-1]
+            t_off = sig["t_off"]
+            endtone = sig.get("endtone", "Off")
+            seq = 0.0
+            if was["kind"] == "carrier" and endtone != "Off":
+                seq = TONE_LEAD_S + (
+                    sum(ms for _, ms in dict(bench.END_TONES)[dict(bench.ENDTONE_SETTINGS)[endtone]]) / 1000)
+            self.carriers[-1] = (on, t_off + seq + 0.1, mhz, kind, sig)
         return r
 
 

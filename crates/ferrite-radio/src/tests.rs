@@ -741,8 +741,9 @@ fn dcs_rx_polarity_is_stocks() {
 }
 
 /// TONE-10.4, TONE-19.3 (decision 141): a keyed tone sequence (end tone, CW ID) starts silent: the tone off, REG_40 at
-/// the tones' 0x43C (top four bits kept), then tone transmit through stock's REG_30 step; the caller then waits
-/// `TONE_LEAD_MS` for the generator to settle. The end puts the tone off and REG_40 back to stock's 0x50A.
+/// the tones' 0x43C (top four bits kept), then one REG_30 write of tone transmit (0xC3FA). The carrier is already
+/// up, so there is no 0x0200 step. The caller then waits `TONE_LEAD_MS` for the generator to settle. The end puts
+/// the tone off and REG_40 back to stock's 0x50A.
 #[test]
 fn keyed_tone_sequence_lead_in_and_deviation() {
     let mut b = bk();
@@ -754,8 +755,8 @@ fn keyed_tone_sequence_lead_in_and_deviation() {
     let bus = b.release();
     assert_eq!(
         bus.writes[n0..],
-        [(reg::TONE, 0), (reg::DEVIATION, 0x343C), (reg::POWER, 0x0200), (reg::POWER, 0xC3FA)],
-        "silent, the tones' REG_40, then tone transmit"
+        [(reg::TONE, 0), (reg::DEVIATION, 0x343C), (reg::POWER, 0xC3FA)],
+        "silent, the tones' REG_40, then one tone-transmit write"
     );
     assert_eq!(ferrite_core::tonegen::TONE_LEAD_MS, 200, "past the swell's 90 % at about 190 ms");
     let mut b = Bk4829::new(bus);
@@ -959,8 +960,9 @@ fn keyed_tones_switch_the_source() {
     assert_eq!((bus.last(reg::TONE), bus.last(reg::POWER)), (Some(0), Some(chip::REG30_TX_MIC)));
     assert_eq!(bus.last(reg::DEVIATION).map(|v| v & 0xFFF), Some(bk4829::tx::TX_DEVIATION), "REG_40 back to stock's 0x50A");
     assert_eq!(bus.last(reg::AF_OUT), Some(0x6142), "back to the key-up's AF route (F14)");
-    let n = bus.writes.len();
-    assert_eq!(bus.writes[n - 2..], [(reg::POWER, 0), (reg::POWER, chip::REG30_TX_MIC)], "narrow: through 0, as stock (F3)");
+    let mut powers = bus.writes.iter().filter(|w| w.0 == reg::POWER);
+    assert_eq!(powers.clone().count(), 1, "one POWER write on the return");
+    assert!(powers.all(|w| w.1 == chip::REG30_TX_MIC), "back to the mic in that write: no 0x0200 and no 0");
 }
 
 /// TONE-6, TONE-8 (tail elimination at the unkey): no tone sends the 55 Hz tail, DCS the 134.4 Hz turn-off code
@@ -1497,6 +1499,19 @@ fn hf_36_same_mode_retune_keeps_the_speaker() {
     assert!(!keep(true, true, SiUp::Other, false), "the SI4732 powering up (or in FM): quiet first");
     assert!(!keep(true, false, SiUp::Am, false), "from a BK4829 onto the SI4732: quiet first");
     assert!(!keep(false, true, SiUp::Am, false), "onto a BK4829 (18 MHz and up in AM): quiet first");
+}
+
+/// ferrite#757: an HF mode change at the same frequency on chip 1 needs a fresh tune, because the
+/// `tuned` slot compares only slot and frequency.
+#[test]
+fn hf_mode_change_on_chip_1_needs_a_retune() {
+    // The app's HF modes: FM = 1, AM = 2.
+    assert!(chip::hf_retune_after_mode_change(false, 2, 1), "AM to FM on chip 1");
+    assert!(chip::hf_retune_after_mode_change(false, 1, 2), "FM to AM on chip 1");
+    assert!(!chip::hf_retune_after_mode_change(false, 2, 2), "same mode");
+    assert!(!chip::hf_retune_after_mode_change(true, 2, 1), "the SI4732 path");
+    assert!(chip::hf_off_powers_down(true), "leaving HF from the SI4732 powers it down");
+    assert!(!chip::hf_off_powers_down(false), "leaving HF from chip 1 does not");
 }
 
 /// TX-49.1: a receive decoder's set-up left on the keyed chip (the SAME FSK modem, with tone generator 2 on in

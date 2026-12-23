@@ -439,6 +439,25 @@ fn pd120_vis95_wire_duration_and_final_pair() {
     assert_ne!(got.lines[246].1[160], got.lines[247].1[160], "the final pair is not a repeated tail");
 }
 
+/// The VIS header's tones at their spec limits (1100 and 1300 Hz) still decode.  The receiver keeps each
+/// 1 ms bin in 10 Hz steps, so the boundary between a one and a zero is still 1200 Hz.
+#[test]
+fn vis_decodes_at_the_tone_limits() {
+    let m = &usstv::mode::PD120_MODE;
+    let mut e = Encoder::new(m, 24_000, 8000);
+    let mut pic = Card { h: sent_h(m) };
+    let n = usstv::mode::VIS_US as usize * 24 / 1_000; // 24 samples per millisecond
+    let mut audio = Vec::with_capacity(n + 2_400);
+    while audio.len() < n {
+        audio.push(e.next(&mut pic).expect("a VIS sample"));
+    }
+    audio.extend(std::iter::repeat_n(0i16, 2_400));
+    let mut d = Decoder::new(24_000);
+    let mut got = Got::default();
+    d.feed(&audio, &mut got);
+    assert_eq!(got.mode, Some("PD120"), "the VIS at the spec tones decodes");
+}
+
 /// SSTV-2.7: a slip mid-picture (37 ms of samples lost, as a receiver that dropped audio blocks), and a dropout
 /// (400 ms of silence, a fade or a squelch blink): the picture goes on to its end instead of stopping 12 frames
 /// later, with the lines after it in their places.
