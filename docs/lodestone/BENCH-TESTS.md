@@ -315,3 +315,15 @@ Verifies WATCH-8.1 (Ferrite `681a0e4f`). Receive only; it does not key the trans
 3. Put a steady signal on B's frequency (a second radio into the dummy load, or a shielded coupler) and listen.
 
 Pass: with Battery Save cycling the receivers, B's signal still opens the speaker in its turns, alternating with A. Before this change every wake gave the shared chip back to A, and B was never heard between sleeps.
+
+## Bounded UART sends still complete
+
+Check that the GPS, cable and Bluetooth ports still work after the change to bounded UART waits. Keep the transmitter off.
+
+1. Set the position source to GPS and turn GPS on with a clear view of the sky. Wait for a fix. Check that the GPS page shows a position and the GPS count rises.
+2. Over the cable, run `help`, a large `dump`, then `help` again. Check that each response finishes and the prompt returns. Check the cable output directly because `bt stat` reports a different port.
+3. Over Bluetooth, record `bt stat`, run an ordinary data readback and the B26 throughput check, then record `bt stat` again. Check that the transmit count advances and the receiver got the entire response.
+
+A polled write counts bytes handed to the UART. An asynchronous send counts the buffer when accepted. A busy port that times out rejects the new buffer without adding its length. The counter alone cannot prove delivery.
+
+Pass if GPS gets a fix, both data transfers finish, and the radio responds afterwards without a restart. A hang or a short response fails the check. Record the port and step and save the `ui radio` output.
