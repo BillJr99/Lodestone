@@ -17,6 +17,13 @@ import kotlinx.coroutines.launch
 import java.util.LinkedHashMap
 import kotlin.coroutines.coroutineContext
 
+/** One link event the terminal records: what happened, and the word for the transcript. */
+data class LinkEvent(
+    val reason: String,
+    /** True when the session is still up afterwards (a connect that succeeded). */
+    val connected: Boolean = false,
+)
+
 /** The state of a connected-mode AX.25 session, as the UI reads it. */
 enum class Ax25State {
     /** Not connected. */
@@ -64,6 +71,15 @@ class Ax25Session(
 
     /** Text lines delivered to the user, without their terminators. */
     val incoming = MutableSharedFlow<String>(extraBufferCapacity = 64)
+
+    /**
+     * Why a session ended or failed, for the terminal's transcript: [LinkEvent.reason] is
+     * "connected" when the peer answered, "timeout" when a connect or a reset SABM went
+     * unanswered, "peer release" when the peer sent DISC, "local release" when the caller
+     * disconnected, and "retry limit" when a frame was never acknowledged. A terminal
+     * writes one visible line per event, so a dropped link is not silent.
+     */
+    val events = MutableSharedFlow<LinkEvent>(extraBufferCapacity = 16)
 
     /** Guards mutable link state shared between caller methods and the reader loop. */
     private val stateLock = Any()
