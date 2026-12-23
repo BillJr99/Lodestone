@@ -120,14 +120,9 @@ class RttyDecoder(
     }
 
     /**
-     * Frames never open while idle: [finish] parks the decoder here until a mark
-     * wakes it, so silence after the end of a transmission emits nothing.
-     */
-    private var idle = false
-
-    /**
-     * The transmission ended: drop the half character in progress, return to
-     * letters, and ignore audio until a mark wakes the decoder.
+     * Close an interrupted transmission: drop the half character in progress and return to letters.
+     * This is a one-way reset of the frame state, never a park: the decoder keeps decoding, so a
+     * controller that reuses it for a later listen does not inherit a stuck idle.
      */
     fun finish(found: (RttyChar) -> Unit) {
         bits = 0
@@ -135,7 +130,6 @@ class RttyDecoder(
         shift = LTRS
         confidenceSum = 0.0
         confidenceCount = 0
-        idle = true
     }
 
     private fun step(sample: Int, found: (RttyChar) -> Unit) {
@@ -201,7 +195,7 @@ class RttyDecoder(
     private fun takeBit(value: Double, found: (RttyChar) -> Unit) {
         // The discriminator is the space power minus the mark power, so a mark (binary 1) reads negative.
         val bit = if (value < 0) 1 else 0
-        if (bits == 0 && (bit == 1 || idle)) return // a start bit must be space, and never while idle
+        if (bits == 0 && bit == 1) return // a start bit must be space
         bitsDecoded++
         if (bits == 0) {
             bits = 1
@@ -229,7 +223,9 @@ class RttyDecoder(
             LTRS -> shift = LTRS
             FIGS -> shift = FIGS
             else -> {
-                // BEL, NUL and the shift codes print nothing; there is never a substitute character.
+                // A code with no entry on this page prints nothing; there is never a substitute
+                // character. On the letters page 0x05 is S; on the figures page it is BEL, which the
+                // table does carry, so only an absent entry is silent here.
                 val text = (if (shift == FIGS) FIGURES else LETTERS)[code] ?: return
                 chars++
                 found(RttyChar(

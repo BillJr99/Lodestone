@@ -615,7 +615,7 @@ The feature is receive-only. It processes audio in memory while the screen is op
 
 ### RTTY receive
 
-The decoder is library-only in this slice: the host tests decode synthetic AFSK, and the **More, RTTY** screen arrives with the UI slice. RTTY is 45.45 baud with a 170 Hz shift: mark 2125 Hz, space 2295 Hz. Tune the radio in USB or LSB so the two tones land on those frequencies; a signal a few hertz off still decodes. **Reverse** covers a signal whose mark and space are swapped. The decoder reads ITA2 with the US figures arrangement, so letters, digits, and punctuation such as `!` and `?` come out directly; a character that is not in the table reads `?`.
+The decoder is library-only in this slice: the host tests decode synthetic AFSK, and the **More, RTTY** screen arrives with the UI slice. RTTY is 45.45 baud with a 170 Hz shift: mark 2125 Hz, space 2295 Hz. Tune the radio in USB or LSB so the two tones land on those frequencies; a signal a few hertz off still decodes. **Reverse** covers a signal whose mark and space are swapped. The decoder reads ITA2 with the US figures arrangement, so letters, digits, and punctuation such as `!` and `?` come out directly; a code that has no entry on either page produces nothing at all. (A character you send that the tables do not hold encodes as `?`, which is the opposite direction.)
 
 The feature is receive-only and lives on the phone because the radio's flash is nearly full. It processes audio in memory; audio and decoded text are never stored or sent.
 
