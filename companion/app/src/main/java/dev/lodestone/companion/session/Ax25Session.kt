@@ -219,6 +219,7 @@ class Ax25Session(
                 var retryBytes: ByteArray? = null
                 var gaveUp = false
                 var disconnected = false
+                var event: LinkEvent? = null
                 synchronized(stateLock) {
                     if (!running || attemptId != myAttempt) {
                         disconnected = true
@@ -232,7 +233,7 @@ class Ax25Session(
                                 state.value = Ax25State.Disconnected
                                 reader = null
                                 disconnected = true
-                                emitEvent(LinkEvent("timeout"))
+                                event = LinkEvent("timeout")
                             } else {
                                 // Give up on this I frame and release the window, so a
                                 // later send() is not permanently blocked.
@@ -244,6 +245,7 @@ class Ax25Session(
                                     vsAcked = (vsAcked + 1) and 0x07
                                 }
                                 gaveUp = true
+                                event = LinkEvent("retry limit")
                             }
                         } else {
                             retries += 1
@@ -252,6 +254,7 @@ class Ax25Session(
                         }
                     }
                 }
+                event?.let { emitEvent(it) }
                 if (disconnected) break
                 if (gaveUp) continue
                 if (retryBytes != null) {
