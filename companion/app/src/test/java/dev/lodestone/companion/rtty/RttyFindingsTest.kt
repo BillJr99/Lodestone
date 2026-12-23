@@ -1,11 +1,24 @@
 package dev.lodestone.companion.rtty
 
+import dev.lodestone.companion.ft8.audio.AudioSource
 import kotlin.math.PI
 import kotlin.math.sin
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
+
+/** A source that reads no audio and never ends, so a capture thread spins until it is stopped. */
+private class SilentSource : AudioSource {
+    override fun start(rateHz: Int) {}
+    override fun read(into: ShortArray) = 0
+    override fun routedName() = "silent"
+    override fun frameClock(framesRead: Long) = dev.lodestone.companion.ft8.audio.FrameClock(framesRead, 0L, 0L)
+    override fun stop() {}
+    override fun close() {}
+}
 
 /**
  * Red-first tests for the four Low findings in the delta review.
@@ -51,12 +64,17 @@ class RttyFindingsTest {
         rx.finish { out.append(it.text) }
         return out.toString()
     }
-    @Test fun theDecoderFieldsAreVisibleToTheCaptureThread() {
-        // @Volatile is the JVM volatile modifier, so it shows in the field flags and not as an annotation
-        val decoder = RttyController::class.java.getDeclaredField("decoder")
-        val reverse = RttyController::class.java.getDeclaredField("decoderReverse")
-        assertTrue("decoder must be volatile", java.lang.reflect.Modifier.isVolatile(decoder.modifiers))
-        assertTrue("decoderReverse must be volatile", java.lang.reflect.Modifier.isVolatile(reverse.modifiers))
+    @Test fun aStoppedListenClearsTheCachedDecoderSoShiftStateCannotCarryOver() {
+        // The controller keeps one decoder for the running listen, so stopping must drop it: the
+        // next listen rebuilds fresh and cannot inherit a figures shift from the last one.
+        val holder = booleanArrayOf(false)
+        val controller = RttyController({ SilentSource() }, reverse = { holder[0] })
+        controller.startListening()
+        var guard = 0
+        while (controller.state.value.rateHz == null && guard++ < 500) Thread.sleep(10)
+        val first = controller.decoderForListen()
+        controller.stopListening()
+        assertTrue("a stopped listen must drop its decoder", first !== controller.decoderForListen())
     }
 
     @Test fun theHeapFigureIsMeasuredAfterReclaimingTheHeap() {

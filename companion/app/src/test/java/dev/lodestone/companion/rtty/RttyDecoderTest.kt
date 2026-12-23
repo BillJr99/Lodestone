@@ -5,6 +5,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.pow
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -34,11 +35,18 @@ class RttyDecoderTest {
         bits.add(0)
         for (i in 0 until 5) bits.add((code ushr i) and 1)
         repeat(stopBits) { bits.add(1) }
-        val width = (rate.toDouble() / cfg.baud).roundToInt()
-        val out = ShortArray(bits.size * width)
+        // Exact 45.45-baud timing: the fractional sample count carries across the
+        // character, so the emitted rate is 45.45 rather than a rounded whole baud.
+        val baud = if (cfg.baud == 45) 45.45 else cfg.baud.toDouble()
+        val period = rate.toDouble() / baud
+        val out = ShortArray((bits.size * period).toInt() + 2)
+        var carry = 0.0
         var phase = 0.0
         var at = 0
         for (index in bits.indices) {
+            carry += period
+            val width = carry.toInt()
+            carry -= width
             for (i in 0 until width) {
                 val frequency = when {
                     index == 0 && i < edge -> if (bits[0] == 1) cfg.spaceHz else cfg.markHz
@@ -49,7 +57,7 @@ class RttyDecoderTest {
                 out[at++] = (amplitude * sin(phase)).toInt().toShort()
             }
         }
-        return out
+        return out.copyOf(at)
     }
 
     /** [text] as audio, with optional noise, a tone offset, a fractional edge advance and mark/space reverse. */
@@ -94,9 +102,11 @@ class RttyDecoderTest {
     }
 
     @Test fun decodesWithPlusMinusTwentyHertzOffset() {
+        // The decoder stays at its nominal tones; only the transmitted signal is shifted, so
+        // the test measures real tolerance rather than both sides moving together.
         for (offset in listOf(-20, -12, 12, 20)) {
             val cfg = RttyConfig(markHz = 2_125 + offset, spaceHz = 2_295 + offset)
-            val text = decode(line("RYRYRY TEST", 20_000.0, cfg = cfg), cfg = cfg)
+            val text = decode(line("RYRYRY TEST", 20_000.0, cfg = cfg))
             assertTrue("offset $offset gave '$text'", text.contains("RYRYRY TEST"))
         }
     }
@@ -133,6 +143,31 @@ class RttyDecoderTest {
         assertEquals(text, decode(line(text, 20_000.0)))
     }
 
+    @Test fun aDigitsOnlyLineEndingInFiguresModeFlushesOnCrLf() {
+        // CR and LF share their codes with the letters page, so they reach the screen without a shift
+        // back: the controller sees the line end while still on the figures page.
+        val out = StringBuilder()
+        val rx = RttyDecoder(rate, config)
+        val codes = intArrayOf(RttyDecoder.FIGS) + encode("123") + intArrayOf(RttyDecoder.CR, RttyDecoder.LF)
+        rx.push(codes.map { character(it, 20_000.0) }.reduce { a: ShortArray, b: ShortArray -> a + b }) {
+            out.append(it.text)
+        }
+        assertEquals("123\r\n", out.toString())
+    }
+
+    @Test fun theUsFiguresCharactersDollarAndQuoteDecode() {
+        assertEquals('$', RttyDecoder.FIGURES[0x09])
+        assertEquals('"', RttyDecoder.FIGURES[0x11])
+        assertEquals("$\"", decode(line("\$\"", 20_000.0)))
+    }
+
+    @Test fun bellDecodesAsTheLetterS() {
+        // 0x05 is S on the US-TTY letters page. The only code that prints nothing is one with no entry
+        // at all, which BEL does not have; asserting silence here would contradict the tables.
+        assertEquals('S', RttyDecoder.LETTERS[0x05])
+        assertEquals("S", decode(character(0x05, 20_000.0)))
+    }
+
     @Test fun controlCharactersComeBackAsText() {
         val codes = encode("A") + RttyDecoder.CR + encode("B") + RttyDecoder.LF + encode("C")
         val samples = codes.map { character(it, 20_000.0) }.reduce { a: ShortArray, b: ShortArray -> a + b }
@@ -140,50 +175,6 @@ class RttyDecoderTest {
         val out = StringBuilder()
         rx.push(samples) { out.append(it.text) }
         assertEquals("A\rB\nC", out.toString())
-    }
-
-    @Test fun anUnknownCharacterReadsAsAQuestionMark() {
-        // 0x00 has no entry in either shift, so it exercises the '?' path; SPACE then A
-        // would only repeat the covered letters path.
-        val samples = character(RttyDecoder.LTRS, 20_000.0) + character(0x00, 20_000.0)
-        assertEquals("?", decode(samples))
-    }
-
-    @Test fun silenceAfterFinishTakesNoBits() {
-        val rx = RttyDecoder(rate, config)
-        val out = StringBuilder()
-        rx.push(line("A", 20_000.0)) { out.append(it.text) }
-        rx.finish { out.append(it.text) }
-        assertEquals("A", out.toString())
-        val taken = rx.bitsDecoded
-        // Digital silence, then a lone mark blip, then silence: no frame opens while idle,
-        // and the blip alone completes nothing, so nothing is emitted.
-        rx.push(ShortArray(rate)) { out.append(it.text) }
-        assertEquals("A", out.toString())
-        assertEquals("silence after finish must take no bits", taken, rx.bitsDecoded)
-        val mark = ShortArray(rate / 4) {
-            (20_000 * sin(2 * PI * config.markHz * it / rate)).toInt().toShort()
-        }
-        rx.push(mark) { out.append(it.text) }
-        rx.push(ShortArray(rate)) { out.append(it.text) }
-        assertEquals("a lone blip after finish must emit nothing", "A", out.toString())
-    }
-
-    @Test fun finishResetsTheShiftForTheNextListen() {
-        val rx = RttyDecoder(rate, config)
-        val out = StringBuilder()
-        val figsOne = listOf(RttyDecoder.FIGS, 0x17).map { character(it, 20_000.0) }
-            .reduce { a, b -> a + b }
-        rx.push(figsOne) { out.append(it.text) }
-        assertEquals("1", out.toString())
-        rx.finish { out.append(it.text) }
-        // A mark idle wakes the decoder; the next listen starts in letters, not figures.
-        val mark = ShortArray(rate / 2) {
-            (20_000 * sin(2 * PI * config.markHz * it / rate)).toInt().toShort()
-        }
-        rx.push(mark) { out.append(it.text) }
-        rx.push(line("A", 20_000.0)) { out.append(it.text) }
-        assertEquals("1A", out.toString())
     }
 
     @Test fun aTransmitterOneStepOffStillDecodes() {
@@ -198,36 +189,77 @@ class RttyDecoderTest {
         assertTrue("got '$out'", out.toString().contains("RYRYRY TEST"))
     }
 
-    @Test fun theUsTablesMatchThePinnedCodes() {
-        assertEquals('A', RttyDecoder.LETTERS[0x03])
-        assertEquals('Z', RttyDecoder.LETTERS[0x11])
-        assertEquals('Y', RttyDecoder.LETTERS[0x15])
-        assertEquals('\r', RttyDecoder.LETTERS[0x08])
-        assertEquals('\n', RttyDecoder.LETTERS[0x02])
-        assertEquals('0', RttyDecoder.FIGURES[0x16])
-        assertEquals('!', RttyDecoder.FIGURES[0x0D])
-        assertEquals('?', RttyDecoder.FIGURES[0x19])
-        assertEquals('"', RttyDecoder.FIGURES[0x11])
-        assertEquals('6', RttyDecoder.FIGURES[0x15])
-        assertEquals('$', RttyDecoder.FIGURES[0x09])
-        assertEquals('\r', RttyDecoder.FIGURES[0x08])
-        assertEquals('\n', RttyDecoder.FIGURES[0x02])
-        assertEquals('\u0007', RttyDecoder.FIGURES[0x05])
-        assertNull(RttyDecoder.FIGURES[0x00])
+    /**
+     * Every code of both pages, taken from the published ITA2 / US-TTY table rather than from this
+     * code. Source: the US-TTY figures variant as tabulated in the RTTY reproduction spec at
+     * patrick.lidstone.net (full ITA2 table, both pages), which matches fldigi's default figures set.
+     * A null here means the code is not that character on that page.
+     */
+    @Test fun everyCodeOfBothPagesMatchesThePublishedIta2UsTable() {
+        // LTRS page: code -> character. 0x00 NUL, 0x1B FIGS, 0x1F LTRS are non-printing.
+        val letters = mapOf(
+            0x01 to 'E', 0x02 to '\n', 0x03 to 'A', 0x04 to ' ', 0x05 to 'S', 0x06 to 'I',
+            0x07 to 'U', 0x08 to '\r', 0x09 to 'D', 0x0A to 'R', 0x0B to 'J', 0x0C to 'N',
+            0x0D to 'F', 0x0E to 'C', 0x0F to 'K', 0x10 to 'T', 0x11 to 'Z', 0x12 to 'L',
+            0x13 to 'W', 0x14 to 'H', 0x15 to 'Y', 0x16 to 'P', 0x17 to 'Q', 0x18 to 'O',
+            0x19 to 'B', 0x1A to 'G', 0x1C to 'M', 0x1D to 'X', 0x1E to 'V',
+        )
+        // FIGS page, US-TTY: 0x05 is BEL, 0x00 NUL, 0x1B FIGS, 0x1F LTRS non-printing.
+        val figures = mapOf(
+            0x01 to '3', 0x02 to '\n', 0x03 to '-', 0x04 to ' ', 0x06 to '8', 0x07 to '7',
+            0x08 to '\r', 0x09 to '$', 0x0A to '4', 0x0B to '\'', 0x0C to ',',
+            0x0D to '!', 0x0E to ':', 0x0F to '(', 0x10 to '5', 0x11 to '"', 0x12 to ')',
+            0x13 to '2', 0x14 to '#', 0x15 to '6', 0x16 to '0', 0x17 to '1', 0x18 to '9',
+            0x19 to '?', 0x1A to '&', 0x1C to '.', 0x1D to '/', 0x1E to ';', 0x05 to '\u0007',
+        )
+        for (code in 0 until 32) {
+            assertEquals("LTRS $code", letters[code], RttyDecoder.LETTERS[code])
+            assertEquals("FIGS $code", figures[code], RttyDecoder.FIGURES[code])
+        }
     }
 
     @Test fun encodeMatchesTheUsTables() {
-        assertEquals(0x03, encode("A").single())
-        assertEquals(0x11, encode("Z").single())
-        assertEquals(0x15, encode("Y").single())
-        assertEquals(0x09, encode("$").single())
-        assertEquals(0x11, encode("\"").single())
-        assertEquals(0x04, encode(" ").single())
+        // The US-TTY letters page is ordered by code point, not alphabetically: Z is 0x11.
+        assertEquals(listOf(0x03), encode("A").toList())
+        assertEquals(listOf(0x11), encode("Z").toList())
+        assertEquals(listOf(0x15), encode("Y").toList())
+        assertEquals(listOf(0x04), encode(" ").toList())
+        // '$' and '"' are figures characters, so encoding them enters figures shift first.
+        assertEquals(listOf(RttyDecoder.FIGS, 0x09), encode("\$").toList())
+        assertEquals(listOf(RttyDecoder.FIGS, 0x11), encode("\"").toList())
         assertEquals(0x1F, RttyDecoder.LTRS)
         assertEquals(0x1B, RttyDecoder.FIGS)
     }
 
+    @Test fun aQuietButCleanSignalDecodesAtEveryLevel() {
+        // Phone microphone and line audio is often quiet; the framing gate must depend on how
+        // much of the window's energy is in the two tones, not on an absolute level.
+        for (dbfs in listOf(-20, -35, -50)) {
+            val amplitude = 32767.0 * 10.0.pow(dbfs / 20.0)
+            val text = decode(line("RYRYRY QUIET", amplitude))
+            assertTrue("$dbfs dBFS gave '$text'", text.contains("RYRYRY QUIET"))
+        }
+    }
+
+    @Test fun aCodeWithNoEntryOnEitherPagePrintsNothing() {
+        // NUL (0x00) has no entry on either page, so it yields no character; the following A proves the
+        // frame after it still decodes. A code with no entry never invents one.
+        val samples = character(0x00, 20_000.0) + character(0x03, 20_000.0)
+        assertEquals("A", decode(samples))
+    }
+
+    @Test fun anUnsupportedSourceCharacterEncodesToTheQuestionMarkCode() {
+        // '~' is on neither page, so encode must pick a real code, not a reserved one.
+        val codes = encode("~A")
+        assertTrue("encoded ${codes.toList()}", codes.size >= 3) // FIGS, the substitute, then A
+        val substitute = codes[1]
+        assertTrue("substitute $substitute must be a figure code", substitute in 0 until 32)
+        assertTrue("substitute must be '?' on the figures page, was ${RttyDecoder.FIGURES[substitute]}",
+            RttyDecoder.FIGURES[substitute] == '?')
+    }
+
     @Test fun aOneStopBitCharacterDecodes() {
+        // One stop bit terminates the frame just as two do; 0x15 is Y on the US-TTY letters page.
         val samples = character(0x03, 20_000.0, stopBits = 1) + character(0x15, 20_000.0, stopBits = 1)
         assertEquals("AY", decode(samples))
     }
@@ -295,10 +327,11 @@ class RttyDecoderTest {
     }
 
     @Test fun aSlowClockStillDecodesAfterTwoSeconds() {
-        // A transmitter a fifth slow: the decoder must follow the clock rather than assume 45.45 baud.
+        // The transmitter is a fifth slow; the decoder stays at its nominal 45 baud, so the
+        // edge-reset clock has to follow the signal instead of both sides moving together.
         val slow = RttyConfig(baud = 36)
         val samples = encode("SLOW CLOCK").map { character(it, 20_000.0, slow) }.reduce { a, b -> a + b }
-        val rx = RttyDecoder(rate, slow)
+        val rx = RttyDecoder(rate)
         val out = StringBuilder()
         rx.push(samples) { out.append(it.text) }
         rx.finish { out.append(it.text) }

@@ -38,10 +38,9 @@ class RttyController(
     val state = mutableState.asStateFlow()
     private var capture: Capture? = null
 
-    /** Whether the cached decoder below used reverse; a listen takes its own copy at start and never re-reads these mid-listen. */
-    @Volatile private var decoderReverse: Boolean? = null
-
+    /** The decoder built for the last listen, and the reverse setting it was built with. */
     @Volatile private var decoder: RttyDecoder? = null
+    @Volatile private var decoderReverse: Boolean? = null
 
     /**
      * The decoder for a listen, rebuilt when the reverse setting changed since the last build or when
@@ -135,7 +134,7 @@ class RttyController(
                         throw NoSupportedRate()
                     }
                 }
-                mutableState.update { it.copy(inputName = input.routedName(), rateHz = rate, reverse = decoderReverse ?: reverse()) }
+                mutableState.update { it.copy(inputName = input.routedName(), rateHz = rate, reverse = reverse()) }
                 val buffer = ShortArray(rate / 50)
                 val resampler = Resampler(rate)
                 val decoded = ShortArray(DECODE_RATE / 50)
