@@ -78,6 +78,7 @@ pub mod modulation;
 pub mod msgs;
 pub mod nav;
 pub mod opts;
+pub mod packet;
 pub mod posentry;
 pub mod parts;
 pub mod pin;
@@ -182,6 +183,8 @@ pub enum Screen {
     Ariss(aprs::Ariss),
     /// M3: the beacon schedule readout (APRS list's Schedule row).
     AprsSchedule(aprs_schedule::AprsSchedule),
+    /// C3f: the connected packet terminal (APRS list's Packet row; M5 slice 3).
+    Packet(packet::Packet),
     Msgs(msgs::Msgs),
     Compose(msgs::Compose),
     QuickMsgs(msgs::QuickMsgs),
@@ -251,6 +254,7 @@ macro_rules! each {
             Screen::Car($s) => $e,
             Screen::Ariss($s) => $e,
             Screen::AprsSchedule($s) => $e,
+            Screen::Packet($s) => $e,
             Screen::Msgs($s) => $e,
             Screen::Compose($s) => $e,
             Screen::QuickMsgs($s) => $e,

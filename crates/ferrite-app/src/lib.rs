@@ -42,6 +42,7 @@ pub mod lights;
 pub mod lpm;
 pub mod link;
 pub mod packet;
+pub(crate) mod packet_ui;
 pub mod persist;
 pub mod ports;
 pub mod radio_data;
@@ -533,6 +534,19 @@ pub struct App {
     text: Buf<16>,
     /// The contact whose name is being typed (APRS-37), between its callsign's entry and its name's.
     contact_call: Buf<10>,
+    /// The length of the frame [`App::packet_outbound`] last handed the APRS task (the radio only: the host never
+    /// transmits).
+    #[cfg(target_os = "none")]
+    packet_len: u8,
+    /// The packet terminal's session (M5 slice 3, PLAN 3.1): the engine owns the link, the scrollback and the
+    /// line builder; the APRS task only moves its frames and reports its state. It is a
+    /// [`cortex_m::singleton!`]/`Box` static like `cw` and `tracking`, so the App itself stays under its RAM
+    /// ceiling: the engine is about 2 KB and the ceiling is 2.3 KB.
+    #[cfg(target_os = "none")]
+    pub(crate) packet: Option<&'static mut packet::Engine>,
+    #[cfg(not(target_os = "none"))]
+    pub(crate) packet: Option<alloc::boxed::Box<packet::Engine>>,
+    /// The length of the frame [`App::packet_outbound`] last handed the APRS task.
     /// Where BACK returns from screens opened with [`App::open`], newest last (MENU-24).
     back: [Option<Screen>; BACK_DEPTH],
     /// APRS-3.1: per-entry callsign saved alongside `back` so nested APRS screens keep their own selection
@@ -687,6 +701,12 @@ impl App {
             write: None,
             text: Buf::new(),
             contact_call: Buf::new(),
+            #[cfg(target_os = "none")]
+            packet_len: 0,
+            #[cfg(target_os = "none")]
+            packet: None,
+            #[cfg(not(target_os = "none"))]
+            packet: None,
             back: [None; BACK_DEPTH],
             back_aprs_call: [[0; 10]; BACK_DEPTH],
             near: screens::zones::NearCache::NONE,
@@ -1801,6 +1821,11 @@ impl App {
         self.pin_wait_tick(); // PIN-3
         if self.screen.local_cw() && !self.locked() {
             self.cw.tick(now);
+        }
+        self.packet_tick(); // M5 slice 3: the packet engine's timers and its next frame
+        if self.packet.is_some() {
+            // M5 slice 3: the session's state goes into the store, so the APRS task and the screen read one record.
+            store.set_packet(self.packet_state());
         }
         let mut rx = 0;
         let mut scan = 0;

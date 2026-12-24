@@ -137,6 +137,8 @@ pub enum Dest {
     AprsSchedule,
     /// C3c: the ARISS profile (the APRS list's ARISS row).
     Ariss,
+    /// C3f: the connected packet terminal (the APRS list's Packet row; M5 slice 3).
+    Packet,
     /// C5: APRS messages (MENU 0 5 2).
     AprsMessages,
     /// C6: one APRS message.
@@ -266,6 +268,7 @@ impl Dest {
             AprsCar => ("APRS car radar", "25", "C3d"),
             AprsSchedule => ("APRS schedule", "25", "C3e"),
             Ariss => ("ARISS", "25", "C3c"),
+            Packet => ("Packet", "25", "C3f"),
             AprsMessages => ("APRS messages", "25", "C5"),
             AprsMessage => ("APRS message", "25", "C6"),
             Browse => ("Channel browser", "10", "C8"),
@@ -332,7 +335,7 @@ impl Dest {
 }
 
 /// Every destination once (groups and lists by one example each), for tests and the screen inventory.
-pub const ALL: [Dest; 72] = {
+pub const ALL: [Dest; 73] = {
     use Dest::*;
     [
         Entry(1), ChannelEdit, Value(Item::Squelch), Tones, Text(super::text::TextFor::Callsign), PositionEntry, SaveChannel, AddRepeater, RangePreset,
@@ -343,7 +346,7 @@ pub const ALL: [Dest; 72] = {
         Advanced, Group(5), Sub(9, 1), Calibration, AdvSquelch, SsbConfirm, SsbPatch,
         LinkStatus, WriteProgress, PowerOff, EmptyBattery, Mailbox,
         Group(1), Sub(4, 4), Value(Item::Power), FinishUpdate, Satellites, AutoReply, Sstv, AprsTraffic, Ariss,
-        CwPractice, TrackB, AprsCar, AprsSchedule, Heatmap,
+        CwPractice, TrackB, AprsCar, AprsSchedule, Heatmap, Packet,
     ]
 };
 
@@ -460,6 +463,7 @@ pub fn enter(dest: Dest, app: &mut App) -> Screen {
         Dest::AprsTraffic => Screen::AprsTraffic(super::aprs::Traffic { cur: Default::default() }),
         Dest::AprsCar => Screen::Car(super::car::Car::default()),
         Dest::AprsSchedule => Screen::AprsSchedule(super::aprs_schedule::AprsSchedule),
+        Dest::Packet => Screen::Packet(super::packet::Packet::default()),
         Dest::Ariss => Screen::Ariss(super::aprs::Ariss::default()),
         Dest::AprsMessages => Screen::Msgs(super::msgs::Msgs { cur: Default::default(), open: false, thread_idx: None }),
         Dest::AprsMessage => Screen::Msgs(super::msgs::Msgs { cur: Default::default(), open: true, thread_idx: None }),

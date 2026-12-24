@@ -228,6 +228,8 @@ pub struct Sample {
     notes: Cell<[Option<crate::data::Notice>; crate::aprs_live::NOTICES]>,
     /// APRS-46.1: sample messages deleted one by one, a bit each (by their place in `MESSAGES`).
     msgs_del: Cell<u32>,
+    /// The connected packet session a simulator test sets (M5 slice 3); the APRS task writes it on the radio.
+    pub packet: Cell<crate::data::PacketState>,
     /// The reset (Op::Wipe) took the sample messages.
     msgs_gone: Cell<bool>,
     /// The APRS task's live side: heard, messages with their tries, beacons.
@@ -337,6 +339,7 @@ impl Sample {
             kiss: Cell::new((0, 0)),
             heard_cleared: Cell::new(false),
             version: Cell::new(1),
+            packet: Cell::new(crate::data::PacketState::default()),
             fix: Cell::new(Some(Fix { pos: HERE, three_d: true, alt_m: 74, speed_kmh: 0, heading: 0, hdop_x10: 9, used: 9, age_s: 1, utc_s: 18 * 3600 + 32 * 60 + 5, phone: false })),
             call: Cell::new(Some(txt("VA7FER-9"))),
             pos_set: core::array::from_fn(|_| Cell::new(None)),
@@ -699,6 +702,13 @@ impl Data for Sample {
 
     fn beacon_inputs(&self) -> Option<(Option<crate::aprs::LastBeacon>, u32)> {
         Some(self.aprs.beacon_inputs())
+    }
+    fn packet(&self) -> Option<crate::data::PacketState> {
+        Some(self.packet.get())
+    }
+    fn set_packet(&self, p: crate::data::PacketState) {
+        self.packet.set(p);
+        self.bump();
     }
     fn sats(&self) -> u8 {
         SATS.len() as u8

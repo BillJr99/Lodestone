@@ -688,6 +688,7 @@ impl App {
                 crate::aprs::Holder::Kiss => b"APRS KISS",
                 crate::aprs::Holder::Beacon => b"APRS Tracker",
                 crate::aprs::Holder::Ariss => b"ARISS",
+                crate::aprs::Holder::Packet => b"Packet",
             });
         } else if lv.scanning {
             b.push(b"SCAN");

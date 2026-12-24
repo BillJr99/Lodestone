@@ -264,6 +264,51 @@ pub struct Fix {
 
 crate::screens::shared::mix_fields!(Fix { pos, three_d, alt_m, speed_kmh, heading, hdop_x10, used, age_s, utc_s, phone });
 
+/// task fills it as the session moves; the App only writes commands for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PacketState {
+    /// The session's link state, as the engine reports it.
+    pub state: crate::packet::EngineState,
+    /// The peer's callsign, empty while none is connected.
+    pub theirs: Buf<10>,
+    /// How many SABM or poll attempts have gone without an answer (the screen shows `try n/6`).
+    pub tries: u8,
+    /// Transcript bytes the APRS task read from the session's ring, oldest first.
+    pub scroll: [u8; crate::packet::SCROLL_BYTES],
+    /// How many bytes of `scroll` are in use.
+    pub len: u16,
+    /// Transcript lines dropped from the ring since the session opened.
+    pub dropped: u16,
+}
+
+impl PacketState {
+    /// The transcript as a slice, into `out` (the screen's own buffer, which is the ring's size).
+    pub fn scroll(&self, out: &mut [u8]) -> usize {
+        let n = (self.len as usize).min(out.len()).min(self.scroll.len());
+        out[..n].copy_from_slice(&self.scroll[..n]);
+        n
+    }
+}
+
+impl Default for PacketState {
+    fn default() -> Self {
+        PacketState {
+            state: crate::packet::EngineState::Disconnected,
+            theirs: Buf::new(),
+            tries: 0,
+            scroll: [0; crate::packet::SCROLL_BYTES],
+            len: 0,
+            dropped: 0,
+        }
+    }
+}
+
+impl crate::screens::shared::MixIn for PacketState {
+    fn mix(&self, m: crate::screens::shared::Mix) -> crate::screens::shared::Mix {
+        m.n(self.state as u32).b(self.theirs.as_bytes()).n(u32::from(self.tries)).b(&self.scroll[..self.len as usize])
+    }
+}
+
 /// A satellite in view.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Sat {
@@ -663,6 +708,24 @@ pub trait Data {
     fn fix(&self) -> Option<Fix> {
         None
     }
+    /// The connected packet session (M5 slice 3), or None where no session has been reported.
+    fn packet(&self) -> Option<PacketState> {
+        None
+    }
+    /// The App's own session state, kept on the store so the APRS task and the screen read the same record.
+    fn set_packet(&self, _p: PacketState) {}
+    /// M5 slice 3: the packet terminal's ten shortcut lines, by digit, as the APRS record holds them.
+    fn packet_short(&self) -> [[u8; crate::packet::SHORTCUT_LEN]; 10] {
+        [[0; crate::packet::SHORTCUT_LEN]; 10]
+    }
+    /// M5 slice 3: the packet terminal's five remembered targets, newest first.
+    fn packet_targets(&self) -> [[u8; crate::packet::TARGET_LEN]; 5] {
+        [[0; crate::packet::TARGET_LEN]; 5]
+    }
+    /// Writes one shortcut line back to the APRS record (an empty line clears it, so the digit keeps its
+    /// default), and the newest target into the remembered list.
+    fn put_packet_short(&self, _d: u8, _line: &[u8]) {}
+    fn put_packet_target(&self, _to: &[u8]) {}
     /// M3: the APRS task's clock (seconds) and last automatic beacon, for the schedule readout: the same inputs
     /// [`crate::aprs::beacon_due`] takes, so the screen shows the sender's own decision and keeps no timer.
     fn beacon_inputs(&self) -> Option<(Option<crate::aprs::LastBeacon>, u32)> {

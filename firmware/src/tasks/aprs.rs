@@ -24,6 +24,7 @@ use ferrite_app::aprs_live::uaprs::kiss;
 use ferrite_app::aprs_live::{Clear, ClearWait, Sending, CLEAR_WAIT_MS, FRAME_MAX};
 const _: () = assert!(FRAME_MAX == kiss::FRAME_MAX);
 use ferrite_app::data::{Data, Event, MsgState, Src};
+use ferrite_app::packet::WIRE_MAX;
 use ferrite_app::screens::{msgs, transmit};
 use ferrite_app::App;
 use ferrite_core::msg::{DecoderKind, DspCmd, LiveAll};
@@ -40,6 +41,18 @@ const PLAY_WAIT_MS: u32 = 6_000;
 const TXDELAY_10MS: u8 = 30;
 /// KISS drops reach the event log at most this often.
 const KISS_REPORT_MS: u32 = 5_000;
+
+/// The packet terminal's task side (M5 slice 3): the frame the App's engine hands over, in chunks, and the state
+/// the screen reads. The frame goes out through the same clear-channel and data key-up as an APRS frame, so the
+/// region, dry-TX and auto-TX rules apply.
+#[derive(Default)]
+struct PacketTask {
+    frame: [u8; WIRE_MAX],
+    len: u8,
+}
+
+/// How many chunks a frame is sent in.
+const PACKET_CHUNKS: usize = WIRE_MAX.div_ceil(5);
 
 enum Tx {
     Idle,
@@ -73,6 +86,9 @@ pub struct Aprs {
     /// The KISS TNC (chapter 26): the cable's bytes in, the app's settings, the frames waiting to go (a queue of
     /// 8, each with its 5 s from the moment it is next to go), the drop counts, and its channel access.
     kiss: kiss::Tnc,
+    /// The packet terminal's session (M5 slice 3): the frame the App's engine wants to send, in chunks, and the
+    /// state to report back to the store. The engine itself is in the App (PLAN 3.1).
+    packet: PacketTask,
     /// The clock of the last KISS byte, for a frame queued in the middle of a turn.
     now_ms: u32,
     access: kiss::Access,
@@ -85,7 +101,7 @@ pub struct Aprs {
 impl Aprs {
     pub fn new() -> Self {
         let params = kiss::Params { tx_delay: TXDELAY_10MS, ..kiss::Params::default() };
-        Aprs { on: false, ariss_rx: false, last_s: u32::MAX, tx: Tx::Idle, frame: Frame { digi_id: 0, len: 0, txdelay_10ms: 0, txtail_10ms: 0, fx25: 0, level: 1, b: [0; FRAME_MAX] }, kiss: kiss::Tnc::new(params), now_ms: 0, access: kiss::Access::default(), clear: ClearWait::default(), seed: 0x2545_F491,
+        Aprs { on: false, ariss_rx: false, last_s: u32::MAX, tx: Tx::Idle, frame: Frame { digi_id: 0, len: 0, txdelay_10ms: 0, txtail_10ms: 0, fx25: 0, level: 1, b: [0; FRAME_MAX] }, kiss: kiss::Tnc::new(params), packet: PacketTask::default(), now_ms: 0, access: kiss::Access::default(), clear: ClearWait::default(), seed: 0x2545_F491,
             #[cfg(all(feature = "tx", feature = "digi-eval"))]
             digi: DigiOwner { context: None, route: 0, pending_id: 0, playing: false, waiting: false, clearing: false },
         }
@@ -195,6 +211,24 @@ impl Aprs {
         }
         self.digi.waiting = aprs.full_digi_pending();
         self.digi.pending_id != 0
+    }
+
+    /// The packet terminal's screen is up and no KISS session owns C (M5 slice 3): the terminal's session holds C.
+    fn packet_active(&self, app: &App) -> bool {
+        app.screen_packet() && !app.kiss_on() && !app.low_power()
+    }
+
+    /// The packet session's frame, handed to the APRS task by the App: it waits for a clear channel and keys the
+    /// same data path an APRS frame does (PLAN 3.1), so the region, dry-TX and auto-TX rules apply. The frame is
+    /// plain AX.25: a connected session has no FX.25.
+    fn packet_frame(&mut self, app: &mut App, store: &Store, live: &LiveAll, now_ms: u32, frame: &[u8]) {
+        let len = frame.len().min(FRAME_MAX);
+        self.frame = Frame { digi_id: 0, len: len as u16, txdelay_10ms: store.extra.cfg().txdelay_10ms(), txtail_10ms: 0, fx25: 0, level: 1, b: [0; FRAME_MAX] };
+        self.frame.b[..len].copy_from_slice(&frame[..len]);
+        if !transmit::data_key(app, SLOT_C, store.extra.cfg().power, b"Packet") {
+            return; // the checks said no: the App's engine keeps the frame unacked
+        }
+        self.tx = Tx::Keying { at_ms: now_ms, what: "Packet", refusals: live.tx.refusals };
     }
 
     /// A byte from the KISS port, the cable or Bluetooth (KISS-6; TERM-2's route on the cable). KISS-11: one port,
@@ -318,6 +352,11 @@ impl Aprs {
                     (d.frame, Some(d.corrected), epoch)
                 }
             };
+            // M5 slice 3: a heard frame goes into the packet session's engine while the terminal is up, so the
+            // session's own flow control and transcript see it.
+            if self.packet_active(app) {
+                app.packet_heard(f);
+            }
             if kiss_on && !ariss_rx {
                 extra.kiss_heard(); // APRS-17.2: the KISS card's count
                 let out = if kiss_cable { &crate::chan::TERM_OUT } else { &crate::chan::BT_OUT };

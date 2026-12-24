@@ -959,6 +959,25 @@ fn body<S: ChannelStore>(app: &App, cx: &Cx<S>, d: &mut Desc) {
                 }
             });
         }
+        Screen::Packet(_) => {
+            // M5 slice 3: the session's link state, the peer, the tries and the last transcript line.
+            let p = cx.store.data().packet();
+            if let (Some(l), Some(p)) = (d.ln(), p) {
+                l.push(b"packet ");
+                l.push(match p.state {
+                    crate::packet::EngineState::Disconnected => b"idle",
+                    crate::packet::EngineState::Dialing => b"dialing",
+                    crate::packet::EngineState::Connected => b"connected",
+                    crate::packet::EngineState::Releasing => b"releasing",
+                });
+                kq(l, "to", p.theirs.as_bytes());
+                kn(l, "try", p.tries as u32);
+                let mut buf = [0u8; crate::packet::SCROLL_BYTES];
+                let n = p.scroll(&mut buf);
+                let last = buf[..n].iter().rposition(|&c| c == b'\n').map_or(0, |i| i + 1);
+                kq(l, "last", &buf[last..n]);
+            }
+        }
         _ => {}
     }
 }
@@ -1423,6 +1442,8 @@ fn card<S: ChannelStore>(app: &App, cx: &Cx<S>, s: u8, d: &mut Desc) {
                 // LINK-19.4: which count the small card shows now (APRS-17.2: "14 heard", 1 "3 /hr")
                 crate::aprs::Holder::Ariss => kn(l, "turn", 0),
                 crate::aprs::Holder::Mode => kn(l, "turn", 0), // APRS-17.2.1: the small card no longer flips
+                // M5 slice 3: the terminal's peer, so the card's text follows the store.
+                crate::aprs::Holder::Packet => kq(l, "peer", k.line.as_bytes()),
             }
             if app.aprs_shared().is_some() {
                 // 1 APRS first, 2 A·B first (APRS-21, WATCH-17.3; the header says which, `aprs_card priority=`)
@@ -1518,6 +1539,7 @@ pub fn id(s: Screen) -> &'static str {
         Screen::AprsTraffic(_) => "AprsTraffic",
         Screen::Car(_) => "Car",
         Screen::AprsSchedule(_) => "AprsSchedule",
+        Screen::Packet(_) => "Packet",
         Screen::Heatmap(_) => "Heatmap",
         Screen::Ariss(_) => "Ariss",
         Screen::Msgs(_) => "Msgs",
