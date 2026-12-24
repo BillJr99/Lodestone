@@ -157,7 +157,7 @@ fn unpack_call(f: [u8; 5]) -> Buf<10> {
     let code = f[0] & 0x7F;
     if code > 0 {
         let n = code - 1;
-        b.push(crate::text::load(txt!("-")).as_bytes());
+        b.push(b"-");
         if n >= 10 {
             b.push(&[b'0' + n / 10]);
         }
@@ -478,9 +478,9 @@ mod tests {
         assert_eq!(got[cases.len() - 4].text.as_bytes(), b"12345", "an ack's number: 5");
         // the sizes: 9 for a beacon, 5 more for a packed addressee, the text and its length
         let t2 = Traffic::new();
-        t2.push(Kind::Position,  false, crate::text::load(txt!("VE7GPL-5")).as_bytes(),  b"",  b"");
+        t2.push(Kind::Position,  false, b"VE7GPL-5",  b"",  b"");
         assert_eq!(t2.used(), 8);
-        t2.push(Kind::Message,  false, crate::text::load(txt!("VE7GPL-1")).as_bytes(), crate::text::load(txt!("TEST")).as_bytes(), crate::text::load(txt!("6")).as_bytes());
+        t2.push(Kind::Message,  false, b"VE7GPL-1", b"TEST", b"6");
         assert_eq!(t2.used(), 8 + 15);
     }
 
@@ -489,26 +489,26 @@ mod tests {
     #[test]
     fn repeats_coalesce() {
         let t = Traffic::new();
-        t.push(Kind::Position,  true, crate::text::load(txt!("VE7GPL-5")).as_bytes(),  b"",  b"");
+        t.push(Kind::Position,  true, b"VE7GPL-5",  b"",  b"");
         t.set_now(40);
-        t.push(Kind::Position,  true, crate::text::load(txt!("VE7GPL-5")).as_bytes(),  b"",  b"");
+        t.push(Kind::Position,  true, b"VE7GPL-5",  b"",  b"");
         assert_eq!(t.len(), 1);
         let r = t.get(0).unwrap();
         assert_eq!((r.count, r.via, r.ago_s), (2, true, 0));
-        t.push(Kind::Position,  false, crate::text::load(txt!("VE7GPL-5")).as_bytes(),  b"",  b"");
+        t.push(Kind::Position,  false, b"VE7GPL-5",  b"",  b"");
         assert!(!t.get(0).unwrap().via, "heard direct once");
-        t.push(Kind::Position,  true, crate::text::load(txt!("VE7GPL-5")).as_bytes(),  b"",  b"");
+        t.push(Kind::Position,  true, b"VE7GPL-5",  b"",  b"");
         assert!(!t.get(0).unwrap().via, "stays direct");
         for _ in 0..20 {
-            t.push(Kind::Position,  true, crate::text::load(txt!("VE7GPL-5")).as_bytes(),  b"",  b"");
+            t.push(Kind::Position,  true, b"VE7GPL-5",  b"",  b"");
         }
         assert_eq!((t.len(), t.get(0).unwrap().count), (1, COUNT_MAX));
-        t.push(Kind::Status,  true, crate::text::load(txt!("VE7GPL-5")).as_bytes(),  b"",  b"");
-        t.push(Kind::Message,  true, crate::text::load(txt!("VE7GPL-5")).as_bytes(), crate::text::load(txt!("TEST")).as_bytes(), crate::text::load(txt!("1")).as_bytes());
-        t.push(Kind::Message,  true, crate::text::load(txt!("VE7GPL-5")).as_bytes(), crate::text::load(txt!("TEST")).as_bytes(), crate::text::load(txt!("1")).as_bytes());
-        t.push(Kind::Message,  true, crate::text::load(txt!("VE7GPL-5")).as_bytes(), crate::text::load(txt!("TEST")).as_bytes(), crate::text::load(txt!("2")).as_bytes());
-        t.push(Kind::Message,  true, crate::text::load(txt!("VE7GPL-6")).as_bytes(), crate::text::load(txt!("TEST")).as_bytes(), crate::text::load(txt!("2")).as_bytes());
-        t.push(Kind::Position,  true, crate::text::load(txt!("VE7GPL-5")).as_bytes(),  b"",  b"");
+        t.push(Kind::Status,  true, b"VE7GPL-5",  b"",  b"");
+        t.push(Kind::Message,  true, b"VE7GPL-5", b"TEST", b"1");
+        t.push(Kind::Message,  true, b"VE7GPL-5", b"TEST", b"1");
+        t.push(Kind::Message,  true, b"VE7GPL-5", b"TEST", b"2");
+        t.push(Kind::Message,  true, b"VE7GPL-6", b"TEST", b"2");
+        t.push(Kind::Position,  true, b"VE7GPL-5",  b"",  b"");
         let got = all(&t);
         assert_eq!(got.iter().map(|r| (r.kind, r.count)).collect::<Vec<_>>(), [
             (Kind::Position, 1),
@@ -528,7 +528,7 @@ mod tests {
         for k in 0..500u32 {
             t.set_now(k * 4);
             let text = std::format!("message number {k}");
-            t.push(Kind::Message,  false,  std::format!("VE7A-{}", k % 16).as_bytes(), crate::text::load(txt!("VA7FER-2")).as_bytes(),  text.as_bytes());
+            t.push(Kind::Message,  false,  std::format!("VE7A-{}", k % 16).as_bytes(), b"VA7FER-2",  text.as_bytes());
             assert!(t.used() as usize <= TRAFFIC_BYTES);
         }
         let n = t.len();
@@ -544,7 +544,7 @@ mod tests {
         // 68 hours on: all gone, none shown as new
         t.set_now(499 * 4 + 0xF001 * UNIT_S);
         assert_eq!(t.len(), 0);
-        t.push(Kind::Status,  false, crate::text::load(txt!("VE7GPL")).as_bytes(),  b"",  b"");
+        t.push(Kind::Status,  false, b"VE7GPL",  b"",  b"");
         assert_eq!(all(&t).len(), 1);
         t.clear();
         assert!(t.is_empty());
@@ -556,7 +556,7 @@ mod tests {
     fn age_crossing_reports() {
         let t = Traffic::new();
         t.set_now(4_000);
-        t.push(Kind::Message,  true, crate::text::load(txt!("VE7GPL-9")).as_bytes(), crate::text::load(txt!("VA7FER-9")).as_bytes(), crate::text::load(txt!("hi")).as_bytes());
+        t.push(Kind::Message,  true, b"VE7GPL-9", b"VA7FER-9", b"hi");
         assert!(!t.set_now(4_000), "no move");
         t.set_now(4_240); // 4 min
         assert!(t.set_now(4_300), "4 min to 5 min");
@@ -569,18 +569,18 @@ mod tests {
     fn last_message_is_the_newest_kept() {
         let t = Traffic::new();
         assert!(t.last_message(b"VE7GPL-1").is_none());
-        t.push(Kind::Message,  false, crate::text::load(txt!("VE7GPL-1")).as_bytes(), crate::text::load(txt!("VA7FER")).as_bytes(), crate::text::load(txt!("3")).as_bytes());
+        t.push(Kind::Message,  false, b"VE7GPL-1", b"VA7FER", b"3");
         t.set_now(60);
-        t.push(Kind::Message,  false, crate::text::load(txt!("VE7GPL-1")).as_bytes(), crate::text::load(txt!("TEST")).as_bytes(), crate::text::load(txt!("6")).as_bytes());
-        t.push(Kind::Ack,  false, crate::text::load(txt!("VE7GPL-1")).as_bytes(), crate::text::load(txt!("VE7XYZ")).as_bytes(), crate::text::load(txt!("5")).as_bytes());
-        t.push(Kind::Position,  false, crate::text::load(txt!("VE7GPL-1")).as_bytes(),  b"",  b"");
-        t.push(Kind::Message,  false, crate::text::load(txt!("VE7GPL-2")).as_bytes(), crate::text::load(txt!("CQ")).as_bytes(), crate::text::load(txt!("other")).as_bytes());
+        t.push(Kind::Message,  false, b"VE7GPL-1", b"TEST", b"6");
+        t.push(Kind::Ack,  false, b"VE7GPL-1", b"VE7XYZ", b"5");
+        t.push(Kind::Position,  false, b"VE7GPL-1",  b"",  b"");
+        t.push(Kind::Message,  false, b"VE7GPL-2", b"CQ", b"other");
         t.set_now(100);
         let r = t.last_message(b"VE7GPL-1").unwrap();
         assert_eq!((r.to.as_bytes(), r.text.as_bytes(), r.ago_s), (&b"TEST"[..], &b"6"[..], 40));
         for _ in 0..200 {
-            t.push(Kind::Status,  false, crate::text::load(txt!("VE7GPL-9")).as_bytes(),  b"",  b"");
-            t.push(Kind::Position,  false, crate::text::load(txt!("VE7GPL-9")).as_bytes(),  b"",  b"");
+            t.push(Kind::Status,  false, b"VE7GPL-9",  b"",  b"");
+            t.push(Kind::Position,  false, b"VE7GPL-9",  b"",  b"");
         }
         assert!(t.last_message(b"VE7GPL-1").is_none(), "dropped with the oldest");
     }
