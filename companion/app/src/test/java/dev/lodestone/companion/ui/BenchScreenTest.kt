@@ -282,7 +282,7 @@ class BenchScreenTest {
         val ui = AppUiState(connection = ConnectionUi(device = Device("radio-a", "Radio A", -50)))
         rule.setContent { LodestoneTheme(false) { if (open) BenchScreen(ui, {}, clock = { 0L }) else Text("away") } }
         rule.onNodeWithTag("bench-B01-PASS").performScrollTo().performClick()
-        val total = 52
+        val total = 53
         assertEquals(total, safeChecks.size + benchChecks.size + pendingChecks.size + recoveryChecks.size)
         rule.onNodeWithTag("bench-summary").performScrollTo().assertTextContains("Total $total", substring = true)
         rule.onNodeWithTag("bench-B31-mark").performScrollTo().assertTextEquals("Mark: UNRUN")
