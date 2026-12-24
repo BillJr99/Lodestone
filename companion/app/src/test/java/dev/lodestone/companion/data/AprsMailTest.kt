@@ -73,8 +73,12 @@ class AprsMailTest {
         g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", ackOf(3)))
         assertTrue(m.finish())
 
-        assertEquals(listOf("SP sam@example.test Test Message", "Some text for the body",
-            "Some more text", "/EX"), g.sent.map { it.second })
+        val onAir = g.sent.map { it.second }
+        assertEquals(4, onAir.size)
+        assertEquals("SP sam@example.test Test Message", onAir[0])
+        assertEquals("Some text for the body", onAir[1])
+        assertEquals("Some more text", onAir[2])
+        assertEquals("/EX", onAir[3])
         assertTrue(m.complete)
         assertEquals(null, m.failure)
     }
