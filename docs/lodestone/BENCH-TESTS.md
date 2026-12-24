@@ -394,3 +394,18 @@ Check that the GPS, cable and Bluetooth ports still work after the change to bou
 A polled write counts bytes handed to the UART. An asynchronous send counts the buffer when accepted. A busy port that times out rejects the new buffer without adding its length. The counter alone cannot prove delivery.
 
 Pass if GPS gets a fix, both data transfers finish, and the radio responds afterwards without a restart. A hang or a short response fails the check. Record the port and step and save the `ui radio` output.
+
+## APRSLink email over WLNK-1
+
+Verifies `lodestone/lode-m16-aprs-mail` (Winlink APRSLink, see [APRSLINK.md](APRSLINK.md)). It keys the transmitter: dummy load, power set low.
+
+1. APRS on, a beacon sent so APRSLink knows your callsign, and the radio's APRS message retries at their default.
+2. Compose to an invented address, one short body line, and send. The exchange is `SP <address> <subject>`, the line, then `/EX`; each waits for its ack.
+3. Pass: every line goes out once in order and the gateway confirms `/EX`.
+4. Cancel half way: no further line goes out after the cancel, and the report names how many went.
+5. Lost ack: with the radio's retries used up, the exchange stops at the line that failed and does not start again from `/EX`.
+6. Inbox: `L` lists the pending replies; `R#` reads one. A reply whose text is not numbered is shown exactly as it arrived.
+7. Login: the password is typed for the session, never stored, and the RESP carries the three characters the challenge asks for.
+8. Pass: steps 3, 4, 5 and 6 behave as written, and nothing anywhere records the password.
+
+The screen shows this sentence before the first send: APRS is public, anyone can read this email.
