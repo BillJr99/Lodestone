@@ -15,9 +15,7 @@ use core::num::NonZeroU16;
 #[inline]
 pub const fn limit(df_hz: i16, lsb: bool) -> i16 {
     if lsb {
-        if df_hz > 2_000 {
-            -2_450
-        } else if df_hz < -2_450 {
+        if df_hz > 2_000 || df_hz < -2_450 {
             -2_450
         } else if df_hz > 450 {
             450
@@ -57,7 +55,7 @@ pub fn step(df_cmd: i16, lsb: bool, m0: u8, slope_1e4: NonZeroU16, err_1e4: &mut
     let m_raw = m0 as i32 + dm;
     let m = m_raw.clamp(0, 255) as u8;
 
-    let next = if m_raw < 0 || m_raw > 255 {
+    let next = if !(0..=255).contains(&m_raw) {
         0
     } else {
         (want_1e4 - dm * step_1e4).clamp(-step_1e4, step_1e4)

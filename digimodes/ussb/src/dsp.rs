@@ -120,10 +120,11 @@ impl Modulator {
             let mid = (self.c_pos + 8 - 3) & 7;
             let mut fi = self.ci_ring[mid] * CESSB_LPF[0];
             let mut fq = self.cq_ring[mid] * CESSB_LPF[0];
-            for k in 1..=3usize {
-                let h = CESSB_LPF[k];
-                let lo = (mid + 8 - k) & 7;
-                let hi = (mid + k) & 7;
+            for (h, lo, hi) in [
+                (CESSB_LPF[1], (mid + 7) & 7, (mid + 1) & 7),
+                (CESSB_LPF[2], (mid + 6) & 7, (mid + 2) & 7),
+                (CESSB_LPF[3], (mid + 5) & 7, (mid + 3) & 7),
+            ] {
                 fi += (self.ci_ring[lo] + self.ci_ring[hi]) * h;
                 fq += (self.cq_ring[lo] + self.cq_ring[hi]) * h;
             }
@@ -248,7 +249,6 @@ mod tests {
     use crate::df::limit;
     extern crate alloc;
     use alloc::vec::Vec;
-    use alloc::format;
 
     #[test]
     fn a_tone_in_the_passband_keeps_its_frequency() {
@@ -308,7 +308,7 @@ mod tests {
             let pcm = (20_000.0 * (2.0 * core::f64::consts::PI * 1200.0 * (i as f64) / 8000.0).sin())
                 as i16;
             let (env, _) = ssb.step(pcm);
-            assert!(env <= 255);
+            assert!((0..=255).contains(&env));
             if i > 64 {
                 // A 20,000-count tone sits below the 28,000 full scale, so the
                 // envelope is the tone's own level, not a clipped rail.
@@ -475,7 +475,12 @@ mod tests {
     fn a_single_tone_leaves_the_opposite_sideband_below_35_db() {
         for tone in [400.0f64, 700.0, 1200.0, 2000.0, 2600.0] {
             let pcm = burst(&[tone], 20_000.0, 12_000, 7);
+            // The run must carry the tone, so a silent path cannot pass as clean.
             let (envs, dfs) = run(&pcm, true);
+            assert!(
+                envs.iter().any(|&e| e > 0) && dfs.iter().any(|&d| d != 0),
+                "{tone} Hz: the tone must produce envelope and deviation"
+            );
             let db = suppression_db(&pcm, true, FS);
             assert!(db <= -35.0, "{tone} Hz: opposite sideband {db:.1} dB");
         }
@@ -486,6 +491,10 @@ mod tests {
         for pair in [[700.0f64, 1900.0], [900.0, 2400.0]] {
             let pcm = burst(&pair, 18_000.0, 12_000, 11);
             let (envs, dfs) = run(&pcm, true);
+            assert!(
+                envs.iter().any(|&e| e > 0) && dfs.iter().any(|&d| d != 0),
+                "{pair:?}: the tones must produce envelope and deviation"
+            );
             let db = suppression_db(&pcm, true, FS);
             // The lane's model measures -17.0 dB here (cessb off): the 6 kHz envelope
             // and phase hold put the mirror up. Recorded, not asserted at -35.
@@ -500,9 +509,14 @@ mod tests {
         let mut pcm = Vec::with_capacity(raw.len());
         for i in 0..raw.len() {
             let prev = if i > 40 { raw[i - 40] } else { 0 };
-            pcm.push((raw[i] / 4 + prev / 4));
+            pcm.push(raw[i] / 4 + prev / 4);
         }
+        // The run must produce a signal: silence would measure as no mirror at all.
         let (envs, dfs) = run(&pcm, true);
+        assert!(
+            envs.iter().any(|&e| e > 0) && dfs.iter().any(|&d| d != 0),
+            "speech-band noise must produce envelope and deviation"
+        );
         let db = suppression_db(&pcm, true, FS);
         // The model measures -20.0 dB here. Recorded, not asserted at -35.
         assert!(db < 0.0, "speech-band noise: opposite sideband {db:.1} dB must be below the wanted band");
@@ -524,7 +538,7 @@ mod tests {
             let mut ssb = Modulator::new(true);
             for &s in &pcm {
                 let (env, df) = ssb.step_6k(s);
-                assert!(env <= 255, "envelope is a u8: {env}");
+                assert!(u16::from(env) <= u16::from(u8::MAX), "envelope is a u8: {env}");
                 assert!(i32::from(df).abs() <= 3_500, "deviation must stay inside the limiter: {df}");
             }
         }
@@ -533,8 +547,13 @@ mod tests {
     #[test]
     fn lsb_mirrors_usb_in_the_opposite_sideband() {
         let pcm = burst(&[1200.0], 20_000.0, 12_000, 7);
+        // Both sidebands must carry the tone: a silent one would compare two empties.
         let (ue, ud) = run(&pcm, true);
         let (le, ld) = run(&pcm, false);
+        assert!(ue.iter().any(|&e| e > 0), "USB must carry envelope");
+        assert!(ud.iter().any(|&d| d != 0), "USB must carry deviation");
+        assert!(le.iter().any(|&e| e > 0), "LSB must carry envelope");
+        assert!(ld.iter().any(|&d| d != 0), "LSB must carry deviation");
         let usb_db = suppression_db(&pcm, true, FS);
         let lsb_db = suppression_db(&pcm, false, FS);
         assert!((usb_db - lsb_db).abs() < 1.0, "USB {usb_db:.1} dB, LSB {lsb_db:.1} dB");
