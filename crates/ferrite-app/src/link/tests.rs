@@ -2219,6 +2219,60 @@ fn zone_deleted_over_the_link_leaves_no_slot_in_it() {
     assert!(pc.app.slots[0].ch.is_none_or(|c| c.zone == crate::chan::NO_ZONE));
 }
 
+/// LINK-50: a stream ends with its connection. `set_port` clears it, so the next (unauthenticated on Bluetooth)
+/// connection is not served the last one's records.
+#[test]
+fn a_stream_ends_with_its_connection() {
+    let mut pc = Pc::new(false);
+    (pc.app.set.pin, pc.app.set.pin_len, pc.app.set.pin_mode) = (1234, 4, 1);
+    assert_eq!(pc.ask(msg::AUTH, b"1234").0, 0);
+    let mut p = std::vec![msg::READ_MANY, what::CHANNEL];
+    p.extend_from_slice(&0u16.to_le_bytes());
+    p.extend_from_slice(&1000u16.to_le_bytes());
+    let mut w = [0u8; MAX_WIRE];
+    let n = wire::build(msg::STREAM, 7, &p, &mut w).unwrap();
+    pc.raw(&w[..n]);
+    let mut out = Wire(Vec::new());
+    pc.now += 10;
+    pc.link.poll(&mut pc.app, &pc.st, &pc.dev, &LiveAll::default(), pc.now, &mut out);
+    assert!(!out.0.is_empty(), "the stream answers");
+    // Bluetooth took the session back, so the next connection is unauthenticated
+    pc.link.set_port(false, 115_200);
+    let mut out = Wire(Vec::new());
+    for _ in 0..8 {
+        pc.now += 10;
+        pc.link.poll(&mut pc.app, &pc.st, &pc.dev, &LiveAll::default(), pc.now, &mut out);
+    }
+    assert!(out.0.is_empty(), "nothing streamed to the new connection");
+}
+
+/// LINK-5: the settings record is one whole record. A truncated one changes nothing and is refused, not partly
+/// applied and answered Ok.
+#[test]
+fn a_short_settings_record_is_refused() {
+    let mut pc = Pc::new(true);
+    let rec = pc.read(what::SETTINGS, 0).unwrap();
+    let theme = pc.app.set.theme;
+    // one byte short: the table's last field is left at its old value by a short load
+    let (s, a) = pc.write_parts(what::SETTINGS, 0, &rec[..rec.len() - 1], 100);
+    assert_eq!(s, Status::BadArg as u8, "refused, with no reason");
+    assert!(a.is_empty(), "no reason for a malformed record");
+    assert_eq!(pc.app.set.theme, theme, "nothing applied");
+    assert_eq!(pc.read(what::SETTINGS, 0).unwrap(), rec, "the record is unchanged");
+}
+
+/// LINK-41: a zone record is read whole. One cut short is refused, not applied with a default field.
+#[test]
+fn a_short_zone_record_is_refused() {
+    let mut pc = Pc::new(true);
+    let zone = pc.read(what::ZONE, 0).unwrap();
+    assert!(!zone.is_empty());
+    for n in 1..zone.len() {
+        assert_eq!(pc.write(what::ZONE, 0, &zone[..n], 240).0, Status::BadArg as u8, "cut to {n} bytes");
+    }
+    assert_eq!(pc.read(what::ZONE, 0).unwrap(), zone, "the zone is unchanged");
+}
+
 /// LINK-50: `STREAM` answers an inner request's answers back to back (`STREAM_MORE` until the last, `STREAM`), the
 /// same answers that inner request asked again from where each left off would give; a new request ends it; another
 /// inner type is `bad argument`.
