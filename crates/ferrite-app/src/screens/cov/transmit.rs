@@ -4,7 +4,7 @@
 use super::*;
 use crate::screens::transmit::{self as tx, Emergency, Transmit, TxRefused, HF_SLOT};
 use ferrite_core::freq::mhz;
-use ferrite_core::msg::TxLive;
+use ferrite_core::msg::{RadioCmd, TxLive};
 use ferrite_core::txplan::Refusal;
 
 const ALL: [Refusal; 19] = [
@@ -493,4 +493,75 @@ fn other_row_names_what_holds_c() {
     t.app.set.kiss_port = 1;
     assert!(t.texts().contains("KISS"), "KISS on C: {}", t.texts());
     t.app.set.kiss_port = 0;
+}
+
+/// H1: an ARISS position frame on C with ARISS off is refused even when the pack is unreadable.
+/// RED: the check compares against the pack text, which reads empty, so the frame passes.
+#[test]
+fn ariss_position_frame_refused_without_ariss_pack_down() {
+    let mut keyed = T::ready();
+    keyed.app.set.aprs_mode = true;
+    keyed.app.set.set_callsign(b"VE3XYZ-7");
+    assert!(tx::data_key(&mut keyed.app, crate::aprs::APRS_SLOT, 0, b"ARISS position"), "control: keys with the pack");
+    assert!(keyed.cmds().iter().any(|c| matches!(c, RadioCmd::TransmitData { on: true, .. })));
+
+    let mut t = T::ready();
+    t.app.set.aprs_mode = true;
+    t.app.set.set_callsign(b"VE3XYZ-7");
+    let _down = crate::text::PackDown::new();
+    assert!(!t.app.ariss_active());
+    assert!(!tx::data_key(&mut t.app, crate::aprs::APRS_SLOT, 0, b"ARISS position"), "ARISS off: refused");
+    assert!(t.cmds().is_empty());
+}
+
+/// H1: a long callsign still keys SSTV when the pack is unreadable.
+/// RED: sstv_key passes the pack text as `what`, which reads empty and trips the over-6 rule.
+#[test]
+fn sstv_keys_with_long_callsign_pack_down() {
+    let mut t = T::ready();
+    t.app.set.set_callsign(b"LONGCALL-9");
+    let _down = crate::text::PackDown::new();
+    assert!(tx::sstv_key(&mut t.app, 0, 0), "SSTV draws the callsign: allowed");
+    assert!(t.cmds().iter().any(|c| matches!(c, RadioCmd::TransmitData { on: true, .. })));
+}
+
+/// M1: safety and state toasts keep a head and a body when the pack is unreadable.
+/// RED: heads and bodies read from the pack come out empty.
+#[test]
+fn safety_toasts_keep_head_and_body_without_the_pack() {
+    use crate::remote::RemoteEnd;
+    let mut t = T::ready();
+    let _down = crate::text::PackDown::new();
+    let head_body = |t: &mut T| {
+        let x = t.app.toast.as_ref().expect("a toast");
+        (String::from_utf8_lossy(x.head.as_bytes()).into_owned(), String::from_utf8_lossy(x.body.as_bytes()).into_owned())
+    };
+    for why in ALL {
+        tx::not_sent(&mut t.app, b"Beacon", crate::text::load(tx::short(why)).as_bytes());
+        let (h, b) = head_body(&mut t);
+        assert!(!h.is_empty(), "{why:?}: head");
+        assert!(!b.is_empty(), "{why:?}: body");
+    }
+    let store = crate::tests::store();
+    for end in [RemoteEnd::Keepalive, RemoteEnd::Session, RemoteEnd::LocalPtt] {
+        t.app.remote_unkey(end, 1000, &store);
+        let (h, _) = head_body(&mut t);
+        assert!(!h.is_empty(), "{end:?}: head");
+    }
+    t.app.set.pin_len = 4;
+    t.app.set.pin = 1234;
+    for _ in 0..3 {
+        assert_eq!(t.app.remote_pin(b"0000"), crate::screens::pin::RemotePin::Wrong);
+    }
+    let (h, b) = head_body(&mut t);
+    assert!(!h.is_empty(), "PIN locked: head");
+    assert!(!b.is_empty(), "PIN locked: body");
+    t.app.lpm_refuse();
+    let (h, b) = head_body(&mut t);
+    assert!(!h.is_empty(), "LPM: head");
+    assert!(!b.is_empty(), "LPM: body");
+    t.app.screen = Screen::Emergency(Emergency { slot: 0, aprs: false });
+    let _ = t.app.remote_key(t.app.active(), 0, 1000, &store);
+    let (h, _) = head_body(&mut t);
+    assert!(!h.is_empty(), "No remote TX: head");
 }
