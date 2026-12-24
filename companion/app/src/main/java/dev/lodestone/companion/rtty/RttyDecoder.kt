@@ -123,9 +123,8 @@ class RttyDecoder(
     }
 
     /**
-     * Close an interrupted transmission: drop the half character in progress and return to letters.
-     * This is a one-way reset of the frame state, never a park: the decoder keeps decoding, so a
-     * controller that reuses it for a later listen does not inherit a stuck idle.
+     * Close an interrupted transmission: drop the half-read frame and return to the letters page.
+     * Nothing is in hand once the frame is dropped, so there is no character left to emit.
      */
     fun finish(found: (RttyChar) -> Unit) {
         bits = 0
@@ -143,6 +142,8 @@ class RttyDecoder(
         // The absolute floor still catches digital silence.
         val share = 2.0 * louderTone / (average * average * windowPower)
         if (louderTone < SILENCE_FLOOR || windowPower <= 0.0 || share < TONE_SHARE) {
+            // Out of signal: stop counting a bit period and forget the half-read frame, so noise
+            // cannot open one. The tone averages keep running to stay centred when signal returns.
             bits = 0
             word = 0
             clock = 0
@@ -151,8 +152,12 @@ class RttyDecoder(
             return
         }
         sampleIndex++
-        if (previous < 0 && now >= 0 || previous > 0 && now <= 0) {
-            // A tone change: the bit period starts here, and a frame already open can measure its spacing.
+        val crossing = previous < 0 && now >= 0 || previous > 0 && now <= 0
+        // A crossing only resets the clock when it carries enough signal to be a real bit edge: a
+        // weak wiggle near the correlator's zero must not move the sampling point, or a quiet start
+        // bit loses its place and whole characters drop.
+        val realEdge = crossing && abs(now) > EDGE_FLOOR * average.toDouble()
+        if (realEdge) {
             if (bits > 0 && lastEdgeSample >= 0) {
                 val gap = sampleIndex - lastEdgeSample
                 if (gap >= 2) {
@@ -255,6 +260,9 @@ class RttyDecoder(
         private const val SMOOTHING = 3
 
         /** Share of the window's energy that must sit in the two tones for framing to run. */
+        /** Fraction of a steady tone's discriminator swing a crossing must carry to be a bit edge. */
+        private const val EDGE_FLOOR = 0.15
+
         private const val TONE_SHARE = 0.25
 
         /** Shift to letters. */

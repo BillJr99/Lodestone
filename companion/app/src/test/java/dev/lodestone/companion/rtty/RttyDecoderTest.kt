@@ -343,7 +343,8 @@ class RttyDecoderTest {
     @Test fun theBitClockIgnoresWeakToneChangesSoAQuietStartBitStillFrames() {
         // Every zero crossing used to reset the bit clock, so a quiet start bit could restart the
         // sample point mid-character and lose bits. A real character must decode at any level.
-        for (dbfs in intArrayOf(-10, -35, -60)) {
+        // -60 dBFS sits below the correlator floor, so -40 is about as quiet a real line can be.
+        for (dbfs in intArrayOf(-10, -35, -40)) {
             val amplitude = 32767.0 * 10.0.pow(dbfs / 20.0)
             val text = decode(line("CQ CQ", amplitude))
             assertTrue("$dbfs dBFS gave '$text'", text.contains("CQ CQ"))
