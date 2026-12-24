@@ -3,7 +3,7 @@
 > [!CAUTION]
 > UNTESTED: Lodestone has never been tested on a real radio. Do not use it on a real radio. If you do, it is at your own risk: there is no warranty, and the author accepts no liability for damage, injury, license violations or legal trouble. Transmit only with a license for the band.
 
-Checks that host tests cannot make. The Companion app's More, Bench tests screen comes preloaded with every pending check and a **Run bench tests** button. The button evaluates only the safe local diagnostics (A01 to A10) from data already in the app: report redaction and shape, the link handshake, the build word, battery, GPS, radio info counts, slot state, no transmit in progress, and the app version. It sends no command and keys nothing; a fact it cannot see is marked UNKNOWN, distinct from FAIL. Manual marks are never overwritten. The 18 radio checks (B01 to B18) carry a Pass, Fail or Skip mark, the remaining repository items (B19 to B27, B29, B31 and B32) preload the same way with an extra UNKNOWN on B24, and each manual card has a Start button that times the case. The summary counts Pass, Fail, Skip, Unknown and Unrun with total and elapsed time.
+Checks that host tests cannot make. The Companion app's More, Bench tests screen comes preloaded with every pending check and a **Run bench tests** button. The button evaluates only the safe local diagnostics (A01 to A10) from data already in the app: report redaction and shape, the link handshake, the build word, battery, GPS, radio info counts, slot state, no transmit in progress, and the app version. It sends no command and keys nothing; a fact it cannot see is marked UNKNOWN, distinct from FAIL. Manual marks are never overwritten. The 18 radio checks (B01 to B18) carry a Pass, Fail or Skip mark, the remaining repository items (B19 to B27, B29, B31, B32 and B33) preload the same way with an extra UNKNOWN on B24, and each manual card has a Start button that times the case. The summary counts Pass, Fail, Skip, Unknown and Unrun with total and elapsed time.
 **Share report** sends a plain-text report with the firmware, build, app version, test IDs, timings and safe measurements. The locally recorded telemetry rides along under switches you set: board revision and JEDEC ID stay out until you turn them on, every shared field is scrubbed like the evidence, and the radio UID is local-only so it never leaves the phone. The B26 Bluetooth throughput line carries only the whole byte count, the duration in milliseconds and the computed B/s; a missing or invalid field reads unknown, and the dump contents are never recorded. Marks, timings and the hand-typed telemetry belong to the connected radio: switching radios starts clean, while the same radio keeps them across rotation and leaving or reopening Bench in the same app session. Sharing consent is asked again on every visit, so a retained value still stays local until you turn its switch on after reopening. Evidence and every shared field are scrubbed of secrets, callsigns, absolute paths, URLs, e-mail addresses, MAC addresses, hyphenated UUIDs, bare host names and IPv4 addresses. No raw log leaves the phone.
 
 The radio itself only answers `bench` (the same lines as `ui radio`) so the report names the firmware that was tested. The radio has no Bench tests menu: the checks are in the app, which leaves the radio's flash for the radio.
@@ -46,8 +46,9 @@ Checks B12 to B18, B20, B21 and B32 key the transmitter. Do them by hand into a 
 | B29 | SSTV receive Martin M2, Scottie S2, Scottie DX and PD50 | no |
 | B31 | FM broadcast settings from the phone | no |
 | B32 | Transmit timeout at 300 s | yes |
+| B33 | SI4732 heard-frequency error against WWV | no |
 
-B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. B29 is the receive check for the four modes this slice added (Martin M2, Scottie S2, Scottie DX, PD50): a picture in each, from a bench encoder into a dummy load or a second receiver, saved whole on the radio. Follow [B31](#fm-broadcast-settings-from-the-phone) to compare the phone's FM broadcast settings with the radio menu. Record [HF-SI4732-01](#hf-mode-change-and-si4732-recovery) separately because it has no Companion checklist entry. B32 is the 300 s transmit timeout: key up into a dummy load with the timeout at 300 s and confirm the radio unkeys at five minutes with the beep after, and watch the heat throughout. Each stays open until it is run on a radio or a handset.
+B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. B29 is the receive check for the four modes this slice added (Martin M2, Scottie S2, Scottie DX, PD50): a picture in each, from a bench encoder into a dummy load or a second receiver, saved whole on the radio. Follow [B31](#fm-broadcast-settings-from-the-phone) to compare the phone's FM broadcast settings with the radio menu. Record [HF-SI4732-01](#hf-mode-change-and-si4732-recovery) separately because it has no Companion checklist entry. B32 is the 300 s transmit timeout: key up into a dummy load with the timeout at 300 s and confirm the radio unkeys at five minutes with the beep after, and watch the heat throughout. B33 is the receive-only check for the SI4732 heard-frequency error: zero-beat WWV or another known carrier, record the offset, and keep every correction inside the BFO's range. Each stays open until it is run on a radio or a handset.
 The steps and pass criteria for each are in `companion/app/src/main/java/dev/lodestone/companion/data/BenchChecks.kt`.
 
 ## HF band outlook against WWV
@@ -90,6 +91,28 @@ this check from its checklist and report totals.
 2. Switch AM to FM, and FM back to AM, without moving the frequency; the audio and the mode label must change each time.
 3. Leave HF mode and re-enter it ten times, staying on the same frequency; each entry must tune and play.
 4. Pass: every switch and every re-entry takes effect, with no stuck mode and no silent receiver.
+
+## SI4732 heard-frequency error against WWV
+
+Verifies B33. It sends no radio command and keys nothing: no key-up and no dummy load. Record the tuned kHz,
+the displayed frequency at zero beat and the correction it implies in your bench notes.
+
+The SI4732 hears a little off the frequency shown, and the error repeats for each tuned kHz (up to about
+300 Hz on one radio measured by PocketFox). `correction_hz` in `crates/ferrite-core/src/ssb.rs` is 0 until
+this measurement fills it, so the numbers below are what the owner records to set it.
+
+1. On the radio, open HF mode in USB with the SSB patch loaded. Leave the transmitter off.
+2. Tune to a known carrier: WWV on 5, 10, 15 or 20 MHz, or another station whose frequency you know to 1 Hz.
+3. Zero-beat the carrier: nudge the frequency in 10 Hz steps until the carrier is a steady tone. Record the
+   frequency the radio shows (D) and the carrier's true frequency (T).
+4. The error is heard minus shown, so at zero beat it is T - D, and `correction_hz` is its opposite: D - T.
+   Record that number for the tuned kHz.
+5. Repeat at several tuned kHz across the band, including the lowest and the highest you use, and in more
+   than one band. The error repeats per tuned kHz, so a correction table may key on the tuned kHz.
+6. Check each correction stays inside the BFO's +/-16383 Hz range. With a correction in place the tune
+   command is unchanged, so the radio still tunes to the same grid point and only the heard frequency moves.
+7. Pass: the offsets repeat within a few Hz on a second run, every correction is inside the BFO range, and
+   the tuned frequency is the same before and after the correction.
 
 ## FM broadcast settings from the phone
 
