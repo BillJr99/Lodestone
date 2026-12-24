@@ -163,7 +163,7 @@ class AprsMailTest {
 
         for (bad in listOf("/EX", "P", "SP other@x.test again", "SMS someone hello")) {
             val before = g.sent.size
-            False("accepted \"$bad\"")
+            assertFalse(m.sendLine(bad))     // it must be refused
             assertTrue(m.failure!!.contains("end or restart"))
             assertEquals(before, g.sent.size)     // nothing went out
         }
