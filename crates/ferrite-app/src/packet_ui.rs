@@ -88,7 +88,7 @@ impl App {
 
     /// The engine's next outbound frame, for the APRS task to key (PLAN 3.1). `None` while the engine has nothing.
     #[cfg(target_os = "none")]
-    pub(crate) fn packet_outbound(&mut self) -> Option<[u8; WIRE_MAX]> {
+    pub fn packet_outbound(&mut self) -> Option<[u8; WIRE_MAX]> {
         let engine = self.packet.as_mut()?;
         let frame = engine.outbound();
         if frame.is_empty() {
@@ -103,7 +103,7 @@ impl App {
 
     /// A frame the APRS task heard, into the engine.
     #[cfg(target_os = "none")]
-    pub(crate) fn packet_heard(&mut self, frame: &[u8]) {
+    pub fn packet_heard(&mut self, frame: &[u8]) {
         if let Some(engine) = self.packet.as_mut() {
             engine.on_heard(frame, self.now);
         }
@@ -123,7 +123,7 @@ impl App {
 
     /// The length of the frame [`App::packet_outbound`] last returned.
     #[cfg(target_os = "none")]
-    pub(crate) fn packet_frame_len(&self) -> usize {
+    pub fn packet_frame_len(&self) -> usize {
         self.packet_len as usize
     }
 }
