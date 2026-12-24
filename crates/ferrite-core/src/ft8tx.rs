@@ -213,14 +213,14 @@ fn build(carrier_word: Freq10, offset: Freq10, slope_milli_hz: u32) -> Option<Pl
     let offset_milli = offset as u64 * 10_000;
     let mut gains = [0u8; LEVELS];
     let mut worst = 0u64;
-    for level in 0..LEVELS {
+    for (level, slot) in gains.iter_mut().enumerate() {
         let ideal = offset_milli + level as u64 * TONE_SPACING_MILLI_HZ;
         let delta = ideal as i64 - carrier_milli as i64;
         let gain = div_round(delta, i64::from(slope_milli_hz));
         if gain < 0 || gain > i64::from(MAX_GAIN) {
             return None;
         }
-        gains[level] = gain as u8;
+        *slot = gain as u8;
         worst = worst.max((gain * i64::from(slope_milli_hz) - delta).unsigned_abs());
     }
     Some(Plan { carrier_word, gains, worst_error_milli_hz: worst })
@@ -248,8 +248,8 @@ pub fn tone_at(tones: &[u8; TONE_COUNT], start_ms: u32, now_ms: u32) -> Option<u
 /// A plan for tests and callers that want the whole slot: the tone at each symbol and its gain.
 pub fn slot(plan: &Plan, tones: &[u8; TONE_COUNT], start_ms: u32) -> [Option<u8>; TONE_COUNT] {
     let mut out = [None; TONE_COUNT];
-    for index in 0..TONE_COUNT {
-        out[index] = tone_at(tones, start_ms, start_ms + index as u32 * SYMBOL_MS)
+    for (index, slot) in out.iter_mut().enumerate() {
+        *slot = tone_at(tones, start_ms, start_ms + index as u32 * SYMBOL_MS)
             .and_then(|t| plan.gain(t));
     }
     out
@@ -296,9 +296,9 @@ mod tests {
             assert!(p.worst_error_milli_hz <= MAX_SPACING_ERROR_MILLI_HZ);
             assert_eq!(p.carrier_word, TEST_OFFSET, "the carrier word is the offset at 10 Hz steps");
             // every level's gain reproduces its ideal frequency within the limit
-            for level in 0..LEVELS {
+            for (level, &gain) in p.gains.iter().enumerate() {
                 let ideal = TEST_OFFSET as u64 * 10_000 + level as u64 * TONE_SPACING_MILLI_HZ;
-                let actual = p.carrier_word as u64 * 10_000 + p.gains[level] as u64 * 500;
+                let actual = p.carrier_word as u64 * 10_000 + gain as u64 * 500;
                 assert!((actual as i64 - ideal as i64).unsigned_abs() <= MAX_SPACING_ERROR_MILLI_HZ);
             }
         }
