@@ -57,6 +57,14 @@ class SettingsSnapshotTest {
         assertEquals(100, parts.sumOf { it.second })
     }
 
+    @Test fun writePlanRefusesAFrameThatCannotHoldItsOwnHeader() {
+        for (maxFrame in intArrayOf(0, 7, -1)) {
+            val e = runCatching { SettingsRecords.writePlan(total = 100, maxFrame = maxFrame) }.exceptionOrNull()
+            assertTrue("maxFrame $maxFrame refused", e is IllegalArgumentException)
+        }
+        assertEquals(listOf(0 to 100), SettingsRecords.writePlan(total = 100, maxFrame = 107))
+    }
+
     @Test fun writePlanKeepsEveryChunkInsideOneFrame() {
         val parts = SettingsRecords.writePlan(total = 500, maxFrame = LinkCodec.MAX_PAYLOAD)
         assertTrue(parts.isNotEmpty())

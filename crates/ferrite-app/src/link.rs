@@ -199,6 +199,7 @@ impl Session {
         self.by = if trusted { crate::remote::BY_CABLE } else { crate::remote::BY_BT };
         self.run = Run::Off;
         self.many = None;
+        self.stream = None; // LINK-50: a stream ends with the connection, not the next one's
         self.lz = false; // LINK-51: the shared block goes back
         self.audio = 0; // LINK-13.5: listening ends with the connection
         self.ssb = None; // LINK-73: a patch half sent is begun again
@@ -452,6 +453,10 @@ impl Session {
             || store.nearby_raw(index).as_ref() != Some(&expected)
         {
             return Status::Refused;
+        }
+        // the payload and its 9-byte pending header share `asm` (RECORD_MAX): a longer one overflows it
+        if p.len() + 9 > RECORD_MAX {
+            return Status::BadArg;
         }
         let token = nearby_token(now, self.by);
         self.asm[..p.len()].copy_from_slice(p);
@@ -2059,6 +2064,11 @@ fn write_room<S: ChannelStore>(app: &App, st: &S, what: u8) -> bool {
 fn apply_settings(app: &mut App, rec: &[u8]) -> Status {
     let old = *app.set;
     let mut new = old;
+    // LINK-5: a record short of a field leaves that field at its old value, so a truncated record would be
+    // partly applied and answered Ok. The whole record is required, as `READ` gives it.
+    if rec.len() != settings_record(app, &mut Window { b: &mut [], from: 0, n: 0 }) {
+        return Status::BadArg;
+    }
     new.load(&mut Rd { b: rec, n: 0 });
     new.sanitize();
     // Remote keys off: a record that arms transmit is refused whole, before the protected fields are copied back.
@@ -2182,6 +2192,10 @@ fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o:
             c.dwell.load(&mut r);
             0u8.load(&mut r); // reserved
             c.pri.load(&mut r);
+            // a load that runs off the record leaves its field at the default, so a short one is refused whole
+            if r.n != rec.len() {
+                return Status::BadArg;
+            }
             let Some(nm) = name_of::<16>(&name).filter(|n| !n.as_bytes().is_empty()) else { return o.invalid(txt!("name: 1 to 16 printable characters")) };
             if c.resume > 12 {
                 return o.invalid(txt!("resume out of range"));
@@ -2206,6 +2220,10 @@ fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o:
             p.mode.load(&mut r);
             p.narrow.load(&mut r);
             p.resume.load(&mut r);
+            // as the zone arm: a short record would leave a field at its default and be answered Ok
+            if r.n != rec.len() {
+                return Status::BadArg;
+            }
             if p.resume > 12 {
                 return o.invalid(txt!("resume out of range"));
             }
