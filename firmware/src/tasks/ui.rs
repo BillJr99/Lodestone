@@ -1414,7 +1414,7 @@ pub async fn task() {
                 // DISP-29: and how much of it the interrupt executors had, at which clock
                 let irq = crate::IRQ_CYCLES.load(Relaxed).wrapping_sub(i0) / mhz;
                 bringup::linef(|b| {
-                    let _ = ufmt::uwrite!(b, "draw {} ms, {} KB to the panel, {}, interrupts {} ms, {} MHz", us / 1000, n / 1024, app.screen().name(), irq / 1000, mhz);
+                    let _ = ufmt::uwrite!(b, "draw {} ms, {} KB to the panel, {}, interrupts {} ms, {} MHz", us / 1000, n / 1024, ferrite_app::text::load(app.screen().name()).as_str(), irq / 1000, mhz);
                 });
                 #[cfg(feature = "bench")] // the one feature with the profile in it: elsewhere it would print zeros
                 {

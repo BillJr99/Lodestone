@@ -138,12 +138,12 @@ impl View for Car {
         true
     }
 
-    fn name(self) -> &'static str {
-        "APRS car radar"
+    fn name(self) -> crate::text::Txt {
+        txt!("APRS car radar")
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(b"Radar");
+        b.set(crate::text::load(txt!("Radar")).as_bytes());
     }
 
     fn key(self, app: &mut App, e: KeyEvent, _store: &impl ChannelStore) {
@@ -169,15 +169,21 @@ impl View for Car {
         }
         let mut r = Buf::<12>::new();
         radius_text(self.radius, &mut r);
-        app.list_head(lcd, b"Nearest", r.as_bytes());
+        app.list_head(lcd, crate::text::load(txt!("Nearest")).as_bytes(), r.as_bytes());
         let Some(f) = fix else {
-            app.empty(lcd, b"No GPS fix here", b"The radar needs a position of its own");
+            {
+                let (pack_a, pack_b) = crate::App::two_lines(txt!("No GPS fix here"), txt!("The radar needs a position of its own"));
+                app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+            }
             return;
         };
         let radius = radius_m(self.radius);
         let s = scan(data, f.pos, radius);
         if s.positioned == 0 {
-            app.empty(lcd, b"No positioned stations", b"Stations plot once one sends a position");
+            {
+                let (pack_a, pack_b) = crate::App::two_lines(txt!("No positioned stations"), txt!("Stations plot once one sends a position"));
+                app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+            }
             return;
         }
         let Some(near) = s.nearest else { return };
@@ -190,7 +196,7 @@ impl View for Car {
                 let mut age = Buf::<12>::new();
                 age_text(near.age_s, &mut age);
                 sub.push(near.sym.name().as_bytes());
-                sub.push(" \u{b7} ".as_bytes());
+                sub.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
                 sub.push(age.as_bytes());
                 lcd.text4(8, 64, sub.as_bytes(), &UI_12, SUB, BG);
                 // The range big: "1.8" in the digit font, the unit beside it.
@@ -202,7 +208,7 @@ impl View for Car {
                 lcd.text4(x + 4, 74, unit.trim_ascii_start(), &UI_12B, TEXT, BG);
                 let mut b = Buf::<12>::new();
                 if near.dist == 0 {
-                    b.set(b"Here");
+                    b.set(crate::text::load(txt!("Here")).as_bytes());
                 } else {
                     let _ = uwrite!(b, "{} {}\u{b0}", compass_name(near.deg), near.deg);
                 }
@@ -216,12 +222,12 @@ impl View for Car {
             ferrite_ui::canvas::banded(lcd, 0, 122, 240, 174, BG, |lcd| {
                 let mut cap = Buf::<16>::new();
                 if s.n == 0 {
-                    cap.set(b"None in range");
+                    cap.set(crate::text::load(txt!("None in range")).as_bytes());
                 } else {
                     let _ = uwrite!(cap, "{} in range", s.n);
                 }
                 let w = text4_width(cap.as_bytes(), &UI_12);
-                lcd.text4(8, 125, b"North up", &UI_12, DIM, BG);
+                lcd.text4(8, 125, crate::text::load(txt!("North up")).as_bytes(), &UI_12, DIM, BG);
                 lcd.text4(232 - w, 125, cap.as_bytes(), &UI_12, DIM, BG);
                 lcd.text4(CX - 3, 136, b"N", &UI_12, SUB, BG);
                 ring(lcd, CX, CY, PR, 2, LINE);

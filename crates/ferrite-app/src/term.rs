@@ -628,7 +628,7 @@ impl Term {
                 return;
             }
             out.put(b"\x1b[0m\x1b[2J\x1b[H");
-            out.put("Lodestone terminal closed. Press Enter to open it again.\r\n".as_bytes());
+            out.put(txtr!("Lodestone terminal closed. Press Enter to open it again.\r\n").read().as_bytes());
             *self = Term { cols: self.cols, rows: self.rows, ..Term::new() };
             return;
         }
@@ -675,9 +675,9 @@ impl Term {
             line += 1;
             let r = if core::mem::take(&mut self.lost) {
                 self.long = false;
-                Err(cmd::Msg::from("bytes lost on the way: send slower (XON/XOFF, or a delay per line)".as_bytes()))
+                Err(cmd::Msg::from(txtr!("bytes lost on the way: send slower (XON/XOFF, or a delay per line)").read().as_bytes()))
             } else if core::mem::take(&mut self.long) {
-                Err(cmd::Msg::from("too long: 255 characters at most".as_bytes()))
+                Err(cmd::Msg::from(txtr!("too long: 255 characters at most").read().as_bytes()))
             } else if let Some(p) = self.sat.as_mut() {
                 cmd::sat_line(store, p, &self.cbuf[..n])
             } else {
@@ -786,7 +786,7 @@ impl Term {
             }
             Con::Stop => {
                 if out.room() >= LINE_ROOM {
-                    out.put("\r\n  Stopped.\r\n".as_bytes());
+                    out.put(txtr!("\r\n  Stopped.\r\n").read().as_bytes());
                     self.pending = false;
                     self.sat = None;
                     self.done(out);
@@ -797,7 +797,7 @@ impl Term {
 
     fn done(&mut self, out: &mut impl Sink) {
         if self.vt {
-            out.put("\r\n  Enter or Esc returns to the menu.".as_bytes());
+            out.put(txtr!("\r\n  Enter or Esc returns to the menu.").read().as_bytes());
             (self.con, self.clen) = (Con::Done, 0);
         } else {
             (self.con, self.clen) = (Con::Off, 0);

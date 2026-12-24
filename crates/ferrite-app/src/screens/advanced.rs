@@ -60,8 +60,8 @@ impl View for Advanced {
         true
     }
 
-    fn name(self) -> &'static str {
-        "More"
+    fn name(self) -> crate::text::Txt {
+        txt!("More")
     }
 
     fn mockup(self) -> Option<&'static str> {
@@ -116,7 +116,7 @@ impl View for Advanced {
             w::field(lcd, 8, 46, 21, 40, 35, b"Recent", &w::st(&UI_12, if sel.is_some() { BLUE } else { SUB }, BG, Align::Left));
             let names: [&[u8]; 3] = recent.map(|r| r.map_or(b"".as_slice(), |i| i.label().as_bytes()));
             if names[0].is_empty() {
-                w::field(lcd, 54, 178, 21, 40, 35, b"nothing yet", const { &w::st(&UI_12, DIM, BG, Align::Left) });
+                w::field(lcd, 54, 178, 21, 40, 35, crate::text::load(txt!("nothing yet")).as_bytes(), const { &w::st(&UI_12, DIM, BG, Align::Left) });
             } else {
                 lcd.fill(54, 21, 178, 1, BG);
                 w::chips_sel(lcd, 54, 22, 178, &names, sel, BG);
@@ -132,10 +132,10 @@ impl View for Advanced {
         match recent[sel.unwrap_or(0)].filter(|_| sel.is_some()) {
             Some(item) => {
                 let mut t = Buf::<48>::new();
-                t.set(b"Changed lately. OK opens ");
+                t.set(crate::text::load(txt!("Changed lately. OK opens ")).as_bytes());
                 t.push(item.name().as_bytes());
-                t.push(b"; arrows pick another.");
-                p.set(b"Recent");
+                t.push(crate::text::load(txt!("; arrows pick another.")).as_bytes());
+                p.set(crate::text::load(txt!("Recent")).as_bytes());
                 app.help_box(lcd, 260, 36, t.as_bytes(), p.as_bytes());
             }
             None => {
@@ -155,18 +155,18 @@ pub(crate) fn group_value(app: &App, channels: u16, dev: &Device, i: usize) -> B
     let mut v = Buf::<24>::new();
     match i {
         // decision 372: "Scanning" while a scan runs, else the watch (the two together no longer fit at 14 px)
-        0 if app.scan_mask != 0 => v.set(b"Scanning"),
+        0 if app.scan_mask != 0 => v.set(crate::text::load(txt!("Scanning")).as_bytes()),
         0 => v.push(WATCH_TEXT[app.watch as usize % 3].as_bytes()),
         1 => {
             let _ = uwrite!(v, "{} used", channels);
         }
-        3 => v.set(b"Off"), // no decoder running (a short word: the name is long)
+        3 => v.set(crate::text::load(txt!("Off")).as_bytes()), // no decoder running (a short word: the name is long)
         4 if app.log_unread > 0 => {
             let _ = uwrite!(v, "{} new", app.log_unread);
         }
         5 => match dev.gps {
-            GpsState::Off => v.set(b"GPS off"),
-            GpsState::Searching => v.set(b"Searching"),
+            GpsState::Off => v.set(crate::text::load(txt!("GPS off")).as_bytes()),
+            GpsState::Searching => v.set(crate::text::load(txt!("Searching")).as_bytes()),
             GpsState::Fix => {
                 let _ = uwrite!(v, "{} sats", dev.sats);
             }

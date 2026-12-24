@@ -254,7 +254,7 @@ impl Job {
             St::Ask => return Step::Wait,
             St::Wait(at) if now.wrapping_sub(at) >= self.answer_ms() => {
                 self.st = St::Over;
-                out.push(b"  no answer (the firmware didn't reply in 2 s)");
+                out.push(crate::text::load(txt!("  no answer (the firmware didn't reply in 2 s)")).as_bytes());
                 return Step::Line;
             }
             St::Wait(_) => return Step::Wait,
@@ -263,7 +263,7 @@ impl Job {
         let Some(a) = self.ans else { return Step::Over };
         match (self.kind, a) {
             (_, DebugAns::Refused(why)) => {
-                out.push(b"  refused: ");
+                out.push(crate::text::load(txt!("  refused: ")).as_bytes());
                 out.push(why.as_bytes());
                 self.st = St::Over;
                 Step::Line
@@ -286,7 +286,7 @@ impl Job {
                 let (idr, odr) = (word(0) as u16, word(4) as u16);
                 put!(out, "  P{}  in ", ["A", "B", "C", "D", "E"][self.done as usize % 5]);
                 bits16(idr, out);
-                out.push(b"   out ");
+                out.push(crate::text::load(txt!("   out ")).as_bytes());
                 bits16(odr, out);
                 self.done += 1;
                 self.st = if self.done < GPIO_PORTS { St::Ask } else { St::Over };
@@ -296,9 +296,9 @@ impl Job {
             (Kind::BkRead { .. }, DebugAns::Reg { chip, reg, val }) => {
                 put!(out, "  bk{} REG_", chip);
                 hex(reg as u32, 2, out);
-                out.push(b" = 0x");
+                out.push(crate::text::load(txt!(" = 0x")).as_bytes());
                 hex(val as u32, 4, out);
-                out.push(b"   ");
+                out.push(crate::text::load(txt!("   ")).as_bytes());
                 bits16(val, out);
                 self.st = St::Over;
                 Step::Line
@@ -307,12 +307,12 @@ impl Job {
             (Kind::BkWrite { val, .. }, DebugAns::Reg { chip, reg, val: back }) => {
                 put!(out, "  bk{} REG_", chip);
                 hex(reg as u32, 2, out);
-                out.push(b" <- 0x");
+                out.push(crate::text::load(txt!(" <- 0x")).as_bytes());
                 hex(val as u32, 4, out);
-                out.push(b", reads back 0x");
+                out.push(crate::text::load(txt!(", reads back 0x")).as_bytes());
                 hex(back as u32, 4, out);
                 if back != val {
-                    out.push(b" (differs: read-only or self-clearing bits)");
+                    out.push(crate::text::load(txt!(" (differs: read-only or self-clearing bits)")).as_bytes());
                 }
                 self.st = St::Over;
                 Step::Line
@@ -336,12 +336,12 @@ impl Job {
             }
             #[cfg(feature = "dev-cmds")]
             (Kind::Bt { text, n: tn }, DebugAns::Bt { data, n }) => {
-                out.push(b"  bt ");
+                out.push(crate::text::load(txt!("  bt ")).as_bytes());
                 out.push(&text[..tn as usize]);
                 if n == 0 {
-                    out.push(b" -> no answer in 500 ms");
+                    out.push(crate::text::load(txt!(" -> no answer in 500 ms")).as_bytes());
                 } else {
-                    out.push(b" -> ");
+                    out.push(crate::text::load(txt!(" -> ")).as_bytes());
                     for &c in &data[..n as usize] {
                         out.push(&[if (b' '..=b'~').contains(&c) { c } else { b'.' }]);
                     }
@@ -444,18 +444,18 @@ impl Job {
             }
             #[cfg(feature = "dev-cmds")]
             (Kind::Turns { reset }, DebugAns::Turns(t)) => {
-                out.push(b"  bk turns:");
+                out.push(crate::text::load(txt!("  bk turns:")).as_bytes());
                 for (s, name) in ["A", "B", "C"].into_iter().enumerate() {
                     put!(out, " {} {} {} ms{}", name, t.n[s], t.ms[s], if s < 2 { "," } else { "" });
                 }
                 // WATCH-17.4: the steps inside turns (a scan's channels), and the retunes' time
-                out.push(b"; steps:");
+                out.push(crate::text::load(txt!("; steps:")).as_bytes());
                 for (s, name) in ["A", "B", "C"].into_iter().enumerate() {
                     put!(out, " {} {} {} ms{}", name, t.steps[s], t.step_ms[s], if s < 2 { "," } else { "" });
                 }
                 put!(out, "; tunes {}, {} us each, {} us max", t.tunes, t.tune_us.checked_div(t.tunes).unwrap_or(0), t.tune_max_us);
                 if reset {
-                    out.push(b" (reset)");
+                    out.push(crate::text::load(txt!(" (reset)")).as_bytes());
                 }
                 self.st = St::Over;
                 Step::Line
@@ -463,11 +463,11 @@ impl Job {
             #[cfg(feature = "dev-cmds")]
             (Kind::RxAf(_), DebugAns::RxAf(bits)) => {
                 match bits {
-                    None => out.push(b"  bk rxaf: off (an FM tune writes REG_2B 0x0000, the APRS slot's 0x0500: APRS-55)"),
+                    None => out.push(crate::text::load(txt!("  bk rxaf: off (an FM tune writes REG_2B 0x0000, the APRS slot's 0x0500: APRS-55)")).as_bytes()),
                     Some(b) => {
-                        out.push(b"  bk rxaf: REG_2B bits 10:8 = 0x");
+                        out.push(crate::text::load(txt!("  bk rxaf: REG_2B bits 10:8 = 0x")).as_bytes());
                         hex(b as u32, 4, out);
-                        out.push(b" after every FM tune (");
+                        out.push(crate::text::load(txt!(" after every FM tune (")).as_bytes());
                         let mut any = false;
                         for (bit, name) in [(0x400, &b"HPF 300 Hz"[..]), (0x200, b"LPF 3 kHz"), (0x100, b"de-emphasis")] {
                             if b & bit != 0 {
@@ -485,9 +485,9 @@ impl Job {
             #[cfg(feature = "dev-cmds")]
             (Kind::RxIf(_), DebugAns::RxIf(v)) => {
                 match v {
-                    None => out.push(b"  bk rxif: off (an FM tune writes REG_43 for the slot's bandwidth)"),
+                    None => out.push(crate::text::load(txt!("  bk rxif: off (an FM tune writes REG_43 for the slot's bandwidth)")).as_bytes()),
                     Some(v) => {
-                        out.push(b"  bk rxif: REG_43 = 0x");
+                        out.push(crate::text::load(txt!("  bk rxif: REG_43 = 0x")).as_bytes());
                         hex(v as u32, 4, out);
                         put!(out, " after every FM tune (IF {} / weak {}, x2 {}); until bk rxif off or power-off", v >> 12 & 7, v >> 9 & 7, if v & 0x20 != 0 { "on" } else { "off" });
                     }
@@ -518,7 +518,7 @@ impl Job {
             #[cfg(feature = "dev-cmds")]
             (Kind::Dac { .. }, DebugAns::Dac { hz, level }) => {
                 if hz == 0 {
-                    out.push(b"  dac off");
+                    out.push(crate::text::load(txt!("  dac off")).as_bytes());
                 } else {
                     put!(out, "  dac {} Hz, level {}: DAC1 plays where the pins route it (a key beep or path step can stop it)", hz, level);
                 }
@@ -527,7 +527,7 @@ impl Job {
             }
             #[cfg(feature = "dev-cmds")]
             (Kind::Swap(_), DebugAns::Swap(m)) => {
-                out.push(b"  bk swap:");
+                out.push(crate::text::load(txt!("  bk swap:")).as_bytes());
                 for s in 0..3u8 {
                     if m & 1 << s != 0 {
                         out.push(&[b' ', b'A' + s]);
@@ -539,12 +539,12 @@ impl Job {
             }
             #[cfg(feature = "dev-cmds")]
             (Kind::Hold(_), DebugAns::Hold(h)) => {
-                out.push(b"  bk hold:");
+                out.push(crate::text::load(txt!("  bk hold:")).as_bytes());
                 let mut any = false;
                 for (r, v) in h.iter().filter(|h| h.0 != 0) {
-                    out.push(b" REG_");
+                    out.push(crate::text::load(txt!(" REG_")).as_bytes());
                     hex(*r as u32, 2, out);
-                    out.push(b" = 0x");
+                    out.push(crate::text::load(txt!(" = 0x")).as_bytes());
                     hex(*v as u32, 4, out);
                     any = true;
                 }
@@ -574,7 +574,7 @@ impl Job {
                         pad(out, digits(f), 6);
                         put!(out, "{}", f);
                         match r.db10[k] {
-                            NONE => out.push(b"   --.-"),
+                            NONE => out.push(crate::text::load(txt!("   --.-")).as_bytes()),
                             d => {
                                 let a = d.unsigned_abs() as u32;
                                 pad(out, digits(a / 10) + 2 + (d < 0) as usize, 7);
@@ -608,7 +608,7 @@ impl Job {
             (Kind::Settle(_), DebugAns::Settle(s)) => {
                 put!(out, "  bk settle: wake {} ms, sleep {} ms", s.wake_ms, s.sleep_ms);
                 if s == ferrite_core::settle::Settle::STOCK {
-                    out.push(b" (stock's: no wait)");
+                    out.push(crate::text::load(txt!(" (stock's: no wait)")).as_bytes());
                 }
                 self.st = St::Over;
                 Step::Line
@@ -619,7 +619,7 @@ impl Job {
                     0 => put!(out, "  {}: {} readings in {} us: min {}, max {}, mean {} (12-bit)", if pa2 { "af PA2" } else { "mic PA0" }, ferrite_core::vox::MIC_SAMPLES, c.us, c.min, c.max, c.mean),
                     1 => put!(out, "  {} crossings of the mean: {} Hz if this is raw audio (a level or envelope barely crosses); {} at a rail", c.crossings, c.hz(), c.rails),
                     _ => {
-                        out.push(b"  first 16 (8-bit):");
+                        out.push(crate::text::load(txt!("  first 16 (8-bit):")).as_bytes());
                         for v in c.first {
                             put!(out, " {}", v);
                         }
@@ -634,14 +634,14 @@ impl Job {
                 match section {
                     0 => put!(out, "  txtest suite running: the lead-in, {} s to the end tone", left_ms.div_ceil(1000)),
                     1..=7 => put!(out, "  txtest suite running: section {} of 7 ({}), {} s to the end tone", section, ferrite_core::txsuite::SECTION_NAMES[section as usize - 1], left_ms.div_ceil(1000)),
-                    _ => out.push(b"  txtest suite done: holding 1 kHz until you release PTT"),
+                    _ => out.push(crate::text::load(txt!("  txtest suite done: holding 1 kHz until you release PTT")).as_bytes()),
                 }
                 self.st = St::Over;
                 Step::Line
             }
             #[cfg(feature = "dev-cmds")]
             (Kind::TxTest(_), DebugAns::TxTest(None)) => {
-                out.push(b"  txtest: off (nothing armed; PTT transmits the mic as normal)");
+                out.push(crate::text::load(txt!("  txtest: off (nothing armed; PTT transmits the mic as normal)")).as_bytes());
                 self.st = St::Over;
                 Step::Line
             }
@@ -658,7 +658,7 @@ impl Job {
                 } else if self.line == 2 {
                     // TERM-33.15, TERM-33.16
                     if a.bypass {
-                        out.push(b"  bypass: all AF TX filters off (REG_47 0 = 1), soft limiter off (REG_2F 7:5 = 000);");
+                        out.push(crate::text::load(txt!("  bypass: all AF TX filters off (REG_47 0 = 1), soft limiter off (REG_2F 7:5 = 000);")).as_bytes());
                     }
                     if a.eq != Eq::Off {
                         out.push(if a.bypass { b" " } else { b"  " });
@@ -667,7 +667,7 @@ impl Job {
                         hex(a.eq.deviation() as u32, 3, out);
                         out.push(b";");
                     }
-                    out.push(b" put back at unkey");
+                    out.push(crate::text::load(txt!(" put back at unkey")).as_bytes());
                     self.st = St::Over;
                 } else {
                     use ferrite_core::txtest::{bk_gain, Filters};
@@ -700,29 +700,29 @@ impl Job {
                 use ferrite_core::gpspower::{casic, CASIC_MAX, CAS_NMEA, CAS_STANDBY};
                 if self.line == 0 {
                     let mut b = [0u8; CASIC_MAX];
-                    out.push(b"  sent ");
+                    out.push(crate::text::load(txt!("  sent ")).as_bytes());
                     if quiet {
                         let k = casic(CAS_NMEA, 0, &mut b);
                         out.push(&b[..k - 2]);
-                        out.push(b" CR LF, 100 ms later ");
+                        out.push(crate::text::load(txt!(" CR LF, 100 ms later ")).as_bytes());
                     }
                     let k = casic(id, arg, &mut b);
                     out.push(&b[..k - 2]);
-                    out.push(b" CR LF");
+                    out.push(crate::text::load(txt!(" CR LF")).as_bytes());
                 } else {
                     if n > 0 {
-                        out.push(b"  answer: ");
+                        out.push(crate::text::load(txt!("  answer: ")).as_bytes());
                         out.push(&data[..(n as usize).min(data.len())]);
                     } else if quiet {
-                        out.push(b"  the NMEA set (GPS-34) once NMEA comes back, or the standby + 3 s: cable log");
+                        out.push(crate::text::load(txt!("  the NMEA set (GPS-34) once NMEA comes back, or the standby + 3 s: cable log")).as_bytes());
                     } else if id == CAS_NMEA && arg == 0 {
-                        out.push(b"  NMEA off if the cable log's 5 s counts drop to 0 sentences (gps nmea on undoes)");
+                        out.push(crate::text::load(txt!("  NMEA off if the cable log's 5 s counts drop to 0 sentences (gps nmea on undoes)")).as_bytes());
                     } else if id == CAS_NMEA {
-                        out.push(b"  NMEA back if the cable log's 5 s counts climb again (the firmware's set, GPS-34)");
+                        out.push(crate::text::load(txt!("  NMEA back if the cable log's 5 s counts climb again (the firmware's set, GPS-34)")).as_bytes());
                     } else if id == CAS_STANDBY {
-                        out.push(b"  asleep if the cable log's 5 s counts drop to 0 sentences");
+                        out.push(crate::text::load(txt!("  asleep if the cable log's 5 s counts drop to 0 sentences")).as_bytes());
                     } else {
-                        out.push(b"  no TXT answer from the module in 1.2 s");
+                        out.push(crate::text::load(txt!("  no TXT answer from the module in 1.2 s")).as_bytes());
                     }
                     self.st = St::Over;
                 }
@@ -730,7 +730,7 @@ impl Job {
                 Step::Line
             }
             (Kind::Gga, DebugAns::Gga { n: 0, .. }) => {
-                out.push(b"  no GGA since boot (GPS off, or no sentence from the module yet)");
+                out.push(crate::text::load(txt!("  no GGA since boot (GPS off, or no sentence from the module yet)")).as_bytes());
                 self.st = St::Over;
                 Step::Line
             }
@@ -743,9 +743,9 @@ impl Job {
                     // Field 9 as the module gives it (said to be above mean sea level) and field 11, the geoid
                     // separation: a module reporting the ellipsoid height leaves 11 empty or 0.
                     let (alt, sep) = gga_heights(s);
-                    out.push(b"  altitude (field 9) ");
+                    out.push(crate::text::load(txt!("  altitude (field 9) ")).as_bytes());
                     metres(alt, out);
-                    out.push(b", geoid separation (field 11) ");
+                    out.push(crate::text::load(txt!(", geoid separation (field 11) ")).as_bytes());
                     metres(sep, out);
                     self.st = St::Over;
                 }
@@ -754,12 +754,12 @@ impl Job {
             }
             #[cfg(feature = "dev-cmds")]
             (Kind::Si { cmd, n: cn, .. }, DebugAns::Si { data, n }) => {
-                out.push(b"  si");
+                out.push(crate::text::load(txt!("  si")).as_bytes());
                 for b in &cmd[..cn as usize] {
                     out.push(b" ");
                     hex(*b as u32, 2, out);
                 }
-                out.push(b" ->");
+                out.push(crate::text::load(txt!(" ->")).as_bytes());
                 for b in &data[..n as usize] {
                     out.push(b" ");
                     hex(*b as u32, 2, out);
@@ -769,7 +769,7 @@ impl Job {
             }
             #[cfg_attr(not(feature = "dev-cmds"), allow(unreachable_patterns))]
             _ => {
-                out.push(b"  unexpected answer");
+                out.push(crate::text::load(txt!("  unexpected answer")).as_bytes());
                 self.st = St::Over;
                 Step::Line
             }
@@ -781,7 +781,7 @@ impl Job {
 #[cfg(feature = "dev-cmds")]
 fn fsk_line(r: &ferrite_core::fskbench::Report, k: u8, out: &mut Line) {
     let Some(c) = r.cfg else {
-        out.push(b"  fsk: off (fsk rx SPEED or fsk tx SPEED N starts it)");
+        out.push(crate::text::load(txt!("  fsk: off (fsk rx SPEED or fsk tx SPEED N starts it)")).as_bytes());
         return;
     };
     let s = &r.stats;
@@ -789,22 +789,22 @@ fn fsk_line(r: &ferrite_core::fskbench::Report, k: u8, out: &mut Line) {
     let odd = if c.speed.documented() { "" } else { " (not a documented speed)" };
     match (k, r.tx) {
         (0, Some(n)) => {
-            out.push(b"  fsk tx ");
+            out.push(crate::text::load(txt!("  fsk tx ")).as_bytes());
             speed_word(c.speed, out);
             put!(out, " (chip CRC {}){}: {} of {} frames sent", crc, odd, s.sent, n);
             if r.armed {
-                out.push(b", armed for the next PTT key-up (Dry TX on only)");
+                out.push(crate::text::load(txt!(", armed for the next PTT key-up (Dry TX on only)")).as_bytes());
             }
         }
         (0, None) => {
-            out.push(b"  fsk rx ");
+            out.push(crate::text::load(txt!("  fsk rx ")).as_bytes());
             speed_word(c.speed, out);
             put!(out, " (chip CRC {}){}", crc, odd);
             opts_words(&c.opt, out);
             out.push(b": ");
             match r.chip {
                 Some(n) => put!(out, "chip {} listening", n),
-                None => out.push(b"no chip has the active slot now (asleep, or another slot's turn)"),
+                None => out.push(crate::text::load(txt!("no chip has the active slot now (asleep, or another slot's turn)")).as_bytes()),
             }
         }
         (1, _) => put!(out, "  syncs {} ({} inverted), frames {}: chip CRC ok {} bad {}; clean {}, short {}, low byte first {}, shifted {}, PRBS bit errors {}",
@@ -815,7 +815,7 @@ fn fsk_line(r: &ferrite_core::fskbench::Report, k: u8, out: &mut Line) {
             if half == 0 {
                 put!(out, "  last, #{} ({} bytes):", s.last_counter, n);
             } else {
-                out.push(b"                      ");
+                out.push(crate::text::load(txt!("                      ")).as_bytes());
             }
             for b in &s.last[(half * 16).min(n)..((half + 1) * 16).min(n)] {
                 out.push(b" ");
@@ -831,7 +831,7 @@ fn opts_words(o: &ferrite_core::fskbench::Opts, out: &mut Line) {
     use ferrite_core::fskbench::{Opts, BASE_FSK};
     let d = Opts::FRAME;
     if (o.sync, o.sync4) != (d.sync, d.sync4) {
-        out.push(b" sync=");
+        out.push(crate::text::load(txt!(" sync=")).as_bytes());
         for b in &o.sync[..if o.sync4 { 4 } else { 2 }] {
             hex(*b as u32, 2, out);
         }
@@ -843,14 +843,14 @@ fn opts_words(o: &ferrite_core::fskbench::Opts, out: &mut Line) {
         put!(out, " ptype={}", o.ptype);
     }
     if o.inv {
-        out.push(b" inv");
+        out.push(crate::text::load(txt!(" inv")).as_bytes());
     }
     if o.scr {
-        out.push(b" scr");
+        out.push(crate::text::load(txt!(" scr")).as_bytes());
     }
     match o.base {
-        Some(BASE_FSK) => out.push(b" base=fsk"),
-        Some(_) => out.push(b" base=ffsk"),
+        Some(BASE_FSK) => out.push(crate::text::load(txt!(" base=fsk")).as_bytes()),
+        Some(_) => out.push(crate::text::load(txt!(" base=ffsk")).as_bytes()),
         None => {}
     }
 }
@@ -861,9 +861,9 @@ fn speed_word(sp: ferrite_core::fskbench::Speed, out: &mut Line) {
     use ferrite_core::fskbench::Mode;
     match sp.mode {
         Mode::Fsk => put!(out, "{}", sp.baud),
-        Mode::Ffsk1800 => out.push(b"ffsk1800"),
-        Mode::Ffsk2400 if sp.baud == 2400 => out.push(b"acars"),
-        Mode::Ffsk2400 => out.push(b"ffsk2400"),
+        Mode::Ffsk1800 => out.push(crate::text::load(txt!("ffsk1800")).as_bytes()),
+        Mode::Ffsk2400 if sp.baud == 2400 => out.push(crate::text::load(txt!("acars")).as_bytes()),
+        Mode::Ffsk2400 => out.push(crate::text::load(txt!("ffsk2400")).as_bytes()),
     }
 }
 
@@ -908,7 +908,7 @@ fn dm(f: &[u8]) -> Option<i32> {
 /// Decimetres as metres with one decimal ("-12.3 m"), or "empty".
 fn metres(dm: Option<i32>, out: &mut Line) {
     match dm {
-        None => out.push(b"empty"),
+        None => out.push(crate::text::load(txt!("empty")).as_bytes()),
         Some(v) => put!(out, "{}{}.{} m", if v < 0 { "-" } else { "" }, v.unsigned_abs() / 10, v.unsigned_abs() % 10),
     }
 }
@@ -952,9 +952,9 @@ fn mem_line(addr: u32, d: &[u8], words: bool, out: &mut Line) {
         hex(*b as u32, 2, out);
     }
     for _ in d.len()..16 {
-        out.push(b"   ");
+        out.push(crate::text::load(txt!("   ")).as_bytes());
     }
-    out.push(b"  |");
+    out.push(crate::text::load(txt!("  |")).as_bytes());
     for &b in d {
         out.push(&[if (0x20..0x7F).contains(&b) { b } else { b'.' }]);
     }

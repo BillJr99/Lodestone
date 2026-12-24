@@ -186,8 +186,8 @@ impl View for Scope {
         true
     }
 
-    fn name(self) -> &'static str {
-        if self.track_b { "B Spectrum" } else { "Scope" }
+    fn name(self) -> crate::text::Txt {
+        if self.track_b { txt!("B Spectrum") } else { txt!("Scope") }
     }
 
     fn mockup(self) -> Option<&'static str> {
@@ -215,7 +215,7 @@ impl View for Scope {
                 app.go_home();
                 app.send_slot(app.active);
                 let fq = w::freq3(f);
-                app.show_toast(b"Tuned", fq.as_bytes(), false);
+                app.show_toast(crate::text::load(txt!("Tuned")).as_bytes(), fq.as_bytes(), false);
             }
             (Key::Hash, Short) => {
                 // Centre on the strongest.
@@ -247,7 +247,7 @@ impl View for Scope {
                 if self.listen != 0 {
                     listen(app, self.freq(app));
                 }
-                app.show_toast(b"Mode", MODES[app.set.scope_mode as usize].as_bytes(), false);
+                app.show_toast(crate::text::load(txt!("Mode")).as_bytes(), MODES[app.set.scope_mode as usize].as_bytes(), false);
             }
             (Key::Digit(d), Long) => {
                 // The trigger line: 1 low to 9 high, 0 clears it (SCOPE-3).
@@ -281,14 +281,14 @@ impl View for Scope {
             return;
         }
         if self.track_b {
-            return app.show_toast(b"Receive only", b"Slot B spectrum", false);
+            return app.toast_tt(txt!("Receive only"), txt!("Slot B spectrum"), false);
         }
         if self.listen != 0 {
             tune(app, self.freq(app));
             app.send_slot(app.active); // the transmit's way home stops the scope (MODE-1)
             super::nav::transmit(app);
         } else {
-            app.toast_t(b"Listen first", txt!("SIDE1 at the marker"));
+            app.toast_r(txtr!("Listen first"), txt!("SIDE1 at the marker"));
         }
     }
 
@@ -318,7 +318,7 @@ impl View for Scope {
                     s = Scope { listen: 3, at: p, heard: false, since: (app.now >> 4) as u16, ..s };
                 } else {
                     // Log: the event log's store isn't built yet; until then the toast is the record.
-                    app.show_toast(b"Over the line", w::freq3(f).as_bytes(), false);
+                    app.show_toast(crate::text::load(txt!("Over the line")).as_bytes(), w::freq3(f).as_bytes(), false);
                 }
             }
         }
@@ -441,10 +441,10 @@ impl View for Scope {
             p.push(if open { b"Signal" } else { b"Quiet " });
             p.push(if self.track_b { b" | RX only" } else { " \u{b7} PTT talks here".as_bytes() });
         } else {
-            p.push(b"Strongest ");
+            p.push(crate::text::load(txt!("Strongest ")).as_bytes());
             match pk {
                 Some(i) => p.push(w::freq3(bar_freq(centre, step, n, i as i32)).as_bytes()),
-                None => p.push(b"none"),
+                None => p.push(crate::text::load(txt!("none")).as_bytes()),
             }
         }
         let line = app.dirty(12, Mix::new().h(&p).get());
@@ -469,7 +469,7 @@ impl View for Scope {
         khz(step as u32, &mut t);
         let _ = uwrite!(t, " \u{b7} {}.{} ms", d / 10, d % 10);
         if app.set.scope_trig != 0 {
-            t.push(" \u{b7} ".as_bytes());
+            t.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
             // "Mon" for Monitor: the whole word doesn't fit beside "60 bars" (SCOPE-2).
             t.push(match app.set.scope_trig % 3 { 1 => "Mon", i => SCOPE_TRIGGERS.at(i as usize) }.as_bytes());
         }

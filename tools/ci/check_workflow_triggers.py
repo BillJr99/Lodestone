@@ -24,11 +24,19 @@ def fail(message):
 
 
 def public_only(workflow):
-    """Every job of the workflow is skipped while the repository is private."""
+    """Every job of the workflow is skipped while the repository is private.
+
+    A summary job may also say ``!cancelled()`` so it still runs, and records a
+    failure, after a part fails. ``success()`` is the default and would skip that
+    summary, which a tool that reads the job name would not see as a fail.
+    """
     jobs = workflow.get("jobs")
-    expected = "".join(PUBLIC_ONLY.split())
+    allowed = {
+        "".join(PUBLIC_ONLY.split()),
+        "".join("${{ !cancelled() && !github.event.repository.private }}".split()),
+    }
     return isinstance(jobs, dict) and bool(jobs) and all(
-        isinstance(job, dict) and "".join(str(job.get("if", "")).split()) == expected for job in jobs.values()
+        isinstance(job, dict) and "".join(str(job.get("if", "")).split()) in allowed for job in jobs.values()
     )
 
 

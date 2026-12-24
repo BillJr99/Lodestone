@@ -574,6 +574,23 @@ class Ax25SessionTest {
     }
 
     @Test
+    fun aClosedWireEndsTheReaderWithoutCrashing() = runTest {
+        val wire = object : KissWire {
+            override val incoming = Channel<ByteArray>(Channel.UNLIMITED)
+            override fun send(kissBytes: ByteArray) {}
+        }
+        val session = Ax25Session(wire, backgroundScope, "N0TEST", "BBS-1",
+                                  clock = { testScheduler.currentTime })
+        val connecting = async { session.connect(timeoutMs = 1_000) }
+        advance(20)
+        assertEquals(Ax25State.Connecting, session.state.value)
+        wire.incoming.close()
+        assertFalse(connecting.await())
+        assertEquals(Ax25State.Disconnected, session.state.value)
+        assertFalse(session.isReceiving)
+    }
+
+    @Test
     fun a_sabm_from_the_peer_while_connected_restarts_the_link() = runTest {
         val wire = Wire()
         val scope = backgroundScope

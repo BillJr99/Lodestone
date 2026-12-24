@@ -776,11 +776,11 @@ impl SimCore {
                         eprintln!("REPAINT miss at {now}: screen {} toast_up {} lock {}", app.screen().name(), app.toast_up(), app.locked());
                     }
                     let shots = (self.repaint_misses.len() < 8).then(|| (before, (0..H).flat_map(|y| (0..W).map(move |x| (x, y))).map(|(x, y)| self.lcd.fb.at(x, y)).collect()));
-                    self.repaint_misses.push(RepaintMiss { at: now, screen: app.screen().name(), pixels: n, area: b, shots });
+                    self.repaint_misses.push(RepaintMiss { at: now, screen: app.screen().name().built_in(), pixels: n, area: b, shots });
                 }
             }
             if self.watch {
-                let screen = app.screen().name();
+                let screen = app.screen().name().built_in();
                 let page = app.page_shown();
                 let theme = app.settings().theme;
                 let live = screen == self.last_screen && page == self.last_page && theme == self.last_theme;
@@ -1442,7 +1442,7 @@ impl SimCore {
         if self.off {
             return "Off";
         }
-        self.screen().map_or("Boot", |s| s.name())
+        self.screen().map_or("Boot", |s| s.name().built_in())
     }
 
     /// The look-review mock-up for the screen on show (a placeholder has none: the boot one stands in).

@@ -253,12 +253,12 @@ pub(crate) fn delete(b: &mut Buf<16>) {
 }
 
 impl View for Text {
-    fn name(self) -> &'static str {
-        "Text entry"
+    fn name(self) -> crate::text::Txt {
+        txt!("Text entry")
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(b"Text");
+        b.set(crate::text::load(txt!("Text")).as_bytes());
     }
 
     fn timeout(self) -> Option<u32> {
@@ -427,12 +427,12 @@ fn keep(to: TextFor, app: &mut App, store: &impl ChannelStore) {
         TextFor::Clock => {
             // GPS-23: a manual set, in local time; GPS time takes over when a fix comes, if 0 6 6 says "GPS"
             let Some(local) = crate::gpsdata::parse_clock(t.as_bytes()) else {
-                return app.toast_t(b"Date and time", txt!("like 202610081430"));
+                return app.toast_r(txtr!("Date and time"), txt!("like 202610081430"));
             };
             let utc = crate::gpsdata::local_to_utc(local, app.set.tz);
             app.set_clock_by_hand(utc);
             app.back();
-            return app.toast_t(b"Clock", txt!("set"));
+            return app.toast_r(txtr!("Clock"), txt!("set"));
         }
         TextFor::ReplyTo => {
             // APRS-57.1: empty is everyone, as *
@@ -441,24 +441,24 @@ fn keep(to: TextFor, app: &mut App, store: &impl ChannelStore) {
         TextFor::AprsPath => {
             // APRS-26: up to 2 entries like WIDE2-1, chosen at once
             if !crate::aprs::path_ok(t.as_bytes()) {
-                return app.toast_t(b"APRS path", txt!("like WIDE1-1,WIDE2-1"));
+                return app.toast_r(txtr!("APRS path"), txt!("like WIDE1-1,WIDE2-1"));
             }
             app.set_aprs_custom_path(t.as_bytes());
         }
         TextFor::GridFixed | TextFor::GridWaypoint => {
             // GPS-21: 4 or 6 characters, the square's centre; anything else stays here to be fixed
             let Some(p) = super::lists::grid_pos(t.as_bytes()) else {
-                return app.toast_t(b"Grid square", txt!("like FN31 or FN31PR"));
+                return app.toast_r(txtr!("Grid square"), txt!("like FN31 or FN31PR"));
             };
             app.back();
             if to == TextFor::GridFixed {
                 (app.set.fixed, app.set.fixed_on) = (p, true);
-                return app.show_toast(b"Fixed position", &super::lists::grid(p), false);
+                return app.show_toast(crate::text::load(txt!("Fixed position")).as_bytes(), &super::lists::grid(p), false);
             }
             if store.data().request(crate::data::Op::AddWaypoint(p, Buf::from(t.as_bytes()))) {
-                app.show_toast(b"Waypoint added", t.as_bytes(), false);
+                app.show_toast(crate::text::load(txt!("Waypoint added")).as_bytes(), t.as_bytes(), false);
             } else {
-                app.toast_t(b"Waypoint", txt!("no room"));
+                app.toast_r(txtr!("Waypoint"), txt!("no room"));
             }
             return;
         }

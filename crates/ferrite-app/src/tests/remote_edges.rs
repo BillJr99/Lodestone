@@ -63,11 +63,11 @@ fn remote_ptt_refusals() {
     t.app.set.remote_keys = true;
     let s = store();
     let now = t.t;
-    assert_eq!(t.app.remote_key(2, BY_CABLE, now, &s), Err("that slot isn't active: the active slot or B"));
-    assert_eq!(t.app.remote_key(7, BY_CABLE, now, &s), Err("no such slot"));
+    assert_eq!(t.app.remote_key(2, BY_CABLE, now, &s), Err(txt!("that slot isn't active: the active slot or B")));
+    assert_eq!(t.app.remote_key(7, BY_CABLE, now, &s), Err(txt!("no such slot")));
     t.app.radio.keyed = Some(0);
     assert!(t.app.remote_key(0, BY_CABLE, now, &s).is_err());
     t.app.radio.keyed = None;
     t.app.open(crate::screens::nav::Dest::Compose);
-    assert_eq!(t.app.remote_key(0, BY_CABLE, now, &s), Err("APRS: no voice there"));
+    assert_eq!(t.app.remote_key(0, BY_CABLE, now, &s), Err(txt!("APRS: no voice there")));
 }

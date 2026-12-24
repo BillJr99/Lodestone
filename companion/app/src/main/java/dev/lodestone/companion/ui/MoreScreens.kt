@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.lodestone.companion.data.Basemap
+import dev.lodestone.companion.data.allowThrough
 import dev.lodestone.companion.protocol.*
 import androidx.lifecycle.Lifecycle
 import dev.lodestone.companion.session.*
@@ -47,11 +48,14 @@ fun ChannelsScreen(channels: List<Channel>, radio: RadioState?, c: ConnectionUi,
         }
         OutlinedTextField(query, { query = it }, label = { Text("Find a channel") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
         val shown = channels.filter { query.isBlank() || it.name.contains(query, true) || Format.frequency(it.freq10Hz).contains(query) }
-        Text("${shown.size} of ${channels.size} channels. Tap one to tune slot ${"ABC"[radio?.activeSlot ?: 0]}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 6.dp))
+        // Null until the radio has told which slot is in use: a tap must not tune another one.
+        val slot = radio?.activeSlot?.takeIf { it in radio.slots.indices }
+        Text("${shown.size} of ${channels.size} channels." + (slot?.let { " Tap one to tune slot ${"ABC"[it]}." } ?: ""),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 6.dp))
         LazyColumn(Modifier.weight(1f)) {
             items(shown) { ch ->
-                val current = radio?.slots?.getOrNull(radio.activeSlot)?.channel == ch.number
-                Card(Modifier.fillMaxWidth().padding(vertical = 3.dp).clickable { a.tuneChannel(radio?.activeSlot ?: 0, ch.number) },
+                val current = slot != null && radio.slots[slot].channel == ch.number
+                Card(Modifier.fillMaxWidth().padding(vertical = 3.dp).clickable(enabled = slot != null) { slot?.let { a.tuneChannel(it, ch.number) } },
                     colors = CardDefaults.cardColors(containerColor = if (current) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("${ch.number + 1}", fontFamily = Mono, modifier = Modifier.width(36.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -311,7 +315,7 @@ private fun DigiSettings(actions: AppActions, session: Long) {
                 throw e
             } catch (e: Exception) {
                 problem = e.message
-                update(runCatching { actions.readDigi(session) }.getOrNull())
+                update(allowThrough { actions.readDigi(session) }.getOrNull())
             } finally {
                 busy = false
             }
@@ -567,6 +571,7 @@ fun MoreScreen(c: ConnectionUi, unread: Int, onOpen: (Route) -> Unit) {
             Route.Snapshot to "Snapshot and restore" to "Save the settings and channels before an update, diff after, restore on one tap",
             Route.SetupWizard to "Setup wizard" to "The radio's first-boot steps: a callsign and a region",
             Route.LocalZone to "Local zone" to "Channels nearest your phone's location, within 50 km",
+            Route.ShortwaveGuide to "Shortwave guide" to "The likely station on the radio's counter frequency: WWV/WWVH plus your CSV",
             Route.Radiosonde to "M10 radiosonde" to "Decode M10 radiosonde frames from audio (receive only)",
             Route.GpsPosition to "GPS position" to "Radio GPS status, coordinates, and nearest waypoint",
             Route.Waypoints to "Waypoints" to "Saved radio waypoints, distance, and bearing",
@@ -606,12 +611,12 @@ fun MoreScreen(c: ConnectionUi, unread: Int, onOpen: (Route) -> Unit) {
     }
 }
 
-enum class Route { Repeaters, Import, Connect, LiveView, CwPractice, Terminal, Rad950, Rad950Audio, Kiss, Backups, Firmware, Settings, Update, Compose, SstvSend, Report, Satellites, Outlook, Ft8, Airports, NetControl, ContactLog, Ics213, CounterTone, ChannelPacks, Snapshot, LocalZone, Radiosonde, EventLog, Diagnostics, About, KeyTest, Status, Pocsag, Acars, GpsPosition, Waypoints, Bench, HomeStatus, SetupWizard, RadioSettings }
+enum class Route { Repeaters, Import, Connect, LiveView, CwPractice, Terminal, Rad950, Rad950Audio, Kiss, Backups, Firmware, Settings, Update, Compose, SstvSend, Report, Satellites, Outlook, Ft8, Airports, NetControl, ContactLog, Ics213, CounterTone, ChannelPacks, Snapshot, LocalZone, Radiosonde, ShortwaveGuide, EventLog, Diagnostics, About, KeyTest, Status, Pocsag, Acars, GpsPosition, Waypoints, Bench, HomeStatus, SetupWizard, RadioSettings }
 
 /** Counter and tone readings are only available over Link. */
 internal fun autoRefreshesScreenLines(route: Route?, connection: ConnectionUi, state: Lifecycle.State): Boolean =
     state.isAtLeast(Lifecycle.State.STARTED) && connection.stage == Stage.Ready && when (route) {
         Route.LiveView, Route.Terminal -> true
-        Route.CounterTone -> connection.mode == LinkMode.Link
+        Route.CounterTone, Route.ShortwaveGuide -> connection.mode == LinkMode.Link
         else -> false
     }

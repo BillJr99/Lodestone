@@ -21,19 +21,33 @@ const SOURCES: [WpSrc; 4] = [WpSrc::Marked, WpSrc::Aprs, WpSrc::Link, WpSrc::Gri
 /// A satellite decoder's reason as a pack text (LINK-5, UPD-22): the same words the
 /// terminal shows, so an answer from the link reads them from the pack like every other refusal.
 pub(super) fn sat_txt(why: &str) -> crate::text::Txt {
-    match why {
-        "a satellite record is 152 bytes" => txt!("a satellite record is 152 bytes"),
-        "status: 0 active, 1 inactive, 2 unknown" => txt!("status: 0 active, 1 inactive, 2 unknown"),
-        "5 transponders at most" => txt!("5 transponders at most"),
-        "name: 1 to 16 printable characters" => txt!("name: 1 to 16 printable characters"),
-        "elements out of range" => txt!("elements out of range"),
-        "transponder kind: 0 voice, 1 APRS, 2 beacon" => txt!("transponder kind: 0 voice, 1 APRS, 2 beacon"),
-        "transponders: 144-148 and 430-440 MHz only (SAT-13)" => txt!("transponders: 144-148 and 430-440 MHz only (SAT-13)"),
-        "tones: 254.1 Hz at most" => txt!("tones: 254.1 Hz at most"),
-        "invalid phone pass" => txt!("invalid phone pass"),
-        "the satellite info is 16 bytes" => txt!("the satellite info is 16 bytes"),
-        "declination: -180.0 to 180.0 degrees" => txt!("declination: -180.0 to 180.0 degrees"),
-        _ => txt!("bad satellite data"),
+    // The decoder's reason is a `&str` in ferrite-core. Comparing a resident copy keeps that sentence out of
+    // this crate's literal strings; the answer itself is still the pack text.
+    let same = |s: crate::text::Resident| why == s.read().as_str();
+    if same(txtr!("a satellite record is 152 bytes")) {
+        txt!("a satellite record is 152 bytes")
+    } else if same(txtr!("status: 0 active, 1 inactive, 2 unknown")) {
+        txt!("status: 0 active, 1 inactive, 2 unknown")
+    } else if same(txtr!("5 transponders at most")) {
+        txt!("5 transponders at most")
+    } else if same(txtr!("name: 1 to 16 printable characters")) {
+        txt!("name: 1 to 16 printable characters")
+    } else if same(txtr!("elements out of range")) {
+        txt!("elements out of range")
+    } else if same(txtr!("transponder kind: 0 voice, 1 APRS, 2 beacon")) {
+        txt!("transponder kind: 0 voice, 1 APRS, 2 beacon")
+    } else if same(txtr!("transponders: 144-148 and 430-440 MHz only (SAT-13)")) {
+        txt!("transponders: 144-148 and 430-440 MHz only (SAT-13)")
+    } else if same(txtr!("tones: 254.1 Hz at most")) {
+        txt!("tones: 254.1 Hz at most")
+    } else if same(txtr!("invalid phone pass")) {
+        txt!("invalid phone pass")
+    } else if same(txtr!("the satellite info is 16 bytes")) {
+        txt!("the satellite info is 16 bytes")
+    } else if same(txtr!("declination: -180.0 to 180.0 degrees")) {
+        txt!("declination: -180.0 to 180.0 degrees")
+    } else {
+        txt!("bad satellite data")
     }
 }
 

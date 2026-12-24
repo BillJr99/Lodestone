@@ -252,6 +252,35 @@ class SettingsRecordsTest {
         assertEquals(3, g.fmSleep)
     }
 
+    @Test fun settingsTimeoutDecodesAtItsPersistOffset() {
+        val rec = ByteArray(400)
+        rec[399] = 10 // tx_timeout: 300 s
+        val g = GeneralSettings.parse(rec)
+        assertTrue(g.txTimeoutPresent)
+        assertEquals(10, g.txTimeout)
+        assertEquals("300 s", GeneralSettings.TX_TIMEOUTS[g.txTimeout - 1])
+        assertEquals((1..20).map { "${it * 30} s" }, GeneralSettings.TX_TIMEOUTS)
+        assertFalse(GeneralSettings.parse(ByteArray(399)).txTimeoutPresent)
+    }
+
+    @Test fun settingsTimeoutEditsKeepEveryOtherByte() {
+        val rec = ByteArray(400) { (it * 7 % 251 + 1).toByte() }
+        rec[71] = 1 // region
+        rec[74] = 14 // tz: UTC
+        rec[75] = 1 // clock
+        rec[77] = 0 // units
+        rec[78] = 0 // layout
+        rec[79] = 3 // theme
+        val edited = GeneralSettings.parse(rec).withTxTimeout(10)
+        for (i in rec.indices) {
+            if (i == 399) continue
+            assertEquals("byte $i moved", rec[i], edited.record[i])
+        }
+        assertEquals(10, edited.txTimeout)
+        assertEquals("300 s", GeneralSettings.TX_TIMEOUTS[edited.txTimeout - 1])
+        assertNull(edited.validate())
+    }
+
     @Test fun settingsFmEditsKeepEveryOtherByteAndUnknownValuesSurvive() {
         val rec = ByteArray(400) { (it * 7 % 251 + 1).toByte() }
         rec[71] = 1 // region

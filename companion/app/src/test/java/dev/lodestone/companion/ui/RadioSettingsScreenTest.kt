@@ -103,7 +103,7 @@ class RadioSettingsScreenTest {
             }
         }
         show(radio)
-        val buttons = listOf("Save watch and battery", "Save message sound", "Save APRS settings", "Save GPS and time", "Save display", "Save callsign", "Save system", "Save FM broadcast")
+        val buttons = listOf("Save watch and battery", "Save message sound", "Save APRS settings", "Save GPS and time", "Save display", "Save callsign", "Save timeout", "Save system", "Save FM broadcast")
         rule.onNodeWithText("Save display").performScrollTo().performClick()
         rule.waitForIdle()
         for (b in buttons) rule.onNodeWithText(b).assertIsNotEnabled()
