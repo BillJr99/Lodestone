@@ -212,6 +212,17 @@ class VtScreenTest {
     }
 
     @Test
+    fun inclusiveEraseAtRightEdgeDoesNotThrow() {
+        // Eighty printable bytes leave curCol == cols; ESC[1J and ESC[1K must not
+        // index cells[curRow][cols].
+        val s = VtScreen(80, 24)
+        s.feed("A".repeat(80).toByteArray(Charsets.US_ASCII))
+        s.feed(unescape("\\x1b[1J"))
+        s.feed(unescape("\\x1b[1K"))
+        assertEquals("", s.line(0))
+    }
+
+    @Test
     fun rowSpansTrimsTrailingUnreversedSpacesButKeepsReversedCells() {
         // Round 6 L1: non-reversed trailing spaces must not be padded out to cols,
         // while reverse-video cells (including trailing reversed spaces) are preserved.

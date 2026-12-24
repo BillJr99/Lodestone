@@ -38,7 +38,13 @@ fun RadioScreen(radio: RadioState?, c: ConnectionUi, a: AppActions, radioError: 
                 modifier = Modifier.padding(top = 12.dp))
             return@Column
         }
-        val s = radio.slots[radio.activeSlot]
+        val active = radio.activeSlot
+        val s = radio.slots.getOrNull(active)
+        if (s == null) {
+            Banner("The radio's active slot is not available.", modifier = Modifier.padding(top = 12.dp))
+            return@Column
+        }
+        val slotLetter = "ABC".getOrNull(active) ?: "?"
         var entry by remember { mutableStateOf(initialEntry) }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("${radio.batteryPercent}%  ${"%.1f".format(radio.batteryMv / 1000.0)} V", color = if (radio.batteryLow) Ink.Bad else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
@@ -48,7 +54,7 @@ fun RadioScreen(radio: RadioState?, c: ConnectionUi, a: AppActions, radioError: 
         }
         Card(Modifier.fillMaxWidth().padding(top = 8.dp).testTag("active-slot")) {
             Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Slot ${"ABC"[radio.activeSlot]}" + (if (s.name.isNotBlank()) "  ${s.name}" else "  VFO"), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                Text("Slot $slotLetter" + (if (s.name.isNotBlank()) "  ${s.name}" else "  VFO"), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 Text(if (entry.isNotEmpty()) entry.ifEmpty { "-" } + "_" else Format.frequency(s.freq10Hz), fontFamily = Mono, fontSize = 44.sp, fontWeight = FontWeight.Bold,
                     color = if (s.transmitting) Ink.Tx else MaterialTheme.colorScheme.onSurface, modifier = Modifier.testTag("big-frequency"))
                 Text("MHz   ${s.modeName}   ${s.powerName}" + (if (s.transmitting) "   TX" else if (s.open) "   RX" else ""), style = MaterialTheme.typography.bodyMedium)

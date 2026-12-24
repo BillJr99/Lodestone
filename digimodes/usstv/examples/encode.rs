@@ -40,7 +40,7 @@ fn ppm(path: &str) -> Img {
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let vis: u8 = a[1].parse().unwrap();
-    let mode = Mode::by_vis(vis).expect("a VIS code: 8, 44, 60, 99, 95");
+    let mode = Mode::by_vis(vis).expect("a VIS code: 8, 40, 44, 56, 60, 76, 93, 95, 99");
     let mut img = if a[2] == "bars" {
         let mut v = Vec::new();
         for y in 0..256 {

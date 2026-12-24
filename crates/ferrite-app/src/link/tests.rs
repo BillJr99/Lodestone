@@ -2846,3 +2846,27 @@ fn nearby_radio_lease_tokens_are_distinct_for_simultaneous_ports() {
     assert_ne!(nearby_token(0, crate::remote::BY_CABLE), 0);
     assert_ne!(nearby_token(0, crate::remote::BY_BT), 0);
 }
+
+/// LINK-5: every satellite wire decoder reason maps to the same pack text, so a
+/// reworded `wire.rs` message fails this test instead of silently falling back.
+#[test]
+fn satellite_wire_reasons_map_to_the_same_text() {
+    const WHY: [&str; 12] = [
+        "a satellite record is 152 bytes",
+        "status: 0 active, 1 inactive, 2 unknown",
+        "5 transponders at most",
+        "name: 1 to 16 printable characters",
+        "elements out of range",
+        "transponder kind: 0 voice, 1 APRS, 2 beacon",
+        "transponders: 144-148 and 430-440 MHz only (SAT-13)",
+        "tones: 254.1 Hz at most",
+        "invalid phone pass",
+        "the satellite info is 16 bytes",
+        "declination: -180.0 to 180.0 degrees",
+        "bad satellite data",
+    ];
+    for why in WHY {
+        let txt = super::lists::sat_txt(why);
+        assert_eq!(crate::text::load(txt).or(crate::term::cmd::NO_PACK), why.as_bytes(), "{why:?}");
+    }
+}
