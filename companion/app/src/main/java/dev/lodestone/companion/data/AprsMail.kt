@@ -2,27 +2,26 @@ package dev.lodestone.companion.data
 
 import dev.lodestone.companion.protocol.AprsMessage
 import dev.lodestone.companion.session.SendResult
+import java.security.SecureRandom
 
 /**
  * APRSLink (Winlink's WLNK-1 gateway) email exchange over ordinary APRS messages.
  *
  * The protocol is Winlink's own: see `docs/lodestone/APRSLINK.md`. Compose is `SP to subject`,
- * then one body line per APRS message, then `/EX`. Each line waits for the gateway's ack before
- * the next goes out; a reject, or no ack after [retries] attempts, stops the exchange and says
- * which line failed. Nothing is resent from the start.
+ * then one body line per APRS message, then `/EX`. Each line waits for the ack of that line
+ * before the next goes out; a reject, or no ack after [retries] attempts, stops the exchange and
+ * says which line failed. Nothing is resent from the start, and [cancel] stops it at once.
  *
  * Everything here is transport agnostic so it can be tested against a scripted gateway:
- * [send] is the only thing that touches the radio (the existing APRS transmit path), and
- * [receive] is what feeds the exchange from the inbound message list.
+ * [AprsMailGateway.send] is the only thing that touches the radio (the existing APRS transmit
+ * path), and [AprsMailGateway.inbound] is what feeds the exchange from the inbound list.
  */
 class AprsMail(
     private val gateway: AprsMailGateway,
     /** Typed for each exchange; never stored, logged or sent as text on its own. */
     private val password: String = "",
-    /** Tries after the first while no ack comes. Defaults to the radio's [RETRIES]. */
+    /** Tries after the first while no ack comes. Defaults to the radio's own schedule. */
     private val retries: Int = RETRIES,
-    /** How long a line waits for its ack before the next try. */
-    private val ackTimeoutMs: Long = 4_000,
 ) {
     /** The destination of the compose in progress, as the user typed it. */
     var to: String = ""
@@ -42,37 +41,45 @@ class AprsMail(
     var failure: String? = null
         private set
 
-    /** True while a line has gone out and its ack has not come back. */
-    fun hasPendingLine(): Boolean = pendingLine != null
-
-    private var pendingLine: String? = null
-    private var challenge: String = ""
-
     // ---- compose --------------------------------------------------------------------------
 
-    /** Opens the compose with `SP <to> <subject>`; returns false when the radio refused it. */
+    /**
+     * Opens the compose with `SP <to> <subject>`. Returns false, and sends nothing, when the
+     * address or the SP line does not fit one APRS message.
+     */
     suspend fun begin(to: String, subject: String): Boolean {
         this.to = to.trim()
         this.subject = subject.trim()
         lines.clear()
         complete = false
         failure = null
-        return sendCommand("SP ${addressee(this.to)} ${this.subject}").let { ok ->
-            if (!ok) false else true
+        val sp = "SP ${addressee(this.to)} ${this.subject}"
+        if (sp.length > MAX_CHARS) {
+            return stop("The address and subject make an SP line of ${sp.length} characters; " +
+                "an APRS message holds $MAX_CHARS, so take off ${sp.length - MAX_CHARS}.")
         }
+        return sendCommand(sp)
     }
 
     /**
-     * Queues one body line. It is held until the previous line's ack arrives, split into
-     * [maxChars]-character messages, and sent one at a time. Returns false when the exchange
-     * stopped instead.
+     * Sends one body line: split into [MAX_CHARS]-character messages, then one at a time, each
+     * held until its ack. Returns false when the exchange stopped instead. A line that would end
+     * or replay the mail ("/EX", "P", another command) is refused before anything goes out.
      */
     suspend fun sendLine(line: String): Boolean {
-        awaitAck()
         if (stopped()) return false
-        val chunks = wrap(line)
+        line.trim().let { t ->
+            if (t == "/EX" || t == "P" || t.startsWith("SP") || t.startsWith("SMS")) {
+                return stop("That line would end or restart the mail rather than be part of it: \"$line\".")
+            }
+        }
+        for (chunk in wrap(line)) {
+            if (chunk == "/EX" || chunk == "P" || chunk.startsWith("SP") || chunk.startsWith("SMS")) {
+                return stop("A piece of that line would be read as \"$chunk\", which ends or restarts the mail; shorten the line.")
+            }
+        }
         lines += line
-        for (chunk in chunks) {
+        for (chunk in wrap(line)) {
             if (!deliver(chunk)) return false
         }
         return true
@@ -80,29 +87,31 @@ class AprsMail(
 
     /** Finishes the compose with `/EX`, which sends it. */
     suspend fun finish(): Boolean {
-        awaitAck()
         if (stopped()) return false
-        return deliver("/EX").also { if (it) complete = true }
+        val ok = deliver("/EX")
+        if (ok) complete = true
+        return ok
     }
 
-    /** Stops the exchange: what went out stays out, nothing further is sent. */
-    fun cancel() {
-        pendingLine = null
+    /**
+     * Stops the exchange now. The line already being tried is asked to stop at the radio, so the
+     * transmitter does not keep going after Cancel, and nothing further is sent from here.
+     */
+    suspend fun cancel() {
+        val inFlight = pendingText
+        if (inFlight != null) gateway.stop(gateway.callsign, inFlight)
+        pendingText = null
         stop("cancelled")
     }
 
     // ---- inbox ----------------------------------------------------------------------------
 
     /**
-     * The replies the gateway has sent, newest first, deduped by peer, number and text within
-     * [dedupSeconds]. A reply without a number keeps its raw text in [AprsMailReply.raw].
+     * This exchange's replies from the last `L`, newest first, deduped by peer, number and text
+     * within [dedupSeconds]. Unnumbered reply text keeps its raw form in [AprsMailReply.raw].
      */
     fun list(dedupSeconds: Long = DEDUP_SECONDS): List<AprsMailReply> =
-        gateway.inbound
-            .filter { it.peer == gateway.callsign || gateway.callsign.isEmpty() }
-            .let { AprsMessages.dedup(it.map { m -> AprsListMessage(m) }, dedupSeconds) }
-            .map { AprsMailReply(number = replyNumber(it.message.text), raw = it.message.text) }
-            .sortedBy { it.number.toIntOrNull() ?: Int.MAX_VALUE }
+        inbox().map { AprsMailReply(number = replyNumber(it.text), raw = it.text) }
 
     /** The body of reply number [number], or null when there is none. */
     fun read(number: Int): String? = list().firstOrNull { it.number == number.toString() }?.raw
@@ -110,89 +119,130 @@ class AprsMail(
     /** Every inbound message the exchange has seen, as it came. */
     fun received(): List<AprsMessage> = gateway.inbound.toList()
 
+    /**
+     * Marks what the last `L` answered: only those replies belong to this exchange, so a reply
+     * that arrived earlier is not read as one of this batch.
+     */
+    fun markListed(messages: List<AprsMessage>) {
+        listed = messages.map { it.peer to it.text }.toSet()
+    }
+
+    private var listed: Set<Pair<String, String>> = emptySet()
+
+    private fun inbox(): List<AprsMessage> {
+        val fromGateway = gateway.inbound.filter { it.peer == gateway.callsign || gateway.callsign.isEmpty() }
+        val kept = if (listed.isEmpty()) fromGateway else fromGateway.filter { (it.peer to it.text) in listed }
+        return AprsMessages.dedup(kept.map { AprsListMessage(it) }, DEDUP_SECONDS)
+    }
+
     // ---- login ----------------------------------------------------------------------------
 
     /**
-     * Runs the documented login challenge. Sends any characters, reads the three-digit
-     * challenge, and answers RESP with the three positioned characters plus three of ours.
-     * Returns false when the gateway did not answer; the password never leaves this call.
+     * Runs the documented login challenge. Sends any characters, waits for the reply that is
+     * exactly three digits, and answers RESP with the three positioned characters plus three more
+     * drawn at random, all six in random order, as the page allows. The password never leaves
+     * this call: it is not stored, logged or sent on its own.
      */
     suspend fun login(): Boolean {
-        if (password.isEmpty()) { stop("no password entered"); return false }
+        if (password.isEmpty()) return stop("no password entered")
         when (gateway.send(gateway.callsign, LOGIN_PROMPT)) {
-            is SendResult.Failed -> { stop("login could not start"); return false }
+            is SendResult.Failed -> return stop("login could not start")
             is SendResult.Queued -> Unit
         }
-        val reply = awaitReply() ?: run { stop("login: no acknowledgement"); return false }
-        val digits = reply.filter { it.isDigit() }
-        if (digits.length != 3) { stop("login: the challenge was not three digits"); return false }
-        challenge = digits
-        val positions = digits.map { it - '0' }
-        val picked = buildString {
-            for (p in positions) if (p in 1..password.length) append(password[p - 1])
+        // The challenge is the reply that is exactly three digits; an ack that comes first is
+        // not it, and the wait has a limit.
+        var reply: String? = null
+        repeat(CHALLENGE_TRIES) {
+            val next = awaitReply() ?: return@repeat
+            if (next.trim().length == 3 && next.trim().all { it.isDigit() }) { reply = next.trim(); return@repeat }
         }
-        val filler = "Qz5"
-        // RESP must itself be acknowledged, or a lost ack would look like a login.
-        val ok = deliver("RESP $picked$filler")
+        val digits = reply ?: return stop("login: no three-digit challenge")
+        if (digits.any { it - '0' !in 1..password.length }) {
+            return stop("login: the challenge asks for a character past the end of the password")
+        }
+        val picked = digits.map { password[it - '0' - 1] }.joinToString("")
+        val resp = shuffle(picked + filler())
+        val ok = deliver("RESP $resp")
         if (ok) failure = null
         return ok
     }
 
     // ---- the wire -------------------------------------------------------------------------
 
+    /**
+     * Sends [text] and waits for the ack of that line. Text that is not an ack or a reject (a
+     * help reply, a beacon, the late ack of an earlier try) does not end the wait: it goes to the
+     * inbox and the wait goes on. Retries use the radio's own schedule, and stop at once when the
+     * exchange is cancelled.
+     */
     private suspend fun deliver(text: String): Boolean {
-        val target = "line ${lines.size + 1}"   // the line being sent is not yet in [lines]
-        pendingLine = text
-        when (val r = gateway.send(gateway.callsign, text)) {
-            is SendResult.Failed -> { pendingLine = null; return stop("$target was refused: ${r.reason}") }
-            is SendResult.Queued -> Unit
-        }
-        val first = awaitReply()
-        if (first != null) {
-            pendingLine = null
-            if (isReject(first)) { stop("${lines.size}: rejected: $first"); return false }
-            return true
-        }
-        for (tryNo in 2..retries + 1) {
+        val target = "line ${lines.size}"
+        val id = gateway.number()
+        pendingText = text
+        for (attempt in 1..retries + 1) {
+            if (stopped()) { pendingText = null; return false }
             when (val r = gateway.send(gateway.callsign, text)) {
-                is SendResult.Failed -> { pendingLine = null; return stop("$target was refused: ${r.reason}") }
-                is SendResult.Queued -> {
-                val again = awaitReply()
-                if (again != null) {
-                    pendingLine = null
-                    if (isReject(again)) { stop("${lines.size}: rejected: $again"); return false }
-                    return true
-                }
+                is SendResult.Failed -> { pendingText = null; return stop("$target was refused: ${r.reason}") }
+                is SendResult.Queued -> Unit
             }
+            when (val outcome = waitForAck(id, target)) {
+                is AckOutcome.Acked -> { pendingText = null; return true }
+                is AckOutcome.Rejected -> { pendingText = null; return stop(outcome.reason) }
+                is AckOutcome.GiveUp -> { pendingText = null; return stop(outcome.reason) }
+                is AckOutcome.Retry -> if (attempt <= retries) continue
             }
+            if (attempt > retries) break
         }
-        pendingLine = null
+        pendingText = null
         return stop("$target got no acknowledgement after ${retries + 1} attempts")
     }
 
-    /** Sends one command line, treating an ack as success. */
-    /**
-     * Sends one command and waits for its acknowledgement. A reply that refuses the command is not
-     * an acknowledgement, so it stops the exchange and says what was refused.
-     */
+    /** Sends one command and waits for its own ack. */
     private suspend fun sendCommand(text: String): Boolean {
+        val id = gateway.number()
         when (gateway.send(gateway.callsign, text)) {
             is SendResult.Failed -> return stop("$text was refused")
             is SendResult.Queued -> Unit
         }
-        val reply = awaitReply()
-        if (reply == null) return stop("$text got no acknowledgement")
-        if (isReject(reply)) return stop("$text was rejected: $reply")
-        return true
+        return when (val outcome = waitForAck(id, text)) {
+            is AckOutcome.Acked -> true
+            is AckOutcome.Rejected -> stop(outcome.reason)
+            is AckOutcome.GiveUp -> stop(outcome.reason)
+            is AckOutcome.Retry -> stop("$text got no acknowledgement")
+        }
     }
 
-    private suspend fun awaitAck() {
-        if (pendingLine == null) return
-        awaitReply()
-        pendingLine = null
+    /** What waiting for an ack found. */
+    private sealed interface AckOutcome {
+        data object Acked : AckOutcome
+        data class Rejected(val reason: String) : AckOutcome
+        data object Retry : AckOutcome
+        data class GiveUp(val reason: String) : AckOutcome
     }
 
-    private suspend fun awaitReply(): String? = gateway.nextInbound(ackTimeoutMs)
+    /**
+     * Waits up to [ACK_TIMEOUT_MS] for a reply that acknowledges [id]: "ackNN" or "rejNN" carrying
+     * that number, which is the grammar `uaprs::parse` accepts. Anything else is kept for the
+     * inbox and the wait continues; the whole wait gives up at the timeout.
+     */
+    private suspend fun waitForAck(id: String, what: String): AckOutcome {
+        var waited = 0L
+        while (waited < ACK_TIMEOUT_MS) {
+            if (stopped()) return AckOutcome.GiveUp("cancelled")
+            val left = ACK_TIMEOUT_MS - waited
+            val reply = gateway.nextInbound(left) ?: break
+            waited += left
+            val tag = reply.trim().uppercase()
+            when {
+                tag == "ACK$id" || tag.startsWith("ACK$id}") -> return AckOutcome.Acked
+                tag == "REJ$id" || tag.startsWith("REJ$id}") -> return AckOutcome.Rejected("$what was rejected")
+                else -> gateway.unread(reply)      // not ours: the inbox keeps it, the wait goes on
+            }
+        }
+        return AckOutcome.Retry
+    }
+
+    private suspend fun awaitReply(): String? = gateway.nextInbound(ACK_TIMEOUT_MS)
 
     private fun stop(why: String): Boolean {
         if (failure == null) failure = why
@@ -201,6 +251,8 @@ class AprsMail(
 
     private fun stopped() = failure != null
 
+    private var pendingText: String? = null
+
     companion object {
         /** One APRS message holds at most this many characters (LINK-44, and the radio's own limit). */
         const val MAX_CHARS = 67
@@ -208,8 +260,22 @@ class AprsMail(
         /** APRS-32's plain-message window, reused from [AprsMessages]. */
         const val DEDUP_SECONDS = 30L
 
-        /** Matches the radio's default: 4 tries after the first. */
+        /**
+         * Tries after the first, matching the radio's own schedule (`crates/ferrite-app/src/aprs.rs`
+         * `RETRIES_DEFAULT`, five tries in all). The waits between them are the radio's
+         * `RETRY_S` (30, 60, 120, 240 seconds).
+         */
         const val RETRIES = 4
+
+        /**
+         * How long one line waits for its ack before the next try. The radio's own schedule waits
+         * 30 s after the first try, so this is the same floor; a reply through an iGate and the
+         * internet has that long.
+         */
+        const val ACK_TIMEOUT_MS = 30_000L
+
+        /** How many replies login() looks at for the three-digit challenge. */
+        const val CHALLENGE_TRIES = 8
 
         private const val LOGIN_PROMPT = "any characters"
 
@@ -220,14 +286,9 @@ class AprsMail(
         internal fun addressee(to: String): String =
             if (to.contains('@')) to.trim() else to.trim().uppercase()
 
-        /** A gateway reply that refuses the line instead of acknowledging it. */
-        internal fun isReject(reply: String): Boolean =
-            reply.trim().uppercase().startsWith("REJ") ||
-                reply.trim().uppercase().startsWith("ERR")
-
         /**
-         * Splits [line] into messages of at most [maxChars] characters, cutting on spaces
-         * where it can and mid-word only when a single word does not fit.
+         * Splits [line] into messages of at most [maxChars] characters, cutting on spaces where it
+         * can and mid-word only when a single word does not fit.
          */
         internal fun wrap(line: String, maxChars: Int = MAX_CHARS): List<String> {
             require(maxChars > 0)
@@ -245,6 +306,18 @@ class AprsMail(
             out += cur
             return out.ifEmpty { listOf("") }
         }
+
+        private val random = SecureRandom()
+
+        /** Three filler characters, drawn fresh for every login. */
+        internal fun filler(): String = buildString {
+            repeat(3) { append(ALPHABET[random.nextInt(ALPHABET.length)]) }
+        }
+
+        /** The six RESP characters in a random order, so the password ones are not grouped. */
+        internal fun shuffle(six: String): String = six.toList().shuffled(random).joinToString("")
+
+        private const val ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
     }
 }
 
@@ -266,18 +339,27 @@ interface AprsMailGateway {
     /** The service callsign, WLNK-1. */
     val callsign: String
 
-    /** The three-digit login challenge the last exchange saw, for tests and the screen. */
-    val challenge: String
-    get() = ""
-
     /** Every inbound message heard so far, newest first. */
     val inbound: List<AprsMessage>
+
+    /**
+     * The number the next outgoing message carries. The radio numbers its own messages
+     * (`crates/ferrite-app/src/aprs_live.rs` `next_id`), and the ack names that number, so this is
+     * the one the exchange matches against.
+     */
+    fun number(): String
 
     /** Queues a reply the gateway will hand over on the next [nextInbound]. */
     fun queue(message: AprsMessage)
 
+    /** Puts text back as an inbound message, for a reply that was not ours. */
+    fun unread(text: String)
+
     /** The next inbound message from the gateway, or null after [timeoutMs]. */
     suspend fun nextInbound(timeoutMs: Long): String?
+
+    /** Asks the radio to stop trying the message with this text (the link's MSG_STOP). */
+    suspend fun stop(to: String, text: String)
 
     /** Sends one APRS message through the existing transmit path. */
     suspend fun send(to: String, text: String): SendResult
