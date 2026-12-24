@@ -122,7 +122,7 @@ class BleTransport(context: Context) : RadioTransport {
         _state.value = TransportState(Phase.Connecting, found.values.toList(), target)
         val r = CompletableDeferred<Boolean>().also { ready = it }
         gatt = device.connectGatt(app, false, callback, BluetoothDevice.TRANSPORT_LE)
-        val ok = allowThrough { withTimeout(15_000) { r.await() } } ?: false
+        val ok = allowThrough { withTimeout(15_000) { r.await() } }.getOrDefault(false)
         if (ok) _state.value = TransportState(Phase.Connected, emptyList(), target)
         else { disconnect(); _state.value = TransportState(Phase.Failed, emptyList(), null, "Connected, but the radio's Bluetooth bridge (service FFE0) did not answer.") }
     }
@@ -149,7 +149,7 @@ class BleTransport(context: Context) : RadioTransport {
         val done = CompletableDeferred<Unit>().also { writeDone = it }
         if (Build.VERSION.SDK_INT >= 33) g.writeCharacteristic(c, payload, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
         else { c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT; c.value = payload; @Suppress("DEPRECATION") g.writeCharacteristic(c) }
-        return allowThrough { withTimeout(1_500) { done.await() } } != null
+        return allowThrough { withTimeout(1_500) { done.await() } }.isSuccess
     }
 
     override fun disconnect() {

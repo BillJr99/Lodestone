@@ -1396,10 +1396,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         override fun readLog(onResult: (Result<List<LogRecord>>) -> Unit) {
             viewModelScope.launch {
                 // A cancellation here means the caller left, so the read stops and no result
-                // is delivered. Any other failure is still a result.
-                val records = allowThrough { cur().readLog() }
-                onResult(records?.let { Result.success(it) }
-                    ?: Result.failure(IllegalStateException("the log read failed")))
+                // is delivered. Any other failure is delivered with its own message.
+                onResult(allowThrough { cur().readLog() })
             }
         }
     }
