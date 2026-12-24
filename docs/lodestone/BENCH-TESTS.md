@@ -109,7 +109,7 @@ Verifies BCR-6.1 (upstream `ebb3d1bd` #679 and `a580dc9f` HF-19). Receive only: 
 2. Press \* once on slot A (HOME-15: muted). The station stops. With slot B active, open the speaker with a signal on B (or press keys with key beeps on): only B is heard, never A's station underneath it.
 3. Press \* again within a second (HOME-15.1: \* \* turns the slot off). Slot A's card shows off. On the cable terminal run `ui radio` and read the receive lines: no FM broadcast receiver is on, where the release before this one left the SI4732 running for the off slot.
 4. Press \* a third time to put slot A on. The broadcast plays again from the same station.
-5. With slot B active, tune it to an HF frequency in the 10 m band and enter HF mode in AM there: the signal is audible at once, with no key and no dead air while the chip starts.
+5. With slot B active and a known AM signal present, tune to 7.200 MHz (40 m) and enter HF mode in AM. Below 18 MHz the radio uses the SI4732 for AM. You should hear the signal immediately without pressing another key.
 
 Pass: every step as written. A muted broadcast slot heard under another slot's audio, an off slot still showing an FM receiver in `ui radio`, a broadcast that does not come back with \*, or silent HF AM is a fail; note the step and save the `ui radio` output.
 
