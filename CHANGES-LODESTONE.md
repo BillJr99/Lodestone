@@ -231,3 +231,11 @@ Changes made in Lodestone on top of Ferrite v0.9.8 (54a1c62). Newest last.
   `crates/ferrite-app/src/screens/activity.rs`. The first-frame test in
   `crates/ferrite-app/src/screens/cov/hf.rs` now explains the distinction
   between verifying a stored patch and loading it into the receiver.
+- Fixed the Lodestone CHIRP memory-file driver against the pinned CHIRP API: edits keep
+  every other `ch` line byte for byte (including quoted names and CRLF endings), a new
+  channel is written once, an erased channel's line is dropped, DCS codes round-trip as
+  their decimal digits in both polarities, `get_features().validate_memory()` passes for
+  every fixture memory, receive-only airband channels can be edited by receive range,
+  HF modes follow `channel_mode_ok` (USB/LSB/CW below 30 MHz, FM/NFM from 18 MHz), blank
+  lines no longer break a file, and `sync_in`/`sync_out` sit on the radio. The module is
+  MIT like the rest of the tools; `tools/loadch.py --dry-run` accepts the dump's `end`.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 """CHIRP driver for a Lodestone RT-950 memory file (file only).
 
 The file is the text ``tools/loadch.py`` uploads: ``zone`` and ``ch`` lines with
@@ -14,10 +14,11 @@ must be simplex, and a transmit outside 64-1000 MHz is refused. Those checks
 are imported from ``tools/lodestone/chirp-convert.py`` so there is one rule
 set, not a second copy here.
 
-Licence note: this driver imports CHIRP, which is GPL-3.0-or-later, and is
-distributed under the same licence. No CHIRP, Ferrite or RADTEL driver code is
-copied; the format facts come from this repository's ``src/chans.h``,
-``crates/ferrite-app/src/chan.rs``, ``term/cmd.rs`` and ``loadch.py``.
+Licence note: this module is MIT, like the rest of this repository's tools. It
+imports CHIRP (GPL-3.0-or-later) at run time, which is allowed for a separate
+tool; no CHIRP, Ferrite or RADTEL driver code is copied. The format facts come
+from this repository's ``src/chans.h``, ``crates/ferrite-app/src/chan.rs``,
+``term/cmd.rs`` and ``loadch.py``.
 """
 
 import os
@@ -48,6 +49,9 @@ CHANNEL_KEYS = {
 }
 MODES = ["FM", "NFM", "AM", "USB", "LSB", "CW", "WFM", "NAM"]
 POWERS = ["low", "mid", "high"]
+# crates/ferrite-app/src/screens/hf.rs:60 and chan.rs:16, freq.rs:32: the radio's own receive range.
+SSB_TOP = 3_000_000
+RX_RANGES = ((15_000, 6_400_000), (1_800_000, 63_000_000), (75_600_000, 130_000_000))
 DCS_RE = re.compile(r"^D([0-7]{1,3})([NI])$")
 
 
@@ -55,13 +59,14 @@ class LodestoneError(Exception):
     pass
 
 
-def _word(tok):
-    return tok
-
-
 def _freq_mhz(text):
     """A MHz word to integer 10 Hz units, or None (the converter's exact rule)."""
     return cc.freq10(text) if cc else None
+
+
+def _rx_ok(f10):
+    """Whether the radio receives a channel frequency (chan.rs rx_ok, freq.rs RX_RANGES)."""
+    return f10 is not None and any(lo <= f10 <= hi for lo, hi in RX_RANGES)
 
 
 def _tone_word_to_hz(word):
@@ -71,26 +76,19 @@ def _tone_word_to_hz(word):
         return None
     m = DCS_RE.match(w)
     if m:
-        return ("dtcs", int(m.group(1), 8), m.group(2) == "I")
+        # CHIRP's number is the three digits themselves (D023N is 23, not octal 19).
+        return ("dtcs", int(m.group(1)), m.group(2) == "I")
     try:
         return ("tone", float(w), False)
     except ValueError:
         return None
 
 
-def _tone_to_word(kind, value, inverted=False):
-    if kind is None:
-        return "off"
-    if kind == "dtcs":
-        return "D%03d%s" % (value, "I" if inverted else "N")
-    return ("%.1f" % value)
-
-
 class _Channel:
     def __init__(self, number, items, raw=True):
         self.number = number          # 0-based
         self.items = items            # ordered tokens after 'ch <n>'
-        self.raw = raw                # False: parsed; None: staged new
+        self.raw = raw                # True: file line; False: parsed; None: staged new
 
 
 class _Zone:
@@ -123,6 +121,9 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
         self._channels = {}
         self._zones = {}
         self._zone_of = {}
+        self._touched = set()
+        self._removed = set()
+        self._eol = "\n"
         self._dirty = False
         if isinstance(pipe, (str, bytes)) or hasattr(pipe, "read"):
             self.load(pipe)
@@ -145,11 +146,11 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
         self._filename = filename
 
     def _load_text(self, text):
-        raw_lines = text.splitlines()
+        raw_lines = text.splitlines(keepends=True)
         if not raw_lines:
             raise errors.RadioError("the file is empty")
         seen_kind = False
-        version_ok = True
+        last_content = max((i for i, l in enumerate(raw_lines, 1) if l.strip()), default=0)
         for i, line in enumerate(raw_lines, 1):
             s = line.strip()
             if not s:
@@ -168,7 +169,7 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
                     "line %d: %r is not a Lodestone memory-file line" %
                     (i, s[:30]))
             if kind == "end":
-                if i != len([x for x in raw_lines if x.strip()]):
+                if i != last_content:
                     raise errors.RadioError(
                         "line %d: 'end' is followed by more lines" % i)
                 break
@@ -183,9 +184,12 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
 
         self._text = text
         self._lines = raw_lines
+        self._eol = "\r\n" if "\r\n" in text else "\n"
         self._channels = {}
         self._zones = {}
         self._zone_of = {}
+        self._touched = set()
+        self._removed = set()
         self._dirty = False
         for idx, line in enumerate(raw_lines):
             s = line.strip()
@@ -231,22 +235,26 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
         if not self._dirty and self._text:
             return self._text
         out = []
-        for idx, line in enumerate(self._lines):
-            s = line.strip()
+        for raw in self._lines:
+            s = raw.strip()
+            ending = raw[len(s):] if s else ""
             if s and not s.startswith("#"):
                 toks = shlex.split(s)
-                if toks and toks[0].lower() == "ch" and \
-                        toks[1].isdigit() and int(toks[1]) - 1 in self._channels:
-                    ch = self._channels[int(toks[1]) - 1]
-                    items = self._sync_zone(ch.items,
-                                           self._zone_of.get(ch.number))
-                    out.append("ch %d %s" % (ch.number + 1,
-                                             " ".join(items)))
-                    continue
-
-            out.append(line)
+                if toks and toks[0].lower() == "ch" and len(toks) > 1 and \
+                        toks[1].isdigit():
+                    number = int(toks[1]) - 1
+                    if number in self._removed:
+                        continue
+                    ch = self._channels.get(number)
+                    if ch is not None and number in self._touched:
+                        items = self._sync_zone(ch.items,
+                                               self._zone_of.get(number))
+                        out.append("ch %d %s%s" % (number + 1,
+                                                  " ".join(items), ending))
+                        continue
+            out.append(raw)
         new_channels = [c for n, c in sorted(self._channels.items())
-                        if c.raw is None]
+                        if c.raw is None and n not in self._removed]
         # Channels created this session are appended before 'end'.
         if new_channels:
             while out and out[-1].strip() == "":
@@ -254,12 +262,9 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
             end_at = next((i for i, l in enumerate(out)
                            if l.strip().lower() == "end"), len(out))
             for c in new_channels:
-                out.insert(end_at, "ch %d %s" % (c.number + 1,
-                                                 " ".join(c.items)))
-        text = "\n".join(out)
-        if text and not text.endswith("\n"):
-            text += "\n"
-        return text
+                out.insert(end_at, "ch %d %s%s" % (c.number + 1,
+                                                   " ".join(c.items), self._eol))
+        return "".join(out)
 
     # ---- features -------------------------------------------------------
 
@@ -274,10 +279,10 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
         rf.valid_modes = MODES
         rf.has_offset = True
         rf.valid_duplexes = ["", "+", "-", "split", "off"]
-        rf.has_tone = True
         rf.has_cross = True
         rf.has_ctone = True
         rf.has_rx_dtcs = True
+        rf.has_dtcs = True
         rf.valid_tmodes = ["", "Tone", "TSQL", "DTCS", "Cross"]
         rf.valid_cross_modes = [
             "Tone->Tone", "Tone->DTCS", "DTCS->Tone", "DTCS->DTCS",
@@ -292,7 +297,9 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
             chirp_common.PowerLevel("Mid"),
             chirp_common.PowerLevel("High"),
         ]
-        rf.valid_bands = list(cc.US_BANDS)
+        # CHIRP's valid_bands are hertz and describe what the radio receives (not only the
+        # amateur bands the upload rules use), so an airband receive channel validates too.
+        rf.valid_bands = [(lo * 10, hi * 10) for lo, hi in RX_RANGES]
         rf.valid_skips = ["", "S", "P"]
         rf.memory_bounds = (0, 3999)
         rf.can_delete = True
@@ -395,6 +402,23 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
                 mem.tmode = "TSQL"
                 mem.ctone = rx[1]
             return
+        # A tone in one direction only is Tone (transmit) or TSQL (receive), never Cross.
+        if tx and not rx:
+            if tx[0] == "dtcs":
+                mem.tmode = "DTCS"
+                mem.dtcs = tx[1]
+            else:
+                mem.tmode = "Tone"
+                mem.rtone = tx[1]
+            return
+        if rx and not tx:
+            if rx[0] == "dtcs":
+                mem.tmode = "DTCS"
+                mem.dtcs = rx[1]
+            else:
+                mem.tmode = "TSQL"
+                mem.ctone = rx[1]
+            return
         mem.tmode = "Cross"
         left = "DTCS" if tx and tx[0] == "dtcs" else (
             "Tone" if tx else "")
@@ -437,7 +461,7 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
             row["cToneFreq"] = "%.1f" % (mem.ctone or 0)
         elif mem.tmode == "DTCS":
             row["Tone"] = "DTCS"
-            row["DtcsCode"] = "%03o" % (mem.dtcs or 0)
+            row["DtcsCode"] = "%03d" % (mem.dtcs or 0)
             row["DtcsPolarity"] = mem.dtcs_polarity
         elif mem.tmode == "Cross":
             row["Tone"] = "Cross"
@@ -447,9 +471,9 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
             if mem.ctone:
                 row["cToneFreq"] = "%.1f" % mem.ctone
             if mem.dtcs:
-                row["DtcsCode"] = "%03o" % mem.dtcs
+                row["DtcsCode"] = "%03d" % mem.dtcs
             if mem.rx_dtcs:
-                row["RxDtcsCode"] = "%03o" % mem.rx_dtcs
+                row["RxDtcsCode"] = "%03d" % mem.rx_dtcs
             row["DtcsPolarity"] = mem.dtcs_polarity
         return row
 
@@ -462,18 +486,12 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
         if row is None:
             raise errors.InvalidValueError("channel %d has no receive "
                                             "frequency" % (mem.number + 1))
-        # Convert the row through the same rule helper the converter uses, but
-        # allow the file's AM modes: reuse its frequency/tone helpers directly.
         name, name_orig = cc.clean_name(mem.name)
         rx = cc.freq10(_hz_mhz(mem.freq))
         duplex = mem.duplex
-        offset = 0
         tx = rx
         split = False
-        if duplex == "off":
-            rx_only = True
-        else:
-            rx_only = False
+        rx_only = duplex == "off"
         if duplex == "split":
             tx = int(mem.offset) // 10
             split = True
@@ -486,39 +504,50 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
         else:
             raise errors.InvalidValueError(
                 "duplex %r is not one this file writes" % duplex)
-        brx = cc.band_of(rx)
-        btx = cc.band_of(tx)
-        if rx is None or brx is None or btx is None or brx != btx:
+        if rx is None or not _rx_ok(rx):
             raise errors.InvalidValueError(
-                "receive or transmit frequency outside the same US amateur "
-                "band")
+                "receive frequency %s is outside the radio's receiving range"
+                % _hz_mhz(mem.freq))
+        # A receive-only channel never widens transmit: only its receive range is checked.
+        if not rx_only:
+            brx = cc.band_of(rx)
+            btx = cc.band_of(tx)
+            if brx is None or btx is None or brx != btx:
+                raise errors.InvalidValueError(
+                    "receive or transmit frequency outside the same US amateur "
+                    "band")
         mode = (mem.mode or "").upper()
         if mode not in MODES:
             raise errors.InvalidValueError(
                 "mode %r is not one this file writes" % mem.mode)
-        if not rx_only and any(lo <= tx < hi for lo, hi in cc.CW_ONLY):
+        if rx < cc.HF_TOP:
+            # crates/ferrite-app/src/screens/hf.rs:398 channel_mode_ok: AM anywhere,
+            # USB/LSB/CW below 30 MHz, FM/NFM from 18 MHz; every HF channel is simplex.
+            ok = (mode == "AM" or
+                  mode in ("USB", "LSB", "CW") and rx < SSB_TOP or
+                  mode in ("FM", "NFM") and rx >= cc.FM_LO)
+            if not ok:
+                raise errors.InvalidValueError(
+                    "mode %r is not accepted on an HF channel at %s" %
+                    (mem.mode, _hz_mhz(mem.freq)))
+            if tx != rx:
+                raise errors.InvalidValueError(
+                    "HF channels must be simplex below 64 MHz")
+        elif not rx_only and any(lo <= tx < hi for lo, hi in cc.CW_ONLY):
             raise errors.InvalidValueError(
                 "transmit frequency in a CW-only sub-band: no FM privilege "
                 "there")
-        if rx < cc.HF_TOP:
-            if rx < cc.FM_LO:
-                raise errors.InvalidValueError(
-                    "FM below 18 MHz: the radio refuses FM there")
-            if mode == "AM" and tx != rx:
-                raise errors.InvalidValueError(
-                    "HF channels must be simplex below 64 MHz")
-            if tx != rx and mode in ("FM", "NFM"):
-                raise errors.InvalidValueError(
-                    "HF channels must be simplex below 64 MHz")
-        elif (split or tx != rx) and not cc.TX_LO <= tx < cc.TX_HI:
+        if (not rx_only and (split or tx != rx)) and \
+                not cc.TX_LO <= tx < cc.TX_HI:
             raise errors.InvalidValueError(
                 "transmit frequency outside 64-1000 MHz: the radio refuses it")
         t = cc.tones(row)
         if isinstance(t, str):
             raise errors.InvalidValueError(t)
         txtone, rxtone = t
-        power = {"Low": "low", "Mid": "mid", "High": "high"}.get(
-            str(getattr(mem, "power", "") or ""), "low")
+        # PowerLevel is falsey at 0 dBm, so test for None rather than relying on bool().
+        power_level = "" if mem.power is None else str(mem.power)
+        power = {"Low": "low", "Mid": "mid", "High": "high"}.get(power_level, "low")
         skip = "skip" if mem.skip == "S" else (
             "priority" if mem.skip == "P" else None)
         fields = [
@@ -545,13 +574,15 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
             fields.append("rxonly")
         items = self._channel_items(mem.number)
         if items is None:
-            items = ["ch", str(mem.number + 1)] + fields
+            items = list(fields)
             staged = None
         else:
             items = self._replace_fields(items, fields)
             staged = False
+        self._removed.discard(mem.number)
         self._channels[mem.number] = _Channel(mem.number, items, raw=staged)
         self._zone_of.setdefault(mem.number, None)
+        self._touched.add(mem.number)
         self._dirty = True
 
     REPLACE_KEYS = {"offset", "tx", "mode", "tone", "txtone", "rxtone",
@@ -568,6 +599,8 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
         if number in self._channels:
             del self._channels[number]
             self._zone_of.pop(number, None)
+            self._removed.add(number)
+            self._touched.discard(number)
             self._dirty = True
 
 
@@ -579,6 +612,14 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
 
     def get_mapping_models(self):
         return [self.get_bank_model()] if self._zones else []
+
+    # ---- serial -------------------------------------------------------------
+
+    def sync_in(self):
+        raise errors.RadioError("not supported yet")
+
+    def sync_out(self):
+        raise errors.RadioError("not supported yet")
 
 
 def _check_channel(number):
@@ -632,28 +673,8 @@ class LodestoneBankModel(chirp_common.BankModel):
         self._radio._zone_of[memory.number] = mapping.get_index()
         self._radio._dirty = True
 
-    # ---- serial --------------------------------------------------------
-
-    def sync_in(self):
-        raise errors.RadioError("not supported yet")
-
-    def sync_out(self):
-        raise errors.RadioError("not supported yet")
-
-
-def _mhz(f10):
-    return "%d.%05d" % (f10 // 100000, f10 % 100000)
-
 
 def _hz_mhz(hz):
     """Hertz to the CSV's five-decimal MHz text."""
     f10 = int(hz) // 10
     return "%d.%05d" % (f10 // 100000, f10 % 100000)
-
-
-def _freq_mhz(text):
-    v = cc.freq10(text)
-    return v or 0
-
-
-# Keep the license statement in the file header; no code is copied from CHIRP.

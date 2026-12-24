@@ -6,9 +6,11 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 
 from chirp import chirp_common, directory, errors  # noqa: E402
 import lodestone_rt950 as drv  # noqa: E402
+import loadch  # noqa: E402
 
 AREA = """# Ferrite dump v1, firmware test
 # Zones (a channel's zone=N is one of these)
@@ -97,6 +99,165 @@ class RT950Test(unittest.TestCase):
             f.write("hello\n")
         with self.assertRaises(errors.RadioError):
             drv.LodestoneRT950Radio(bad)
+
+    PROBE = """# Ferrite dump v1, firmware test
+zone 1 "Home base" scan=on
+ch 1 "Calling" 146.52000 offset=simplex mode=NFM tone=off power=low zone=1
+ch 2 "My Repeater" 146.94000 offset=-0.60000 mode=FM tone=D023N power=high zone=1
+ch 3 "Tower" 118.30000 offset=simplex mode=AM tone=off power=low rxonly
+end
+"""
+
+    def probe_radio(self):
+        path = os.path.join(self.tmp.name, "probe.txt")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(self.PROBE)
+        return drv.LodestoneRT950Radio(path), path
+
+    def saved(self, r):
+        out = os.path.join(self.tmp.name, "saved.txt")
+        r.save(out)
+        self.assertEqual([], loadch.check_lines(out))
+        with open(out, encoding="utf-8") as f:
+            return f.read()
+
+    def test_a_name_edit_keeps_other_channel_lines_raw(self):
+        r, _ = self.probe_radio()
+        m = r.get_memory(0)
+        m.name = "X"
+        r.set_memory(m)
+        text = self.saved(r)
+        other = [l for l in text.splitlines() if l.startswith("ch 2 ")][0]
+        self.assertEqual('ch 2 "My Repeater" 146.94000 offset=-0.60000 '
+                         'mode=FM tone=D023N power=high zone=1', other)
+        edited = [l for l in text.splitlines() if l.startswith("ch 1 ")][0]
+        self.assertIn('"X"', edited)
+
+    def test_a_new_channel_is_not_written_twice(self):
+        r, _ = self.probe_radio()
+        m = chirp_common.Memory(9)
+        m.freq = 147_000_000
+        m.mode = "FM"
+        m.name = "New one"
+        r.set_memory(m)
+        text = self.saved(r)
+        lines = [l for l in text.splitlines() if l.startswith("ch 10 ")]
+        self.assertEqual(1, len(lines))
+        self.assertTrue(lines[0].startswith('ch 10 "New one" '))
+        self.assertEqual(147_000_000, r.get_memory(9).freq)
+
+    def test_an_erased_channel_line_is_dropped(self):
+        r, _ = self.probe_radio()
+        r.erase_memory(1)
+        text = self.saved(r)
+        self.assertFalse(any(l.startswith("ch 2 ") for l in text.splitlines()))
+        self.assertTrue(any(l.startswith("ch 3 ") for l in text.splitlines()))
+
+    def test_dcs_codes_round_trip_as_decimal_digits(self):
+        r, _ = self.probe_radio()
+        m = r.get_memory(1)
+        self.assertEqual(23, m.dtcs)
+        m.dtcs = 23
+        m.tmode = "DTCS"
+        r.set_memory(m)
+        line = [l for l in self.saved(r).splitlines() if l.startswith("ch 2 ")][0]
+        self.assertIn("tone=D023N", line)
+        self.assertIn("power=high", line)
+
+    def test_every_dtcs_code_both_polarities_round_trips(self):
+        for code in chirp_common.ALL_DTCS_CODES:
+            for pol in ("NN", "RR"):
+                r, _ = self.probe_radio()
+                m = r.get_memory(1)
+                m.dtcs = code
+                m.tmode = "DTCS"
+                m.dtcs_polarity = pol
+                r.set_memory(m)
+                text = self.saved(r)
+                path = os.path.join(self.tmp.name, "dtcs.txt")
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+                back = drv.LodestoneRT950Radio(path)
+                self.assertEqual(code, back.get_memory(1).dtcs)
+                self.assertEqual(pol, back.get_memory(1).dtcs_polarity)
+
+    def test_get_features_validates_every_fixture_memory(self):
+        r, _ = self.probe_radio()
+        features = r.get_features()
+        chirp_common._ = lambda text: text  # the pinned CHIRP CLI has no gettext install
+        for number in range(3):
+            self.assertEqual([], features.validate_memory(r.get_memory(number)))
+
+    def test_a_receive_only_airband_channel_can_be_edited(self):
+        r, _ = self.probe_radio()
+        m = r.get_memory(2)
+        m.name = "TWR"
+        r.set_memory(m)
+        line = [l for l in self.saved(r).splitlines() if l.startswith("ch 3 ")][0]
+        self.assertIn('"TWR"', line)
+        self.assertIn("rxonly", line)
+
+    def test_hf_modes_follow_the_radio_rules(self):
+        # crates/ferrite-app/src/screens/hf.rs:398 channel_mode_ok: AM anywhere,
+        # USB/LSB/CW below SSB_TOP (hf.rs:60), FM/NFM from CHIP1_FROM (hf.rs:56).
+        # crates/ferrite-app/src/chfield.rs:114 check_edit makes every HF channel simplex.
+        r, _ = self.probe_radio()
+        m = chirp_common.Memory(9)
+        m.freq = 7_200_000
+        m.mode = "LSB"
+        r.set_memory(m)
+        self.assertIn("mode=LSB", self.saved(r))
+        with self.assertRaises(errors.InvalidValueError):
+            r.set_memory(self._memory_at(7_200_000, "FM"))
+        with self.assertRaises(errors.InvalidValueError):
+            r.set_memory(self._memory_at(50_000_000, "USB"))
+
+    def _memory_at(self, freq, mode):
+        m = chirp_common.Memory(9)
+        m.freq = freq
+        m.mode = mode
+        return m
+
+    def test_blank_lines_do_not_break_the_file_and_line_numbers_are_real(self):
+        text = self.PROBE.replace("zone 1", "\nzone 1")
+        path = os.path.join(self.tmp.name, "blank.txt")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        self.assertEqual("Calling", drv.LodestoneRT950Radio(path).get_memory(0).name)
+        late = os.path.join(self.tmp.name, "late.txt")
+        with open(late, "w", encoding="utf-8") as f:
+            f.write(self.PROBE + "extra\n")
+        with self.assertRaisesRegex(errors.RadioError, "line 6"):
+            drv.LodestoneRT950Radio(late)
+
+    def test_sync_lives_on_the_radio(self):
+        r, _ = self.probe_radio()
+        with self.assertRaisesRegex(errors.RadioError, "not supported yet"):
+            r.sync_in()
+        with self.assertRaisesRegex(errors.RadioError, "not supported yet"):
+            r.sync_out()
+
+    def test_a_transmit_tone_alone_reads_as_tone(self):
+        r, _ = self.probe_radio()
+        m = r.get_memory(0)
+        m.tmode = "Tone"
+        m.rtone = 100.4
+        r.set_memory(m)
+        self.assertEqual("Tone", r.get_memory(0).tmode)
+
+    def test_crlf_files_keep_their_line_ends_on_an_edit(self):
+        path = os.path.join(self.tmp.name, "crlf.txt")
+        with open(path, "wb") as f:
+            f.write(AREA.replace("\n", "\r\n").encode())
+        r = drv.LodestoneRT950Radio(path)
+        m = r.get_memory(0)
+        m.name = "Renamed"
+        r.set_memory(m)
+        out = os.path.join(self.tmp.name, "out.txt")
+        r.save(out)
+        raw = open(out, "rb").read()
+        self.assertIn(b"\r\n", raw)
+        self.assertNotIn(b"\r\r", raw)
 
     def test_cut_short_and_newer_version_are_refused(self):
         short = os.path.join(self.tmp.name, "short.txt")

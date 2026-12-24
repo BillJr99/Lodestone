@@ -51,7 +51,7 @@ No radio, port or network access at run time beyond installing CHIRP.
 
 ## Licence note
 
-The driver imports CHIRP, which is GPL-3.0-or-later, so the module carries
-`SPDX-License-Identifier: GPL-3.0-or-later`. No CHIRP, Ferrite or RADTEL code is
-copied; the format facts come from this repository's `src/chans.h`,
+The module is MIT, like the rest of this repository's tools. It imports CHIRP
+(GPL-3.0-or-later) at run time as a separate tool; no CHIRP, Ferrite or RADTEL
+code is copied. The format facts come from this repository's `src/chans.h`,
 `crates/ferrite-app/src/chan.rs`, `term/cmd.rs` and `loadch.py`.
