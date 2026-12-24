@@ -95,8 +95,8 @@ class RttyDecoder(
     private var spaceQ = 0.0
     private var markPower = 0.0
     private var spacePower = 0.0
-    private var windowPower = 0.0
-    private var noiseEnergy = 0.0
+    private var toneEnergy = 0.0
+    private var windowEnergy = 0.0
 
     private var clock = 0
     private var previous = 0.0
@@ -143,8 +143,10 @@ class RttyDecoder(
         // energy is `average * power`, and the residual energy in the window is what noise alone
         // would show. Silence has no residual and noise fills it, so a quiet but clean line frames
         // while noise cannot supply a start bit.
-        val toneEnergy = average.toDouble() * (markPower + spacePower)
-        val totalEnergy = windowPower + noiseEnergy
+        // Two tone bins against the whole window, both averaged over about four bits. A real tone puts
+        // most of its energy in one bin; noise spreads evenly, so it reaches a share near one only by
+        // chance. The absolute floor still catches digital silence.
+        val totalEnergy = windowEnergy
         if (toneEnergy < SILENCE_FLOOR || totalEnergy > 0.0 && toneEnergy / totalEnergy < TONE_SHARE) {
             bits = 0
             word = 0
@@ -191,11 +193,10 @@ class RttyDecoder(
         spaceQ += sample * sine(spacePhase) - spaceQ / average
         markPower = markI * markI + markQ * markQ
         spacePower = spaceI * spaceI + spaceQ * spaceQ
-        // Mean square of the window and the residual outside the two tones, both averaged over about
-        // four bits: a shorter average lets one loud burst look like signal and open a frame.
-        windowPower += (sample.toDouble() * sample - windowPower) / average
-        val residual = (windowPower * average - markPower - spacePower).coerceAtLeast(0.0)
-        noiseEnergy += (residual - noiseEnergy) / residualAverage
+        // Slow averages for the framing gate only: about four bits. A short average lets one loud
+        // burst look like signal and open a frame, which is how long noise used to decode.
+        toneEnergy += ((markPower + spacePower) - toneEnergy) / residualAverage
+        windowEnergy += (sample.toDouble() * sample - windowEnergy) / residualAverage
     }
 
     private fun takeBit(value: Double, found: (RttyChar) -> Unit) {
