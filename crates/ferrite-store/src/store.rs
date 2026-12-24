@@ -493,7 +493,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
         let t = [self.events.newest_time(&self.f), self.msgs.newest_time(&self.f), self.heard.newest_time(&self.f)].into_iter().flatten().max();
         self.time0.set(t.map_or(TIME0, |t| t.saturating_add(1)).max(TIME0));
         self.boot0.set(self.time0.get());
-        if let Some(c) = settings::latest_of(&self.f, APRS_COPIES, APRS_PAYLOAD)? {
+        if let Some(c) = settings::latest_of(&self.f, APRS_COPIES, APRS_PACKET)? {
             let mut b = [0u8; 4];
             self.f.raw_read(c.at, &mut b)?;
             let mut cfg = AprsCfg { f5k: crate::u16_at(&b, 0), beacon: b[2], power: b[3].min(2), ..AprsCfg::DEFAULT };
@@ -2897,7 +2897,7 @@ impl<N: Nor, D: Data> Data for FlashStore<N, D> {
         if i >= ferrite_app::words::QUICK || !self.ok() {
             return None;
         }
-        let c = settings::latest_of(&self.f, APRS_COPIES, APRS_PAYLOAD).ok()??;
+        let c = settings::latest_of(&self.f, APRS_COPIES, APRS_PACKET).ok()??;
         let mut b = [0u8; QUICK_LEN];
         self.f.read(c.at + 4 + (i * QUICK_LEN) as u32, &mut b).ok()?;
         (b[0] != 0xFF).then(|| Buf::from(&b[1..1 + (b[0] as usize).min(67)]))
@@ -3359,7 +3359,7 @@ mod tests {
         let s = Store::mount(SimFlash::new(), NoData);
         assert!(s.request(Op::AprsCfg(cfg)));
         assert!(block(s.run(Job::AprsSave)));
-        let c = settings::latest_of(&s.f, APRS_COPIES, APRS_PAYLOAD).unwrap().unwrap();
+        let c = settings::latest_of(&s.f, APRS_COPIES, APRS_PACKET).unwrap().unwrap();
         let mut p = vec![0u8; c.len as usize];
         s.f.raw_read(c.at, &mut p).unwrap();
         p
@@ -3379,7 +3379,7 @@ mod tests {
     fn an_older_aprs_record_reads_later_settings_as_defaults() {
         let full = full_cfg();
         let p = aprs_payload(full);
-        assert_eq!(p.len(), APRS_PAYLOAD);
+        assert_eq!(p.len(), APRS_PACKET);
         assert!(mounted_with(&p) == full, "a whole record reads back");
         let d = AprsCfg::DEFAULT;
         for len in [APRS_MORE, APRS_PATH, APRS_FX25, APRS_SOUND, APRS_SYMBOL, APRS_COMMENT, APRS_MIC_E, APRS_REPLY, APRS_RETRIES] {
@@ -3412,7 +3412,7 @@ mod tests {
         c.ambiguity = 0;
         c.position_format = 1;
         let p = aprs_payload(c);
-        assert_eq!(p.len(), APRS_PAYLOAD);
+        assert_eq!(p.len(), APRS_PACKET);
         let got = mounted_with(&p);
         assert_eq!(got.position_format, 1);
         assert_eq!(got.position_format(), 1);
