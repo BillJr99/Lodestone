@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.lodestone.companion.data.Basemap
+import dev.lodestone.companion.data.allowThrough
 import dev.lodestone.companion.protocol.*
 import androidx.lifecycle.Lifecycle
 import dev.lodestone.companion.session.*
@@ -314,7 +315,7 @@ private fun DigiSettings(actions: AppActions, session: Long) {
                 throw e
             } catch (e: Exception) {
                 problem = e.message
-                update(runCatching { actions.readDigi(session) }.getOrNull())
+                update(allowThrough { actions.readDigi(session) }.getOrNull())
             } finally {
                 busy = false
             }

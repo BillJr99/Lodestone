@@ -1392,9 +1392,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         override suspend fun applyDigi(session: Long, expected: Int, desired: Int) = cur().applyDigi(session, expected, desired)
         override suspend fun readSettingRecord(session: Long, what: Int) = cur().readSettingRecord(session, what)
         override suspend fun writeSettingRecord(session: Long, what: Int, record: ByteArray, region: Int?) = cur().writeSettingRecord(session, what, record, region)
+
         override fun readLog(onResult: (Result<List<LogRecord>>) -> Unit) {
             viewModelScope.launch {
-                onResult(runCatching { cur().readLog() })
+                // A cancellation here means the caller left, so the read stops and no result
+                // is delivered. Any other failure is delivered with its own message.
+                onResult(allowThrough { cur().readLog() })
             }
         }
     }
