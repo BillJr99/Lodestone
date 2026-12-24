@@ -248,7 +248,7 @@ pub fn tone_at(tones: &[u8; TONE_COUNT], start_ms: u32, now_ms: u32) -> Option<u
 /// A plan for tests and callers that want the whole slot: the tone at each symbol and its gain.
 pub fn slot(plan: &Plan, tones: &[u8; TONE_COUNT], start_ms: u32) -> [Option<u8>; TONE_COUNT] {
     let mut out = [None; TONE_COUNT];
-    for (index, tone) in tones.iter().enumerate() {
+    for index in 0..TONE_COUNT {
         out[index] = tone_at(tones, start_ms, start_ms + index as u32 * SYMBOL_MS)
             .and_then(|t| plan.gain(t));
     }
