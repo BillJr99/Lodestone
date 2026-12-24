@@ -21,15 +21,25 @@ class PhoneBenchTest(unittest.TestCase):
         changes = (ROOT / "CHANGES-LODESTONE.md").read_text()
         self.assertRegex(changes, r"FM broadcast settings.*bench check B31\b")
 
+    def test_timeout_check_marks_transmit_in_the_index(self):
+        manual = (ROOT / "docs/lodestone/BENCH-TESTS.md").read_text()
+        rows = [line for line in manual.splitlines() if line.startswith("| B32 |")]
+        self.assertEqual(rows, ["| B32 | Transmit timeout at 300 s | yes |"])
+
+    def test_timeout_check_includes_the_dummy_load_warning(self):
+        manual = (ROOT / "docs/lodestone/BENCH-TESTS.md").read_text()
+        warning = next(line for line in manual.splitlines() if "key the transmitter." in line)
+        self.assertRegex(warning, r"\bB32\b.*key the transmitter\..*dummy load")
+
     def test_si4732_id_matches_the_checklist_and_release_notes(self):
         source = ROOT / "companion/app/src/main/java/dev/lodestone/companion/data/BenchChecks.kt"
         cards = re.findall(r'BenchCheck\("(B\d+)", "([^"]+)"', source.read_text())
         title = "SI4732 heard-frequency error against WWV"
-        self.assertEqual([key for key, name in cards if name == title], ["B32"])
-        self.assertEqual([name for key, name in cards if key == "B32"], [title])
+        self.assertEqual([key for key, name in cards if name == title], ["B33"])
+        self.assertEqual([name for key, name in cards if key == "B33"], [title])
         manual = (ROOT / "docs/lodestone/BENCH-TESTS.md").read_text()
-        self.assertEqual(manual.count("| B32 |"), 1)
-        self.assertIn(f"| B32 | {title} | no |", manual)
-        self.assertRegex(manual, rf"## {title}\s+Verifies B32\.")
+        self.assertEqual(manual.count("| B33 |"), 1)
+        self.assertIn(f"| B33 | {title} | no |", manual)
+        self.assertRegex(manual, rf"## {title}\s+Verifies B33\.")
         changes = (ROOT / "CHANGES-LODESTONE.md").read_text()
-        self.assertRegex(changes, r"heard-frequency.*bench check B32\b")
+        self.assertRegex(changes, r"heard-frequency.*bench check B33\b")
