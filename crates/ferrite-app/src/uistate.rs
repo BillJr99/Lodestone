@@ -762,7 +762,7 @@ fn body<S: ChannelStore>(app: &App, cx: &Cx<S>, d: &mut Desc) {
                 }
             }
             for (label, v, _) in info.rows.iter().filter(|r| !r.0.is_empty()) {
-                row(d, 0, crate::text::load(*label).as_bytes(), v.as_bytes(), false, false, false);
+                row(d, 0, label.as_bytes(), v.as_bytes(), false, false, false);
             }
             help(d, b"", crate::text::load(e.tip()).as_bytes());
         }

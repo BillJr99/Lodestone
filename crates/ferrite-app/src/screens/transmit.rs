@@ -129,7 +129,7 @@ pub fn dial(app: &mut App, slot: u8, keys: &[u8]) -> bool {
         return false;
     }
     if txplan::emergency(tx_freq(app, slot)) {
-        app.toast_tt(txt!("No DTMF"), txt!("emergency frequency"), false);
+        app.toast_rr(txtr!("No DTMF"), txtr!("emergency frequency"), false);
         return false;
     }
     let n = keys.len().min(16);

@@ -266,7 +266,7 @@ impl View for Options {
                     }
                     if let Some(why) = app.kiss_holds_aprs().filter(|_| matches!(op, Op::BeaconNow | Op::Send)) {
                         app.back();
-                        return app.show_toast(crate::text::load(txt!("Not sent")).as_bytes(),  why.as_bytes(),  false); // KISS-10
+                        return app.show_toast(txtr!("Not sent").read().as_bytes(), why.as_bytes(), false); // KISS-10
                     }
                     app.back();
                     if store.data().request(op) {
@@ -277,7 +277,7 @@ impl View for Options {
                             Op::ClearMessages => app.inbox = 0, // APRS-46
                             _ => {}
                         }
-                        app.show_toast(label.as_bytes(), crate::text::load(txt!("done")).as_bytes(),  false);
+                        app.show_toast(label.as_bytes(), crate::text::load(txt!("done")).as_bytes(), false);
                     } else {
                         let why: &[u8] = match op {
                             Op::BeaconNow if !app.set.callsign.as_bytes().is_empty() => b"callsign over 6", // SETUP-13.1

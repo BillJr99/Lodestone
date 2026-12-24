@@ -271,8 +271,7 @@ impl View for Scan {
                 let (up, resume) = (e.key == Key::Up, app.scan_hit[s as usize] != 0);
                 app.out.push(RadioCmd::ScanDir { slot: s, up, resume });
                 let head = if resume { txtr!("Skipped").read() } else { txtr!("Scanning").read() };
-                let body = if up { txtr!("up").read() } else { txtr!("down").read() };
-                app.show_toast(head.as_bytes(), body.as_bytes(), false);
+                app.show_toast(head.as_bytes(), if up { b"up" } else { b"down" }, false);
             }
             (Key::Hash, Press::Short) => lasting_skip(app, s, store),
             (Key::Exit, Press::Short) => app.back(), // the scan keeps running

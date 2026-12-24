@@ -297,10 +297,10 @@ pub(crate) fn open(app: &mut App) -> Screen {
 pub(crate) fn keep_draft(app: &mut App) {
     let text = core::str::from_utf8(app.text.as_bytes()).unwrap_or("");
     let Ok(mut steps) = Encoder::new(text, app.cw.wpm) else {
-        return app.show_toast(crate::text::load(txt!("Bad Morse text")).as_bytes(),  b"",  false);
+        return app.show_toast(crate::text::load(txt!("Bad Morse text")).as_bytes(), b"", false);
     };
     if steps.next().is_none() {
-        return app.show_toast(crate::text::load(txt!("No Morse text")).as_bytes(),  b"",  false);
+        return app.show_toast(crate::text::load(txt!("No Morse text")).as_bytes(), b"", false);
     }
     app.cw.draft = app.text;
     app.back();

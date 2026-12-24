@@ -516,13 +516,14 @@ impl View for Ariss {
             (Key::Menu, Short) => {
                 Self::set(app, true, false);
                 if app.remote_tx_refused() {
-                    app.toast_tt(txt!("Not sent"), txt!("link may not transmit"), false);
+                    app.toast_rr(txtr!("Not sent"), txtr!("link may not transmit"), false);
                 } else if let Some(why) = app.ariss_blocked() {
-                    app.show_toast(crate::text::load(txt!("Not sent")).as_bytes(), why.as_bytes(), false);
+                    app.show_toast(txtr!("Not sent").read().as_bytes(), why.as_bytes(), false);
                 } else if store.data().request(Op::ArissNow) {
                     app.toast_tt(txt!("ARISS position"), txt!("sends once"), false);
                 } else {
-                    app.toast_tt(txt!("Not sent"), if app.set.callsign.as_bytes().is_empty() { txt!("set a callsign first") } else { txt!("callsign over 6") }, false);
+                    let body = if app.set.callsign.as_bytes().is_empty() { txtr!("set a callsign first") } else { txtr!("callsign over 6") };
+                    app.toast_rr(txtr!("Not sent"), body, false);
                 }
             }
             (Key::Exit, Short) if self.confirm => Self::set(app, true, false),

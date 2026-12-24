@@ -167,7 +167,7 @@ impl Pin {
             let s = &mut app.set;
             (s.pin, s.pin_len, s.pin_mode) = (self.value(), self.n, self.purpose - AGAIN);
             app.back();
-            return app.show_toast(crate::text::load(txt!("PIN set")).as_bytes(),  b"",  false);
+            return app.show_toast(crate::text::load(txt!("PIN set")).as_bytes(), b"", false);
         }
         if self.purpose >= SET && self.purpose != LEAVE {
             let again = Pin { digits: [0; 3], n: 0, purpose: self.purpose - SET + AGAIN, first: self.digits, first_n: self.n };
@@ -179,12 +179,12 @@ impl Pin {
                 UNLOCK => {
                     app.unlock();
                     app.back();
-                    app.show_toast(crate::text::load(txt!("Keys unlocked")).as_bytes(),  b"",  false);
+                    app.show_toast(crate::text::load(txt!("Keys unlocked")).as_bytes(), b"", false);
                 }
                 OFF => {
                     app.set.pin_mode = 0;
                     app.back();
-                    app.show_toast(crate::text::load(txt!("PIN lock off")).as_bytes(),  b"",  false);
+                    app.show_toast(crate::text::load(txt!("PIN lock off")).as_bytes(), b"", false);
                 }
                 CHANGE => Pin::set(app.set.pin_mode).put(app),
                 LEAVE => {
@@ -202,7 +202,7 @@ impl Pin {
         }
         app.pin_miss();
         Pin { n: 0, ..self }.put(app);
-        app.show_toast(txtr!("Wrong PIN").read().as_bytes(),  b"",  false);
+        app.show_toast(txtr!("Wrong PIN").read().as_bytes(), b"", false);
     }
 }
 

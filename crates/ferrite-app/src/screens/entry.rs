@@ -496,7 +496,7 @@ impl View for Entry {
         }
         let Info { rows, note } = self.info(app, cx.store, cx.dev);
         for (i, (label, v, c)) in rows.iter().enumerate() {
-            app.kv(lcd, i, 116 + 22 * i as i32, 22, &w::KV_STATUS, crate::text::load(*label).as_bytes(), v.as_bytes(), *c, false);
+            app.kv(lcd, i, 116 + 22 * i as i32, 22, &w::KV_STATUS, label.as_bytes(), v.as_bytes(), *c, false);
         }
         if app.dirty(R_NOTE, Mix::new().h(note.as_bytes()).get()) {
             para(lcd, 8, 210, 224, 2, 17, note.as_bytes(), &UI_12, AMBER, BG);
@@ -650,7 +650,7 @@ fn commit(e: Entry, app: &mut App, store: &impl ChannelStore) {
 /// What the entry screen shows under the digits (LINK-19.4: drawn and read back alike).
 pub struct Info {
     /// Up to four label, value and colour rows (an empty label: no row).
-    pub rows: [(crate::text::Txt, Buf<40>, u16); 4],
+    pub rows: [(Buf<16>, Buf<40>, u16); 4],
     /// The amber note under them (empty: none).
     pub note: crate::text::Text,
 }
@@ -672,20 +672,20 @@ impl Entry {
 
     /// The rows and note for what is typed so far.
     pub fn info(self, app: &App, store: &impl ChannelStore, dev: &ferrite_core::msg::Device) -> Info {
-            let mut rows: [(crate::text::Txt, Buf<40>, u16); 4] = [(txt!(""), Buf::new(), TEXT), (txt!(""), Buf::new(), TEXT), (txt!(""), Buf::new(), TEXT), (txt!(""), Buf::new(), TEXT)];
+            let mut rows: [(Buf<16>, Buf<40>, u16); 4] = [(Buf::new(), Buf::new(), TEXT); 4];
             let mut note: crate::text::Text = crate::text::Text::EMPTY;
             if self.to == EntryFor::OffsetAmount {
                 // VFO-26: the offset now, and where this one would transmit
-                rows[0].0 = txt!("Now");
+                rows[0].0.set(crate::text::load(txt!("Now")).as_bytes());
                 let mut b = Buf::<16>::new();
                 app.item_text(crate::slot::Item::Offset, true, &mut b);
                 rows[0].1.set(b.as_bytes());
                 // VFO-26.5: the sign it goes in with (▲ +, ▼ -), and where it would transmit
                 let sign = amount_sign(&self, app);
-                rows[1].0 = txt!("Shift");
+                rows[1].0.set(crate::text::load(txt!("Shift")).as_bytes());
                 rows[1].1.set(if sign < 0 { b"-" } else { b"+" });
                 if let Some(f) = self.freq().filter(|f| (OFFSET_MIN..=OFFSET_MAX).contains(f)) {
-                    rows[2].0 = txt!("TX");
+                    rows[2].0.set(b"TX");
                     let rx = app.slot(app.active()).freq() as i64;
                     rows[2].1.set(w::freq3((rx + sign as i64 * f as i64).max(0) as Freq10).as_bytes());
                 } else if self.n > 0 {
@@ -693,25 +693,25 @@ impl Entry {
                 }
             } else if let EntryFor::Setting(fs) = self.to {
                 // MENU-31: what the setting holds now and what it takes; no band, step or transmit rows
-                rows[0].0 = txt!("Now");
+                rows[0].0.set(crate::text::load(txt!("Now")).as_bytes());
                 match fs.current(app, store) {
                     Some(f) => rows[0].1.set(w::freq3(f).as_bytes()),
                     None => rows[0].1.set(b"-"),
                 }
-                rows[1].0 = txt!("Takes");
+                rows[1].0.set(crate::text::load(txt!("Takes")).as_bytes());
                 rows[1].1.set(crate::text::load(fs.takes()).as_bytes());
             } else if self.freq_mode() {
                 if let Some(f) = self.freq() {
                     // VFO-12: tuned exactly as typed; the step row says whether it sits on the step's grid.
-                    rows[0].0 = txt!("Band");
+                    rows[0].0.set(crate::text::load(txt!("Band")).as_bytes());
                     rows[0].1.set(band_name(f).as_bytes());
-                    rows[1].0 = txt!("Step");
+                    rows[1].0.set(crate::text::load(txt!("Step")).as_bytes());
                     let step = step_at(app, f);
                     let name = STEPS.iter().find(|s| s.0 == step).map_or("", |s| s.1);
                     rows[1].1.set(name.as_bytes());
                     let t = if f % step == 0 { crate::text::load(txt!(", on it")) } else { crate::text::load(txt!(", off it")) };
                     rows[1].1.push(t.as_bytes());
-                    rows[2].0 = txt!("Transmit");
+                    rows[2].0.set(crate::text::load(txt!("Transmit")).as_bytes());
                     match refuse(f) {
                         Some(why) => {
                             rows[2].1.set(b"-");
@@ -724,18 +724,18 @@ impl Entry {
                     }
                 }
             } else if let Some(num) = self.number() {
-                rows[0].0 = txt!("Channel");
+                rows[0].0.set(crate::text::load(txt!("Channel")).as_bytes());
                 let mut l = Buf::<32>::new();
                 chan_label(num, &mut l);
                 rows[0].1.set(l.as_bytes());
-                rows[1].0 = txt!("Name");
+                rows[1].0.set(crate::text::load(txt!("Name")).as_bytes());
                 match store.get(num) {
                     Some(c) => {
                         let t = if c.name().is_empty() { crate::text::load(txt!("(no name)")) } else { crate::text::Text::from_bytes(c.name()) };
                         rows[1].1.set(t.as_bytes());
-                        rows[2].0 = txt!("Zone");
+                        rows[2].0.set(crate::text::load(txt!("Zone")).as_bytes());
                         rows[2].1.set(store.zone_label(c.zone, crate::text::load(txt!("None")).as_bytes(), b"?").as_bytes());
-                        rows[3].0 = txt!("Frequency");
+                        rows[3].0.set(crate::text::load(txt!("Frequency")).as_bytes());
                         rows[3].1.set(w::freq3(c.rx).as_bytes());
                     }
                     None => (rows[1].1, rows[1].2) = (Buf::from(crate::text::load(txt!("empty")).as_bytes()), AMBER),

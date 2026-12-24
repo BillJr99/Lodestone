@@ -396,7 +396,7 @@ pub(crate) fn stop_or_resend(app: &mut App, store: &impl ChannelStore, stop: boo
         return;
     }
     if let Some(why) = app.kiss_holds_aprs() {
-        return app.show_toast(crate::text::load(txt!("Not sent")).as_bytes(), why.as_bytes(), false);
+        return app.show_toast(txtr!("Not sent").read().as_bytes(), why.as_bytes(), false);
     }
     if !data.callsign().is_some_and(|c| crate::data::ax25_call_ok(c.as_bytes())) {
         return app.toast_r(txtr!("Not sent"), txt!("MENU 0 8 6 1")); // APRS-8, SETUP-13.1
@@ -1158,7 +1158,7 @@ pub(crate) fn send(app: &mut App, store: &impl ChannelStore) {
         return; // LINK-19: a message is a transmission
     }
     if let Some(why) = app.kiss_holds_aprs() {
-        return app.show_toast(crate::text::load(txt!("Not sent")).as_bytes(), why.as_bytes(), false); // KISS-10
+        return app.show_toast(txtr!("Not sent").read().as_bytes(), why.as_bytes(), false); // KISS-10
     }
     let mut s = c.resolved(store);
     if s.field == 1 && s.pred(app) && !app.text.is_empty() {
