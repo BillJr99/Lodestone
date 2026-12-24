@@ -61,7 +61,7 @@ impl SatScr {
 #[inline(never)]
 pub fn open(app: &mut App) -> Screen {
     if app.radio.keyed.is_some() || app.radio.mode == super::activity::Mode::Xb {
-        app.show_toast(crate::text::load(txt!("Satellites")).as_bytes(),  crate::text::load(if app.radio.keyed.is_some() { txt!("not keyed") } else { txt!("stop repeater first") }).as_bytes(),  false);
+        app.toast_tt(txt!("Satellites"), if app.radio.keyed.is_some() { txt!("not keyed") } else { txt!("stop repeater first") }, false);
         return app.screen;
     }
     // The open pass, else the alarm's, else the next one the source holds. With none the page says so;
@@ -292,7 +292,7 @@ impl View for SatScr {
     /// keyed (a toast says so).
     fn options(self, app: &mut App) -> bool {
         if self.page & TX != 0 {
-            app.show_toast(crate::text::load(txt!("Options")).as_bytes(), crate::text::load(txt!("after you release PTT")).as_bytes(),  false);
+            app.toast_tt(txt!("Options"), txt!("after you release PTT"), false);
             return true;
         }
         let Some(p) = app.sat.cur else { return false };
@@ -344,7 +344,7 @@ impl View for SatScr {
             // TX-30: unkey at the timeout; PTT must come up before the next transmission
             if app.now.wrapping_sub(app.radio.t0) >= app.settings().tx_timeout_s() * 1000 {
                 app.ptt_released();
-                app.show_toast(crate::text::load(txt!("TX timeout")).as_bytes(), crate::text::load(txt!("release PTT")).as_bytes(),  false);
+                app.toast_tt(txt!("TX timeout"), txt!("release PTT"), false);
                 app.timeout_beep = app.now.wrapping_add(400).max(1);
             }
         }
@@ -431,7 +431,7 @@ pub(crate) fn opt_value(app: &App, sat: u8, i: u8, b: &mut Buf<16>) {
             let mut k = Buf::<12>::new();
             khz(pr.trim as i32, &mut k);
             b.set(k.as_bytes());
-            b.push(crate::text::load(txt!("Hz")).as_bytes());
+            b.push(b"Hz");
         }
         7 => b.set(if !app.sat_auto_enabled() { b"Off" } else if app.sat_auto_suppressed() { b"On (re-arm)" } else { b"On" }),
         8 => b.set([&b"1.0 kHz"[..], b"500 Hz", b"250 Hz", b"2.5 kHz"][app.sat_rx_step_index()]),

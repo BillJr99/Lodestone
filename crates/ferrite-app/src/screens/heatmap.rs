@@ -93,7 +93,7 @@ impl View for Heatmap {
                 let _ = uwrite!(head, "{} out of band", outside);
             }
         }
-        app.list_head(lcd, crate::text::load(txt!("Band activity")).as_bytes(),  head.as_bytes());
+        app.list_head(lcd, crate::text::load(txt!("Band activity")).as_bytes(), head.as_bytes());
         const BAR_X: i32 = 76;
         const BAR_W: i32 = 120;
         const ROW_H: i32 = 30;

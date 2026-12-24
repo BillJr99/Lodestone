@@ -215,7 +215,7 @@ impl View for Scope {
                 app.go_home();
                 app.send_slot(app.active);
                 let fq = w::freq3(f);
-                app.show_toast(crate::text::load(txt!("Tuned")).as_bytes(),  fq.as_bytes(),  false);
+                app.show_toast(crate::text::load(txt!("Tuned")).as_bytes(), fq.as_bytes(), false);
             }
             (Key::Hash, Short) => {
                 // Centre on the strongest.
@@ -247,7 +247,7 @@ impl View for Scope {
                 if self.listen != 0 {
                     listen(app, self.freq(app));
                 }
-                app.show_toast(crate::text::load(txt!("Mode")).as_bytes(),  MODES[app.set.scope_mode as usize].as_bytes(),  false);
+                app.show_toast(crate::text::load(txt!("Mode")).as_bytes(), MODES[app.set.scope_mode as usize].as_bytes(), false);
             }
             (Key::Digit(d), Long) => {
                 // The trigger line: 1 low to 9 high, 0 clears it (SCOPE-3).
@@ -281,7 +281,7 @@ impl View for Scope {
             return;
         }
         if self.track_b {
-            return app.show_toast(crate::text::load(txt!("Receive only")).as_bytes(), crate::text::load(txt!("Slot B spectrum")).as_bytes(),  false);
+            return app.toast_tt(txt!("Receive only"), txt!("Slot B spectrum"), false);
         }
         if self.listen != 0 {
             tune(app, self.freq(app));
@@ -318,7 +318,7 @@ impl View for Scope {
                     s = Scope { listen: 3, at: p, heard: false, since: (app.now >> 4) as u16, ..s };
                 } else {
                     // Log: the event log's store isn't built yet; until then the toast is the record.
-                    app.show_toast(crate::text::load(txt!("Over the line")).as_bytes(),  w::freq3(f).as_bytes(),  false);
+                    app.show_toast(crate::text::load(txt!("Over the line")).as_bytes(), w::freq3(f).as_bytes(), false);
                 }
             }
         }
@@ -498,14 +498,14 @@ pub fn khz(f: u32, b: &mut Buf<40>) {
         if f % 100_000 >= 10_000 {
             let _ = uwrite!(b, ".{}", f % 100_000 / 10_000);
         }
-        b.push(crate::text::load(txt!("M")).as_bytes());
+        b.push(b"M");
     } else {
         let _ = uwrite!(b, "{}", f / 100);
         let r = f % 100;
         if r != 0 {
             let _ = uwrite!(b, ".{}", if r.is_multiple_of(10) { r / 10 } else { r });
         }
-        b.push(crate::text::load(txt!("k")).as_bytes());
+        b.push(b"k");
     }
 }
 
@@ -558,10 +558,10 @@ fn strip_body(lcd: &mut impl Panel, y: i32, h: i32, centre: Freq10, step: u16, b
     }
     let half = step as u32 * MID as u32;
     let mut a = Buf::<40>::new();
-    a.push(crate::text::load(txt!("-")).as_bytes());
+    a.push(b"-");
     khz(half, &mut a);
     let mut b = Buf::<40>::new();
-    b.push(crate::text::load(txt!("+")).as_bytes());
+    b.push(b"+");
     khz(half, &mut b);
     w::field(lcd, 8, 60, y + h + 2, y + h + 18, y + h + 14, a.as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Left) });
     w::field(lcd, 80, 80, y + h + 2, y + h + 18, y + h + 14, w::freq3(centre).as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Center) });

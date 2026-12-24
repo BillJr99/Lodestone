@@ -452,7 +452,7 @@ impl View for Entry {
             (Key::Hash, Press::Short) if s.n == 0 && s.to == EntryFor::Setting(FreqSet::Aprs) => {
                 app.edit_aprs(0, |c, _| c.f5k = 0);
                 let f = crate::slot::mhz3(app.aprs_freq());
-                app.show_toast(crate::text::load(txt!("Region default")).as_bytes(),  f.as_bytes(),  false);
+                app.show_toast(crate::text::load(txt!("Region default")).as_bytes(), f.as_bytes(), false);
                 return app.back();
             }
             (Key::Exit, Press::Short) => {
@@ -571,7 +571,7 @@ fn commit(e: Entry, app: &mut App, store: &impl ChannelStore) {
             None => {
                 let mut l = Buf::<32>::new();
                 chan_label(num, &mut l);
-                app.show_toast(l.as_bytes(), crate::text::load(txt!("is empty")).as_bytes(),  false);
+                app.show_toast(l.as_bytes(), crate::text::load(txt!("is empty")).as_bytes(), false);
             }
         }
         return;
@@ -613,7 +613,7 @@ fn commit(e: Entry, app: &mut App, store: &impl ChannelStore) {
         }
         EntryFor::ChannelFreq => {
             if f < crate::chan::HF_TOP {
-                return app.show_toast(crate::text::load(txt!("Below 64 MHz")).as_bytes(), crate::text::load(txt!("save it in HF mode")).as_bytes(),  false); // CHAN-26
+                return app.toast_tt(txt!("Below 64 MHz"), txt!("save it in HF mode"), false); // CHAN-26
             }
             // The channel's own rules (CHAN-22: a TX apart from RX within 64-1000 MHz)
             let ch = app.slots[app.active as usize].ch;

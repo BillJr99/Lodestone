@@ -539,14 +539,21 @@ pub fn shortcut(app: &mut App, d: u8, store: &impl ChannelStore) {
     // Channel-only mode (PIN-5): shortcuts that change a value are refused; those that open a view still work.
     // Copy (9) is refused too: it saves a channel or leaves the channel for the VFO.
     if app.set.chan_only && matches!(d, 0 | 2..=9) {
-        return app.show_toast(crate::text::load(txt!("Channel-only")).as_bytes(), crate::text::load(txt!("hold # to leave")).as_bytes(),  false);
+        return app.toast_tt(txt!("Channel-only"), txt!("hold # to leave"), false);
     }
     match d {
         0 => home_channel(app, store),
         1 => app.open(Dest::BandScope), // SCOPE-1
         // HOME-4.2: where PTT can't transmit, hold 2 says why instead of changing a power that isn't used
         2 => match super::transmit::tx_block(app, app.active) {
-            Some(r) => app.show_toast(txtr!("No TX").read().as_bytes(),  super::transmit::short_resident(r).as_bytes(),  false),
+            Some(r) => {
+                // Head and reason are each a 256-byte text. Copy the head, then read the reason (review M3).
+                app.show_toast(txtr!("No TX").read().as_bytes(), b"", false);
+                let why = super::transmit::short_resident(r);
+                if let Some(t) = &mut app.toast {
+                    t.body.set(why.as_bytes());
+                }
+            }
             None => cycle(app, Item::Power),
         },
         3 => app.open(Dest::Value(Item::Squelch)),
@@ -554,7 +561,17 @@ pub fn shortcut(app: &mut App, d: u8, store: &impl ChannelStore) {
             // WATCH-7: off, or back on as the set it was (A+B or A+B+C)
             let v = if app.watch == 0 { app.watch_on.clamp(1, 2) } else { 0 };
             app.change(Item::Watch, v as i32 - app.watch as i32);
-            app.show_toast(crate::text::load(txt!("Watch")).as_bytes(),  [txtr!("off").read().as_bytes() as &[u8], txtr!("A+B").read().as_bytes(), txtr!("A+B+C").read().as_bytes()][v as usize],  false);
+            // One resident body. The old array read all three labels before indexing.
+            let body = match v {
+                0 => txtr!("off"),
+                1 => txtr!("A+B"),
+                _ => txtr!("A+B+C"),
+            };
+            app.show_toast(crate::text::load(txt!("Watch")).as_bytes(), b"", false);
+            let got = body.read();
+            if let Some(t) = &mut app.toast {
+                t.body.set(got.as_bytes());
+            }
         }
         5 => app.open(Dest::Tones),
         6 => cycle(app, Item::Step), // VFO only (VFO-8): on a channel the toast says so
@@ -585,7 +602,7 @@ fn home_channel(app: &mut App, store: &impl ChannelStore) {
             app.send_slot(a as u8);
             let mut l = Buf::<32>::new();
             crate::slot::chan_label(c.num, &mut l);
-            app.show_toast(crate::text::load(txt!("Home channel")).as_bytes(),  l.as_bytes(),  false);
+            app.show_toast(crate::text::load(txt!("Home channel")).as_bytes(), l.as_bytes(), false);
         }
         None => app.toast_r(txtr!("No home channel"), txt!("channel editor")), // set with its Home field
     }

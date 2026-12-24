@@ -67,7 +67,7 @@ impl View for Recall {
         let count = n(app);
         let mut l = Buf::<24>::new();
         let _ = uwrite!(l, "{} of 10", count);
-        app.list_head(lcd,  l.as_bytes(), crate::text::load(txt!("newest first")).as_bytes());
+        app.list_head(lcd, l.as_bytes(), crate::text::load(txt!("newest first")).as_bytes());
         let rows = self.cur.rows(count, ROWS1_FULL, &ALL, |row, i| {
             let (mut name, mut v) = (Buf::<20>::new(), Buf::<16>::new());
             if let Some((freq, mode)) = super::hf::recent(&app.set.hf).nth(i as usize) {

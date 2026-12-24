@@ -397,7 +397,7 @@ impl View for Info {
             (Page::Calibration, Key::Menu) if app.cal_changed => super::confirm::ask(app, super::confirm::Ask::AcceptCal),
             (Page::SsbConfirm, Key::Menu) => {
                 app.back();
-                app.show_toast(txtr!("SSB patch").read().as_bytes(), txtr!("in use").read().as_bytes(), false);
+                app.toast_rr(txtr!("SSB patch"), txtr!("in use"), false);
             }
             (Page::Help(h), Key::Hash) => app.screen = Screen::Info(Info { page: Page::Help(next_help(h)) }), // HOME-10
             (_, Key::Exit) => app.back(),

@@ -31,9 +31,9 @@ use ufmt::uwrite;
 /// GPS-20: station `i`'s last position as a waypoint named with its callsign.
 pub(crate) fn save_waypoint(app: &mut App, d: &dyn Data, i: u16) {
     match d.station(i) {
-        Some(s) if s.pos.is_some() && d.request(Op::SaveStation(i)) => app.show_toast(s.call.as_bytes(), crate::text::load(txt!("saved as a waypoint")).as_bytes(),  false),
-        Some(s) if s.pos.is_none() => app.show_toast(s.call.as_bytes(), crate::text::load(txt!("has no position")).as_bytes(),  false),
-        Some(s) => app.show_toast(s.call.as_bytes(), crate::text::load(txt!("not saved")).as_bytes(),  false),
+        Some(s) if s.pos.is_some() && d.request(Op::SaveStation(i)) => app.show_toast(s.call.as_bytes(), crate::text::load(txt!("saved as a waypoint")).as_bytes(), false),
+        Some(s) if s.pos.is_none() => app.show_toast(s.call.as_bytes(), crate::text::load(txt!("has no position")).as_bytes(), false),
+        Some(s) => app.show_toast(s.call.as_bytes(), crate::text::load(txt!("not saved")).as_bytes(), false),
         None => {}
     }
 }
@@ -317,7 +317,7 @@ impl View for Sent {
         let n = data.beacons_sent();
         let mut l = Buf::<16>::new();
         let _ = uwrite!(l, "{} sent", n);
-        app.list_head(lcd,  l.as_bytes(), crate::text::load(txt!("newest first")).as_bytes());
+        app.list_head(lcd, l.as_bytes(), crate::text::load(txt!("newest first")).as_bytes());
         let rows = self.cur.rows(n, ROWS2, &ALL, |row, i| {
             if let Some(e) = data.beacon_sent(i) {
                 let (ago, by, heard) = sent_row(&e);
@@ -430,7 +430,7 @@ impl View for Traffic {
                     let _ = uwrite!(b, "to {}: {}", Txt(r.to.as_bytes()), Txt(r.text.as_bytes()));
                     app.show_toast(r.src.as_bytes(), b.as_bytes(), false);
                 } else {
-                    app.show_toast(r.src.as_bytes(), crate::text::load(txt!("is no longer in the heard list")).as_bytes(),  false);
+                    app.show_toast(r.src.as_bytes(), crate::text::load(txt!("is no longer in the heard list")).as_bytes(), false);
                 }
             }
             (Key::Exit, Short) => app.back(),
@@ -454,7 +454,7 @@ impl View for Traffic {
         let n = t.map_or(0, |t| t.len());
         let mut l = Buf::<16>::new();
         let _ = uwrite!(l, "{} heard", n);
-        app.list_head(lcd,  l.as_bytes(), crate::text::load(txt!("newest first")).as_bytes());
+        app.list_head(lcd, l.as_bytes(), crate::text::load(txt!("newest first")).as_bytes());
         let rows = self.cur.rows(n, ROWS2C, &ALL, |row, i| {
             if let Some(r) = t.and_then(|t| t.get(i)) {
                 let (title, sub, age) = traffic_row(&r, data);
@@ -505,24 +505,24 @@ impl View for Ariss {
         match (e.key, e.press) {
             (Key::Menu, Short) if !self.listening => {
                 if let Some(why) = app.ariss_blocked() {
-                    app.show_toast(crate::text::load(txt!("ARISS unavailable")).as_bytes(),  why.as_bytes(),  false);
+                    app.show_toast(crate::text::load(txt!("ARISS unavailable")).as_bytes(), why.as_bytes(), false);
                 } else {
                     store.data().request(Op::ArissCancel);
                     Self::set(app, true, false);
-                    app.show_toast(crate::text::load(txt!("ARISS listening")).as_bytes(), crate::text::load(txt!("145.825 MHz")).as_bytes(),  false);
+                    app.toast_tt(txt!("ARISS listening"), txt!("145.825 MHz"), false);
                 }
             }
             (Key::Menu, Short) if !self.confirm => Self::set(app, true, true),
             (Key::Menu, Short) => {
                 Self::set(app, true, false);
                 if app.remote_tx_refused() {
-                    app.show_toast(crate::text::load(txt!("Not sent")).as_bytes(), crate::text::load(txt!("link may not transmit")).as_bytes(),  false);
+                    app.toast_tt(txt!("Not sent"), txt!("link may not transmit"), false);
                 } else if let Some(why) = app.ariss_blocked() {
-                    app.show_toast(crate::text::load(txt!("Not sent")).as_bytes(),  why.as_bytes(),  false);
+                    app.show_toast(crate::text::load(txt!("Not sent")).as_bytes(), why.as_bytes(), false);
                 } else if store.data().request(Op::ArissNow) {
-                    app.show_toast(crate::text::load(txt!("ARISS position")).as_bytes(), crate::text::load(txt!("sends once")).as_bytes(),  false);
+                    app.toast_tt(txt!("ARISS position"), txt!("sends once"), false);
                 } else {
-                    app.show_toast(crate::text::load(txt!("Not sent")).as_bytes(),  crate::text::load(if app.set.callsign.as_bytes().is_empty() { txt!("set a callsign first") } else { txt!("callsign over 6") }).as_bytes(),  false);
+                    app.toast_tt(txt!("Not sent"), if app.set.callsign.as_bytes().is_empty() { txt!("set a callsign first") } else { txt!("callsign over 6") }, false);
                 }
             }
             (Key::Exit, Short) if self.confirm => Self::set(app, true, false),
@@ -594,7 +594,7 @@ const ROWS: [(&str, Val<Station>); 8] = [
                 Some(d) => {
                     let _ = uwrite!(b, "{}\u{b0}", d);
                 }
-                None => b.push(crate::text::load(txt!("-")).as_bytes()),
+                None => b.push(b"-"),
             }
             if let Some(v) = w.wind {
                 b.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
@@ -633,7 +633,7 @@ const ROWS: [(&str, Val<Station>); 8] = [
         }
         for (k, hop) in s.via.as_bytes().split(|&ch| ch == b',').filter(|h| !h.is_empty()).enumerate() {
             if k > 0 {
-                b.push(crate::text::load(txt!(", ")).as_bytes());
+                b.push(b", ");
             }
             b.push(hop);
         }
@@ -663,7 +663,7 @@ const ROWS: [(&str, Val<Station>); 8] = [
             b.push(model.as_bytes());
         }
         if b.is_empty() {
-            b.set(crate::text::load(txt!("-")).as_bytes());
+            b.set(b"-");
         }
         TEXT
     }),
@@ -730,7 +730,7 @@ fn weather(units: u8, w: &crate::aprs::Wx, b: &mut Buf<40>) {
         let _ = if units == 1 { uwrite!(b, "rain {}.{}\"", r / 100, ferrite_ui::text::Zero(r as u32 % 100, 2)) } else { uwrite!(b, "rain {} mm", (r as u32 * 254 + 500) / 1000) };
     }
     if b.is_empty() {
-        b.set(crate::text::load(txt!("-")).as_bytes());
+        b.set(b"-");
     }
 }
 

@@ -153,7 +153,7 @@ impl View for Confirm {
                     app.delete_channel(num, store); // slots to VFO, no longer home (CHAN-18)
                     let mut l = Buf::<32>::new();
                     chan_label(num, &mut l);
-                    app.show_toast(l.as_bytes(), crate::text::load(txt!("deleted")).as_bytes(),  false);
+                    app.show_toast(l.as_bytes(), crate::text::load(txt!("deleted")).as_bytes(), false);
                     app.back();
                     if let Screen::Browse(b) = app.screen {
                         app.screen = Screen::Browse(super::browse::after_delete(b, store, app));
@@ -165,7 +165,7 @@ impl View for Confirm {
                         app.write(ChanWrite::DeleteZone(z));
                     }
                     app.zone_deleted(z); // CHAN-12.1
-                    app.show_toast(name.as_bytes(), crate::text::load(txt!("deleted")).as_bytes(),  false);
+                    app.show_toast(name.as_bytes(), crate::text::load(txt!("deleted")).as_bytes(), false);
                     app.back();
                     if let Screen::Zones(_) = app.screen {
                         app.screen = Screen::Zones(super::zones::after_delete(store));
@@ -175,7 +175,7 @@ impl View for Confirm {
                     let d = store.data();
                     let name = d.preset(i).map(|p| p.name);
                     if d.request(Op::DeletePreset(i)) {
-                        app.show_toast(crate::text::load(txt!("Deleted")).as_bytes(),  name.as_ref().map_or(b"".as_slice(), |n| n.as_bytes()),  false);
+                        app.show_toast(crate::text::load(txt!("Deleted")).as_bytes(), name.as_ref().map_or(b"".as_slice(), |n| n.as_bytes()), false);
                     }
                     app.back();
                     if let Screen::ScanLists(s) = app.screen {
@@ -214,7 +214,7 @@ impl View for Confirm {
                 Ask::AcceptCal => {
                     app.back();
                     if store.data().request(Op::AcceptCal) {
-                        app.show_toast(crate::text::load(txt!("Calibration")).as_bytes(), crate::text::load(txt!("checking")).as_bytes(),  false);
+                        app.toast_tt(txt!("Calibration"), txt!("checking"), false);
                     }
                 }
                 Ask::FullDigi(bits) => {
@@ -344,7 +344,7 @@ impl View for Confirm {
 pub(crate) fn reset_all(app: &mut App, store: &impl ChannelStore, hardware_keyed: bool) {
     if store.nearby_ownership() != crate::nearby::NearbyOwnership::Free {
         if hardware_keyed || app.radio.keyed.is_some() || !store.nearby_factory_reset() {
-            app.show_toast(crate::text::load(txt!("Nearby protected")).as_bytes(), crate::text::load(txt!("Reset refused")).as_bytes(),  false);
+            app.toast_tt(txt!("Nearby protected"), txt!("Reset refused"), false);
             return;
         }
         if let Screen::Confirm(confirm) = &mut app.screen {
@@ -366,7 +366,7 @@ pub(crate) fn progress_nearby_reset(app: &mut App, store: &impl ChannelStore) {
         finish_reset(app);
     } else {
         app.back();
-        app.show_toast(crate::text::load(txt!("Nearby")).as_bytes(), crate::text::load(txt!("Reset blocked")).as_bytes(),  false);
+        app.toast_tt(txt!("Nearby"), txt!("Reset blocked"), false);
     }
 }
 
@@ -382,7 +382,7 @@ fn finish_reset(app: &mut App) {
     (app.inbox, app.log_unread, app.alert, app.pages_unread) = (0, 0, 0, 0);
     app.reset_aprs();
     app.first_boot();
-    app.show_toast(crate::text::load(txt!("Reset done")).as_bytes(),  b"",  false);
+    app.show_toast(crate::text::load(txt!("Reset done")).as_bytes(), b"", false);
 }
 
 /// Every setting back to its default, the PIN with them (PIN-4); channels, calibration and the SSB patch are

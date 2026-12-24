@@ -226,7 +226,7 @@ impl View for Contacts {
                 let mut dist = Buf::<12>::new();
                 match (st.and_then(|s| s.pos), fix) {
                     (Some(p), Some(f)) => dist_text(dist_bearing(f.pos, p).0, &mut dist),
-                    _ => dist.set(crate::text::load(txt!("-")).as_bytes()),
+                    _ => dist.set(b"-"),
                 }
                 let r2 = Row2 {
                     tag: st.map_or(b"-".as_slice(), |s| s.sym.name().as_bytes()),
@@ -282,7 +282,7 @@ pub(crate) fn sel(app: &mut App, s: Sel, store: &impl ChannelStore) {
             Some(w) => {
                 (app.set.fixed, app.set.fixed_on, app.set.fixed_alt) = (w.pos, true, 0);
                 let note: &[u8] = if app.set.aprs_fixed { w.name.as_bytes() } else { b"used when there's no fix" };
-                app.show_toast(crate::text::load(txt!("Fixed position set")).as_bytes(),  note,  false);
+                app.show_toast(crate::text::load(txt!("Fixed position set")).as_bytes(), note, false);
             }
             None => app.toast_r(txtr!("Waypoint"), txt!("none selected")),
         },
@@ -310,7 +310,7 @@ pub(crate) fn sel(app: &mut App, s: Sel, store: &impl ChannelStore) {
         }
         (Sel::Station, _) => match heard_at(d, call.unwrap_or_default().as_bytes()) {
             Some(i) => super::aprs::Aprs::open_station(app, i, call.unwrap_or_default().as_bytes()),
-            None => app.show_toast(call.unwrap_or_default().as_bytes(), crate::text::load(txt!("not in the heard list")).as_bytes(),  false),
+            None => app.show_toast(call.unwrap_or_default().as_bytes(), crate::text::load(txt!("not in the heard list")).as_bytes(), false),
         },
         _ => {}
     }
@@ -330,7 +330,7 @@ pub(crate) fn typed(app: &mut App, to: TextFor, t: &[u8], store: &impl ChannelSt
     let c = Contact { call: app.contact_call, name: Buf::from(t) };
     app.back();
     if store.data().request(Op::SaveContact(c)) {
-        app.show_toast(crate::text::load(txt!("Contact saved")).as_bytes(),  c.call.as_bytes(),  false);
+        app.show_toast(crate::text::load(txt!("Contact saved")).as_bytes(), c.call.as_bytes(), false);
     } else {
         app.toast_r(txtr!("1016 contacts"), txt!("delete one first"));
     }

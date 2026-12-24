@@ -312,20 +312,20 @@ impl View for Options {
                             let _ = ufmt::uwrite!(v, "{} m", m);
                         }
                     }
-                    app.show_toast(crate::text::load(txt!("Arrival alarm")).as_bytes(),  v.as_bytes(),  false);
+                    app.show_toast(crate::text::load(txt!("Arrival alarm")).as_bytes(), v.as_bytes(), false);
                 }
                 Act::Retries => {
                     let c = app.aprs_cfg();
                     let n = (c.retries.min(crate::aprs::RETRIES_DEFAULT) + 1) % (crate::aprs::RETRIES_DEFAULT + 1);
                     app.edit_aprs(n as i32, |c, v| c.retries = v as u8);
                     app.back();
-                    app.show_toast(crate::text::load(txt!("Message retries")).as_bytes(),  retries_text(n).as_bytes(),  false);
+                    app.show_toast(crate::text::load(txt!("Message retries")).as_bytes(), retries_text(n).as_bytes(), false);
                 }
                 Act::ShowHidden => {
                     app.set.show_hidden = !app.set.show_hidden;
                     app.back();
                     let on: &[u8] = if app.set.show_hidden { b"shown" } else { b"left out" };
-                    app.show_toast(crate::text::load(txt!("Hidden channels")).as_bytes(),  on,  false);
+                    app.show_toast(crate::text::load(txt!("Hidden channels")).as_bytes(), on, false);
                 }
             },
             (Key::Exit, Short) if self.confirm => app.screen = Screen::Options(Options { confirm: false, ..self }),
@@ -357,7 +357,7 @@ impl View for Options {
         if self.confirm {
             let mut q = Buf::<32>::new();
             q.push(label.as_bytes());
-            q.push(crate::text::load(txt!("?")).as_bytes());
+            q.push(b"?");
             app.confirm_box_t(lcd, q.as_bytes(), help);
         } else {
             let mut p = Buf::<24>::new();

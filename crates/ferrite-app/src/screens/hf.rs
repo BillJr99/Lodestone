@@ -416,7 +416,7 @@ pub fn recall(app: &mut App, c: &crate::chan::Channel) {
     crate::slot::chan_label(c.num, &mut l);
     l.push(b" ");
     l.push(c.name());
-    app.show_toast(crate::text::load(txt!("HF mode")).as_bytes(),  l.as_bytes(),  false);
+    app.show_toast(crate::text::load(txt!("HF mode")).as_bytes(), l.as_bytes(), false);
 }
 
 /// In HF mode now (the status bar).
@@ -427,7 +427,7 @@ pub(crate) fn in_hf(app: &App) -> bool {
 /// MENU 0 3 3 (HF-1): HF mode starts, everything else pauses; refused while transmitting or repeating (HF-2).
 pub fn open(app: &mut App) -> Screen {
     if app.radio.keyed.is_some() || app.radio.mode == Mode::Xb {
-        app.show_toast(crate::text::load(txt!("HF mode")).as_bytes(),  crate::text::load(if app.radio.mode == Mode::Xb { txt!("stop the repeater first") } else { txt!("not while transmitting") }).as_bytes(),  false);
+        app.toast_tt(txt!("HF mode"), if app.radio.mode == Mode::Xb { txt!("stop the repeater first") } else { txt!("not while transmitting") }, false);
         return app.screen;
     }
     Screen::Hf(Hf::new()) // MODE-2: the reconciler starts HF mode
@@ -534,7 +534,7 @@ fn tune_vfo(app: &mut App, f: Freq10, mode: Option<u8>, rest: Option<(u8, u8, i1
     }
     // HF-10.1: going into SSB past 18 MHz says it's an experiment, once each way in
     if h.ssb_high() && !was_high {
-        app.show_toast(crate::text::load(txt!("Experimental")).as_bytes(), crate::text::load(txt!("please report")).as_bytes(),  false);
+        app.toast_tt(txt!("Experimental"), txt!("please report"), false);
     }
     if app.radio.mode == Mode::Hf {
         send(app); // MODE-2: stopped, the start takes the new frequency
@@ -871,7 +871,7 @@ impl View for Hf {
                 app.screen = Screen::Save(super::save::Save::hf());
             }
             // HF-13; hold V/M too (KEY-23: no zones in HF mode)
-            (Key::Slot | Key::VfoMem, Short) | (Key::VfoMem, Long) => app.show_toast(crate::text::load(txt!("Not in HF mode")).as_bytes(), crate::text::load(txt!("BACK leaves")).as_bytes(),  false),
+            (Key::Slot | Key::VfoMem, Short) | (Key::VfoMem, Long) => app.toast_tt(txt!("Not in HF mode"), txt!("BACK leaves"), false),
             (Key::Exit, Short) => app.back(), // HF-4: BACK leaves HF mode, one level back
             _ => {}
         }

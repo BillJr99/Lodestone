@@ -363,12 +363,12 @@ fn state_text(m: &Message, tries: u8, b: &mut Buf<16>) -> u16 {
 pub fn digipeated(app: &mut App, by: &[u8]) {
     let mut b = Buf::<16>::from(b"by ");
     b.push(by);
-    app.show_toast(crate::text::load(txt!("Digipeated")).as_bytes(),  b.as_bytes(),  false);
+    app.show_toast(crate::text::load(txt!("Digipeated")).as_bytes(), b.as_bytes(), false);
 }
 
 /// APRS-34: one of ours was rejected by `peer`: said in a toast (an ack only moves the state).
 pub fn rejected(app: &mut App, peer: &[u8]) {
-    app.show_toast(crate::text::load(txt!("Message rejected")).as_bytes(),  peer,  false);
+    app.show_toast(crate::text::load(txt!("Message rejected")).as_bytes(), peer, false);
 }
 
 /// A draft addressed to `to` (empty: a new message), then compose.
@@ -396,7 +396,7 @@ pub(crate) fn stop_or_resend(app: &mut App, store: &impl ChannelStore, stop: boo
         return;
     }
     if let Some(why) = app.kiss_holds_aprs() {
-        return app.show_toast(crate::text::load(txt!("Not sent")).as_bytes(),  why.as_bytes(),  false);
+        return app.show_toast(crate::text::load(txt!("Not sent")).as_bytes(), why.as_bytes(), false);
     }
     if !data.callsign().is_some_and(|c| crate::data::ax25_call_ok(c.as_bytes())) {
         return app.toast_r(txtr!("Not sent"), txt!("MENU 0 8 6 1")); // APRS-8, SETUP-13.1
@@ -407,7 +407,7 @@ pub(crate) fn stop_or_resend(app: &mut App, store: &impl ChannelStore, stop: boo
     if data.request(Op::ResendMessage(k)) {
         // the new one is the newest: back to the thread list's first row
         app.screen = Screen::Msgs(Msgs { cur: Cursor::default(), open: false, thread_idx: None });
-        app.show_toast(crate::text::load(txt!("Message queued")).as_bytes(),  m.peer.as_bytes(),  false);
+        app.show_toast(crate::text::load(txt!("Message queued")).as_bytes(), m.peer.as_bytes(), false);
     } else {
         app.toast_r(txtr!("Not sent"), txt!("try again"));
     }
@@ -433,7 +433,7 @@ pub(crate) fn delete(app: &mut App, store: &impl ChannelStore) {
     cur.sel = cur.sel.min(n.saturating_sub(1));
     cur.top = cur.top.min(cur.sel);
     app.screen = Screen::Msgs(Msgs { cur, open: false, thread_idx: None });
-    app.show_toast(crate::text::load(txt!("Message deleted")).as_bytes(),  m.peer.as_bytes(),  false);
+    app.show_toast(crate::text::load(txt!("Message deleted")).as_bytes(), m.peer.as_bytes(), false);
 }
 
 impl View for Msgs {
@@ -538,7 +538,7 @@ impl View for Msgs {
                 }
             }
             let Some(m) = k.and_then(|k| data.message(k)) else {
-                app.empty(lcd, crate::text::load(txt!("No such message")).as_bytes(),  b"");
+                app.empty(lcd, crate::text::load(txt!("No such message")).as_bytes(), b"");
                 return;
             };
             {
@@ -559,7 +559,7 @@ impl View for Msgs {
                 }
                 let mut b = Buf::<40>::new();
                 // The clock time is in the header: here how long ago, and for a sent message its state.
-                let y = app.kv(lcd,  0,  58,  0,  &w::KV_DETAIL, crate::text::load(txt!("Age")).as_bytes(),  if m.ago_s == crate::data::AGO_UNKNOWN { &b"Before restart"[..] } else { ferrite_ui::v!(b, "{} ago", Txt(age.as_bytes())) },  TEXT,  false);
+                let y = app.kv(lcd, 0, 58, 0, &w::KV_DETAIL, crate::text::load(txt!("Age")).as_bytes(), if m.ago_s == crate::data::AGO_UNKNOWN { &b"Before restart"[..] } else { ferrite_ui::v!(b, "{} ago", Txt(age.as_bytes())) }, TEXT, false);
                 let (l, v): (&[u8], &[u8]) = if m.inbound { (b"", b"") } else { (b"State", st.as_bytes()) };
                 app.kv(lcd, 1, y, 0, &w::KV_DETAIL, l, v, c, false);
                 if app.dirty(R_NOTE, Mix::new().h(&m.text).get()) {
@@ -731,7 +731,7 @@ fn notice_page(app: &mut App, lcd: &mut impl Panel, clock_min: Option<u16>, n: &
         row2(lcd, 22, &top, w::Cue::default());
     }
     let mut b = Buf::<40>::new();
-    let y = app.kv(lcd,  0,  58,  0,  &w::KV_DETAIL, crate::text::load(txt!("Age")).as_bytes(),  ferrite_ui::v!(b, "{} ago", Txt(age.as_bytes())),  TEXT,  false);
+    let y = app.kv(lcd, 0, 58, 0, &w::KV_DETAIL, crate::text::load(txt!("Age")).as_bytes(), ferrite_ui::v!(b, "{} ago", Txt(age.as_bytes())), TEXT, false);
     app.kv(lcd, 1, y, 0, &w::KV_DETAIL, b"", b"", TEXT, false);
     if app.dirty(R_NOTE, Mix::new().h(&n.text).get()) {
         ferrite_ui::canvas::banded(lcd, 0, 100, 240, 196, BG, |b| {
@@ -1079,7 +1079,7 @@ impl Compose {
                     return true;
                 }
                 if !t.is_empty() && t.len() < room(s) {
-                    t.push(crate::text::load(txt!(" ")).as_bytes());
+                    t.push(b" ");
                 }
                 s.punct = 0;
                 s.pcase = next_case(t.as_bytes(), s.pcase);
@@ -1158,7 +1158,7 @@ pub(crate) fn send(app: &mut App, store: &impl ChannelStore) {
         return; // LINK-19: a message is a transmission
     }
     if let Some(why) = app.kiss_holds_aprs() {
-        return app.show_toast(crate::text::load(txt!("Not sent")).as_bytes(),  why.as_bytes(),  false); // KISS-10
+        return app.show_toast(crate::text::load(txt!("Not sent")).as_bytes(), why.as_bytes(), false); // KISS-10
     }
     let mut s = c.resolved(store);
     if s.field == 1 && s.pred(app) && !app.text.is_empty() {
@@ -1188,7 +1188,7 @@ pub(crate) fn send(app: &mut App, store: &impl ChannelStore) {
     }
     if data.request(Op::Send) {
         app.back();
-        app.show_toast(crate::text::load(txt!("Message queued")).as_bytes(),  d.to.as_bytes(),  false);
+        app.show_toast(crate::text::load(txt!("Message queued")).as_bytes(), d.to.as_bytes(), false);
     } else {
         app.toast_r(txtr!("Not sent"), txt!("try again"));
     }
@@ -1320,7 +1320,7 @@ impl View for Compose {
                 s.key = 0;
             }
             (Key::Star, Short) if !to && cur.len() < max => {
-                cur.push(crate::text::load(txt!(" ")).as_bytes());
+                cur.push(b" ");
                 s.key = 0;
             }
             (Key::Exit, Short) => {
@@ -1360,7 +1360,7 @@ impl View for Compose {
             }
             (Key::Menu, Short) if s.quick_edit_on() => {
                 app.back();
-                return app.show_toast(crate::text::load(txt!("Quick message")).as_bytes(), crate::text::load(txt!("kept")).as_bytes(),  false);
+                return app.toast_tt(txt!("Quick message"), txt!("kept"), false);
             }
             (Key::Menu, Short) => return send(app, store),
             _ => return,
@@ -1816,7 +1816,7 @@ impl View for QuickMsgs {
             }
             (Key::Hash, Short) => {
                 store.data().request(Op::Quick(i as u8, None));
-                app.show_toast(crate::text::load(txt!("Factory text")).as_bytes(),  crate::words::quick(i),  false);
+                app.show_toast(crate::text::load(txt!("Factory text")).as_bytes(), crate::words::quick(i), false);
             }
             (Key::Exit, Short) => app.back(),
             _ => {}
@@ -1833,7 +1833,7 @@ impl View for QuickMsgs {
         if !app.gate((self, cx.store.data().version())) {
             return;
         }
-        app.list_head(lcd, crate::text::load(txt!("Shown on an empty message")).as_bytes(),  b"");
+        app.list_head(lcd, crate::text::load(txt!("Shown on an empty message")).as_bytes(), b"");
         let rows = self.cur.rows(crate::words::QUICK as u16, ROWS2, &ALL, |r, i| {
             let mut n = Buf::<4>::new();
             let _ = uwrite!(n, "{}", i + 1);

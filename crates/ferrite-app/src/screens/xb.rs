@@ -221,7 +221,7 @@ impl XbLog {
         }
         b.push(by_word(self.by).as_bytes());
         if !self.on {
-            b.push(crate::text::load(txt!(": ")).as_bytes());
+            b.push(b": ");
             b.push(match self.why {
                 XB_KEY => b"a key".as_slice(),
                 XB_CMD => b"xb stop",
@@ -254,7 +254,7 @@ pub(crate) fn key_stops(app: &mut App, k: Key) -> bool {
 pub(crate) fn stop(app: &mut App, by: u8, why: u8) {
     app.radio.xb_on = false;
     app.radio.xb_log = Some(XbLog { on: false, by, why }); // the reconciler's stop keeps it
-    app.show_toast(crate::text::load(txt!("Repeater stopped")).as_bytes(),  crate::text::load(if by & BY_REMOTE != 0 || by & BY_CMD != 0 { txt!("from the link") } else { txt!("") }).as_bytes(),  false);
+    app.toast_tt(txt!("Repeater stopped"), if by & BY_REMOTE != 0 || by & BY_CMD != 0 { txt!("from the link") } else { txt!("") }, false);
     app.reconcile_mode();
 }
 

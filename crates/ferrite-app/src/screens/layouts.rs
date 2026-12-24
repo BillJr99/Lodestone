@@ -97,7 +97,7 @@ pub fn single(app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
     match st.strip_suffix(" kHz") {
         Some(k) => {
             v[3].set(k.as_bytes());
-            v[3].push(crate::text::load(txt!("k")).as_bytes());
+            v[3].push(b"k");
         }
         None => v[3].set(st.as_bytes()),
     }
@@ -293,7 +293,7 @@ pub fn activity(app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>)
         let mut stt = Buf::<24>::new();
         stt.set(state.as_bytes());
         if state == "RX" {
-            stt.push(crate::text::load(txt!(" ")).as_bytes());
+            stt.push(b" ");
             // SQL-12.3: 0 7 3 1 dBm shows the level as a number here too, the S-reading's place.
             if app.set.smeter_dbm {
                 stt.push(w::dbm_text(lv.rssi).as_bytes());

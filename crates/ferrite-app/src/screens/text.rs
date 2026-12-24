@@ -453,10 +453,10 @@ fn keep(to: TextFor, app: &mut App, store: &impl ChannelStore) {
             app.back();
             if to == TextFor::GridFixed {
                 (app.set.fixed, app.set.fixed_on) = (p, true);
-                return app.show_toast(crate::text::load(txt!("Fixed position")).as_bytes(),  &super::lists::grid(p),  false);
+                return app.show_toast(crate::text::load(txt!("Fixed position")).as_bytes(), &super::lists::grid(p), false);
             }
             if store.data().request(crate::data::Op::AddWaypoint(p, Buf::from(t.as_bytes()))) {
-                app.show_toast(crate::text::load(txt!("Waypoint added")).as_bytes(),  t.as_bytes(),  false);
+                app.show_toast(crate::text::load(txt!("Waypoint added")).as_bytes(), t.as_bytes(), false);
             } else {
                 app.toast_r(txtr!("Waypoint"), txt!("no room"));
             }

@@ -227,7 +227,7 @@ impl View for Save {
                 F::Number if s.num < MAX_CHANNELS => chan_label(s.num, &mut v),
                 F::Number => v.set(crate::text::load(txt!("none free")).as_bytes()),
                 F::Zone => v.set(cx.store.zone_label(s.zone, b"None", b"?").as_bytes()),
-                F::Save => v.set(crate::text::load(txt!(">")).as_bytes()),
+                F::Save => v.set(b">"),
             }
             let row = Row { num: None, name: r.label().as_bytes(), value: v.as_bytes(), dot: false, selected: i as u8 == s.row, grey: false };
             app.list_row(lcd, i, 96 + 24 * i as i32, 24, &row);
@@ -310,7 +310,7 @@ fn save(s: Save, app: &mut App, store: &impl ChannelStore) {
     if let Some(reason) = s.refuse(app) {
         let text = crate::text::load(reason);
         let why = text.as_str();
-        return app.show_toast(crate::text::load(txt!("Not saved:")).as_bytes(),  why.split(':').next().unwrap_or(why).as_bytes(),  false);
+        return app.show_toast(crate::text::load(txt!("Not saved:")).as_bytes(), why.split(':').next().unwrap_or(why).as_bytes(), false);
     }
     if !store.zone_room(s.zone, s.num) {
         return app.toast_r(txtr!("Not saved:"), txt!("zone full (256)")); // CHAN-35
@@ -336,7 +336,7 @@ fn save(s: Save, app: &mut App, store: &impl ChannelStore) {
         let mut l = Buf::<32>::new();
         l.push(crate::text::load(txt!("Saved as ")).as_bytes());
         chan_label(s.num, &mut l);
-        app.show_toast(l.as_bytes(), crate::text::load(txt!("HF channel")).as_bytes(),  false);
+        app.show_toast(l.as_bytes(), crate::text::load(txt!("HF channel")).as_bytes(), false);
         return app.back(); // HF mode, as it was
     }
     let pos = (0..store.zone_len(s.zone)).filter_map(|i| store.zone_at(s.zone, i)).filter(|o| o.num < s.num).count() as u16;

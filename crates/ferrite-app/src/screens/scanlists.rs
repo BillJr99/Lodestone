@@ -177,7 +177,7 @@ impl View for ScanLists {
                 // the edge is set, not at scan time (decided Oct 7, 2026). The editor stays open.
                 if let Some(&e) = [mhz(18), mhz(64)].iter().find(|&&e| p.start < e && p.end > e) {
                     let head: &[u8] = if e == mhz(18) { b"Can't span 18 MHz" } else { b"Can't span 64 MHz" };
-                    return app.show_toast(head, crate::text::load(txt!("one side only")).as_bytes(),  false);
+                    return app.show_toast(head, crate::text::load(txt!("one side only")).as_bytes(), false);
                 }
                 data.request(Op::Preset(i, p));
             }
@@ -204,7 +204,7 @@ impl View for ScanLists {
                 let n = data.presets() as u16;
                 let mut l = Buf::<24>::new();
                 let _ = uwrite!(l, "{} of {} presets", n, PRESETS_MAX);
-                app.list_head(lcd,  l.as_bytes(), crate::text::load(txt!("MENU 0 1 4")).as_bytes());
+                app.list_head(lcd, l.as_bytes(), crate::text::load(txt!("MENU 0 1 4")).as_bytes());
                 let rows = self.cur.rows(n, ROWS2, &ALL, |row, i| {
                     if let Some(p) = data.preset(i as u8) {
                         let (mut r, mut sub) = (Buf::<24>::new(), Buf::<40>::new());
@@ -272,7 +272,7 @@ impl View for ScanLists {
                 let n = data.skips();
                 let mut l = Buf::<24>::new();
                 let _ = uwrite!(l, "{} skipped", n);
-                app.list_head(lcd,  l.as_bytes(), crate::text::load(txt!("this scan only")).as_bytes());
+                app.list_head(lcd, l.as_bytes(), crate::text::load(txt!("this scan only")).as_bytes());
                 let rows = self.cur.rows(n, ROWS2, &ALL, |row, i| {
                     if let Some(f) = data.skip(i) {
                         let mut t = Buf::<16>::new();

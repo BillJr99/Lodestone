@@ -198,7 +198,7 @@ fn hello_and_info_give_the_build() {
         (false, false, true, 0x80),
         (true, true, false, 3),     // TX-48: a tx build with Dry TX on
         (true, true, true, 0x83),   // TX-48.1: the tx-bench build as it starts
-        (true, false, true, 0x81),  // ... with Dry TX turned off by hand
+        (true, false, true, 0x81), // ... with Dry TX turned off by hand
         (false, true, false, 0),    // no transmit: nothing to hold
     ] {
         let mut pc = Pc::new(true);

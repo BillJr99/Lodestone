@@ -67,7 +67,7 @@ fn keep(app: &mut App, s: DtmfPad, store: &impl ChannelStore) {
         Some(i) if s.digits.len > 0 && data.request(Op::Dtmf(i, Some(s.digits))) => {
             let mut b = Buf::<16>::new();
             let _ = uwrite!(b, "memory {}", i + 1);
-            app.show_toast(crate::text::load(txt!("DTMF saved")).as_bytes(),  b.as_bytes(),  false);
+            app.show_toast(crate::text::load(txt!("DTMF saved")).as_bytes(), b.as_bytes(), false);
         }
         Some(_) if s.digits.len == 0 => app.toast_r(txtr!("DTMF"), txt!("type digits first")),
         _ => app.toast_r(txtr!("DTMF memories"), txt!("all 16 are used")),
@@ -156,7 +156,7 @@ impl View for DtmfPad {
             let used = (0..DTMF_MEMS).filter(|&i| data.dtmf(i).is_some()).count();
             let mut r = Buf::<16>::new();
             let _ = uwrite!(r, "{} of {}", used, DTMF_MEMS);
-            app.list_head(lcd, crate::text::load(txt!("DTMF memories")).as_bytes(),  r.as_bytes());
+            app.list_head(lcd, crate::text::load(txt!("DTMF memories")).as_bytes(), r.as_bytes());
             // 9 rows on the page, scrolled to keep the selection in view
             let top = self.cur.saturating_sub(8);
             for k in 0..9u8 {

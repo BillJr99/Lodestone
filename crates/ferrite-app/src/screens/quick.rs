@@ -236,7 +236,7 @@ fn render_fm(app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>, ro
         let (name, dot) = if i < FM_ROWS {
             (fm::OPTIONS[i as usize].0, fm::option_text(app, cx.dev, i, &mut v))
         } else {
-            v.set(crate::text::load(txt!(">")).as_bytes());
+            v.set(b">");
             (if i == FM_ROWS { "Saved stations" } else { "More" }, false)
         };
         let num = if i <= FM_ROWS { i + 1 } else { 0 };

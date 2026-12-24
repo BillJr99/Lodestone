@@ -180,7 +180,7 @@ impl View for ToneSearch {
                     app.tracking.set_tone_for_freq(f, t);
                     set_tone(app, self.slot, t, false);
                     app.back();
-                    app.show_toast(crate::text::load(txt!("RX tone captured")).as_bytes(), crate::text::load(txt!("Slot B")).as_bytes(),  false);
+                    app.toast_tt(txt!("RX tone captured"), txt!("Slot B"), false);
                 }
                 (Key::Exit, Press::Short) => app.back(),
                 _ => {}
@@ -386,7 +386,7 @@ impl View for Counter {
                 // TSRCH-7: to the active slot's VFO; the held reading while held.
                 let f = if self.hold { self.held } else { app.radio.hits[0].what };
                 if f == 0 {
-                    return app.show_toast(crate::text::load(txt!("Nothing heard yet")).as_bytes(),  b"",  false);
+                    return app.show_toast(crate::text::load(txt!("Nothing heard yet")).as_bytes(), b"", false);
                 }
                 let a = app.active as usize;
                 app.slots[a].vfo = f;
@@ -394,7 +394,7 @@ impl View for Counter {
                 app.go_home();
                 app.send_slot(a as u8);
                 let fq = w::freq3(f);
-                app.show_toast(crate::text::load(txt!("VFO set")).as_bytes(),  fq.as_bytes(),  false);
+                app.show_toast(crate::text::load(txt!("VFO set")).as_bytes(), fq.as_bytes(), false);
             }
             (Key::Exit, Press::Short) => app.back(),
             _ => {}

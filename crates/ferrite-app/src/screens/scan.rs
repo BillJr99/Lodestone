@@ -148,7 +148,7 @@ fn preset_skip(app: &mut App, s: u8, i: u8, f: ferrite_core::freq::Freq10, store
     }
     app.out.push(RadioCmd::ScanRangeSet { slot: s, what: RANGE_SKIP, f });
     app.out.push(RadioCmd::ScanSkip { slot: s });
-    app.show_toast(crate::text::load(txt!("Skipped")).as_bytes(),  crate::slot::mhz3(f).as_bytes(),  false);
+    app.show_toast(crate::text::load(txt!("Skipped")).as_bytes(), crate::slot::mhz3(f).as_bytes(), false);
 }
 
 /// SCAN-27: skips sent each tick while a preset scan waits to start.
@@ -212,10 +212,10 @@ fn list_key(s: Scan, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
                 if chan {
                     let sl = *app.slot(s.slot);
                     let name = sl.ch.map_or(Buf::<16>::new(), |c| Buf::from(c.name()));
-                    app.show_toast(crate::text::load(txt!("Channel")).as_bytes(),  name.as_bytes(),  false);
+                    app.show_toast(crate::text::load(txt!("Channel")).as_bytes(), name.as_bytes(), false);
                 } else {
                     let fq = w::freq3(app.slot(s.slot).freq());
-                    app.show_toast(crate::text::load(txt!("VFO set")).as_bytes(),  fq.as_bytes(),  false);
+                    app.show_toast(crate::text::load(txt!("VFO set")).as_bytes(), fq.as_bytes(), false);
                 }
             }
         }
@@ -248,7 +248,7 @@ impl View for Scan {
         match (e.key, e.press) {
             (Key::Menu, Press::Short) => {
                 if listed(app) == 0 {
-                    return app.show_toast(crate::text::load(txt!("No hits yet")).as_bytes(),  b"",  false);
+                    return app.show_toast(crate::text::load(txt!("No hits yet")).as_bytes(), b"", false);
                 }
                 app.screen = crate::Screen::Scan(Scan { list: true, sel: 0, ..self });
             }
@@ -462,7 +462,7 @@ fn hit_list(s: Scan, app: &mut App, lcd: &mut impl Panel, store: &impl ChannelSt
     let n = listed(app);
     let mut r = Buf::<16>::new();
     let _ = uwrite!(r, "{} of {}", n, super::activity::HIT_LIST);
-    app.list_head(lcd, crate::text::load(txt!("Scan hits")).as_bytes(),  r.as_bytes());
+    app.list_head(lcd, crate::text::load(txt!("Scan hits")).as_bytes(), r.as_bytes());
     // 9 rows on the page, scrolled to keep the selection in view
     let top = s.sel.saturating_sub(8);
     for k in 0..9u8 {
@@ -496,7 +496,7 @@ fn hit_list(s: Scan, app: &mut App, lcd: &mut impl Panel, store: &impl ChannelSt
 pub(crate) fn lasting_skip(app: &mut App, s: u8, store: &impl ChannelStore) {
     let f = app.scan_hit[s as usize];
     if f == 0 {
-        return app.show_toast(crate::text::load(txt!("Nothing to skip")).as_bytes(),  b"",  false);
+        return app.show_toast(crate::text::load(txt!("Nothing to skip")).as_bytes(), b"", false);
     }
     let sl = *app.slot(s);
     if let Some((_, i)) = app.range_scan.filter(|r| r.0 == s && app.scan_mask & 1 << s != 0) {
@@ -507,7 +507,7 @@ pub(crate) fn lasting_skip(app: &mut App, s: u8, store: &impl ChannelStore) {
     }
     let zones = core::iter::once(sl.zone).chain((0..10 as ZoneId).filter(|z| app.radio.zones & 1 << z != 0));
     let Some(mut c) = zones.filter_map(|z| channel_on(store, z, f)).next() else {
-        return app.show_toast(crate::text::load(txt!("Nothing to skip")).as_bytes(),  b"",  false);
+        return app.show_toast(crate::text::load(txt!("Nothing to skip")).as_bytes(), b"", false);
     };
     c.flags |= FLAG_SKIP;
     app.put_channel(c);
@@ -515,7 +515,7 @@ pub(crate) fn lasting_skip(app: &mut App, s: u8, store: &impl ChannelStore) {
     let mut b = Buf::<32>::new();
     chan_label(c.num, &mut b);
     b.push(crate::text::load(txt!(" skipped")).as_bytes());
-    app.show_toast(b.as_bytes(), crate::text::load(txt!("for every scan")).as_bytes(),  false);
+    app.show_toast(b.as_bytes(), crate::text::load(txt!("for every scan")).as_bytes(), false);
 }
 
 /// The zone's channel on this frequency, if any.
@@ -545,6 +545,6 @@ pub(crate) fn skip(app: &mut App, s: u8) {
         app.out.push(RadioCmd::ScanSkip { slot: s });
         app.toast_r(txtr!("Skipped"), txt!("for this scan"));
     } else {
-        app.show_toast(crate::text::load(txt!("Nothing to skip")).as_bytes(),  b"",  false);
+        app.show_toast(crate::text::load(txt!("Nothing to skip")).as_bytes(), b"", false);
     }
 }

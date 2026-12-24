@@ -87,7 +87,7 @@ impl View for SameCodes {
                 s.edit = false;
                 let mut b = Buf::<16>::new();
                 let _ = uwrite!(b, "{}", Zero(s.value(), 6));
-                app.show_toast(crate::text::load(txt!("Location code")).as_bytes(),  b.as_bytes(),  false);
+                app.show_toast(crate::text::load(txt!("Location code")).as_bytes(), b.as_bytes(), false);
             }
             (Key::Menu, Short, true) => app.toast_r(txtr!("Bad code"), txt!("six digits, not all 0")),
             (Key::Exit, Short, true) if s.n > 0 => s.n -= 1,
@@ -100,7 +100,7 @@ impl View for SameCodes {
     fn render(self, app: &mut App, lcd: &mut impl Panel, _: &Cx<impl ChannelStore>) {
         app.page(lcd, app.set.wx_region());
         if !app.set.wx_region() {
-            app.list_head(lcd, crate::text::load(txt!("Location codes")).as_bytes(),  b"");
+            app.list_head(lcd, crate::text::load(txt!("Location codes")).as_bytes(), b"");
             app.empty(lcd, crate::text::load(txt!("US and Canada only")).as_bytes(), crate::text::load(txt!("SAME alerts aren't sent here")).as_bytes());
             return;
         }
@@ -120,7 +120,7 @@ impl View for SameCodes {
                 }
             } else {
                 match app.set.same_codes[k] {
-                    0 => v.set(crate::text::load(txt!("-")).as_bytes()),
+                    0 => v.set(b"-"),
                     c => {
                         let _ = uwrite!(v, "{}", Zero(c, 6));
                     }

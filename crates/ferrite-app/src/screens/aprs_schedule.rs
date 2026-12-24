@@ -184,17 +184,17 @@ impl View for AprsSchedule {
         if beacon.waiting {
             v.push(crate::text::load(txt!(" \u{b7} waiting")).as_bytes());
         }
-        app.kv(lcd,  0,  row(0),  23,  &KV_SCHEDULE, crate::text::load(txt!("Beacon")).as_bytes(),  v.as_bytes(),  if beacon.waiting { AMBER } else { c0 },  false);
+        app.kv(lcd, 0, row(0), 23, &KV_SCHEDULE, crate::text::load(txt!("Beacon")).as_bytes(), v.as_bytes(), if beacon.waiting { AMBER } else { c0 }, false);
 
         let c1 = fix_age(dev.gps, fix, &mut b);
-        app.kv(lcd,  1,  row(1),  23,  &KV_SCHEDULE, crate::text::load(txt!("Fix age")).as_bytes(),  b.as_bytes(),  c1,  false);
+        app.kv(lcd, 1, row(1), 23, &KV_SCHEDULE, crate::text::load(txt!("Fix age")).as_bytes(), b.as_bytes(), c1, false);
 
         let c2 = next_send(&cfg, last, now_s, fix, beacon.waiting, beacon.ariss, &mut b);
-        app.kv(lcd,  2,  row(2),  23,  &KV_SCHEDULE, crate::text::load(txt!("Next send")).as_bytes(),  b.as_bytes(),  c2,  false);
+        app.kv(lcd, 2, row(2), 23, &KV_SCHEDULE, crate::text::load(txt!("Next send")).as_bytes(), b.as_bytes(), c2, false);
 
         // No separate `T#` telemetry schedule exists in this build: telemetry rides in the position comment.
         b.set(crate::text::load(txt!("Position only, no T#")).as_bytes());
-        app.kv(lcd,  3,  row(3),  23,  &KV_SCHEDULE, crate::text::load(txt!("Telemetry")).as_bytes(),  b.as_bytes(),  SUB,  false);
+        app.kv(lcd, 3, row(3), 23, &KV_SCHEDULE, crate::text::load(txt!("Telemetry")).as_bytes(), b.as_bytes(), SUB, false);
     }
 
     fn hints(self, _: &App) -> HintList {

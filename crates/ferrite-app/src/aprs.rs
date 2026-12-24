@@ -860,11 +860,11 @@ impl App {
             if self.set.aprs_mute {
                 f.push(crate::text::load(txt!(", muted")).as_bytes());
             }
-            self.show_toast(crate::text::load(txt!("APRS mode on")).as_bytes(),  f.as_bytes(),  false);
+            self.show_toast(crate::text::load(txt!("APRS mode on")).as_bytes(), f.as_bytes(), false);
         } else if let Some(h) = self.aprs_holder() {
             let mut b = Buf::<24>::new();
             let _ = uwrite!(b, "C held by {}", h.name());
-            self.show_toast(crate::text::load(txt!("APRS mode off")).as_bytes(),  b.as_bytes(),  false); // KISS-9, APRS-29
+            self.show_toast(crate::text::load(txt!("APRS mode off")).as_bytes(), b.as_bytes(), false); // KISS-9, APRS-29
         } else {
             self.toast_r(txtr!("APRS mode off"), txt!("slot C restored"));
         }
@@ -896,7 +896,7 @@ impl App {
             1 => {
                 let mut b = Buf::<24>::new();
                 self.beacon_mode_text(&mut b);
-                self.show_toast(crate::text::load(txt!("Tracker on")).as_bytes(),  b.as_bytes(),  false);
+                self.show_toast(crate::text::load(txt!("Tracker on")).as_bytes(), b.as_bytes(), false);
             }
             0 if was == 3 => self.toast_r(txtr!("KISS off"), txt!("slot C restored")),
             3 => self.show_toast(txtr!("KISS on").read().as_bytes(), crate::settings::KISS_VIA[(port as usize).saturating_sub(1) % 2].as_bytes(), false),
@@ -1081,7 +1081,7 @@ impl App {
     /// True when refused.
     pub(crate) fn aprs_refuse(&mut self, s: u8) -> bool {
         let Some(h) = self.aprs_holder().filter(|_| s == APRS_SLOT) else { return false };
-        self.show_toast(crate::text::load(txt!("Slot C held by")).as_bytes(),  h.name().as_bytes(),  false);
+        self.show_toast(crate::text::load(txt!("Slot C held by")).as_bytes(), h.name().as_bytes(), false);
         true
     }
 

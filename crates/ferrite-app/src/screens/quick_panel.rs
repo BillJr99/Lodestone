@@ -67,7 +67,7 @@ impl QuickPanel {
         if let Some(item) = self.item(app, row) {
             app.open(item.dest);
         } else {
-            app.show_toast(crate::text::load(txt!("Empty favourite")).as_bytes(), crate::text::load(txt!("Hold a digit")).as_bytes(),  false);
+            app.toast_tt(txt!("Empty favourite"), txt!("Hold a digit"), false);
         }
     }
 }

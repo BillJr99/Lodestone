@@ -417,7 +417,7 @@ fn satellites(app: &mut App, lcd: &mut impl Panel, data: &dyn Data, fix: Option<
     }
     app.list_head(lcd, l.as_bytes(), r.as_bytes());
     if n == 0 {
-        app.empty(lcd, crate::text::load(txt!("No satellites in view")).as_bytes(),  b"");
+        app.empty(lcd, crate::text::load(txt!("No satellites in view")).as_bytes(), b"");
         return;
     }
     // The sky plot.

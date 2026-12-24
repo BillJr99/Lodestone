@@ -169,7 +169,7 @@ impl View for Car {
         }
         let mut r = Buf::<12>::new();
         radius_text(self.radius, &mut r);
-        app.list_head(lcd, crate::text::load(txt!("Nearest")).as_bytes(),  r.as_bytes());
+        app.list_head(lcd, crate::text::load(txt!("Nearest")).as_bytes(), r.as_bytes());
         let Some(f) = fix else {
             app.empty(lcd, crate::text::load(txt!("No GPS fix here")).as_bytes(), crate::text::load(txt!("The radar needs a position of its own")).as_bytes());
             return;

@@ -420,7 +420,7 @@ impl View for Home {
                 (Key::VfoMem, Long) => return super::opts::beacon_now(app, store),
                 // a tap says how (KISS holds C with no beacons: its refusal, below)
                 (Key::VfoMem, Short) if app.aprs_holder() != Some(crate::aprs::Holder::Kiss) => {
-                    app.show_toast(crate::text::load(txt!("Hold V/M")).as_bytes(), crate::text::load(txt!("to send a beacon")).as_bytes(),  false);
+                    app.toast_tt(txt!("Hold V/M"), txt!("to send a beacon"), false);
                     return;
                 }
                 (Key::Up | Key::Down | Key::Left | Key::Right, Short | Repeat)
@@ -492,7 +492,7 @@ impl View for Home {
                     // WATCH-6: the time 0 1 6 1 set, not always a minute
                     let mut t = Buf::<12>::from(b"for ");
                     t.push(app.set.pause_name().as_bytes());
-                    app.show_toast(crate::text::load(txt!("Watch paused")).as_bytes(),  t.as_bytes(),  false);
+                    app.show_toast(crate::text::load(txt!("Watch paused")).as_bytes(), t.as_bytes(), false);
                 } else {
                     // HOME-10: the quick help, its first page the holds; # goes on through the help pages,
                     // BACK home (the help opens on # now; the Status page that # used to open is gone, slice 9)
@@ -1194,7 +1194,7 @@ pub(crate) fn group(app: &mut App, d: i32, store: &impl ChannelStore) {
 /// (shift or split, tones, mode, power, step, busy lock), and switches to the VFO. The channel is untouched.
 pub(crate) fn copy_to_vfo(app: &mut App) {
     if app.managed_tuned(app.active()) {
-        return app.show_toast(crate::text::load(txt!("Nearby")).as_bytes(), crate::text::load(txt!("No VFO copy")).as_bytes(),  false);
+        return app.toast_tt(txt!("Nearby"), txt!("No VFO copy"), false);
     }
     let a = app.active as usize;
     let s = &mut app.slots[a];
@@ -1258,7 +1258,7 @@ fn toggle_vfo(app: &mut App, store: &impl ChannelStore) {
                     (s.zone, s.pos) = (z, p);
                     s.ch = store.zone_at(z, p);
                 }
-                None => return app.show_toast(crate::text::load(txt!("No channels yet")).as_bytes(),  b"",  false),
+                None => return app.show_toast(crate::text::load(txt!("No channels yet")).as_bytes(), b"", false),
             }
         }
         s.vfo_mode = false;

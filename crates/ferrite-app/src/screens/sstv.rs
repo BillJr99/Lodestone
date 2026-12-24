@@ -36,7 +36,7 @@ const RECENT: i32 = 16;
 /// SSTV-1: refused while transmitting or repeating, as the satellite screen (SAT-1); a running scan stops.
 pub fn open(app: &mut App) -> Screen {
     if app.radio.keyed.is_some() || app.radio.mode == super::activity::Mode::Xb {
-        app.show_toast(crate::text::load(txt!("SSTV")).as_bytes(),  crate::text::load(if app.radio.keyed.is_some() { txt!("not keyed") } else { txt!("stop repeater first") }).as_bytes(),  false);
+        app.toast_tt(txt!("SSTV"), if app.radio.keyed.is_some() { txt!("not keyed") } else { txt!("stop repeater first") }, false);
         return app.screen;
     }
     app.sstv_enter();
@@ -298,7 +298,7 @@ impl View for Sstv {
             (Key::Menu, Short) => {
                 let v = app.sstv.view;
                 if v != VIEW_CARD && header(st, v).is_none_or(|h| h.lines.is_none()) {
-                    return app.show_toast(crate::text::load(txt!("Nothing to send")).as_bytes(),  b"",  false);
+                    return app.show_toast(crate::text::load(txt!("Nothing to send")).as_bytes(), b"", false);
                 }
                 app.screen = Screen::Sstv(Sstv { send: Some(0) });
             }
@@ -316,7 +316,7 @@ impl View for Sstv {
     fn ptt(self, app: &mut App, down: bool) {
         if app.sstv.tx.is_some() || app.sstv.send.is_some() {
             if down {
-                app.show_toast(crate::text::load(txt!("Sending SSTV")).as_bytes(), crate::text::load(txt!("BACK stops it")).as_bytes(),  false);
+                app.toast_tt(txt!("Sending SSTV"), txt!("BACK stops it"), false);
             }
             return;
         }

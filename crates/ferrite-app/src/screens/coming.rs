@@ -55,7 +55,7 @@ impl View for Coming {
                             for x in &path[..n + 1] {
                                 let _ = uwrite!(p, " {}", x);
                             }
-                            app.show_toast(p.as_bytes(), crate::text::load(txt!("setting comes next")).as_bytes(),  false);
+                            app.show_toast(p.as_bytes(), crate::text::load(txt!("setting comes next")).as_bytes(), false);
                         }
                     }
                 }

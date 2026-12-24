@@ -281,7 +281,7 @@ impl View for ChEdit {
             (FREQ, _) => note.set(crate::text::load(txt!("Knob: step \u{b7} OK: type it")).as_bytes()),
             (_, Some(Cell::F(ChField::It(it)))) if app.greyed(it).is_some() => {
                 note.set(it.label().as_bytes());
-                note.push(crate::text::load(txt!(": ")).as_bytes());
+                note.push(b": ");
                 note.push(app.greyed(it).unwrap_or("").as_bytes());
                 col = AMBER;
             }

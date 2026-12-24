@@ -145,7 +145,7 @@ fn row_text(app: &App, s: PosEntry, row: u8, b: &mut Buf<24>) {
         } else if app.set.fixed_on {
             let _ = uwrite!(b, "{} m", app.set.fixed_alt);
         } else {
-            b.set(crate::text::load(txt!("-")).as_bytes());
+            b.set(b"-");
         }
         return;
     }
@@ -159,7 +159,7 @@ fn row_text(app: &App, s: PosEntry, row: u8, b: &mut Buf<24>) {
     } else if app.set.fixed_on {
         fill(t, unparse(f, v.unsigned_abs()), total, total, b);
     } else {
-        b.set(crate::text::load(txt!("-")).as_bytes());
+        b.set(b"-");
         return;
     }
     let (pos, neg) = if row == 0 { (" N", " S") } else { (" E", " W") };
@@ -186,7 +186,7 @@ fn keep(app: &mut App, s: PosEntry) -> bool {
     let f = fmt(app);
     let t = template(f, s.row);
     if s.n < digits(t) {
-        app.show_toast(ROWS[s.row as usize].as_bytes(), crate::text::load(txt!("type every digit")).as_bytes(),  false);
+        app.show_toast(ROWS[s.row as usize].as_bytes(), crate::text::load(txt!("type every digit")).as_bytes(), false);
         return false;
     }
     let max = if s.row == 0 { 90 } else { 180 };
@@ -199,7 +199,7 @@ fn keep(app: &mut App, s: PosEntry) -> bool {
             true
         }
         None => {
-            app.show_toast(ROWS[s.row as usize].as_bytes(), crate::text::load(txt!("out of range")).as_bytes(),  false);
+            app.show_toast(ROWS[s.row as usize].as_bytes(), crate::text::load(txt!("out of range")).as_bytes(), false);
             false
         }
     }
@@ -228,7 +228,7 @@ impl View for PosEntry {
                     Some(f) => {
                         let set = &mut app.set;
                         (set.fixed, set.fixed_alt, set.fixed_on) = (f.pos, f.alt_m.clamp(i16::MIN as i32, i16::MAX as i32) as i16, true);
-                        app.show_toast(crate::text::load(txt!("Fixed position")).as_bytes(),  &grid(f.pos),  false);
+                        app.show_toast(crate::text::load(txt!("Fixed position")).as_bytes(), &grid(f.pos), false);
                     }
                     None => app.toast_r(txtr!("No GPS fix"), txt!("wait for a lock")),
                 },
@@ -282,7 +282,7 @@ impl View for PosEntry {
                 if keep(app, s) {
                     app.back();
                     if app.set.fixed_on {
-                        app.show_toast(crate::text::load(txt!("Fixed position")).as_bytes(),  &grid(app.set.fixed),  false);
+                        app.show_toast(crate::text::load(txt!("Fixed position")).as_bytes(), &grid(app.set.fixed), false);
                     }
                 }
                 return;
@@ -301,7 +301,7 @@ impl View for PosEntry {
 
     fn render(self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
         app.page(lcd, 0u8);
-        app.list_head(lcd, crate::text::load(txt!("Fixed position")).as_bytes(),  COORD_FORMATS.at(app.set.coord_fmt as usize % COORD_FORMATS.len()).as_bytes());
+        app.list_head(lcd, crate::text::load(txt!("Fixed position")).as_bytes(), COORD_FORMATS.at(app.set.coord_fmt as usize % COORD_FORMATS.len()).as_bytes());
         for (i, label) in ROWS.iter().enumerate() {
             let mut v = Buf::<24>::new();
             row_text(app, self, i as u8, &mut v);
@@ -311,7 +311,7 @@ impl View for PosEntry {
         if app.set.fixed_on {
             g.set(&grid(app.set.fixed));
         } else {
-            g.set(crate::text::load(txt!("-")).as_bytes());
+            g.set(b"-");
         }
         app.row1(lcd, 3, b"Grid square", g.as_bytes(), false, self.row == 3, false);
         let mut f = Buf::<24>::new();

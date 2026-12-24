@@ -189,7 +189,7 @@ pub(crate) fn path_tag(ctx: Context) -> &'static [u8] {
 pub(crate) fn confirm_slot(app: &mut App, slot: u8, row: u8) -> bool {
     if let Some((_, full)) = slot_block(app, slot) {
         app.beep_refused();
-        app.show_toast(crate::text::load(txt!("Mode")).as_bytes(),  reason(app, full).as_bytes(),  false);
+        app.show_toast(crate::text::load(txt!("Mode")).as_bytes(), reason(app, full).as_bytes(), false);
         return false;
     }
     let c = choice(app, Context::Slot(slot), row);
@@ -200,7 +200,7 @@ pub(crate) fn confirm_slot(app: &mut App, slot: u8, row: u8) -> bool {
     }
     if !slot_mode_ok(c.mode) {
         app.beep_refused();
-        app.show_toast(c.label.as_bytes(), crate::text::load(txt!("Unsupported mode")).as_bytes(),  false);
+        app.show_toast(c.label.as_bytes(), crate::text::load(txt!("Unsupported mode")).as_bytes(), false);
         return false;
     }
     let Some(target) = SLOT_MODE_IDS.iter().position(|&m| m == c.mode) else {
@@ -224,7 +224,7 @@ pub(crate) fn confirm_hf(app: &mut App, row: u8) -> bool {
     let patch = app.radio.ssb_patch;
     if !app.set.hf.allowed(c.mode, patch) {
         app.beep_refused();
-        app.show_toast(c.label.as_bytes(), crate::text::load(txt!("Unavailable here")).as_bytes(),  false);
+        app.show_toast(c.label.as_bytes(), crate::text::load(txt!("Unavailable here")).as_bytes(), false);
         return false;
     }
     if matches!(c.mode, hf::USB | hf::LSB | hf::CW) {
@@ -278,7 +278,7 @@ pub(crate) fn render(app: &mut App, lcd: &mut impl Panel, _cx: &Cx<impl ChannelS
             let band = hf::band_name_of(&h);
             let m = hf::mode_name(h.mode);
             let mut head = Buf::<24>::new();
-            head.set(crate::text::load(txt!("HF")).as_bytes());
+            head.set(b"HF");
             if !band.is_empty() {
                 head.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
                 head.push(band.as_bytes());

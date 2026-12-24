@@ -720,11 +720,11 @@ impl View for Zones {
                     let made = store.zones() - 1;
                     s.cur = Cursor { sel: made, top: s.cur.top }.shown(n, zone_rows(near), &keep(store));
                     s.mode = 0;
-                    app.show_toast(crate::text::load(txt!("New zone")).as_bytes(),  store.zone_name(made).unwrap_or_default().as_bytes(),  false);
+                    app.show_toast(crate::text::load(txt!("New zone")).as_bytes(), store.zone_name(made).unwrap_or_default().as_bytes(), false);
                 } else {
                     let mut m = Buf::<24>::new();
                     let _ = uwrite!(m, "{} zones at most", crate::chan::MAX_ZONES);
-                    app.show_toast(crate::text::load(txt!("No room")).as_bytes(),  m.as_bytes(),  false);
+                    app.show_toast(crate::text::load(txt!("No room")).as_bytes(), m.as_bytes(), false);
                 }
             }
             // CHAN-12, MENU-23: the shared confirm asks.

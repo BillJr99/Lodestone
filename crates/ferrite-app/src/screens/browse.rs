@@ -290,7 +290,7 @@ impl View for Browse {
                 let mut l = Buf::<32>::new();
                 chan_label(n, &mut l);
                 if n != c.num && !store.data().request(Op::Renumber(c.num, n)) {
-                    return app.show_toast(l.as_bytes(), crate::text::load(txt!("is taken")).as_bytes(),  false);
+                    return app.show_toast(l.as_bytes(), crate::text::load(txt!("is taken")).as_bytes(), false);
                 }
                 app.show_toast(c.name(), l.as_bytes(), false);
                 s.mode = Mode::List;
@@ -532,7 +532,7 @@ fn band_counts(app: &mut App, store: &impl ChannelStore) -> [u16; BAND_VIEWS.len
 fn picker(app: &mut App, lcd: &mut impl Panel, store: &impl ChannelStore, cur: Cursor) {
     let mut l = Buf::<24>::new();
     let _ = uwrite!(l, "{} channels", store.count());
-    app.list_head(lcd,  l.as_bytes(), crate::text::load(txt!("zones and views")).as_bytes());
+    app.list_head(lcd, l.as_bytes(), crate::text::load(txt!("zones and views")).as_bytes());
     let z = store.zones();
     let rows = cur.rows(picker_n(store), ROWS1, &|i| picker_keep(store, i), |row, i| {
         let mut v = Buf::<12>::new();
@@ -550,7 +550,7 @@ fn picker(app: &mut App, lcd: &mut impl Panel, store: &impl ChannelStore, cur: C
                 V_ALL => {
                     let _ = uwrite!(v, "{}", store.count());
                 }
-                V_RECENT | V_NEARBY => v.set(crate::text::load(txt!(">")).as_bytes()),
+                V_RECENT | V_NEARBY => v.set(b">"),
                 _ => {
                     let _ = uwrite!(v, "{}", band_counts(app, store)[k as usize - 2]);
                 }
@@ -576,7 +576,7 @@ fn picker(app: &mut App, lcd: &mut impl Panel, store: &impl ChannelStore, cur: C
 /// C10: the actions for one channel, or picking a zone or number for it.
 fn actions(app: &mut App, lcd: &mut impl Panel, store: &impl ChannelStore, b: Browse, ch: Option<Channel>) {
     let Some(c) = ch else {
-        return app.empty(lcd, crate::text::load(txt!("No channel")).as_bytes(),  b"");
+        return app.empty(lcd, crate::text::load(txt!("No channel")).as_bytes(), b"");
     };
     let mut l = Buf::<32>::new();
     chan_label(c.num, &mut l);

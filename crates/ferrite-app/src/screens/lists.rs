@@ -640,7 +640,7 @@ pub fn pos_text(p: Pos, fmt: u8, b: &mut Buf<32>) {
     }
     for (v, pos, neg) in [(p.lat, "N", "S"), (p.lon, "E", "W")] {
         if !b.is_empty() {
-            b.push(crate::text::load(txt!(" ")).as_bytes());
+            b.push(b" ");
         }
         let a = (v as i64).unsigned_abs();
         let deg = (a / 10_000_000) as u32;

@@ -96,7 +96,7 @@ pub fn ptt(app: &mut App, slot: u8) {
     if slot == crate::aprs::APRS_SLOT && app.ariss_active() {
         // The ARISS profile owns C for listening: voice there is refused outright, never queued behind it.
         app.beep_refused();
-        return app.show_toast(txtr!("Not sent").read().as_bytes(), txtr!("ARISS listening on C").read().as_bytes(), false);
+        return app.toast_rr(txtr!("Not sent"), txtr!("ARISS listening on C"), false);
     }
     if app.radio.mode != super::activity::Mode::Xb {
         app.go_home();
@@ -129,7 +129,7 @@ pub fn dial(app: &mut App, slot: u8, keys: &[u8]) -> bool {
         return false;
     }
     if txplan::emergency(tx_freq(app, slot)) {
-        app.show_toast(crate::text::load(txt!("No DTMF")).as_bytes(), crate::text::load(txt!("emergency frequency")).as_bytes(), false);
+        app.toast_tt(txt!("No DTMF"), txt!("emergency frequency"), false);
         return false;
     }
     let n = keys.len().min(16);
@@ -326,7 +326,7 @@ pub fn not_sent(app: &mut App, what: &[u8], why: &[u8]) {
             }
             1 => {
                 h.push(what);
-                h.push(txtr!(":").read().as_bytes());
+                h.push(b":");
             }
             _ => h.push(txtr!("Not sent:").read().as_bytes()),
         }
@@ -590,7 +590,7 @@ impl View for Transmit {
         if app.radio.keyed.is_some() && app.now.wrapping_sub(app.radio.t0) >= app.set.tx_timeout_s() * 1000 {
             app.ptt_released();
             app.back();
-            app.show_toast(txtr!("TX timeout").read().as_bytes(), txtr!("release PTT").read().as_bytes(), false);
+            app.toast_rr(txtr!("TX timeout"), txtr!("release PTT"), false);
             app.timeout_beep = app.now.wrapping_add(400).max(1); // TX-30.2: a beep once it is off
         }
     }

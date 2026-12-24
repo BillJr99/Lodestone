@@ -118,7 +118,7 @@ impl View for Link {
             (LinkPage::Progress, Key::Exit, Short | Long) => {
                 app.link_answer = Some(LinkAnswer::Cancelled);
                 app.back();
-                app.show_toast(crate::text::load(txt!("Write cancelled")).as_bytes(),  b"",  false);
+                app.show_toast(crate::text::load(txt!("Write cancelled")).as_bytes(), b"", false);
             }
             (LinkPage::Progress, ..) => {}
             (_, Key::Exit, Short) => app.back(),

@@ -69,7 +69,7 @@ impl View for Track {
                     app.tracking.clear_preview();
                     app.set_vfo_cfg(B, cfg);
                     app.screen = Screen::Track(Track { preview: None, ..self });
-                    app.show_toast(crate::text::load(txt!("Offset accepted")).as_bytes(), crate::text::load(txt!("Slot B")).as_bytes(),  false);
+                    app.toast_tt(txt!("Offset accepted"), txt!("Slot B"), false);
                 }
                 (Key::Exit, Short, _) => app.screen = Screen::Track(Track { preview: None, ..self }),
                 _ => {}
@@ -103,7 +103,7 @@ impl View for Track {
             }
             (Key::Digit(d @ 1..=3), Long) if hit.freq != 0 => {
                 app.tracking.set_scratch((d - 1) as usize, hit);
-                app.show_toast(crate::text::load(txt!("Scratch saved")).as_bytes(),  w::freq3(hit.freq).as_bytes(),  false);
+                app.show_toast(crate::text::load(txt!("Scratch saved")).as_bytes(), w::freq3(hit.freq).as_bytes(), false);
             }
             (Key::Up | Key::Down, Short | Repeat) => {
                 let n = if self.scratch { tracking::SCRATCH } else { tracking::CAP };
