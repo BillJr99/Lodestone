@@ -283,6 +283,7 @@ impl RawOut {
     }
 
     /// A chunk of decoder samples in; the blocks made queued, and as many as fit sent.
+    #[inline(never)]
     fn chunk(&mut self, x: &[i16]) {
         let (q, head, n) = (&mut self.q, &mut self.head, &mut self.n);
         for &s in x {
@@ -420,6 +421,17 @@ pub fn meter_reset(on: bool) {
         let r = m.get();
         m.set(if on { ferrite_core::rxmeter::FRESH.report } else { ferrite_core::rxmeter::Report { on: false, ..r } });
     });
+}
+
+#[cfg(feature = "bench-core")]
+#[inline(never)]
+fn meter_half(m: &mut ferrite_core::rxmeter::Meter, samples: &[core::sync::atomic::AtomicU16]) {
+    for s in samples {
+        if m.push(s.load(Relaxed)) {
+            let r = m.report;
+            METER.lock(|c| c.set(r));
+        }
+    }
 }
 
 /// TERM-44: the meter's last report.
@@ -635,7 +647,8 @@ pub async fn task() {
                 Either::Second(()) => None,
             }
         };
-        match select4(DSP.receive(), half, select(AFSK_TX.wait(), SSTV_TX.wait()), test).await {
+        // Keep the nested select and its packet buffers off the decoder call path.
+        match own_frame(select4(DSP.receive(), half, select(AFSK_TX.wait(), SSTV_TX.wait()), test)).await {
             Either4::First(DspCmd::SstvForce { vis, generation }) => {
                 if ferrite_app::sstv::force_lease_ok(slot_claim, sstv, generation) {
                     // SAFETY: `ARENA.normal` is always active.
@@ -773,12 +786,7 @@ pub async fn task() {
                 }
                 #[cfg(feature = "bench-core")]
                 if let Some(m) = &mut meter {
-                    for s in samples {
-                        if m.push(s.load(Relaxed)) {
-                            let r = m.report;
-                            METER.lock(|c| c.set(r));
-                        }
-                    }
+                    meter_half(m, samples);
                 }
                 if clips != 0 {
                     AUDIO_CLIPS.fetch_add(clips, Relaxed);

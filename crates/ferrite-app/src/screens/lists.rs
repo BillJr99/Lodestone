@@ -377,6 +377,17 @@ impl App {
         }
     }
 
+    /// Two pack texts, copied one at a time. A pack read is 256 bytes, so a call that took both at once held
+    /// two of them on the stack (review M3). 64 bytes covers every two-line empty state.
+    #[inline(never)]
+    pub(crate) fn two_lines(a: crate::text::Txt, b: crate::text::Txt) -> (Buf<64>, Buf<64>) {
+        let mut x = Buf::<64>::new();
+        x.set(crate::text::load(a).as_bytes());
+        let mut y = Buf::<64>::new();
+        y.set(crate::text::load(b).as_bytes());
+        (x, y)
+    }
+
     pub(crate) fn empty_now(lcd: &mut impl Panel, line1: &[u8], line2: &[u8]) {
         w::field(lcd, 8, 224, 130, 147, 143, line1, const { &w::st(&UI_12B, SUB, BG, Align::Center) });
         w::field(lcd, 8, 224, 152, 169, 165, line2, const { &w::st(&UI_12, DIM, BG, Align::Center) });
@@ -625,7 +636,7 @@ pub fn clock_text(now_min: Option<u16>, ago_s: u32, b: &mut Buf<12>) {
             let t = (n as i32 - (ago_s / 60) as i32).rem_euclid(1440);
             let _ = uwrite!(b, "{}:{}{}", t / 60, if t % 60 < 10 { "0" } else { "" }, t % 60);
         }
-        None => b.set(b"--:--"),
+        None => b.set(crate::text::load(txt!("--:--")).as_bytes()),
     }
 }
 

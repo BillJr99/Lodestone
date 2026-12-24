@@ -122,6 +122,8 @@ Each piece of hardware has one owning task. Others send it commands; owners anno
 
 ## Checks and merge process
 
+For a stack comparison, run `python3 tools/lodestone/analyze_tx_stack.py tx-stack.elf` and `python3 tools/stackcheck.py --nested tx-stack.elf` on the same gate build with `-Z emit-stack-sizes`. The gate takes the largest of three stack depths. It checks the ordinary executor poll, the flash writer alone and a task poll inside a flash wait. Both polls include the deepest of the UI, link, GPS and ticker tasks. The nested poll keeps the writer's frames through `thread_pause` and includes the full UI path, even initial store construction. The gate requires all six error counters to be zero and at least 2,048 bytes free after aligned exception frames.
+
 Each branch gets a quick check and reviews. Ready branches land on `master` together in a merge train, and the full landing gate runs once for the whole batch. Nothing lands without a full GREEN gate on exactly the commit that becomes `master`.
 
 1. **Quick check.** Every new commit on a branch gets a quick check: the RX firmware build with the size limit, `cargo check` and clippy on the crates it touches, and the Companion app tests it changed (it runs in the build image). A new commit cancels the quick check of the one before. A commit that only merges `master` in, and leaves the branch's own changes the same, keeps the earlier commit's quick check and reviews. The quick check never replaces the full gate.

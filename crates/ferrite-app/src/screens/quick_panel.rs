@@ -67,13 +67,13 @@ impl QuickPanel {
         if let Some(item) = self.item(app, row) {
             app.open(item.dest);
         } else {
-            app.show_toast(b"Empty favourite", b"Hold a digit", false);
+            app.toast_tt(txt!("Empty favourite"), txt!("Hold a digit"), false);
         }
     }
 }
 
 impl View for QuickPanel {
-    fn name(self) -> &'static str { "Quick panel" }
+    fn name(self) -> crate::text::Txt { txt!("Quick panel") }
 
     fn timeout(self) -> Option<u32> { Some(MENU_TIMEOUT_MS) }
 
@@ -96,10 +96,10 @@ impl View for QuickPanel {
                 let index = (d - 1) as usize;
                 if self.tab == 0 {
                     app.set.favourites[index] = 0;
-                    app.show_toast(b"Favourite cleared", b"", false);
+                    app.show_toast(crate::text::load(txt!("Favourite cleared")).as_bytes(), b"", false);
                 } else if let Some(item) = self.item(app, self.row as usize) {
                     app.set.favourites[index] = item.id;
-                    app.show_toast(b"Favourite saved", item.label.as_bytes(), false);
+                    app.show_toast(crate::text::load(txt!("Favourite saved")).as_bytes(), item.label.as_bytes(), false);
                 }
             }
             _ => {}

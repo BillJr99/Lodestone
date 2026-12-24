@@ -198,7 +198,7 @@ fn hello_and_info_give_the_build() {
         (false, false, true, 0x80),
         (true, true, false, 3),     // TX-48: a tx build with Dry TX on
         (true, true, true, 0x83),   // TX-48.1: the tx-bench build as it starts
-        (true, false, true, 0x81),  // ... with Dry TX turned off by hand
+        (true, false, true, 0x81), // ... with Dry TX turned off by hand
         (false, true, false, 0),    // no transmit: nothing to hold
     ] {
         let mut pc = Pc::new(true);
@@ -664,7 +664,7 @@ fn remote_ptt_keepalive_timeout() {
     assert!(!pc.app.tx_cut);
     assert_eq!(pc.app.screen(), Screen::Home);
     let (s, a) = pc.ptt(Ptt::Alive);
-    assert_eq!((s, text(&a)), (Status::Invalid as u8, RemoteEnd::Keepalive.text()));
+    assert_eq!((s, text(&a)), (Status::Invalid as u8, crate::text::load(RemoteEnd::Keepalive.text()).as_str()));
 }
 
 /// LINK-20.5, LINK-28: the session closing or moving port ends a remote transmission, as a cut (TX-47.4).
@@ -676,7 +676,7 @@ fn remote_ptt_ends_with_the_session() {
     pc.link.set_port(false, 115_200); // Bluetooth took the session, or the cable took it back
     pc.pass(50, &LiveAll::default());
     assert!(cut(&pc.cmds()) && !pc.app.remote_keyed());
-    assert_eq!(text(&pc.ptt(Ptt::Alive).1), RemoteEnd::Session.text());
+    assert_eq!(text(&pc.ptt(Ptt::Alive).1), crate::text::load(RemoteEnd::Session.text()).as_str());
 }
 
 /// LINK-20.5: a new `HELLO` on the session that keyed is the session starting over: the transmission ends at once,
@@ -690,7 +690,7 @@ fn remote_ptt_ends_with_a_new_hello() {
     assert_eq!(pc.ask(msg::HELLO, &[PROTOCOL]).0, Status::Ok as u8);
     assert!(!pc.app.remote_keyed(), "unkeyed by the HELLO itself");
     assert!(cut(&pc.cmds()), "as a cut");
-    assert_eq!(text(&pc.ptt(Ptt::Alive).1), RemoteEnd::Session.text());
+    assert_eq!(text(&pc.ptt(Ptt::Alive).1), crate::text::load(RemoteEnd::Session.text()).as_str());
 }
 
 fn refusal_beeps(v: &[RadioCmd]) -> usize {
@@ -754,7 +754,7 @@ fn remote_ptt_refusals_pass_through() {
         t += 500;
     }
     assert!(!pc.app.remote_keyed());
-    assert_eq!(text(&pc.ptt(Ptt::Alive).1), RemoteEnd::Timeout.text());
+    assert_eq!(text(&pc.ptt(Ptt::Alive).1), crate::text::load(RemoteEnd::Timeout.text()).as_str());
 }
 
 /// LINK-20.9, LINK-20.10, TX-35.1, TX-35.5: a remote key-up never transmits on an emergency frequency, never opens the
@@ -807,7 +807,7 @@ fn remote_ptt_local_ptt_wins() {
     let c = pc.cmds();
     assert!(unkeyed(&c) && !keyed(&c), "unkeyed, and the press keys nothing");
     assert!(!pc.app.remote_keyed());
-    assert_eq!(text(&pc.ptt(Ptt::Alive).1), RemoteEnd::LocalPtt.text());
+    assert_eq!(text(&pc.ptt(Ptt::Alive).1), crate::text::load(RemoteEnd::LocalPtt.text()).as_str());
     let (s, a) = pc.ptt(Ptt::On(key::ACTIVE));
     assert_eq!((s, text(&a)), (Status::Invalid as u8, "PTT held on the radio"));
     pc.app.key_up(Key::PTT, pc.now + 200, &pc.st);
@@ -2219,6 +2219,60 @@ fn zone_deleted_over_the_link_leaves_no_slot_in_it() {
     assert!(pc.app.slots[0].ch.is_none_or(|c| c.zone == crate::chan::NO_ZONE));
 }
 
+/// LINK-50: a stream ends with its connection. `set_port` clears it, so the next (unauthenticated on Bluetooth)
+/// connection is not served the last one's records.
+#[test]
+fn a_stream_ends_with_its_connection() {
+    let mut pc = Pc::new(false);
+    (pc.app.set.pin, pc.app.set.pin_len, pc.app.set.pin_mode) = (1234, 4, 1);
+    assert_eq!(pc.ask(msg::AUTH, b"1234").0, 0);
+    let mut p = std::vec![msg::READ_MANY, what::CHANNEL];
+    p.extend_from_slice(&0u16.to_le_bytes());
+    p.extend_from_slice(&1000u16.to_le_bytes());
+    let mut w = [0u8; MAX_WIRE];
+    let n = wire::build(msg::STREAM, 7, &p, &mut w).unwrap();
+    pc.raw(&w[..n]);
+    let mut out = Wire(Vec::new());
+    pc.now += 10;
+    pc.link.poll(&mut pc.app, &pc.st, &pc.dev, &LiveAll::default(), pc.now, &mut out);
+    assert!(!out.0.is_empty(), "the stream answers");
+    // Bluetooth took the session back, so the next connection is unauthenticated
+    pc.link.set_port(false, 115_200);
+    let mut out = Wire(Vec::new());
+    for _ in 0..8 {
+        pc.now += 10;
+        pc.link.poll(&mut pc.app, &pc.st, &pc.dev, &LiveAll::default(), pc.now, &mut out);
+    }
+    assert!(out.0.is_empty(), "nothing streamed to the new connection");
+}
+
+/// LINK-5: the settings record is one whole record. A truncated one changes nothing and is refused, not partly
+/// applied and answered Ok.
+#[test]
+fn a_short_settings_record_is_refused() {
+    let mut pc = Pc::new(true);
+    let rec = pc.read(what::SETTINGS, 0).unwrap();
+    let theme = pc.app.set.theme;
+    // one byte short: the table's last field is left at its old value by a short load
+    let (s, a) = pc.write_parts(what::SETTINGS, 0, &rec[..rec.len() - 1], 100);
+    assert_eq!(s, Status::BadArg as u8, "refused, with no reason");
+    assert!(a.is_empty(), "no reason for a malformed record");
+    assert_eq!(pc.app.set.theme, theme, "nothing applied");
+    assert_eq!(pc.read(what::SETTINGS, 0).unwrap(), rec, "the record is unchanged");
+}
+
+/// LINK-41: a zone record is read whole. One cut short is refused, not applied with a default field.
+#[test]
+fn a_short_zone_record_is_refused() {
+    let mut pc = Pc::new(true);
+    let zone = pc.read(what::ZONE, 0).unwrap();
+    assert!(!zone.is_empty());
+    for n in 1..zone.len() {
+        assert_eq!(pc.write(what::ZONE, 0, &zone[..n], 240).0, Status::BadArg as u8, "cut to {n} bytes");
+    }
+    assert_eq!(pc.read(what::ZONE, 0).unwrap(), zone, "the zone is unchanged");
+}
+
 /// LINK-50: `STREAM` answers an inner request's answers back to back (`STREAM_MORE` until the last, `STREAM`), the
 /// same answers that inner request asked again from where each left off would give; a new request ends it; another
 /// inner type is `bad argument`.
@@ -2867,6 +2921,7 @@ fn satellite_wire_reasons_map_to_the_same_text() {
     ];
     for why in WHY {
         let txt = super::lists::sat_txt(why);
-        assert_eq!(crate::text::load(txt).or(crate::term::cmd::NO_PACK), why.as_bytes(), "{why:?}");
+        let fallback = crate::term::cmd::no_pack();
+        assert_eq!(crate::text::load(txt).or(fallback.as_bytes()), why.as_bytes(), "{why:?}");
     }
 }

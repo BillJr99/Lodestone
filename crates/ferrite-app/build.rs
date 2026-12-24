@@ -752,6 +752,7 @@ fn texts() {
     let mut files = Vec::new();
     rs_files(std::path::Path::new("src"), &mut files);
     let mut lits: Vec<Lit> = Vec::new();
+    let mut resident: Vec<Lit> = Vec::new();
     for f in &files {
         let src = std::fs::read_to_string(f).unwrap();
         let b = src.as_bytes();
@@ -774,6 +775,8 @@ fn texts() {
             if lit.value.len() > 255 {
                 panic!("{}: a text of {} bytes (255 at most: split it): {}", f.display(), lit.value.len(), lit.raw);
             }
+            // the same raw string used as txt! and txtr! lands in both tables on purpose: each site keeps
+            // its own form, so do not dedupe across them (it doubles the string in the build output).
             if !lits.iter().any(|l| l.raw == lit.raw) {
                 lits.push(lit);
             }
@@ -784,7 +787,7 @@ fn texts() {
             let rest = &src[at..];
             let skip = if rest.starts_with("txt!(") {
                 5
-            } else if rest.starts_with("txtc!(") {
+            } else if rest.starts_with("txtc!(") || rest.starts_with("txtr!(") {
                 6
             } else {
                 continue;
@@ -805,8 +808,9 @@ fn texts() {
             if lit.value.len() > 255 {
                 panic!("{}: a text of {} bytes (255 at most: split it): {}", f.display(), lit.value.len(), lit.raw);
             }
-            if !lits.iter().any(|l| l.raw == lit.raw) {
-                lits.push(lit);
+            let table = if rest.starts_with("txtr!(") { &mut resident } else { &mut lits };
+            if !table.iter().any(|l| l.raw == lit.raw) {
+                table.push(lit);
             }
             i = end;
         }
@@ -847,6 +851,50 @@ fn texts() {
     }
     rs.push_str("    ($t:tt) => { compile_error!(\"txtc!: a string literal\") };\n}\n");
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    // Menu names and defaults work without the pack. Intern the repeated defaults in one byte each.
+    let common = ["Off", "On", "None", "Auto", "Empty", "Bars", "Level 1", "100 ms", "1 min", "300 ms"];
+    writeln!(rs, "const COMMON_DEFAULTS: [&str; {}] = {common:?};", common.len()).unwrap();
+    rs.push_str("macro_rules! common {\n");
+    for (i, v) in common.iter().enumerate() {
+        writeln!(rs, "    ({v:?}) => {{ \"\\x{:02x}\" }};", i + 1).unwrap();
+    }
+    rs.push_str("}\n");
+    // Resident readback and diagnostic text. Five bits for common bytes, escape plus eight bits otherwise.
+    // One length byte per entry, addressed directly by its offset in the generated macro.
+    let mut data = Vec::new();
+    rs.push_str("macro_rules! txtr {\n");
+    for l in &resident {
+        writeln!(rs, "    (\"{}\") => {{ $crate::text::Resident({}) }};", l.raw, data.len()).unwrap();
+        // the length byte counts decoded bytes, not encoded payload bytes (the 5/13-bit code packs them)
+        data.push(l.value.len() as u8);
+        let (mut bits, mut n) = (0u32, 0);
+        for &c in &l.value {
+            if let Some(i) = b" abcdefghijklmnopqrstuvwxyz_=-:".iter().position(|&v| v == c) {
+                bits |= (i as u32) << n;
+                n += 5;
+            } else {
+                bits |= (31 | (c as u32) << 5) << n;
+                n += 13;
+            }
+            while n >= 8 {
+                data.push(bits as u8);
+                bits >>= 8;
+                n -= 8;
+            }
+        }
+        if n != 0 {
+            data.push(bits as u8);
+        }
+    }
+    rs.push_str("}\n");
+    assert!(data.len() <= 65536, "resident pack is {} B (65536 at most)", data.len());
+    rs.push_str("#[cfg(test)] #[test] fn resident_pack_stays_under_its_own_limit() {\n    let n = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/resident.bin\")).len();\n    assert!(n <= 65536, \"resident pack is {n} B (65536 at most)\");\n}\n");
+    std::fs::write(out.join("resident.bin"), data).unwrap();
+    rs.push_str("#[cfg(test)] #[test] fn resident_text_round_trips_without_spi() {\n    let _down = crate::text::PackDown::new();\n");
+    for l in &resident {
+        writeln!(rs, "    assert_eq!(txtr!(\"{0}\").read().as_str(), \"{0}\");", l.raw).unwrap();
+    }
+    rs.push_str("}\n");
     std::fs::write(out.join("txt_macros.rs"), rs).unwrap();
     std::fs::write(out.join("text_en.bin"), body).unwrap();
 }

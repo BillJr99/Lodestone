@@ -96,7 +96,7 @@ pub fn ptt(app: &mut App, slot: u8) {
     if slot == crate::aprs::APRS_SLOT && app.ariss_active() {
         // The ARISS profile owns C for listening: voice there is refused outright, never queued behind it.
         app.beep_refused();
-        return app.show_toast(b"Not sent", b"ARISS listening on C", false);
+        return app.toast_rr(txtr!("Not sent"), txtr!("ARISS listening on C"), false);
     }
     if app.radio.mode != super::activity::Mode::Xb {
         app.go_home();
@@ -129,7 +129,7 @@ pub fn dial(app: &mut App, slot: u8, keys: &[u8]) -> bool {
         return false;
     }
     if txplan::emergency(tx_freq(app, slot)) {
-        app.show_toast(b"No DTMF", b"emergency frequency", false);
+        app.toast_rr(txtr!("No DTMF"), txtr!("emergency frequency"), false);
         return false;
     }
     let n = keys.len().min(16);
@@ -208,22 +208,22 @@ pub fn refuse(app: &mut App, slot: u8, why: Refusal) {
 /// with a toast saying why. Only a person pressing PTT twice transmits on an emergency frequency.
 pub fn auto_tx(app: &mut App, slot: u8, what: &[u8]) -> bool {
     let f = tx_freq(app, slot);
-    let why: &[u8] = if app.managed_tuned(slot) {
-        b"managed repeater"
+    let why: crate::text::Text = if app.managed_tuned(slot) {
+        txtr!("managed repeater").read()
     } else if txplan::emergency(f) {
-        b"emergency frequency"
+        txtr!("emergency frequency").read()
     } else if app.set.callsign.as_bytes().is_empty() {
-        b"no callsign set"
+        txtr!("no callsign set").read()
     } else if app.set.callsign.as_bytes().split(|&c| c == b'-').next().map_or(0, <[u8]>::len) > AX25_CALL && what != b"KISS" && what != b"SSTV" {
         // SETUP-13: AX.25 carries 6; KISS frames carry the client's own addresses; SSTV draws it, any length. An
         // SSID typed into the callsign isn't counted: 0 5 5 1's replaces it (APRS-30).
-        b"callsign over 6"
+        txtr!("callsign over 6").read()
     } else if let Some(r) = refusal(app, slot) {
-        short(r).as_bytes()
+        short_resident(r)
     } else {
         return true;
     };
-    not_sent(app, what, why);
+    not_sent(app, what, why.as_bytes());
     false
 }
 
@@ -275,11 +275,11 @@ pub fn data_key(app: &mut App, slot: u8, power: u8, what: &[u8]) -> bool {
     // PIN-11 (ferrite#604): nothing is sent while the power-on PIN is up, KISS frames included: they wait in
     // the APRS task's queue (the task holds its KISS branch too) and the refusal's toast says why.
     if app.pin_locked() {
-        not_sent(app, what, b"PIN locked");
+        not_sent(app, what, txtr!("PIN locked").read().as_bytes());
         return false;
     }
     if app.cat_port() != crate::cat::CatPort::Off {
-        not_sent(app, what, b"CAT active");
+        not_sent(app, what, txtr!("CAT active").read().as_bytes());
         return false;
     }
     if app.remote_tx_refused() || !auto_tx(app, slot, what) {
@@ -296,7 +296,7 @@ pub fn data_key(app: &mut App, slot: u8, power: u8, what: &[u8]) -> bool {
 /// (TX-35), then the plan and the data key-up at `power`. Unkey with [`data_unkey`].
 pub fn sstv_key(app: &mut App, slot: u8, power: u8) -> bool {
     if app.cat_port() != crate::cat::CatPort::Off {
-        not_sent(app, b"SSTV", b"CAT active");
+        not_sent(app, b"SSTV", txtr!("CAT active").read().as_bytes());
         return false;
     }
     if app.tx_busy() || app.remote_tx_refused() || !auto_tx(app, slot, b"SSTV") {
@@ -322,13 +322,13 @@ pub fn not_sent(app: &mut App, what: &[u8], why: &[u8]) {
         match i {
             0 => {
                 h.push(what);
-                h.push(b" not sent:");
+                h.push(txtr!(" not sent:").read().as_bytes());
             }
             1 => {
                 h.push(what);
                 h.push(b":");
             }
-            _ => h.push(b"Not sent:"),
+            _ => h.push(txtr!("Not sent:").read().as_bytes()),
         }
         if h.as_bytes().len() <= 20 && w::toast_fits(h.as_bytes(), why, false) {
             break;
@@ -358,44 +358,72 @@ pub fn data_begin(app: &mut App) {
 }
 
 /// A refusal in a few words (toasts).
-pub fn short(r: Refusal) -> &'static str {
+pub fn short(r: Refusal) -> crate::text::Txt {
     match r {
-        Refusal::OutOfBand => "outside the band plan",
-        Refusal::NotCalibrated => "not calibrated there",
-        Refusal::RxOnlyChannel => "receive-only channel",
-        Refusal::Busy => "channel busy",
-        Refusal::Battery => "battery low",
-        Refusal::Locked => "transmit locked",
-        Refusal::InProgress => "already transmitting",
-        Refusal::NoCallsign => "no callsign set",
-        Refusal::RxOnlyBuild => "receive-only build",
-        Refusal::ReceiveOnlyHere => "receive only here",
-        Refusal::Crossband => "repeater running",
-        Refusal::RelayMismatch => "TX needs the HF relay",
-        Refusal::AmRxOnly => "AM is receive only",
-        Refusal::WfmRxOnly => "WFM is broadcast: RX only",
-        Refusal::Emergency => "emergency: PTT twice",
-        Refusal::ReleasePtt => "release PTT first",
-        Refusal::PttAtBoot => "PTT held at power-on",
-        Refusal::Hot => "transmitter cooling",
-        Refusal::Broadcast => "broadcast playing",
-        Refusal::Cable => "cable connected",
+        Refusal::OutOfBand => txt!("outside the band plan"),
+        Refusal::NotCalibrated => txt!("not calibrated there"),
+        Refusal::RxOnlyChannel => txt!("receive-only channel"),
+        Refusal::Busy => txt!("channel busy"),
+        Refusal::Battery => txt!("battery low"),
+        Refusal::Locked => txt!("transmit locked"),
+        Refusal::InProgress => txt!("already transmitting"),
+        Refusal::NoCallsign => txt!("no callsign set"),
+        Refusal::RxOnlyBuild => txt!("receive-only build"),
+        Refusal::ReceiveOnlyHere => txt!("receive only here"),
+        Refusal::Crossband => txt!("repeater running"),
+        Refusal::RelayMismatch => txt!("TX needs the HF relay"),
+        Refusal::AmRxOnly => txt!("AM is receive only"),
+        Refusal::WfmRxOnly => txt!("WFM is broadcast: RX only"),
+        Refusal::Emergency => txt!("emergency: PTT twice"),
+        Refusal::ReleasePtt => txt!("release PTT first"),
+        Refusal::PttAtBoot => txt!("PTT held at power-on"),
+        Refusal::Hot => txt!("transmitter cooling"),
+        Refusal::Broadcast => txt!("broadcast playing"),
+        Refusal::Cable => txt!("cable connected"),
     }
 }
 
-/// The screen and menu path that fix a refusal (TX-20), if one does.
-pub(crate) fn fix(app: &App, r: Refusal) -> Option<(&'static str, &'static str, Dest)> {
+/// M1: [`short`]'s texts as resident flash text, for the automatic-transmission and PTT-refusal toasts that
+/// must read under flash pressure (DEGRADED shows pack short texts empty). Same arms, same order as [`short`].
+pub fn short_resident(r: Refusal) -> crate::text::Text {
     match r {
-        Refusal::OutOfBand if app.set.region().is_none() => Some(("MENU 0 9 4", "Region", Dest::Group(9))),
-        Refusal::OutOfBand => Some(("MENU 0 8 8 4", "Extend TX", Dest::Sub(8, 8))), // TX-10: the row itself, not 0 8 8
-        Refusal::NotCalibrated => Some(("MENU 0 9 8 2", "Calibration", Dest::Calibration)),
-        Refusal::RxOnlyChannel => Some(("MENU 8", "Channel editor", Dest::ChannelEdit)),
-        Refusal::Busy => Some(("MENU 0 8 7", "Busy lockout", Dest::Group(8))),
+        Refusal::OutOfBand => txtr!("outside the band plan").read(),
+        Refusal::NotCalibrated => txtr!("not calibrated there").read(),
+        Refusal::RxOnlyChannel => txtr!("receive-only channel").read(),
+        Refusal::Busy => txtr!("channel busy").read(),
+        Refusal::Battery => txtr!("battery low").read(),
+        Refusal::Locked => txtr!("transmit locked").read(),
+        Refusal::InProgress => txtr!("already transmitting").read(),
+        Refusal::NoCallsign => txtr!("no callsign set").read(),
+        Refusal::RxOnlyBuild => txtr!("receive-only build").read(),
+        Refusal::ReceiveOnlyHere => txtr!("receive only here").read(),
+        Refusal::Crossband => txtr!("repeater running").read(),
+        Refusal::RelayMismatch => txtr!("TX needs the HF relay").read(),
+        Refusal::AmRxOnly => txtr!("AM is receive only").read(),
+        Refusal::WfmRxOnly => txtr!("WFM is broadcast: RX only").read(),
+        Refusal::Emergency => txtr!("emergency: PTT twice").read(),
+        Refusal::ReleasePtt => txtr!("release PTT first").read(),
+        Refusal::PttAtBoot => txtr!("PTT held at power-on").read(),
+        Refusal::Hot => txtr!("transmitter cooling").read(),
+        Refusal::Broadcast => txtr!("broadcast playing").read(),
+        Refusal::Cable => txtr!("cable connected").read(),
+    }
+}
+
+/// The screen and menu path that fix a refusal (TX-20), if one does. The path and the name stay resident:
+/// without the text pack the chip still reads (UPD-22).
+pub(crate) fn fix(app: &App, r: Refusal) -> Option<(crate::text::Resident, crate::text::Resident, Dest)> {
+    match r {
+        Refusal::OutOfBand if app.set.region().is_none() => Some((txtr!("MENU 0 9 4"), txtr!("Region"), Dest::Group(9))),
+        Refusal::OutOfBand => Some((txtr!("MENU 0 8 8 4"), txtr!("Extend TX"), Dest::Sub(8, 8))), // TX-10: the row itself, not 0 8 8
+        Refusal::NotCalibrated => Some((txtr!("MENU 0 9 8 2"), txtr!("Calibration"), Dest::Calibration)),
+        Refusal::RxOnlyChannel => Some((txtr!("MENU 8"), txtr!("Channel editor"), Dest::ChannelEdit)),
+        Refusal::Busy => Some((txtr!("MENU 0 8 7"), txtr!("Busy lockout"), Dest::Group(8))),
         Refusal::Battery => None, // a low battery has no settings page
         Refusal::Locked | Refusal::RxOnlyBuild => None,
-        Refusal::NoCallsign => Some(("MENU 0 8 6 1", "Callsign", Dest::Setup)),
-        Refusal::RelayMismatch => Some(("MENU 5", "Offset", Dest::Value(Item::Offset))),
-        Refusal::AmRxOnly | Refusal::WfmRxOnly => Some(("MENU 3", "Mode", Dest::Value(Item::Mode))),
+        Refusal::NoCallsign => Some((txtr!("MENU 0 8 6 1"), txtr!("Callsign"), Dest::Setup)),
+        Refusal::RelayMismatch => Some((txtr!("MENU 5"), txtr!("Offset"), Dest::Value(Item::Offset))),
+        Refusal::AmRxOnly | Refusal::WfmRxOnly => Some((txtr!("MENU 3"), txtr!("Mode"), Dest::Value(Item::Mode))),
         Refusal::InProgress
         | Refusal::ReceiveOnlyHere
         | Refusal::Crossband
@@ -484,22 +512,22 @@ pub(crate) fn power_dial(lcd: &mut impl Panel, f: Freq10, power: u8, block: bool
     let look = ferrite_ui::dial::Look { bg: BG, track: DIM, fill: if block { DIM } else { fill }, tick: TEXT, needle: TEXT };
     lcd.fill(6, DIAL_Y, 228, 300 - DIAL_Y, BG);
     ferrite_ui::dial::draw(lcd, 120, 296, 40, value, &steps, &look);
-    let name: &[u8] = if block { b"No TX" } else { [&b"LOW"[..], b"MID", b"HIGH"][level as usize] };
-    w::field(lcd, 12, 62, DIAL_Y + 8, DIAL_Y + 24, DIAL_Y + 20, b"Power", const { &w::st(&UI_12, SUB, BG, Align::Left) });
-    w::field(lcd, 12, 62, DIAL_Y + 26, DIAL_Y + 42, DIAL_Y + 38, name, const { &w::st(&UI_12B, TEXT, BG, Align::Left) });
+    let name: crate::text::Text = if block { crate::text::load(txt!("No TX")) } else { crate::text::load([txt!("LOW"), txt!("MID"), txt!("HIGH")][level as usize]) };
+    w::field(lcd, 12, 62, DIAL_Y + 8, DIAL_Y + 24, DIAL_Y + 20, crate::text::load(txt!("Power")).as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Left) });
+    w::field(lcd, 12, 62, DIAL_Y + 26, DIAL_Y + 42, DIAL_Y + 38, name.as_bytes(), const { &w::st(&UI_12B, TEXT, BG, Align::Left) });
     let mut b = Buf::<16>::new();
     let wv = if block { 0 } else { watts(level) };
     let _ = uwrite!(b, "{}.{} W", wv / 10, wv % 10);
     w::field(lcd, 166, 62, DIAL_Y + 8, DIAL_Y + 24, DIAL_Y + 20, b.as_bytes(), const { &w::st(&UI_12B, TEXT, BG, Align::Right) });
-    w::field(lcd, 166, 62, DIAL_Y + 26, DIAL_Y + 42, DIAL_Y + 38, b"nominal", const { &w::st(&UI_12, SUB, BG, Align::Right) });
+    w::field(lcd, 166, 62, DIAL_Y + 26, DIAL_Y + 42, DIAL_Y + 38, crate::text::load(txt!("nominal")).as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Right) });
 }
 
 /// TX-12: the mic meter's segments (10, leaving room at the right for the mic in use, TX-12.4).
 const MIC_SEGS: u8 = 10;
 
 impl View for Transmit {
-    fn name(self) -> &'static str {
-        "Transmit"
+    fn name(self) -> crate::text::Txt {
+        txt!("Transmit")
     }
 
     fn mockup(self) -> Option<&'static str> {
@@ -562,7 +590,7 @@ impl View for Transmit {
         if app.radio.keyed.is_some() && app.now.wrapping_sub(app.radio.t0) >= app.set.tx_timeout_s() * 1000 {
             app.ptt_released();
             app.back();
-            app.show_toast(b"TX timeout", b"release PTT", false);
+            app.toast_rr(txtr!("TX timeout"), txtr!("release PTT"), false);
             app.timeout_beep = app.now.wrapping_add(400).max(1); // TX-30.2: a beep once it is off
         }
     }
@@ -776,8 +804,8 @@ crate::screens::shared::mix_fields!(TxRefused { why, slot });
 crate::screens::shared::mix_enum!(Refusal);
 
 impl View for TxRefused {
-    fn name(self) -> &'static str {
-        "Transmit refused"
+    fn name(self) -> crate::text::Txt {
+        txt!("Transmit refused")
     }
 
     fn mockup(self) -> Option<&'static str> {
@@ -821,12 +849,15 @@ impl View for TxRefused {
     }
 
     fn render(self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
-        let (a, more) = refused_text(app, cx, self.why, tx_freq(app, self.slot));
-        let more = more.as_bytes();
+        let (a, more_t) = refused_text(app, cx, self.why, tx_freq(app, self.slot));
+        let more = more_t.as_bytes();
         // Keyed on its text, not only the refusal: the frequency can move while it's up (broadcast FM's station).
         let fx = fix(app, self.why);
-        let (path, name) = fx.map_or(("", ""), |(p, n, _)| (p, n));
-        if !app.dirty(1, Mix::new().h(&self).b(a.as_bytes()).b(more).b(path.as_bytes()).b(name.as_bytes()).get()) {
+        let path_t = fx.map(|(p, _, _)| p.read());
+        let name_t = fx.map(|(_, n, _)| n.read());
+        let path = path_t.as_ref().map(|t| t.as_bytes()).unwrap_or(b"");
+        let name = name_t.as_ref().map(|t| t.as_bytes()).unwrap_or(b"");
+        if !app.dirty(1, Mix::new().h(&self).b(a.as_bytes()).b(more).b(path).b(name).get()) {
             return;
         }
         lcd.fill(0, w::SBAR_H, 240, w::HINT_Y - w::SBAR_H, BG);
@@ -844,8 +875,8 @@ impl View for TxRefused {
             ty += 15 * m - 8;
         }
         if fixes {
-            let wd = parts::path_chip(lcd, 19, ty, path.as_bytes(), SURFACE);
-            lcd.text4_rows(19 + wd + 6, ty + 13, name.as_bytes(), &UI_12, TEXT, SURFACE, ty, ty + 18);
+            let wd = parts::path_chip(lcd, 19, ty, path, SURFACE);
+            lcd.text4_rows(19 + wd + 6, ty + 13, name, &UI_12, TEXT, SURFACE, ty, ty + 18);
         }
     }
 
@@ -858,15 +889,13 @@ impl View for TxRefused {
     }
 }
 
-/// The refused screen's reason and the line before its fix (TX-20), from the text pack (UPD-22, ferrite#470). Without
-/// the pack the reason is "TX refused (code N)", N the refusal's place in [`Refusal`] from 0, and the line is left
-/// out; the refusal itself, its beep and its fix are the same. Adapted from Ferrite commit `183f60e4` (Alex Harvey,
-/// TX-20, UPD-22, ferrite#470); Ferrite's Required Notice kept.
-#[inline(never)]
+/// The refused screen's reason and the line before its fix (TX-20), from the text pack (UPD-22). Without
+/// the pack the reason is "TX refused (code N)", N the refusal's place in [`Refusal`] from 0, and that line
+/// is left out. The lock sentences and the power-on PTT warning stay in flash, so they still show.
 fn refused_text(app: &App, cx: &Cx<impl ChannelStore>, why: Refusal, f: Freq10) -> (Buf<96>, crate::text::Text) {
     use crate::term::cmd::{fmt_into, Arg};
     let fq = w::freq3(f);
-    let (mut lo, mut hi, mut check) = (Buf::<96>::new(), Buf::<96>::new(), Buf::<40>::new());
+    let (mut lo, mut hi) = (Buf::<96>::new(), Buf::<96>::new());
     let mut band = "";
     let (reason, more) = match why {
         Refusal::OutOfBand => {
@@ -885,31 +914,51 @@ fn refused_text(app: &App, cx: &Cx<impl ChannelStore>, why: Refusal, f: Freq10) 
         Refusal::RxOnlyChannel => (txt!("This channel is receive only."), None),
         Refusal::Busy => (txt!("Busy lockout: the channel is in use."), None),
         Refusal::Battery => (txt!("The battery is below the transmit cut-off."), Some(txt!("Charge it or fit a fresh one. Its level:"))),
-        // CAL-20 (issue #40): which check, so the owner isn't told "Ready" on the calibration page and "locked" here
+        // Resident on purpose: a missing pack must still say which check failed.
         Refusal::Locked => {
-            use ferrite_core::msg::{CalFault, CalState};
+            use ferrite_core::msg::CalState;
             let t = &cx.dev.selftest;
-            match (t.mcu_ok, t.cal) {
-                (false, _) => (txt!("Transmit is locked: the MCU isn't the one this radio has."), Some(txt!("The check:"))),
-                (_, CalState::Blank) => (txt!("Transmit is locked: the calibration is blank."), Some(txt!("The check:"))),
-                // CAL-6.1: the sector stands; this band's curves failed a check
+            let (buf, line): (Buf<96>, crate::text::Resident) = match (t.mcu_ok, t.cal) {
+                (false, _) => (
+                    Buf::from(txtr!("Transmit is locked: the MCU isn't the one this radio has.").read().as_bytes()),
+                    txtr!("The check:"),
+                ),
+                (_, CalState::Blank) => (
+                    Buf::from(txtr!("Transmit is locked: the calibration is blank.").read().as_bytes()),
+                    txtr!("The check:"),
+                ),
                 (_, CalState::Ok) if super::groups::band_locked(t).is_some() => {
-                    super::groups::cal_fault_text(t.cal_fault, t.cal_at, &mut check);
-                    (txt!("Transmit is locked on this band: its calibration failed a check ({})."), Some(txt!("The other bands transmit. The check:")))
+                    let mut w = Buf::<40>::new();
+                    super::groups::cal_fault_text(t.cal_fault, t.cal_at, &mut w);
+                    let mut x = Buf::<96>::new();
+                    x.push(txtr!("Transmit is locked on this band: its calibration failed a check (").read().as_bytes());
+                    let _ = uwrite!(x, "{}", super::lists::Txt(w.as_bytes()));
+                    x.push(b").");
+                    (x, txtr!("The other bands transmit. The check:"))
                 }
                 (_, CalState::Invalid) => {
-                    // CAL-20.4: which check, and where
-                    super::groups::cal_fault_text(t.cal_fault, t.cal_at, &mut check);
-                    (txt!("Transmit is locked: a calibration value failed its check ({})."), Some(txt!("The check:")))
+                    let mut w = Buf::<40>::new();
+                    super::groups::cal_fault_text(t.cal_fault, t.cal_at, &mut w);
+                    let mut x = Buf::<96>::new();
+                    x.push(txtr!("Transmit is locked: a calibration value failed its check (").read().as_bytes());
+                    let _ = uwrite!(x, "{}", super::lists::Txt(w.as_bytes()));
+                    x.push(b").");
+                    (x, txtr!("The check:"))
                 }
-                (_, CalState::CrcMismatch) if t.cal_fault == CalFault::Unchecked => {
-                    (txt!("Transmit is locked: the calibration couldn't be checked (the store isn't ready)."), Some(txt!("Turn the radio off and on. The check:")))
-                }
-                (_, CalState::CrcMismatch) => {
-                    (txt!("Transmit is locked: the calibration changed since Lodestone first read it."), Some(txt!("OK on Calibration uses it as it is, if it checks out:")))
-                }
-                _ => (txt!("Transmit is locked: a calibration or hardware check failed."), Some(txt!("Which check failed:"))),
-            }
+                (_, CalState::CrcMismatch) if t.cal_fault == ferrite_core::msg::CalFault::Unchecked => (
+                    Buf::from(txtr!("Transmit is locked: the calibration couldn't be checked (the store isn't ready).").read().as_bytes()),
+                    txtr!("Turn the radio off and on. The check:"),
+                ),
+                (_, CalState::CrcMismatch) => (
+                    Buf::from(txtr!("Transmit is locked: the calibration changed since Lodestone first read it.").read().as_bytes()),
+                    txtr!("OK on Calibration uses it as it is, if it checks out:"),
+                ),
+                _ => (
+                    Buf::from(txtr!("Transmit is locked: a calibration or hardware check failed.").read().as_bytes()),
+                    txtr!("Which check failed:"),
+                ),
+            };
+            return (buf, line.read());
         }
         Refusal::InProgress => (txt!("Another transmission is in progress."), None),
         Refusal::NoCallsign => (txt!("Automatic transmit needs a callsign."), Some(txt!("OK sets it, on its own page:"))),
@@ -925,22 +974,25 @@ fn refused_text(app: &App, cx: &Cx<impl ChannelStore>, why: Refusal, f: Freq10) 
         Refusal::ReleasePtt => (txt!("The timeout ended the last transmission. Release PTT, then press it again."), None),
         Refusal::Broadcast => (txt!("The broadcast receiver was still playing at key-up. Release PTT, then press it again. (TX-24)"), None),
         Refusal::Cable => (txt!("Console is connected over the cable: PTT is off until it disconnects. (TX-52)"), None),
-        Refusal::PttAtBoot => (txt!("PTT was held at power-on. Release every PTT, then press it again. (SAFE-14)"), None),
+        // Resident on purpose: SAFE-14 must show with the pack missing.
+        Refusal::PttAtBoot => {
+            let mut a = Buf::<96>::new();
+            a.set(txtr!("PTT was held at power-on. Release every PTT, then press it again. (SAFE-14)").read().as_bytes());
+            return (a, crate::text::Text::EMPTY);
+        }
         Refusal::Hot => (txt!("The transmitter is cooling after a long time keyed."), Some(txt!("It transmits again in a few minutes. (TX-31)"))),
     };
     let mut a = Buf::<96>::new();
     let t = crate::text::load(reason);
     if t.is_empty() {
-        let _ = uwrite!(a, "TX refused (code {})", why as u8); // UPD-22: the pack is missing
+        let _ = uwrite!(a, "TX refused (code {})", why as u8);
     } else if why == Refusal::OutOfBand {
         fn s(b: &[u8]) -> &str {
             core::str::from_utf8(b).unwrap_or("")
         }
         fmt_into(&mut a, t.as_str(), &[Arg::S(s(fq.as_bytes())), Arg::S(band), Arg::S(app.set.tx_region().name()), Arg::S(s(lo.as_bytes())), Arg::S(s(hi.as_bytes()))]);
     } else {
-        // the frequency (NotCalibrated) or the failed check (Locked), where the text has a {}
-        let x = if why == Refusal::NotCalibrated { fq.as_bytes() } else { check.as_bytes() };
-        fmt_into(&mut a, t.as_str(), &[Arg::S(core::str::from_utf8(x).unwrap_or(""))]);
+        fmt_into(&mut a, t.as_str(), &[Arg::S(core::str::from_utf8(fq.as_bytes()).unwrap_or(""))]);
     }
     (a, more.map_or(crate::text::Text::EMPTY, crate::text::load))
 }
@@ -964,8 +1016,8 @@ pub struct Emergency {
 }
 
 impl View for Emergency {
-    fn name(self) -> &'static str {
-        if self.aprs { "APRS frequency" } else { "Emergency frequency" }
+    fn name(self) -> crate::text::Txt {
+        if self.aprs { txt!("APRS frequency") } else { txt!("Emergency frequency") }
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {

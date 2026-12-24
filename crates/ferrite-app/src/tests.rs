@@ -17,7 +17,7 @@ static CHANNELS: [Channel; 4] = [
     channel(11, 2, 44_347_500, "Club repeater", DEFAULT_CFG),
 ];
 
-fn store() -> Table<'static> {
+pub(crate) fn store() -> Table<'static> {
     Table { zones: &ZONES, channels: &CHANNELS }
 }
 

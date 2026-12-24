@@ -45,12 +45,12 @@ pub(crate) fn name(app: &App, d: u8) -> &'static str {
 }
 
 impl View for Shortcut {
-    fn name(self) -> &'static str {
-        "Shortcut map"
+    fn name(self) -> crate::text::Txt {
+        txt!("Shortcut map")
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(b"Shortcut");
+        b.set(crate::text::load(txt!("Shortcut")).as_bytes());
     }
 
     fn key(self, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
@@ -74,7 +74,7 @@ impl View for Shortcut {
 
     fn render(self, app: &mut App, lcd: &mut impl Panel, _: &Cx<impl ChannelStore>) {
         if app.dirty(R_TOP, 1) {
-            w::field(lcd, 8, 224, 22, 40, 36, b"Hold a digit on home", const { &w::st(&UI_12B, TEXT, BG, Align::Left) });
+            w::field(lcd, 8, 224, 22, 40, 36, crate::text::load(txt!("Hold a digit on home")).as_bytes(), const { &w::st(&UI_12B, TEXT, BG, Align::Left) });
             lcd.fill(0, 41, 240, 1, LINE);
         }
         for (d, name) in SHORTCUTS.iter().enumerate() {
@@ -86,14 +86,14 @@ impl View for Shortcut {
                         chan_label(n, &mut l);
                         v.set(l.as_bytes());
                     }
-                    None => v.set(b"none set"),
+                    None => v.set(crate::text::load(txt!("none set")).as_bytes()),
                 },
                 2 => app.item_text(Item::Power, true, &mut v),
                 3 => app.item_text(Item::Squelch, true, &mut v),
                 4 => app.item_text(Item::Watch, true, &mut v),
                 5 => app.item_text(Item::Tones, true, &mut v),
                 6 => app.item_text(Item::Step, true, &mut v),
-                7 if app.slot(app.active()).cfg().split => v.set(b"Split"),
+                7 if app.slot(app.active()).cfg().split => v.set(crate::text::load(txt!("Split")).as_bytes()),
                 7 => v.set(match app.slot(app.active()).cfg().offset.signum() {
                     1 => b"+",
                     -1 => b"-",
@@ -111,7 +111,7 @@ impl View for Shortcut {
             app.menu_row(lcd, d, 44 + 22 * d as i32, 22, &r); // ten rows: 22 px, the menus' text
         }
         let mut path = Buf::<16>::new();
-        path.push(b"Hold ");
+        path.push(crate::text::load(txt!("Hold ")).as_bytes());
         path.push(&[b'0' + self.sel % 10]);
         app.help_box(lcd, 268, 28, b"OK runs it. On home:", path.as_bytes());
     }

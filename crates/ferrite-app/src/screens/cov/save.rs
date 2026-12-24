@@ -102,11 +102,11 @@ fn hf_save_heading() {
 }
 
 trait KindName {
-    fn kind_name(self) -> &'static str;
+    fn kind_name(self) -> crate::text::Txt;
 }
 
 impl KindName for Save {
-    fn kind_name(self) -> &'static str {
+    fn kind_name(self) -> crate::text::Txt {
         Screen::Save(self).name()
     }
 }

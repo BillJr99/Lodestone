@@ -218,84 +218,84 @@ impl Dest {
     }
 
     /// Name, manual chapter and inventory ID (`docs/screens.md`).
-    pub fn info(self) -> (&'static str, &'static str, &'static str) {
+    pub fn info(self) -> (crate::text::Txt, &'static str, &'static str) {
         use Dest::*;
         match self {
-            Entry(_) => ("Direct entry", "9", "A1"),
-            ChannelEdit => ("Channel editor", "10", "A4"),
-            Value(_) => ("Value editor", "11", "A5"),
-            Tones => ("Tone picker", "16", "A6"),
-            Text(_) => ("Text entry", "7", "A7"),
-            PositionEntry => ("Position entry", "28", "A8"),
-            SaveChannel => ("Save as channel", "9", "A9"),
-            AddRepeater => ("Add repeater", "10", "A10"),
-            RangePreset => ("Range preset", "14", "A11"),
-            ZoneEdit => ("Zone editor", "10", "A12"),
-            LocationCodes => ("Location codes", "23", "A13"),
-            AutoReply => ("Auto reply", "25", "A16b"),
-            DtmfDialer => ("DTMF dialer", "17", "A14"),
-            DtmfMemories => ("DTMF memories", "17", "A15"),
-            Compose => ("Compose message", "25", "A16"),
-            QuickMessages => ("Quick messages", "7", "A16a"),
-            Contacts => ("Contacts", "25", "C5a"),
-            Pin => ("PIN entry", "34", "A17"),
-            Confirm => ("Confirm", "11", "A18"),
-            ExtendTx => ("Extend TX warning", "15", "A19"),
-            Setup => ("Setup", "4", "A20"),
-            ShortcutMap => ("Shortcut map", "7", "B4"),
-            Transmit => ("Transmit", "15", "B6"),
-            TxRefused => ("Transmit refused", "15", "B7"),
-            Emergency => ("Emergency frequency", "15", "B8"),
-            Scan => ("Scan", "14", "B9"),
-            BandScope => ("Band scope", "21", "B10"),
-            Heatmap => ("Band heatmap", "21", "B10a"),
-            TrackB => ("B Tracking", "10", "B29"),
-            HfMode => ("HF mode", "20a", "B12"),
-            ToneSearch => ("Tone search", "22", "B14"),
-            Satellites => ("Satellites", "28a", "B22"),
-            Sstv => ("SSTV", "27a", "B25"),
-            CwPractice => ("CW practice", "", "B28"),
-            Counter => ("Frequency counter", "22", "B15"),
-            Alert => ("Alert", "23", "B17"),
-            Crossband => ("Crossband repeater", "19", "B18"),
-            Squelch => ("Squelch", "12", "B21"),
-            AprsHeard => ("APRS heard", "25", "C3"),
-            AprsStation => ("APRS station", "25", "C4"),
-            AprsSent => ("APRS sent", "25", "C3a"),
-            AprsTraffic => ("APRS traffic", "25", "C3b"),
-            AprsCar => ("APRS car radar", "25", "C3d"),
-            AprsSchedule => ("APRS schedule", "25", "C3e"),
-            Ariss => ("ARISS", "25", "C3c"),
-            AprsMessages => ("APRS messages", "25", "C5"),
-            AprsMessage => ("APRS message", "25", "C6"),
-            Browse => ("Channel browser", "10", "C8"),
-            Zones => ("Zones", "10", "C11"),
-            RangePresets => ("Range presets", "14", "C12"),
-            SkipList => ("Skip list", "14", "C13"),
-            Waypoints => ("Waypoints", "28", "C14"),
-            WaypointGo => ("Go to waypoint", "28", "C15"),
-            GpsPosition => ("GPS position", "28", "C16"),
-            HfRecent => ("HF recent", "20a", "C18"),
-            Quick => ("Quick", "11", "D1"),
-            QuickPanel => ("Quick panel", "11", "D1a"),
-            ReceiveMeter => ("Receive meter", "6", "B6a"),
-            Advanced => ("More", "11", "D2"),
-            Group(_) => ("Settings group", "11", "D3"),
-            Sub(..) => ("Settings list", "11", "D3"),
-            Calibration => ("Calibration", "35", "D8"),
-            AdvSquelch => ("Advanced squelch", "12", "D10"),
-            SsbConfirm => ("SSB patch confirm", "30", "D15"),
-            SsbPatch => ("SSB patch", "20a", "D16"),
-            LinkStatus => ("Link status", "29", "D17"),
-            WriteProgress => ("Writing", "29", "D21"),
-            PowerOff => ("Power off", "33", "D22"),
-            EmptyBattery => ("Empty battery", "33", "D23"),
-            Mailbox => ("Mailbox", "38", "D24"),
-            FinishUpdate => ("Finish the update", "30", "D25"),
+            Entry(_) => (txt!("Direct entry"), "9", "A1"),
+            ChannelEdit => (txt!("Channel editor"), "10", "A4"),
+            Value(_) => (txt!("Value editor"), "11", "A5"),
+            Tones => (txt!("Tone picker"), "16", "A6"),
+            Text(_) => (txt!("Text entry"), "7", "A7"),
+            PositionEntry => (txt!("Position entry"), "28", "A8"),
+            SaveChannel => (txt!("Save as channel"), "9", "A9"),
+            AddRepeater => (txt!("Add repeater"), "10", "A10"),
+            RangePreset => (txt!("Range preset"), "14", "A11"),
+            ZoneEdit => (txt!("Zone editor"), "10", "A12"),
+            LocationCodes => (txt!("Location codes"), "23", "A13"),
+            AutoReply => (txt!("Auto reply"), "25", "A16b"),
+            DtmfDialer => (txt!("DTMF dialer"), "17", "A14"),
+            DtmfMemories => (txt!("DTMF memories"), "17", "A15"),
+            Compose => (txt!("Compose message"), "25", "A16"),
+            QuickMessages => (txt!("Quick messages"), "7", "A16a"),
+            Contacts => (txt!("Contacts"), "25", "C5a"),
+            Pin => (txt!("PIN entry"), "34", "A17"),
+            Confirm => (txt!("Confirm"), "11", "A18"),
+            ExtendTx => (txt!("Extend TX warning"), "15", "A19"),
+            Setup => (txt!("Setup"), "4", "A20"),
+            ShortcutMap => (txt!("Shortcut map"), "7", "B4"),
+            Transmit => (txt!("Transmit"), "15", "B6"),
+            TxRefused => (txt!("Transmit refused"), "15", "B7"),
+            Emergency => (txt!("Emergency frequency"), "15", "B8"),
+            Scan => (txt!("Scan"), "14", "B9"),
+            BandScope => (txt!("Band scope"), "21", "B10"),
+            Heatmap => (txt!("Band heatmap"), "21", "B10a"),
+            TrackB => (txt!("B Tracking"), "10", "B29"),
+            HfMode => (txt!("HF mode"), "20a", "B12"),
+            ToneSearch => (txt!("Tone search"), "22", "B14"),
+            Satellites => (txt!("Satellites"), "28a", "B22"),
+            Sstv => (txt!("SSTV"), "27a", "B25"),
+            CwPractice => (txt!("CW practice"), "", "B28"),
+            Counter => (txt!("Frequency counter"), "22", "B15"),
+            Alert => (txt!("Alert"), "23", "B17"),
+            Crossband => (txt!("Crossband repeater"), "19", "B18"),
+            Squelch => (txt!("Squelch"), "12", "B21"),
+            AprsHeard => (txt!("APRS heard"), "25", "C3"),
+            AprsStation => (txt!("APRS station"), "25", "C4"),
+            AprsSent => (txt!("APRS sent"), "25", "C3a"),
+            AprsTraffic => (txt!("APRS traffic"), "25", "C3b"),
+            AprsCar => (txt!("APRS car radar"), "25", "C3d"),
+            AprsSchedule => (txt!("APRS schedule"), "25", "C3e"),
+            Ariss => (txt!("ARISS"), "25", "C3c"),
+            AprsMessages => (txt!("APRS messages"), "25", "C5"),
+            AprsMessage => (txt!("APRS message"), "25", "C6"),
+            Browse => (txt!("Channel browser"), "10", "C8"),
+            Zones => (txt!("Zones"), "10", "C11"),
+            RangePresets => (txt!("Range presets"), "14", "C12"),
+            SkipList => (txt!("Skip list"), "14", "C13"),
+            Waypoints => (txt!("Waypoints"), "28", "C14"),
+            WaypointGo => (txt!("Go to waypoint"), "28", "C15"),
+            GpsPosition => (txt!("GPS position"), "28", "C16"),
+            HfRecent => (txt!("HF recent"), "20a", "C18"),
+            Quick => (txt!("Quick"), "11", "D1"),
+            QuickPanel => (txt!("Quick panel"), "11", "D1a"),
+            ReceiveMeter => (txt!("Receive meter"), "6", "B6a"),
+            Advanced => (txt!("More"), "11", "D2"),
+            Group(_) => (txt!("Settings group"), "11", "D3"),
+            Sub(..) => (txt!("Settings list"), "11", "D3"),
+            Calibration => (txt!("Calibration"), "35", "D8"),
+            AdvSquelch => (txt!("Advanced squelch"), "12", "D10"),
+            SsbConfirm => (txt!("SSB patch confirm"), "30", "D15"),
+            SsbPatch => (txt!("SSB patch"), "20a", "D16"),
+            LinkStatus => (txt!("Link status"), "29", "D17"),
+            WriteProgress => (txt!("Writing"), "29", "D21"),
+            PowerOff => (txt!("Power off"), "33", "D22"),
+            EmptyBattery => (txt!("Empty battery"), "33", "D23"),
+            Mailbox => (txt!("Mailbox"), "38", "D24"),
+            FinishUpdate => (txt!("Finish the update"), "30", "D25"),
         }
     }
 
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> crate::text::Txt {
         self.info().0
     }
 
@@ -309,9 +309,9 @@ impl Dest {
             }
             Dest::Value(item) => {
                 b.set(item.name().as_bytes());
-                b.push(b" editor");
+                b.push(crate::text::load(txt!(" editor")).as_bytes());
             }
-            _ => b.set(self.name().as_bytes()),
+            _ => b.set(crate::text::load(self.name()).as_bytes()),
         }
     }
 
@@ -539,14 +539,21 @@ pub fn shortcut(app: &mut App, d: u8, store: &impl ChannelStore) {
     // Channel-only mode (PIN-5): shortcuts that change a value are refused; those that open a view still work.
     // Copy (9) is refused too: it saves a channel or leaves the channel for the VFO.
     if app.set.chan_only && matches!(d, 0 | 2..=9) {
-        return app.show_toast(b"Channel-only", b"hold # to leave", false);
+        return app.toast_tt(txt!("Channel-only"), txt!("hold # to leave"), false);
     }
     match d {
         0 => home_channel(app, store),
         1 => app.open(Dest::BandScope), // SCOPE-1
         // HOME-4.2: where PTT can't transmit, hold 2 says why instead of changing a power that isn't used
         2 => match super::transmit::tx_block(app, app.active) {
-            Some(r) => app.show_toast(b"No TX", super::transmit::short(r).as_bytes(), false),
+            Some(r) => {
+                // Head and reason are each a 256-byte text. Copy the head, then read the reason (review M3).
+                app.show_toast(txtr!("No TX").read().as_bytes(), b"", false);
+                let why = super::transmit::short_resident(r);
+                if let Some(t) = &mut app.toast {
+                    t.body.set(why.as_bytes());
+                }
+            }
             None => cycle(app, Item::Power),
         },
         3 => app.open(Dest::Value(Item::Squelch)),
@@ -554,7 +561,17 @@ pub fn shortcut(app: &mut App, d: u8, store: &impl ChannelStore) {
             // WATCH-7: off, or back on as the set it was (A+B or A+B+C)
             let v = if app.watch == 0 { app.watch_on.clamp(1, 2) } else { 0 };
             app.change(Item::Watch, v as i32 - app.watch as i32);
-            app.show_toast(b"Watch", [b"off" as &[u8], b"A+B", b"A+B+C"][v as usize], false);
+            // One resident body. The old array read all three labels before indexing.
+            let body = match v {
+                0 => txtr!("off"),
+                1 => txtr!("A+B"),
+                _ => txtr!("A+B+C"),
+            };
+            app.show_toast(crate::text::load(txt!("Watch")).as_bytes(), b"", false);
+            let got = body.read();
+            if let Some(t) = &mut app.toast {
+                t.body.set(got.as_bytes());
+            }
         }
         5 => app.open(Dest::Tones),
         6 => cycle(app, Item::Step), // VFO only (VFO-8): on a channel the toast says so
@@ -585,9 +602,9 @@ fn home_channel(app: &mut App, store: &impl ChannelStore) {
             app.send_slot(a as u8);
             let mut l = Buf::<32>::new();
             crate::slot::chan_label(c.num, &mut l);
-            app.show_toast(b"Home channel", l.as_bytes(), false);
+            app.show_toast(crate::text::load(txt!("Home channel")).as_bytes(), l.as_bytes(), false);
         }
-        None => app.toast_t(b"No home channel", txt!("channel editor")), // set with its Home field
+        None => app.toast_r(txtr!("No home channel"), txt!("channel editor")), // set with its Home field
     }
 }
 

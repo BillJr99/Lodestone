@@ -115,7 +115,7 @@ pub fn fate_text(b: &crate::data::SentBeacon, fate: &mut Buf<40>) -> bool {
         age_text(b.ago_s, &mut a);
         let _ = uwrite!(fate, "Last beacon {} ago", Txt(a.as_bytes()));
     } else {
-        fate.set(b"Last beacon not heard back");
+        fate.set(crate::text::load(txt!("Last beacon not heard back")).as_bytes());
         return true;
     }
     false
@@ -181,9 +181,9 @@ impl App {
                 soon_text(s, &mut soon);
                 timed = true;
             } else if self.aprs_cfg().every_min().is_some() {
-                next.set(b"soon");
+                next.set(crate::text::load(txt!("soon")).as_bytes());
             } else {
-                next.set(b"by GPS");
+                next.set(crate::text::load(txt!("by GPS")).as_bytes());
             }
             if !timed {
                 soon = next;
@@ -213,7 +213,7 @@ impl App {
             }
             Holder::Ariss => {
                 let _ = uwrite!(right, "{} heard", n);
-                line.set(b"Listening 145.825");
+                line.set(crate::text::load(txt!("Listening 145.825")).as_bytes());
             }
             Holder::Beacon => {
                 right = soon;
@@ -252,7 +252,7 @@ impl App {
                     let (m, deg) = dist_bearing(f.pos, p);
                     place(m, deg, self.set.units, &mut r.right);
                 }
-                (None, Some(_)) if !s.via.is_empty() => r.right.set(b"via digi"),
+                (None, Some(_)) if !s.via.is_empty() => r.right.set(crate::text::load(txt!("via digi")).as_bytes()),
                 (None, Some(_)) => {}
             }
             rows_n += 1;
@@ -272,10 +272,10 @@ impl App {
         let mut bottom_warn = st.waiting;
         let mut fix_note = nofix;
         if holder == Holder::Kiss {
-            bottom.set(b"The app sends"); // KISS-10: the radio's own beacons wait
+            bottom.set(crate::text::load(txt!("The app sends")).as_bytes()); // KISS-10: the radio's own beacons wait
             (bottom_warn, fix_note) = (false, false);
         } else if !st.waiting && self.beacons_on() && nofix {
-            bottom.set(b"Beacon: no fix");
+            bottom.set(crate::text::load(txt!("Beacon: no fix")).as_bytes());
             (bottom_warn, fix_note) = (true, false);
         }
         let power = ["LOW", "MID", "HIGH"][self.aprs_cfg().power as usize % 3];

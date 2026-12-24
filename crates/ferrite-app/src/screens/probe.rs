@@ -58,7 +58,7 @@ fn tone_parts(t: u16, d: &mut Buf<16>, kind: &mut Buf<16>) {
     d.clear();
     if t & crate::slot::DCS_FLAG == 0 {
         let _ = uwrite!(d, "{}.{}", t / 10, t % 10);
-        kind.set(b"CTCSS, Hz");
+        kind.set(crate::text::load(txt!("CTCSS, Hz")).as_bytes());
     } else {
         let c = t & 0x1FF;
         let _ = uwrite!(d, "{}{}{}", c >> 6, (c >> 3) & 7, c & 7);
@@ -79,7 +79,7 @@ fn hit_rows(app: &mut App, lcd: &mut impl Panel, y: i32, region: usize, what: im
             what(&hit, &mut t);
             sig = w::s_text(hit.rssi());
         } else if i == 0 {
-            t.set(b"None yet");
+            t.set(crate::text::load(txt!("None yet")).as_bytes());
         }
         let ry = y + 18 + 18 * i as i32;
         if app.dirty(region + 1 + i, Mix::new().h(&a).h(&t).h(&sig).get()) {
@@ -163,12 +163,12 @@ pub(crate) fn set_tone(app: &mut App, slot: u8, t: u16, tx: bool) {
 }
 
 impl View for ToneSearch {
-    fn name(self) -> &'static str {
-        "Tone search"
+    fn name(self) -> crate::text::Txt {
+        txt!("Tone search")
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(b"Search");
+        b.set(crate::text::load(txt!("Search")).as_bytes());
     }
 
     fn key(self, app: &mut App, e: KeyEvent, _: &impl ChannelStore) {
@@ -180,7 +180,7 @@ impl View for ToneSearch {
                     app.tracking.set_tone_for_freq(f, t);
                     set_tone(app, self.slot, t, false);
                     app.back();
-                    app.show_toast(b"RX tone captured", b"Slot B", false);
+                    app.toast_tt(txt!("RX tone captured"), txt!("Slot B"), false);
                 }
                 (Key::Exit, Press::Short) => app.back(),
                 _ => {}
@@ -195,9 +195,9 @@ impl View for ToneSearch {
             }
             (Key::Menu, Press::Short, true) => {
                 set_tone(app, self.slot, t, true);
-                done(app, self.slot, b"RX and TX tone set");
+                done(app, self.slot, crate::text::load(txt!("RX and TX tone set")).as_bytes());
             }
-            (Key::Exit, Press::Short, true) => done(app, self.slot, b"RX tone set"),
+            (Key::Exit, Press::Short, true) => done(app, self.slot, crate::text::load(txt!("RX tone set")).as_bytes()),
             // TSRCH-9: on a channel # saves the found tone into its record (with TX too if just set).
             (Key::Hash, Press::Short, _) if t != 0 && app.slot(self.slot).on_channel() => {
                 if !self.ask_tx {
@@ -205,7 +205,7 @@ impl View for ToneSearch {
                 }
                 app.save_channel(self.slot, None);
                 app.back();
-                app.toast_t(b"Tone saved", txt!("in the channel"));
+                app.toast_r(txtr!("Tone saved"), txt!("in the channel"));
             }
             (Key::Exit, Press::Short, false) => app.back(), // TSRCH-5: tones unchanged
             _ => {}
@@ -239,7 +239,7 @@ impl View for ToneSearch {
         if t != 0 {
             tone_parts(t, &mut d, &mut kind);
         } else {
-            kind.set(b"Searching ");
+            kind.set(crate::text::load(txt!("Searching ")).as_bytes());
             let mut m = Buf::<16>::new();
             mmss(secs, &mut m);
             kind.push(m.as_bytes());
@@ -253,7 +253,7 @@ impl View for ToneSearch {
                     w::field(lcd, x, 232 - x, 138, 155, 151, kind.as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Left) });
                 } else {
                     w::field(lcd, 8, 224, 120, 140, 134, kind.as_bytes(), const { &w::st(&UI_12B, AMBER, BG, Align::Left) });
-                    w::field(lcd, 8, 224, 140, 156, 152, b"Listening for CTCSS and DCS", const { &w::st(&UI_12, SUB, BG, Align::Left) });
+                    w::field(lcd, 8, 224, 140, 156, 152, crate::text::load(txt!("Listening for CTCSS and DCS")).as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Left) });
                 }
             });
         }
@@ -264,7 +264,7 @@ impl View for ToneSearch {
         tone_text(c.tx_tone, &mut tx);
         let mut now = Buf::<40>::new();
         if self.ask_tx {
-            now.set(b"RX set. Set the TX tone too?"); // 224 px: 32 characters
+            now.set(crate::text::load(txt!("RX set. Set the TX tone too?")).as_bytes()); // 224 px: 32 characters
         } else {
             let _ = uwrite!(now, "Now: RX {} \u{b7} TX {}", or_none(&rx), or_none(&tx));
         }
@@ -322,7 +322,7 @@ fn done(app: &mut App, slot: u8, what: &[u8]) {
 pub(crate) fn applied(app: &mut App, slot: u8, what: &[u8]) {
     let ch = app.slot(slot).on_channel();
     app.back();
-    app.show_toast(what, if ch { b"loaded, not saved" } else { b"" }, false);
+    app.show_toast(what, crate::text::load(if ch { txt!("loaded, not saved") } else { txt!("") }).as_bytes(), false);
 }
 
 // ---- Counter ----
@@ -367,12 +367,12 @@ impl View for Counter {
         true
     }
 
-    fn name(self) -> &'static str {
-        "Frequency counter"
+    fn name(self) -> crate::text::Txt {
+        txt!("Frequency counter")
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(b"Counter");
+        b.set(crate::text::load(txt!("Counter")).as_bytes());
     }
 
     fn key(self, app: &mut App, e: KeyEvent, _: &impl ChannelStore) {
@@ -386,7 +386,7 @@ impl View for Counter {
                 // TSRCH-7: to the active slot's VFO; the held reading while held.
                 let f = if self.hold { self.held } else { app.radio.hits[0].what };
                 if f == 0 {
-                    return app.show_toast(b"Nothing heard yet", b"", false);
+                    return app.show_toast(crate::text::load(txt!("Nothing heard yet")).as_bytes(), b"", false);
                 }
                 let a = app.active as usize;
                 app.slots[a].vfo = f;
@@ -394,7 +394,7 @@ impl View for Counter {
                 app.go_home();
                 app.send_slot(a as u8);
                 let fq = w::freq3(f);
-                app.show_toast(b"VFO set", fq.as_bytes(), false);
+                app.show_toast(crate::text::load(txt!("VFO set")).as_bytes(), fq.as_bytes(), false);
             }
             (Key::Exit, Press::Short) => app.back(),
             _ => {}
@@ -413,7 +413,7 @@ impl View for Counter {
     fn render(self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
         let (f, rssi, live) = self.shown(app, cx.live);
         if app.dirty(1, Mix::new().h(&self.hold).get()) {
-            w::field(lcd, 8, 170, 22, 40, 35, b"Strongest nearby signal", const { &w::st(&UI_12, SUB, BG, Align::Left) });
+            w::field(lcd, 8, 170, 22, 40, 35, crate::text::load(txt!("Strongest nearby signal")).as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Left) });
             ferrite_ui::canvas::banded(lcd, 178, 22, 62, 18, BG, |lcd| {
                 if self.hold {
                     w::tag(lcd, 232, 23, b"HOLD", AMBER, BG);
@@ -424,7 +424,7 @@ impl View for Counter {
         if app.dirty(2, Mix::new().h(&f).h(&(live || self.hold)).get()) {
             ferrite_ui::canvas::banded(lcd, 0, 42, 240, 52, BG, |lcd| {
                 if f == 0 {
-                    w::field(lcd, 8, 224, 56, 76, 70, b"Listening...", const { &w::st(&UI_12B, AMBER, BG, Align::Left) });
+                    w::field(lcd, 8, 224, 56, 76, 70, crate::text::load(txt!("Listening...")).as_bytes(), const { &w::st(&UI_12B, AMBER, BG, Align::Left) });
                 } else {
                     w::freq(lcd, 8, 232, 88, f, &DIG_46, &DIG_28, if live || self.hold { TEXT } else { SUB }, SUB, BG);
                 }
@@ -438,8 +438,8 @@ impl View for Counter {
             w::field(lcd, 208, 24, 98, 116, 112, st.as_bytes(), const { &w::st(&UI_12B, TEXT, BG, Align::Right) });
         }
         if app.dirty(4, 1) {
-            w::field(lcd, 8, 224, 122, 140, 135, b"Key the other radio close by.", const { &w::st(&UI_12, SUB, BG, Align::Left) });
-            w::field(lcd, 8, 224, 140, 158, 153, b"Receive only: never transmits.", const { &w::st(&UI_12, DIM, BG, Align::Left) });
+            w::field(lcd, 8, 224, 122, 140, 135, crate::text::load(txt!("Key the other radio close by.")).as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Left) });
+            w::field(lcd, 8, 224, 140, 158, 153, crate::text::load(txt!("Receive only: never transmits.")).as_bytes(), const { &w::st(&UI_12, DIM, BG, Align::Left) });
             lcd.fill(0, 164, 240, 1, LINE);
         }
         hit_rows(app, lcd, 170, 5, |h, b| b.set(w::freq3(h.what).as_bytes()));
