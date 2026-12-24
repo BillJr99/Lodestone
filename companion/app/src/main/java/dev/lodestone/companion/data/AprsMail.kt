@@ -315,7 +315,7 @@ class AprsMail(
         }
 
         /** The six RESP characters in a random order, so the password ones are not grouped. */
-        internal fun shuffle(six: String): String = six.toList().shuffled(random).joinToString("")
+        internal fun shuffle(six: String): String = six.toMutableList().apply { shuffle(random) }.joinToString("")
 
         private const val ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
     }
