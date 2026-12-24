@@ -3,7 +3,10 @@ package dev.lodestone.companion.data
 import dev.lodestone.companion.protocol.AprsMessage
 import dev.lodestone.companion.protocol.MessageState
 import dev.lodestone.companion.session.SendResult
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -83,8 +86,8 @@ class AprsMailTest {
         m.begin("sam@example.test", "Hi")
         // Line 2 goes out with its own number (2); the reply is the late ack of try 1 (number 1).
         assertFalse(m.sendLine("first"))
-        assertTrue(m.failure!!.contains("line 2"), m.failure!!)
-        assertTrue(m.failure!!.contains("no acknowledgement"), m.failure!!)
+        assertTrue(m.failure!!.contains("line 2"))
+        assertTrue(m.failure!!.contains("no acknowledgement"))
         assertEquals(4, g.sent.size)          // SP + three attempts at line 2
     }
 
@@ -108,7 +111,7 @@ class AprsMailTest {
         m.begin("sam@example.test", "Hi")     // no ack for SP either
         assertFalse(m.sendLine("first"))
 
-        assertTrue(m.failure!!.contains("no acknowledgement"), m.failure!!)
+        assertTrue(m.failure!!.contains("no acknowledgement"))
         assertFalse(m.complete)
     }
 
@@ -120,8 +123,8 @@ class AprsMailTest {
         g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "rej2"))
         assertFalse(m.sendLine("second"))
 
-        assertTrue(m.failure!!.contains("rejected"), m.failure!!)
-        assertTrue(m.failure!!.contains("line 2"), m.failure!!)
+        assertTrue(m.failure!!.contains("rejected"))
+        assertTrue(m.failure!!.contains("line 2"))
         assertFalse(m.complete)
     }
 
@@ -134,7 +137,7 @@ class AprsMailTest {
         m.sendLine("first")
         m.cancel()
 
-        assertTrue(m.failure!!.contains("cancelled"), m.failure!!)
+        assertTrue(m.failure!!.contains("cancelled"))
         assertEquals(2, g.sent.size)
     }
 
@@ -142,13 +145,14 @@ class AprsMailTest {
     fun cancelDuringTheFirstWaitStopsTheRadioToo() = runTest {
         val g = FakeGateway()
         val m = mail(g)
-        m.begin("sam@example.test", "Hi")
-        assertFalse(m.sendLine("first"))      // no ack: it would go on trying
-        m.cancel()
-        // cancel() found nothing in flight because the wait had already given up; call it inside
-        // the wait instead by cancelling from another job is not needed here.
-        assertTrue(m.failure != null)
-        assertTrue(g.stopped.isEmpty() || g.stopped.isNotEmpty())
+        m.begin("sam@example.test", "Hi")     // no ack for SP, so this stops at once
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { m.sendLine("first") }
+        yield()                                // the line goes out and starts its wait
+        m.cancel()                             // from the test's side, mid-wait
+
+        assertTrue(job.isCancelled || !job.isActive)
+        assertTrue(m.failure!!.contains("cancelled"), m.failure!!)
+        assertEquals(listOf("WLNK-1" to "first"), g.stopped)
     }
 
     @Test
@@ -160,7 +164,7 @@ class AprsMailTest {
         for (bad in listOf("/EX", "P", "SP other@x.test again", "SMS someone hello")) {
             val before = g.sent.size
             assertFalse("accepted \"$bad\"", m.sendLine(bad))
-            assertTrue(m.failure!!.contains("end or restart"), m.failure!!)
+            assertTrue(m.failure!!.contains("end or restart"))
             assertEquals(before, g.sent.size)     // nothing went out
         }
     }
@@ -173,7 +177,7 @@ class AprsMailTest {
         // 66 spaces then "P": the split makes a chunk exactly "P".
         val before = g.sent.size
         assertFalse(m.sendLine(" ".repeat(66) + "P"))
-        assertTrue(m.failure!!.contains("\"P\""), m.failure!!)
+        assertTrue(m.failure!!.contains("\"P\""))
         assertEquals(before, g.sent.size)
     }
 
@@ -211,7 +215,7 @@ class AprsMailTest {
         m.begin("sam@example.test", "Hi")
         g.next = SendResult.Failed("too long")
         assertFalse(m.sendLine("anything"))
-        assertTrue(m.failure!!.contains("refused"), m.failure!!)
+        assertTrue(m.failure!!.contains("refused"))
         assertEquals(1, g.sent.size)              // the SP only
     }
 
@@ -294,7 +298,7 @@ class AprsMailTest {
         val m = mail(g, password = "Ab")
         g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "15"))
         assertFalse(m.login())
-        assertTrue(m.failure!!.contains("past the end"), m.failure!!)
+        assertTrue(m.failure!!.contains("past the end"))
         assertEquals(1, g.sent.size)              // only LOGIN went out
     }
 
@@ -303,7 +307,7 @@ class AprsMailTest {
         val g = FakeGateway()
         val m = mail(g, password = "AbC123")
         assertFalse(m.login())
-        assertTrue(m.failure!!.contains("challenge"), m.failure!!)
+        assertTrue(m.failure!!.contains("challenge"))
     }
 
     @Test
