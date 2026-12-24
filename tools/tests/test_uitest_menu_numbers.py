@@ -29,6 +29,7 @@ def read(rel):
 
 def entry_names(block):
     """Extract each packed row's name before its first separator."""
+    block = re.sub(r'\|",\s*common!\("([^"|]+)"\),\s*"\|', r'|\1|', block)
     return re.findall(r'"([^"|\n]+)\|[^"\n]*",\s*txtc!', block)
 
 
@@ -142,6 +143,14 @@ class UitestMenuNumbersTest(unittest.TestCase):
     def setUpClass(cls):
         cls.groups, cls.subs = menu_table(read(GROUPS))
         assert cls.groups and cls.subs, "no menu table parsed from groups.rs"
+
+    def test_inline_and_shared_defaults_keep_row_order(self):
+        rows = (
+            '"First|5 s|", txtc!("Short"), '
+            '"Second|", common!("Off"), "|", txtc!("Switch"), '
+            '"Third||", txtc!("Submenu")'
+        )
+        self.assertEqual(entry_names(rows), ["First", "Second", "Third"])
 
     def test_packed_tables_include_the_optional_rows(self):
         self.assertEqual(len(self.groups), 9)

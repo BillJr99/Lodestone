@@ -84,17 +84,17 @@ impl Refusal {
         })
     }
 
-    pub fn why(self) -> &'static str {
+    pub fn why(self) -> crate::text::Resident {
         match self {
-            Refusal::RxRange => "0.15-64 MHz (HF), 64-630 or 756-1300 MHz",
-            Refusal::HfMode => "an HF channel is AM, USB, LSB or CW (FM or NFM from 18 MHz)",
-            Refusal::HfSimplex => "an HF channel is simplex",
-            Refusal::NotHf => "USB, LSB and CW are for HF channels",
-            Refusal::Relay => "Split TX needs the HF relay: not allowed with this RX frequency",
-            Refusal::TxRange => "TX outside 64 to 1000 MHz",
-            Refusal::RxOnly => "this channel is RX only",
-            Refusal::NameChars => "letters, digits and punctuation only",
-            Refusal::NameLong => "16 characters at most",
+            Refusal::RxRange => txtr!("0.15-64 MHz (HF), 64-630 or 756-1300 MHz"),
+            Refusal::HfMode => txtr!("an HF channel is AM, USB, LSB or CW (FM or NFM from 18 MHz)"),
+            Refusal::HfSimplex => txtr!("an HF channel is simplex"),
+            Refusal::NotHf => txtr!("USB, LSB and CW are for HF channels"),
+            Refusal::Relay => txtr!("Split TX needs the HF relay: not allowed with this RX frequency"),
+            Refusal::TxRange => txtr!("TX outside 64 to 1000 MHz"),
+            Refusal::RxOnly => txtr!("this channel is RX only"),
+            Refusal::NameChars => txtr!("letters, digits and punctuation only"),
+            Refusal::NameLong => txtr!("16 characters at most"),
         }
     }
 
@@ -105,7 +105,7 @@ impl Refusal {
             out.push(f.label(false).as_bytes());
             out.push(b": ");
         }
-        out.push(self.why().as_bytes());
+        out.push(self.why().read().as_bytes());
     }
 }
 

@@ -4,7 +4,7 @@
 use super::*;
 use crate::screens::transmit::{self as tx, Emergency, Transmit, TxRefused, HF_SLOT};
 use ferrite_core::freq::mhz;
-use ferrite_core::msg::TxLive;
+use ferrite_core::msg::{RadioCmd, TxLive};
 use ferrite_core::txplan::Refusal;
 
 const ALL: [Refusal; 19] = [
@@ -39,7 +39,7 @@ fn refused(t: &mut T, why: Refusal) {
 #[test]
 fn every_refusal_has_a_reason_and_maybe_a_fix() {
     let mut t = T::ready();
-    let mut shorts = std::collections::BTreeSet::new();
+    let mut shorts = std::collections::HashSet::new();
     for why in ALL {
         refused(&mut t, why);
         t.shows("Can't transmit");
@@ -47,8 +47,8 @@ fn every_refusal_has_a_reason_and_maybe_a_fix() {
         t.reads("title=\"Refused\"");
         let fixes = tx::fix(&t.app, why);
         if let Some((path, name, _)) = fixes {
-            t.shows(path);
-            t.shows(name);
+            t.shows(path.read().as_str());
+            t.shows(name.read().as_str());
             t.reads("hints \"OK\" \"Go there\" \"BACK\" \"Close\"");
         } else {
             t.reads("hints \"BACK\" \"Close\"");
@@ -63,6 +63,36 @@ fn every_refusal_has_a_reason_and_maybe_a_fix() {
     t.dev.selftest.mcu_ok = true;
     refused(&mut t, Refusal::Locked);
     t.shows("Which check failed:");
+}
+
+/// Fault and boot guidance stays resident: with the optional text pack unreadable, the lock and the held-PTT
+/// refusal still say what is wrong and how to recover.
+#[test]
+fn fault_and_boot_guidance_survives_an_unreadable_text_pack() {
+    use ferrite_core::msg::{CalFault, CalState};
+    let mut t = T::ready();
+    let _down = crate::text::PackDown::new();
+    t.dev.selftest.mcu_ok = true;
+    for (cal, fault, text) in [
+        (CalState::Blank, CalFault::Unchecked, "Transmit is locked: the calibration is blank."),
+        (CalState::CrcMismatch, CalFault::Unchecked, "Transmit is locked: the calibration couldn't be checked (the store isn't ready)."),
+        (CalState::CrcMismatch, CalFault::Windows, "Transmit is locked: the calibration changed since Lodestone first read it."),
+    ] {
+        (t.dev.selftest.cal, t.dev.selftest.cal_fault) = (cal, fault);
+        t.app.screen = Screen::Home;
+        t.draw();
+        refused(&mut t, Refusal::Locked);
+        t.shows(text);
+    }
+    t.shows("OK on Calibration uses it as it is, if it checks out:");
+    (t.dev.selftest.cal, t.dev.selftest.cal_fault) = (CalState::CrcMismatch, CalFault::Unchecked);
+    refused(&mut t, Refusal::Locked);
+    t.shows("Turn the radio off and on. The check:");
+    t.dev.selftest.mcu_ok = false;
+    refused(&mut t, Refusal::Locked);
+    t.shows("Transmit is locked: the MCU isn't the one this radio has.");
+    refused(&mut t, Refusal::PttAtBoot);
+    t.shows("PTT was held at power-on. Release every PTT, then press it again. (SAFE-14)");
 }
 
 /// CAL-20.1 (issue #40): the lock names the check that failed, as the calibration page does: the MCU, a blank or
@@ -380,9 +410,16 @@ fn aprs_frequency_prompt() {
 fn not_sent_toast_fits() {
     use ferrite_ui::widgets::toast_fits;
     let mut t = T::ready();
-    let refusals = ALL.into_iter().chain([Refusal::WfmRxOnly]).map(tx::short);
-    let whys = refusals.chain(["emergency frequency", "no callsign set", "callsign over 6", "no position", "channel busy"]);
+    let refusals: Vec<crate::text::Text> = ALL.iter().chain([&Refusal::WfmRxOnly]).map(|r| crate::text::load(tx::short(*r))).collect();
+    let whys: Vec<crate::text::Text> = refusals.into_iter().chain([
+        crate::text::Text::from_bytes(b"emergency frequency"),
+        crate::text::Text::from_bytes(b"no callsign set"),
+        crate::text::Text::from_bytes(b"callsign over 6"),
+        crate::text::Text::from_bytes(b"no position"),
+        crate::text::Text::from_bytes(b"channel busy"),
+    ]).collect();
     for why in whys {
+        let why = why.as_str();
         for what in ["Beacon", "KISS", "Digipeat", "Message", "Ack", "Query reply", "SSTV"] {
             tx::not_sent(&mut t.app, what.as_bytes(), why.as_bytes());
             let shown = t.toast();
@@ -456,4 +493,120 @@ fn other_row_names_what_holds_c() {
     t.app.set.kiss_port = 1;
     assert!(t.texts().contains("KISS"), "KISS on C: {}", t.texts());
     t.app.set.kiss_port = 0;
+}
+
+/// H1: an ARISS position frame on C with ARISS off is refused even when the pack is unreadable.
+/// RED: the check compares against the pack text, which reads empty, so the frame passes.
+#[test]
+fn ariss_position_frame_refused_without_ariss_pack_down() {
+    let mut keyed = T::ready();
+    keyed.app.set.aprs_mode = true;
+    keyed.app.screen = Screen::Ariss(crate::screens::aprs::Ariss { listening: true, ..Default::default() });
+    keyed.app.set.set_callsign(b"VE3XYZ-7");
+    assert!(tx::data_key(&mut keyed.app, crate::aprs::APRS_SLOT, 0, b"ARISS position"), "control: keys with the pack");
+    assert!(keyed.cmds().iter().any(|c| matches!(c, RadioCmd::TransmitData { on: true, .. })));
+
+    let mut t = T::ready();
+    t.app.set.aprs_mode = true;
+    t.app.set.set_callsign(b"VE3XYZ-7");
+    let _down = crate::text::PackDown::new();
+    assert!(!t.app.ariss_active());
+    assert!(!tx::data_key(&mut t.app, crate::aprs::APRS_SLOT, 0, b"ARISS position"), "ARISS off: refused");
+    assert!(!t.cmds().iter().any(|c| matches!(c, RadioCmd::TransmitData { on: true, .. })), "refused: nothing keyed");
+}
+
+/// M1: the resident refusal twin says the same words as the pack text when the pack reads.
+#[test]
+fn short_resident_matches_short_with_the_pack() {
+    for why in ALL.iter().chain([&Refusal::WfmRxOnly]) {
+        assert_eq!(tx::short_resident(*why).as_bytes(), crate::text::load(tx::short(*why)).as_bytes(), "{why:?}");
+    }
+}
+
+/// H1: a long callsign still keys SSTV when the pack is unreadable.
+/// RED: sstv_key passes the pack text as `what`, which reads empty and trips the over-6 rule.
+#[test]
+fn sstv_keys_with_long_callsign_pack_down() {
+    let mut t = T::ready();
+    t.app.set.set_callsign(b"LONGCALL-9");
+    let _down = crate::text::PackDown::new();
+    assert!(tx::sstv_key(&mut t.app, 0, 0), "SSTV draws the callsign: allowed");
+    assert!(t.cmds().iter().any(|c| matches!(c, RadioCmd::TransmitData { on: true, .. })));
+}
+
+/// M1: safety and state toasts keep a head and a body when the pack is unreadable.
+/// RED: heads and bodies read from the pack come out empty.
+#[test]
+fn safety_toasts_keep_head_and_body_without_the_pack() {
+    use crate::remote::RemoteEnd;
+    let mut t = T::ready();
+    let _down = crate::text::PackDown::new();
+    let head_body = |t: &mut T| {
+        let x = t.app.toast.as_ref().expect("a toast");
+        (String::from_utf8_lossy(x.head.as_bytes()).into_owned(), String::from_utf8_lossy(x.body.as_bytes()).into_owned())
+    };
+    for why in ALL.iter().chain([&Refusal::WfmRxOnly]) {
+        let body = tx::short_resident(*why);
+        tx::not_sent(&mut t.app, b"Beacon", body.as_bytes());
+        let (h, b) = head_body(&mut t);
+        assert!(!h.is_empty(), "{why:?}: head");
+        assert!(!b.is_empty(), "{why:?}: body");
+    }
+    let store = crate::tests::store();
+    for end in [RemoteEnd::Keepalive, RemoteEnd::Session, RemoteEnd::LocalPtt] {
+        t.app.remote_unkey(end, 1000, &store);
+        let (h, _) = head_body(&mut t);
+        assert!(!h.is_empty(), "{end:?}: head");
+    }
+    t.app.set.pin_len = 4;
+    t.app.set.pin = 1234;
+    for _ in 0..3 {
+        assert_eq!(t.app.remote_pin(b"0000"), crate::screens::pin::RemotePin::Wrong);
+    }
+    let (h, b) = head_body(&mut t);
+    assert!(!h.is_empty(), "PIN locked: head");
+    assert!(!b.is_empty(), "PIN locked: body");
+    t.app.lpm_refuse();
+    let (h, b) = head_body(&mut t);
+    assert!(!h.is_empty(), "LPM: head");
+    assert!(!b.is_empty(), "LPM: body");
+    t.app.screen = Screen::Emergency(Emergency { slot: 0, aprs: false });
+    let _ = t.app.remote_key(t.app.active(), 0, 1000, &store);
+    let (h, _) = head_body(&mut t);
+    assert!(!h.is_empty(), "No remote TX: head");
+}
+
+/// M1: SSTV refused because ARISS owns C still names the refusal when the pack cannot be read.
+/// RED: both toast strings are pack text, so the toast is blank.
+#[test]
+fn sstv_ariss_refusal_keeps_its_toast_without_the_pack() {
+    let mut t = T::ready();
+    t.app.active = crate::aprs::APRS_SLOT;
+    t.app.screen = Screen::Ariss(crate::screens::aprs::Ariss { listening: true, ..Default::default() });
+    let _down = crate::text::PackDown::new();
+    t.app.sstv_send(0, 0);
+    assert_eq!(t.toast(), "Not sent / ARISS listening on C");
+}
+
+/// M1: the refused screen's state line names `short`'s words when the pack cannot be read.
+/// RED: the line loads the pack copy, which is empty.
+#[test]
+fn refused_state_line_names_the_reason_without_the_pack() {
+    use crate::term::cmd::Line;
+    let mut t = T::ready();
+    let _down = crate::text::PackDown::new();
+    t.app.screen = Screen::TxRefused(TxRefused { why: Refusal::Busy, slot: 0 });
+    let mut l = Line::new();
+    let mut hit = String::new();
+    for i in 0..80 {
+        if !crate::uistate::line(&t.app, &t.s, &t.dev, &t.live, i, &mut l) {
+            break;
+        }
+        let s = String::from_utf8_lossy(l.as_bytes()).into_owned();
+        if s.contains("refused") {
+            hit = s;
+            break;
+        }
+    }
+    assert!(hit.contains("why=\"channel busy\""), "{hit}");
 }

@@ -183,10 +183,10 @@ pub(crate) fn render(app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelSt
             60..=3599 => (ago / 60, " min"),
             _ => (ago / 3600, " h"),
         };
-        heard.push(b"Heard ");
+        heard.push(crate::text::load(txt!("Heard ")).as_bytes());
         push_num(&mut heard, n);
         heard.push(unit.as_bytes());
-        heard.push(" ago \u{b7} ".as_bytes());
+        heard.push(crate::text::load(txt!(" ago \u{b7} ")).as_bytes());
         heard.push(w::s_text(peak).as_bytes());
     }
     if app.dirty(R_NOTE, Mix::new().h(&heard).get()) || drew {

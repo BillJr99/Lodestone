@@ -432,7 +432,7 @@ fn wfm_is_a_broadcast_slot_on_64_to_108() {
     assert_eq!(t.app.bcast_slot(), Some(0), "WFM on 70.05: broadcast");
     assert_eq!(t.app.fm_range(), (6_400, 10_800), "its range is the SI4732's");
     assert_eq!(crate::screens::transmit::refusal(&t.app, 0), Some(ferrite_core::txplan::Refusal::WfmRxOnly), "TX-20.6: WFM says it is broadcast");
-    assert_eq!(crate::screens::transmit::short(ferrite_core::txplan::Refusal::WfmRxOnly), "WFM is broadcast: RX only");
+    assert_eq!(crate::text::load(crate::screens::transmit::short(ferrite_core::txplan::Refusal::WfmRxOnly)).as_str(), "WFM is broadcast: RX only");
 }
 
 /// BCR-25.1, KEY-4 (ferrite#154, #95): an ◀▶ hold that starts on the broadcast VFO steps one band, to the

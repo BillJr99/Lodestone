@@ -235,7 +235,7 @@ impl App {
                     self.sat_auto_cancel();
                     self.home_screen();
                     let slots: [&[u8]; 3] = [b"Slot A", b"Slot B", b"Slot C"];
-                    self.show_toast(b"Pass ended", slots[self.active as usize], false);
+                    self.show_toast(crate::text::load(txt!("Pass ended")).as_bytes(), slots[self.active as usize], false);
                 }
             }
             return;
@@ -255,7 +255,7 @@ impl App {
         self.sat.flags |= AUTO_ACTIVE;
         self.sat.cur = Some(p);
         self.screen = Screen::Sat(SatScr::pass_of(&p));
-        self.show_toast(b"Auto-track", b"Satellite pass", false);
+        self.toast_tt(txt!("Auto-track"), txt!("Satellite pass"), false);
     }
 
     /// SAT-12: the alarm's toast at its lead time, with the alert tone when Alert tones (0 7 5 3) is on.

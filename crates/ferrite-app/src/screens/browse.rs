@@ -201,12 +201,12 @@ impl View for Browse {
         true
     }
 
-    fn name(self) -> &'static str {
-        "Channel browser"
+    fn name(self) -> crate::text::Txt {
+        txt!("Channel browser")
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(b"Channels");
+        b.set(crate::text::load(txt!("Channels")).as_bytes());
     }
 
     fn timeout(self) -> Option<u32> {
@@ -277,7 +277,7 @@ impl View for Browse {
                 let z = self.cur.top;
                 let Some(c) = ch else { return };
                 if z != c.zone && !store.zone_room(z, c.num) {
-                    app.toast_t(b"Zone full", txt!("256 channels at most")); // CHAN-35
+                    app.toast_r(txtr!("Zone full"), txt!("256 channels at most")); // CHAN-35
                 } else if z != c.zone && store.data().request(Op::Move(c.num, z)) {
                     app.show_toast(c.name(), zone_name(store, z).as_bytes(), false);
                 }
@@ -290,7 +290,7 @@ impl View for Browse {
                 let mut l = Buf::<32>::new();
                 chan_label(n, &mut l);
                 if n != c.num && !store.data().request(Op::Renumber(c.num, n)) {
-                    return app.show_toast(l.as_bytes(), b"is taken", false);
+                    return app.show_toast(l.as_bytes(), crate::text::load(txt!("is taken")).as_bytes(), false);
                 }
                 app.show_toast(c.name(), l.as_bytes(), false);
                 s.mode = Mode::List;
@@ -379,8 +379,8 @@ impl View for Browse {
         let shown = shown(app, &v) as usize;
         let mut r = Buf::<24>::new();
         match view {
-            V_NEARBY => r.set(b"nearest first"),
-            V_RECENT => r.set(b"newest first"),
+            V_NEARBY => r.set(crate::text::load(txt!("nearest first")).as_bytes()),
+            V_RECENT => r.set(crate::text::load(txt!("newest first")).as_bytes()),
             _ => {
                 let _ = uwrite!(r, "{} {}", shown, if shown == 1 { "channel" } else { "channels" });
             }
@@ -408,7 +408,7 @@ impl View for Browse {
                     right.set(f.as_bytes());
                 }
                 if view != 0 {
-                    sub.push(" \u{b7} ".as_bytes());
+                    sub.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
                     sub.push(zone_name(store, c.zone).as_bytes());
                 }
                 let mut t = Buf::<16>::new();
@@ -438,14 +438,19 @@ impl View for Browse {
         app.rows_end(lcd, rows, ROWS2, ROW2_H);
         app.list_cue(lcd, self.cur, n, ROWS2, ROW2_H, rows, &|i| v.keep(i));
         if rows == 0 {
-            let (a, b): (&[u8], &[u8]) = match view {
-                V_NEARBY if data.fix().is_none() => (b"Needs a GPS fix", b"Nearby sorts by distance from it"),
-                V_NEARBY => (b"No channels with a position", b"Set them: ch N pos= or the link"),
-                V_RECENT => (b"Nothing recent", b"Channels you tune, use or hear"),
-                V_BROADCAST => (b"No stations saved", b"Hold 9 on broadcast saves one"),
-                _ => (b"No channels here", b"Hold 9 on a VFO to save one"),
+            let (a, b) = match view {
+                V_NEARBY if data.fix().is_none() => (txt!("Needs a GPS fix"), txt!("Nearby sorts by distance from it")),
+                V_NEARBY => (txt!("No channels with a position"), txt!("Set them: ch N pos= or the link")),
+                V_RECENT => (txt!("Nothing recent"), txt!("Channels you tune, use or hear")),
+                V_BROADCAST => (txt!("No stations saved"), txt!("Hold 9 on broadcast saves one")),
+                _ => (txt!("No channels here"), txt!("Hold 9 on a VFO to save one")),
             };
-            app.empty(lcd, a, b);
+            if app.dirty(R_NOTE, Mix::new().h(&a.0).h(&b.0).get()) {
+                {
+                    let (pack_a, pack_b) = crate::App::two_lines(a, b);
+                    App::empty_now(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+                }
+            }
         }
         if app.drawn.hash[R_HELP] != 0 {
             // the box is gone: everything under it again
@@ -478,7 +483,7 @@ fn play(app: &mut App, c: Channel) {
     if app.radio.bcast.is_some() {
         app.fm_set(f); // the reconciler retunes (MODE-2)
     } else if app.aprs_slot(app.active) {
-        return app.toast_t(b"APRS slot", txt!("pick A or B"));
+        return app.toast_r(txtr!("APRS slot"), txt!("pick A or B"));
     } else {
         super::entry::tune_vfo(app, app.active, f as Freq10 * 1000);
     }
@@ -530,7 +535,7 @@ fn band_counts(app: &mut App, store: &impl ChannelStore) -> [u16; BAND_VIEWS.len
 fn picker(app: &mut App, lcd: &mut impl Panel, store: &impl ChannelStore, cur: Cursor) {
     let mut l = Buf::<24>::new();
     let _ = uwrite!(l, "{} channels", store.count());
-    app.list_head(lcd, l.as_bytes(), b"zones and views");
+    app.list_head(lcd, l.as_bytes(), crate::text::load(txt!("zones and views")).as_bytes());
     let z = store.zones();
     let rows = cur.rows(picker_n(store), ROWS1, &|i| picker_keep(store, i), |row, i| {
         let mut v = Buf::<12>::new();
@@ -574,7 +579,7 @@ fn picker(app: &mut App, lcd: &mut impl Panel, store: &impl ChannelStore, cur: C
 /// C10: the actions for one channel, or picking a zone or number for it.
 fn actions(app: &mut App, lcd: &mut impl Panel, store: &impl ChannelStore, b: Browse, ch: Option<Channel>) {
     let Some(c) = ch else {
-        return app.empty(lcd, b"No channel", b"");
+        return app.empty(lcd, crate::text::load(txt!("No channel")).as_bytes(), b"");
     };
     let mut l = Buf::<32>::new();
     chan_label(c.num, &mut l);

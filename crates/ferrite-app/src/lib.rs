@@ -1220,8 +1220,9 @@ impl App {
         if screens::xb::running(self) {
             self.alert |= ALERT_WAIT;
             let event = self.alert_info.event;
-            let room = ferrite_ui::widgets::toast_room(b"ALERT", true); // the event cut on purpose, as in notify
-            self.show_toast(b"ALERT", ferrite_ui::widgets::fit(event.as_bytes(), &ferrite_ui::assets::UI_12, room), true);
+            let head = txtr!("ALERT").read();
+            let room = ferrite_ui::widgets::toast_room(head.as_bytes(), true); // the event cut on purpose, as in notify
+            self.show_toast(head.as_bytes(), ferrite_ui::widgets::fit(event.as_bytes(), &ferrite_ui::assets::UI_12, room), true);
         } else {
             self.alert &= !ALERT_WAIT;
             self.open(Dest::Alert);
@@ -1263,7 +1264,7 @@ impl App {
         }
         if same::is_test(&h.event) {
             self.log_unread = self.log_unread.saturating_add(1);
-            self.show_toast(b"SAME test", name.as_bytes(), true);
+            self.show_toast(txtr!("SAME test").read().as_bytes(), name.as_bytes(), true);
             return false;
         }
         // WX-10: with location codes set, a warning counts only when one of its areas is in the list; with
@@ -1386,7 +1387,7 @@ impl App {
     pub fn link_write_done(&mut self) {
         if matches!(self.screen, Screen::Link(l) if l.page == screens::link::LinkPage::Progress) {
             self.back();
-            self.show_toast(b"Write done", b"", false);
+            self.show_toast(txtr!("Write done").read().as_bytes(), b"", false);
         }
     }
 
@@ -1581,7 +1582,7 @@ impl App {
                     // reaches the screen's PTT handler.
                     self.ptt_block |= blocked;
                     if matches!(self.screen, Screen::Sstv(_)) {
-                        self.show_toast(b"Sending SSTV", b"BACK stops it", false);
+                        self.toast_rr(txtr!("Sending SSTV"), txtr!("BACK stops it"), false);
                     } else {
                         let slot = self.ptt_target(k);
                         screens::transmit::refuse(self, slot, ferrite_core::txplan::Refusal::InProgress);
@@ -1590,12 +1591,12 @@ impl App {
                 }
                 if self.sstv.send.take().is_some() {
                     self.sstv.stop = false;
-                    screens::transmit::not_sent(self, b"SSTV", b"PTT pressed");
+                    screens::transmit::not_sent(self, b"SSTV", txtr!("PTT pressed").read().as_bytes());
                 }
                 if self.ariss_c_is_keying_or_keyed() || self.ariss_active() && self.ptt_target(k) == aprs::APRS_SLOT {
                     self.ptt_block |= blocked;
                     self.beep_refused();
-                    self.show_toast(b"Not sent", b"ARISS owns slot C", false);
+                    self.toast_rr(txtr!("Not sent"), txtr!("ARISS owns slot C"), false);
                     return;
                 }
             }
@@ -1782,7 +1783,7 @@ impl App {
         self.radio.refusals_seen = live.tx.refusals; // TX-50
         self.tick_keys(now, store);
         if core::mem::take(&mut self.pack_notice_due) {
-            self.show_toast(b"No text pack", b"reinstall the .ffw", false); // UPD-22
+            self.toast_rr(txtr!("No text pack"), txtr!("reinstall the .ffw"), false); // UPD-22
         }
         crate::screens::scan::feed_range(self, store); // SCAN-27
         // Decision 333: the store keeps the member lists of the slots' zones (CHAN-36)
@@ -1856,7 +1857,7 @@ impl App {
             }
         }
         if relay != 0 && self.relay_mask == 0 {
-            self.show_toast(b"Watch off", b"HF needs the relay", false); // WATCH-11.2
+            self.toast_rr(txtr!("Watch off"), txtr!("HF needs the relay"), false); // WATCH-11.2
         }
         (self.rx_mask, self.scan_mask, self.relay_mask) = (rx, scan, relay);
         if let Some(t) = self.toast.filter(|t| after(now, t.until)) {
@@ -1973,7 +1974,7 @@ impl App {
             }
             (Key::Hash, Long) if self.locked() => {
                 self.unlock();
-                return self.show_toast(b"Keys unlocked", b"", false);
+                return self.show_toast(txtr!("Keys unlocked").read().as_bytes(), b"", false);
             }
             (Key::Hash, Long) => {
                 self.lock_keys(true);
@@ -2010,7 +2011,7 @@ impl App {
         // MENU-25: hold MENU is this screen's options, on every screen the same way.
         if (e.key, e.press) == (Key::Menu, Long) && !self.screen.own_hold_menu() {
             if !self.screen.options(self) {
-                self.show_toast(b"No options here", b"", false);
+                self.show_toast(txtr!("No options here").read().as_bytes(), b"", false);
             }
             return;
         }
@@ -2145,7 +2146,7 @@ impl App {
         // scan, SIDE1's monitor), as a modifier that was used
         self.keys.used(Key::Side(1));
         self.keys.used(Key::Side(2));
-        self.show_toast(b"Locked:", b"hold # to unlock", false); // KEY-14
+        self.toast_rr(txtr!("Locked:"), txtr!("hold # to unlock"), false); // KEY-14
     }
 
     fn pin_toast(&mut self) {
@@ -2153,7 +2154,7 @@ impl App {
         // used, and the toast says why nothing keyed, as the data path's "PIN locked" refusal does.
         self.keys.used(Key::Side(1));
         self.keys.used(Key::Side(2));
-        self.show_toast(b"PIN locked", b"enter the PIN", false);
+        self.toast_rr(txtr!("PIN locked"), txtr!("enter the PIN"), false);
     }
 
     /// A toast from outside the app (the firmware's bring-up notice at boot).
@@ -2166,6 +2167,15 @@ impl App {
     #[inline(never)]
     pub(crate) fn toast_t(&mut self, head: &[u8], body: crate::text::Txt) {
         self.show_toast(head, crate::text::load(body).as_bytes(), false);
+    }
+
+    /// [`toast_t`] whose head is resident, so it still shows while the SPI flash is busy or the pack is missing.
+    /// The head is copied into the toast before the body is read, so the two 256-byte buffers are not live together
+    /// (review M3).
+    #[inline(never)]
+    pub(crate) fn toast_r(&mut self, head: crate::text::Resident, body: crate::text::Txt) {
+        self.show_toast(head.read().as_bytes(), b"", false);
+        self.set_toast_body(crate::text::load(body).as_bytes());
     }
 
     /// UPD-22 (ferrite#470): at power on, a missing text pack is said once, so blank toast bodies and notes have a
@@ -2196,6 +2206,27 @@ impl App {
         // the screen under it drawn again (it stayed on the screen: the knob while locked)
         self.drawn.popup_gone |= self.toast.is_some_and(|t| t.center);
         self.toast = Some(Toast { head: Buf::from(head), body: Buf::from(body), icon, center: false, until: self.now.wrapping_add(TOAST_MS) });
+    }
+
+    /// Two pack texts in one toast. Each read is a 256-byte [`crate::text::Text`], so they are loaded one at a
+    /// time: the head is copied into the toast, then the body (review M3).
+    #[inline(never)]
+    pub(crate) fn toast_tt(&mut self, head: crate::text::Txt, body: crate::text::Txt, icon: bool) {
+        self.show_toast(crate::text::load(head).as_bytes(), b"", icon);
+        self.set_toast_body(crate::text::load(body).as_bytes());
+    }
+
+    /// [`toast_tt`] for resident text, which still reads when the pack is missing.
+    #[inline(never)]
+    pub(crate) fn toast_rr(&mut self, head: crate::text::Resident, body: crate::text::Resident, icon: bool) {
+        self.show_toast(head.read().as_bytes(), b"", icon);
+        self.set_toast_body(body.read().as_bytes());
+    }
+
+    fn set_toast_body(&mut self, body: &[u8]) {
+        if let Some(t) = &mut self.toast {
+            t.body.set(body);
+        }
     }
 
     /// SAFE-14: "PTT stuck" and the inputs held since boot (`stuck`: [`ferrite_core::stuck`]'s bits, held now in the
@@ -2273,7 +2304,9 @@ impl App {
                 self.monitor ^= 1 << a;
                 let on = self.monitor & 1 << a != 0;
                 self.out.push(RadioCmd::Monitor { slot: a, on });
-                self.show_toast(b"Monitor", if on { b"on: tap SIDE1 again" } else { b"off" }, false);
+                let head = txtr!("Monitor").read();
+                let body = if on { txtr!("on: tap SIDE1 again").read() } else { txtr!("off").read() };
+                self.show_toast(head.as_bytes(), body.as_bytes(), false);
             }
             keys::Press::Long if self.monitor & 1 << a == 0 => {
                 self.mon_held = a + 1;
@@ -2289,7 +2322,7 @@ impl App {
         if old != self.active && !self.settings().roles && self.monitor & 1 << old != 0 {
             self.monitor &= !(1 << old);
             self.out.push(RadioCmd::Monitor { slot: old, on: false });
-            self.show_toast(b"Monitor off", b"slot changed", false);
+            self.toast_rr(txtr!("Monitor off"), txtr!("slot changed"), false);
         }
     }
 
@@ -2302,7 +2335,7 @@ impl App {
         t.set(b"Slot ");
         t.push(&[b'A' + s]);
         t.push(b" is off");
-        self.show_toast(t.as_bytes(), b"* turns it back on", false);
+        self.show_toast(t.as_bytes(), txtr!("* turns it back on").read().as_bytes(), false);
         true
     }
 
@@ -2453,7 +2486,7 @@ impl App {
         } else {
             slot::clar_text(c, &mut b);
         }
-        self.show_toast(b"Clarifier", b.as_bytes(), false);
+        self.show_toast(txtr!("Clarifier").read().as_bytes(), b.as_bytes(), false);
     }
 
     /// Split on the active slot: transmit on `tx` whatever RX is tuned to (MENU 5's 4th choice). Refused (false,
@@ -2542,14 +2575,14 @@ impl App {
     /// as [`App::relay_toast`].
     pub(crate) fn refusal_toast(&mut self, r: chfield::Refusal) {
         match r.field() {
-            Some(f) => self.show_toast(f.label(false).as_bytes(), r.why().as_bytes(), false),
+            Some(f) => self.show_toast(f.label(false).as_bytes(), r.why().read().as_bytes(), false),
             None => self.relay_toast(),
         }
     }
 
     /// TX-37's refusal when a shift or split is set (the full sentence is on the TX refused screen).
     fn relay_toast(&mut self) {
-        self.show_toast(b"No split TX", b"needs other relay", false);
+        self.toast_rr(txtr!("No split TX"), txtr!("needs other relay"), false);
     }
 
     /// Why an item can't be changed on the active slot right now (MENU-14, EDIT-7), if it can't.
@@ -2579,7 +2612,7 @@ impl App {
             Item::Power if self.aprs_slot(self.active) => None,
             _ if self.aprs_slot(self.active) => Some(self.aprs_holds()),
             Item::Step if s.on_channel() => Some("VFO only"), // VFO-8
-            Item::Power if self.rx_only(self.active) => Some(chfield::Refusal::RxOnly.why()), // CHAN-4, EDIT-7
+            Item::Power if self.rx_only(self.active) => Some("this channel is RX only"), // CHAN-4, EDIT-7
             _ => None,
         }
     }
@@ -2624,7 +2657,7 @@ impl App {
                     // knob can go on past it.
                     let tx = if c.split { c.offset.max(0) as Freq10 } else { (rx as i64 + c.offset as i64).max(0) as Freq10 };
                     if self.set_split(tx) {
-                        self.show_toast(b"Split:", b"OK sets the TX frequency", false);
+                        self.toast_rr(txtr!("Split:"), txtr!("OK sets the TX frequency"), false);
                     }
                     return;
                 }
@@ -2761,7 +2794,9 @@ impl App {
         if voice && !self.vox_on && self.radio.keyed.is_none() && (emergency || self.aprs_voice_gate(self.active)) {
             if self.vox_bits & VOX_REFUSED == 0 {
                 self.vox_bits |= VOX_REFUSED;
-                self.show_toast(b"No VOX", if emergency { b"emergency frequency" as &[u8] } else { b"APRS frequency" }, false);
+                let head = txtr!("No VOX").read();
+                let body = if emergency { txtr!("emergency frequency").read() } else { txtr!("APRS frequency").read() };
+                self.show_toast(head.as_bytes(), body.as_bytes(), false);
             }
             return;
         }
@@ -2796,7 +2831,7 @@ impl App {
     pub(crate) fn do_undo(&mut self) {
         if let Some(u) = self.set_undo.take() {
             screens::groups::undo_setting(self, &u);
-            return self.show_toast(b"Undone", b"", false);
+            return self.show_toast(txtr!("Undone").read().as_bytes(), b"", false);
         }
         self.undo_slot();
     }
@@ -2824,7 +2859,7 @@ impl App {
                 self.bsave = u.bsave;
                 self.out.push(RadioCmd::BatterySave(level(self.bsave)));
             }
-            self.show_toast(b"Undone", b"", false);
+            self.show_toast(txtr!("Undone").read().as_bytes(), b"", false);
         }
     }
 

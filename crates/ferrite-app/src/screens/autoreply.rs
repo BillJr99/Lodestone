@@ -46,12 +46,12 @@ impl AutoReply {
 }
 
 impl View for AutoReply {
-    fn name(self) -> &'static str {
-        "Auto reply"
+    fn name(self) -> crate::text::Txt {
+        txt!("Auto reply")
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(b"Reply"); // 8 or fewer (SBAR-5)
+        b.set(crate::text::load(txt!("Reply")).as_bytes()); // 8 or fewer (SBAR-5)
     }
 
     fn timeout(self) -> Option<u32> {
@@ -88,7 +88,7 @@ impl View for AutoReply {
     fn render(self, app: &mut App, lcd: &mut impl Panel, _: &Cx<impl ChannelStore>) {
         app.page(lcd, 0u8);
         let c = *app.aprs_cfg();
-        app.list_head(lcd, b"Answers messages to you", b"");
+        app.list_head(lcd, crate::text::load(txt!("Answers messages to you")).as_bytes(), b"");
         let to: &[u8] = match c.reply_to_text() {
             b"" | b"*" => b"Everyone (*)",
             t => t,
