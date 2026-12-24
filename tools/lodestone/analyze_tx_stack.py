@@ -283,23 +283,35 @@ def propagate_thumb_targets(fa: int, fe: int, insns, funcs, vaddr_to_off, data: 
                 succs[i].append(i + 1)
         elif base_op in ("tbb", "tbh"):
             r_idx = _tb_reg(base_op, clean_args)
-            o = vaddr_to_off(pc + 4) if vaddr_to_off is not None else None
+            table = pc + 4
+            # LLVM can put a literal between TBH and its table. ADDW uses
+            # aligned PC, but the halfword offsets still branch from TBH + 4.
+            reg_table = re.fullmatch(r"\[(r\d+), (r\d+), lsl #1\]", clean_args)
+            if base_op == "tbh" and reg_table and i and not is_cond[i - 1]:
+                prev, ins, operands = insns[i - 1]
+                base, index = reg_table.groups()
+                add = re.fullmatch(rf"{base}, pc, #(\d+)", operands.split("@")[0].strip())
+                if ins == "addw" and prev + 4 == pc and add and base != index:
+                    table = (pc & ~3) + int(add[1])
+                    if table >= pc + 4 and table % 2 == 0:
+                        r_idx = parse_reg(index)
+            o = vaddr_to_off(table) if vaddr_to_off is not None else None
             if r_idx is not None and i + 1 < n and o is not None:
                 nxt_pc = insns[i + 1][0]
                 step_sz = 1 if base_op == "tbb" else 2
-                pool_limit = min([nxt_pc] + [pa for pa in all_pc_pool_addrs if pa >= pc + 4])
+                pool_limit = min([nxt_pc] + [pa for pa in all_pc_pool_addrs if pa >= table])
                 guard_n = _find_tb_guard_bound(i, r_idx)
                 resolved_tgts = None
 
                 if guard_n is not None and guard_n >= 1:
                     need = guard_n * step_sz
-                    if need <= pool_limit - (pc + 4) and o + need <= len(data):
+                    if need <= pool_limit - table and o + need <= len(data):
                         tgts = []
                         ok = True
                         for k in range(0, need, step_sz):
                             val = data[o + k] if step_sz == 1 else struct.unpack_from("<H", data, o + k)[0]
                             t = pc + 4 + 2 * val
-                            if t >= pc + 4 + need and t in pc_to_idx:
+                            if t >= table + need and t in pc_to_idx:
                                 tgts.append(pc_to_idx[t])
                             else:
                                 ok = False
@@ -307,7 +319,7 @@ def propagate_thumb_targets(fa: int, fe: int, insns, funcs, vaddr_to_off, data: 
                         if ok:
                             resolved_tgts = tgts
 
-                if resolved_tgts is None:
+                if resolved_tgts is None and not reg_table:
                     tbl_len = pool_limit - (pc + 4)
                     if tbl_len > 0 and (tbl_len % step_sz) == 0 and o + tbl_len <= len(data):
                         vals = [
@@ -792,6 +804,37 @@ def demangle_all(names):
     return dict(zip(names, dem))
 
 
+def thread_bound(calls, frames, work, pause, poll, executor, ordinary, store):
+    """Keep the writer's live frames below the task dispatched by its flash wait."""
+    def segment(start, end):
+        # Count the start but not the end. The ordinary task already includes
+        # main, run_thread_executor, Thread::poll and the raw executor.
+        memo = {end: 0}
+        active = set()
+
+        def depth(addr):
+            if addr in memo:
+                return memo[addr]
+            if addr in active:
+                return None  # The guarded store walk reports cycles separately.
+            active.add(addr)
+            best = max((d for v in calls.get(addr, ()) if (d := depth(v)) is not None), default=None)
+            active.remove(addr)
+            memo[addr] = None if best is None else frames[addr] + best
+            return memo[addr]
+
+        result = depth(start)
+        if result is None:
+            raise RuntimeError(f"Missing store wait path from {start} to {end}")
+        return result
+
+    # Keep the entire UI bound, including store::make, even during a wait.
+    if executor not in calls.get(poll, ()):
+        raise RuntimeError("Thread::poll no longer calls Executor::poll directly")
+    nested = ordinary + segment(work, pause) + segment(pause, poll)
+    return max(ordinary, store, nested)
+
+
 def compute_longest_callgraph(
     roots_all,
     direct_edges,
@@ -1232,6 +1275,11 @@ def main():
                 "ferrite::tasks::sstv::",
                 "ferrite::tasks::aprs::",
                 "ferrite::tasks::gps::",
+                # CAL and SSB Signal::wait and Signal::signal inline the
+                # RawWaker clone and wake calls into the store's callers.
+                "ferrite::store::asks",
+                "ferrite::store::check_cal::{closure",
+                "ferrite::store::ssb_install::{closure",
             )
         ):
             return "waker", FAM_WAKER
@@ -1324,13 +1372,17 @@ def main():
         ms.sort(key=lambda a: len(funcs[a][0]))
         return ms[0]
 
-    main_wrap = max(find_by("cortex_m_rt_main"), key=lambda a: stack_sizes.get(a, 0))
-    main_thread = find_by("run_thread_executor")
-    thread_wrap = max(main_thread, key=lambda a: stack_sizes.get(a, 0)) if main_thread else None
+    # The executor's generic symbol also contains the runtime main's name.
+    entry = next(a for a in sorted_faddrs if funcs[a][0] == "main")
+    main_wrap = pick_one("18___cortex_m_rt_main")
+    thread_wrap = pick_one("19run_thread_executor")
     exec_poll = max(find_by("embassy_executor", "raw", "Executor", "poll"), key=lambda a: stack_sizes.get(a, 0))
 
     ui_poll = pick_one("5tasks2ui", "task_task", "poll")
-    storage_poll = pick_one("5tasks7storage", "task_task", "poll")
+    ticker_poll = pick_one("___ticker_task", "poll")
+    store_work = pick_one("7ferrite10store_work")
+    thread_pause = pick_one("7ferrite12thread_pause")
+    nested_poll = pick_one("10threadloop6Thread4poll")
     link_poll = pick_one("5tasks4link", "task_task", "poll")
     gps_poll = pick_one("5tasks3gps", "task_task", "poll")
     radio_poll = pick_one("5tasks5radio", "task_task", "poll")
@@ -1347,12 +1399,11 @@ def main():
     uart4 = pick_one("5uart4")
 
     roots_all = [
-        main_wrap, ui_poll, storage_poll, link_poll, gps_poll,
+        entry, main_wrap, thread_wrap, ui_poll, ticker_poll, link_poll, gps_poll,
+        store_work, thread_pause, nested_poll, exec_poll,
         radio_irq, radio_poll, dsp_irq, dsp_poll, input_irq, input_poll,
         adc_dma, dac_dma, tmr3, usart1, usart3, uart4,
     ]
-    if thread_wrap is not None:
-        roots_all.append(thread_wrap)
 
     reachable = set()
     q = list(roots_all)
@@ -1394,7 +1445,8 @@ def main():
         FAM_UI_ROOT_DRAWS,
     )
 
-    thread_prefix = stack_sizes[main_wrap] + (stack_sizes[thread_wrap] if thread_wrap is not None else 0) + stack_sizes[exec_poll]
+    main_prefix = stack_sizes[entry] + stack_sizes[main_wrap] + stack_sizes[thread_wrap]
+    thread_prefix = main_prefix + stack_sizes[nested_poll] + stack_sizes[exec_poll]
 
     print(f"ELF: {elf_path}")
     print(f"STACK: _stack_start=0x{stack_start:08x} _stack_end=0x{stack_end:08x} STACK_SPAN={stack_span} B")
@@ -1424,14 +1476,15 @@ def main():
         print(f"  UNSUPPORTED 0x{addr:08x} {nm}: {sites}")
     print("DIRECT_EDGES_PRUNED_BY_CANVAS_SCOPE=0")
     print(f"MAIN_FRAME={stack_sizes[main_wrap]} B ({dem(main_wrap)})")
-    if thread_wrap is not None:
-        print(f"RUN_THREAD_EXECUTOR_FRAME={stack_sizes[thread_wrap]} B ({dem(thread_wrap)})")
+    print(f"ENTRY_FRAME={stack_sizes[entry]} B THREAD_POLL_FRAME={stack_sizes[nested_poll]} B")
+    print(f"RUN_THREAD_EXECUTOR_FRAME={stack_sizes[thread_wrap]} B ({dem(thread_wrap)})")
     print(f"EXECUTOR_POLL_FRAME={stack_sizes[exec_poll]} B ({dem(exec_poll)})")
     print(f"THREAD_PREFIX={thread_prefix} B")
 
     contexts = [
         ("Thread: ui::task", ui_poll, thread_prefix),
-        ("Thread: storage::task", storage_poll, thread_prefix),
+        ("Thread: ticker", ticker_poll, thread_prefix),
+        ("Thread: store_work", store_work, main_prefix),
         ("Thread: link::task", link_poll, thread_prefix),
         ("Thread: gps::task", gps_poll, thread_prefix),
         ("Prio7: radio_irq wrapper", radio_irq, 0),
@@ -1476,12 +1529,14 @@ def main():
         for _, sz, nm in fpath[:12]:
             print(f"  {sz:5d} B  {nm}")
 
-    t_max = max(
+    ordinary = max(
         g_map["Thread: ui::task"],
-        g_map["Thread: storage::task"],
+        g_map["Thread: ticker"],
         g_map["Thread: link::task"],
         g_map["Thread: gps::task"],
     )
+    t_max = thread_bound(all_edges, stack_sizes, store_work, thread_pause, nested_poll,
+                         exec_poll, ordinary, g_map["Thread: store_work"])
     p7 = g_map["Prio7: radio_irq wrapper"] + g_map["Prio7: radio::task"]
     p6 = g_map["Prio6: dsp_irq wrapper"] + g_map["Prio6: dsp::task"]
     p5_exec = g_map["Prio5: input_irq wrapper"] + g_map["Prio5: input::task"]
@@ -1497,9 +1552,9 @@ def main():
     print("\n=== SUMMARY (6 EXECUTION CONTEXTS, 5 PREEMPTIONS, SOUND GRAPH) ===")
     print(f"  UNJUSTIFIED_CYCLES={len(all_cycles)}")
     print(f"  DYN_CANVAS_SCOPE_FILTERED={len(all_scope_filtered)}")
-    print(f"  Thread max (main/Executor::poll + max(ui,storage,link,gps)): {t_max} B")
+    print(f"  Thread max (ordinary, store work or nested poll): {t_max} B")
     print(
-        f"    ui={g_map['Thread: ui::task']} B, storage={g_map['Thread: storage::task']} B, "
+        f"    ui={g_map['Thread: ui::task']} B, ticker={g_map['Thread: ticker']} B, "
         f"link={g_map['Thread: link::task']} B, gps={g_map['Thread: gps::task']} B"
     )
     print(f"  Prio 7 (radio_irq + InterruptExecutor + radio::task): {p7} B ({g_map['Prio7: radio_irq wrapper']} + {g_map['Prio7: radio::task']})")

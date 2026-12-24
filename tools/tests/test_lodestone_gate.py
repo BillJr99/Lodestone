@@ -301,11 +301,51 @@ class GateTest(unittest.TestCase):
             self.assertFalse(os.path.exists(failures))
             self.assertFalse(os.path.exists(os.path.join(td, "companion-test-results")))  # no stale XMLs
 
+    def test_store_wait_keeps_the_outer_frames(self):
+        analyzer = load(Path(ROOT) / "tools/lodestone/analyze_tx_stack.py", "analyzer")
+        # The longer flash path reaches the same pause. A separate leaf never polls.
+        calls = {"work": {"pause", "flash", "leaf"}, "flash": {"pause"},
+                 "pause": {"poll"}, "poll": {"executor"}}
+        frames = dict(work=8, flash=32, pause=16, poll=24, executor=16, leaf=128)
+
+        def bound(store):
+            return analyzer.thread_bound(calls, frames, "work", "pause", "poll",
+                                         "executor", 40 + 24 + 16 + 200, store)
+
+        # Ordinary task 280, store alone 176, nested task 336.
+        self.assertEqual(bound(176), 336)
+        self.assertEqual(bound(400), 400)
+        for caller in ("work", "pause", "poll"):
+            with self.subTest(caller=caller), self.assertRaises(RuntimeError):
+                original = calls.pop(caller)
+                try:
+                    bound(176)
+                finally:
+                    calls[caller] = original
+
+    def test_store_halfword_table_after_literal(self):
+        analyzer = load(Path(ROOT) / "tools/lodestone/analyze_tx_stack.py", "analyzer")
+        # PC for the branch is 12. ADDW puts the table at 16, after a literal.
+        code = [(0, "cmp", "r2, #1"), (2, "bhi", "16"), (4, "addw", "r1, pc, #8"),
+                (8, "tbh", "[r1, r2, lsl #1]"), (20, "bx", "lr"), (22, "bx", "lr")]
+
+        def unsupported(table):
+            result = analyzer.propagate_thumb_targets(0, 24, code, {}, lambda pc: pc,
+                                                     bytes(16) + bytes(table))
+            return result["unsupported_sites"]
+
+        self.assertFalse(unsupported([4, 0, 5, 0]))
+        self.assertTrue(unsupported([4, 0, 6, 0]))  # outside the function
+        self.assertTrue(unsupported([4, 0]))  # truncated
+        code[2] = (4, "addw", "r3, pc, #8")
+        self.assertTrue(unsupported([4, 0, 5, 0]))  # wrong base register
+
     def test_analyzer_is_in_the_repo(self):  # M2
         import hashlib
-        h = hashlib.sha256(open(os.path.join(ROOT, "tools/lodestone/analyze_tx_stack.py"), "rb").read()).hexdigest()
-        self.assertTrue(h.startswith("cf448fbb"))
-        self.assertIn(h, open(os.path.join(ROOT, "tools/lodestone/gate.sh")).read())
+        tools = Path(ROOT) / "tools/lodestone"
+        h = hashlib.sha256((tools / "analyze_tx_stack.py").read_bytes()).hexdigest()
+        self.assertTrue(h.startswith("addbd0b8"))
+        self.assertIn(h, (tools / "gate.sh").read_text())
 
     def test_public_bound_files_have_no_internal_tool_or_personal_names(self):  # H1
         files = (
