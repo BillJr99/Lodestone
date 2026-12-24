@@ -270,3 +270,10 @@ Changes made in Lodestone on top of Ferrite v0.9.8 (54a1c62). Newest last.
   changes the region takes effect when they are on, as `apply_settings` already said it would; compose's ▲▼ and OK
   on the recipient no longer drop the text after the cursor (TEXT-12); and `#` on the range presets opens the new
   preset on its own row instead of the one above, and does not underflow with none.
+- Three more sweep fixes (branch `lodestone/sweep-3-1`, host and Companion unit tests only, nothing transmitted):
+  the POCSAG discriminator's moving-average window is clamped to its 64-sample ring, so a sample rate that divides
+  a bit into more than 64 samples no longer reads past the ring's start (`PocsagDecoder.kt`); Companion's
+  `refreshChannels` walks all `ChannelRecord.MAX_CHANNELS` (4,000) store indexes instead of stopping at 1,000, so
+  channels 1,000-3,999 are listed (`RadioSession.kt`); and `Cursor::step` takes a turn's remainder modulo the
+  shown items it found rather than `d - n`, so a knob turn past the end of a list lands where the delta says
+  (`crates/ferrite-app/src/screens/lists.rs`).

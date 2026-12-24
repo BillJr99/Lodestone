@@ -292,7 +292,8 @@ class RadioSession(
     suspend fun refreshChannels() {
         val all = ArrayList<Channel>()
         var from = 0
-        while (from < 1000) {
+        // The store holds ChannelRecord.MAX_CHANNELS (4,000) records; a lower bound here silently dropped the rest.
+        while (from < ChannelRecord.MAX_CHANNELS) {
             val (next, page) = Channel.parseMany(ask(Msg.READ_MANY, Requests.readMany(Channel.WHAT, from, 5)).requireOk().data)
             all += page
             if (page.isEmpty() || next <= from) break
