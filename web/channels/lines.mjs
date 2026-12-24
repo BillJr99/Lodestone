@@ -30,7 +30,8 @@ const ANALOG = ["FM", "NFM", "AM", "USB", "LSB", "CW", "WFM", "NAM"];
 
 // US amateur bands (FCC Part 97), copied exactly from tools/lodestone/chirp-convert.py in integer
 // 10 Hz with both edges in. A converted channel needs its receive and transmit in the same one.
-const US_BANDS = [
+// Exported so the test can compare them with the converter's own lists (L1).
+export const US_BANDS = [
   [180000, 200000], [350000, 400000], [700000, 730000],
   [1010000, 1015000], [1400000, 1435000], [1806800, 1816800], [2100000, 2145000],
   [2489000, 2499000], [2800000, 2970000], [5000000, 5400000], [14400000, 14800000],
@@ -39,7 +40,7 @@ const US_BANDS = [
 
 // US sub-bands where FM has no privilege (CW only), copied exactly from the same converter in
 // the same units. The check below keeps the converter's half-open edges.
-const CW_ONLY = [[500000, 510000], [14400000, 14410000]];
+export const CW_ONLY = [[500000, 510000], [14400000, 14410000]];
 
 function bandOf(f10) {
   for (let i = 0; i < US_BANDS.length; i++) {
@@ -84,6 +85,95 @@ const encoder = new TextEncoder();
 
 function bytes(s) {
   return encoder.encode(s).length;
+}
+
+// Control characters are never written to a line: a name or kept word carrying one is refused.
+// Kept words also carry no space and no quote, so one word stays one word on the terminal.
+const CONTROL = /[\x00-\x1f\x7f\u2028\u2029]/;
+
+function cleanName(name, what) {
+  if (CONTROL.test(name)) throw new Error(`${what}: the name holds a control character`);
+}
+
+function cleanWord(word, what) {
+  if (CONTROL.test(word)) throw new Error(`${what}: ${word} holds a control character`);
+  if (word.includes(" ") || word.includes("\t")) throw new Error(`${what}: ${word} holds a space`);
+  if (word.includes('"')) throw new Error(`${what}: ${word} holds a quote`);
+}
+
+// Every key the terminal's channel reader knows (crates/ferrite-app/src/term/cmd.rs FIELDS),
+// lowercased, plus the line kinds: no word smuggled in through extra.unknown may use one, or it
+// would undo the line written before it.
+const KNOWN_KEYS = new Set([
+  "name", "rx", "offset", "mode", "bw", "tone", "rxtone", "txtone", "power", "zone", "step",
+  "squelch", "busy", "reverse", "skip", "aprs", "rxonly", "tx", "hidden", "priority", "endtone",
+  "tail", "imported",
+  "ch", "zone", "preset", "set", "home", "end",
+]);
+
+// The radio's step, end-tone and tail words (crates/ferrite-app/src/slot.rs STEPS without spaces,
+// term/cmd.rs END_WORDS and TAIL_WORDS), and its zone keys (term/cmd.rs ZONE_KEYS).
+const STEP_WORDS = new Set([
+  "10Hz", "50Hz", "100Hz", "500Hz", "1kHz", "2.5kHz", "5kHz", "6.25kHz", "8.33kHz", "10kHz",
+  "12.5kHz", "25kHz", "50kHz", "100kHz",
+]);
+const END_WORDS = new Set(["global", "off", "beep", "up", "down", "chirp", "quindar"]);
+const TAIL_WORDS = new Set(["global", "off", "on"]);
+const ZONE_KEYS = new Set(["scan", "shown", "distance", "resume", "dwell", "pri1", "pri2"]);
+
+// A kept offset or tx word against the terminal's grammar: offset=simplex, a signed MHz below 100
+// with 10 Hz exactness, or offset=split; tx= a frequency in 10 Hz steps.
+function checkOffsetWord(word, what) {
+  const m = /^offset=(.*)$/.exec(word);
+  if (!m) throw new Error(`${what}: ${word} is not an offset word`);
+  if (/^split$/i.test(m[1])) return;
+  const o = parseOffset(m[1], what);
+  void o;
+}
+
+function checkTxWord(word, what) {
+  const m = /^tx=(.*)$/.exec(word);
+  if (!m || freq10(m[1]) === null) throw new Error(`${what}: ${word} is not a transmit frequency in 10 Hz steps`);
+}
+
+// A kept position against the terminal's pos grammar: none, lat,lon in degrees within range, or
+// a 4 or 6 character Maidenhead square.
+function checkPosWord(word, what) {
+  if (/^none$/i.test(word)) return;
+  const deg = /^(-?\d{1,3}(?:\.\d{1,7})?),(-?\d{1,3}(?:\.\d{1,7})?)$/.exec(word);
+  if (deg) {
+    const lat = Math.abs(parseFloat(deg[1]));
+    const lon = Math.abs(parseFloat(deg[2]));
+    if (lat <= 90 && lon <= 180) return;
+  }
+  if (/^[A-Ra-r]{2}[0-9]{2}(?:[A-Xa-x]{2})?$/.test(word)) return;
+  throw new Error(`${what}: ${word} is not lat,lon in degrees, a grid square, or none`);
+}
+
+function checkOnOffWord(word, what) {
+  if (!/^(on|off)$/i.test(word)) throw new Error(`${what}: ${word} is not on or off`);
+}
+
+// A kept zone word: one of the terminal's zone keys, with a value in its grammar.
+function checkZoneWord(word, what) {
+  const eq = word.indexOf("=");
+  if (eq < 0) throw new Error(`${what}: ${word} needs a value`);
+  const key = word.slice(0, eq).toLowerCase();
+  const val = word.slice(eq + 1);
+  if (!ZONE_KEYS.has(key)) throw new Error(`${what}: zone has no field ${key}`);
+  if (key === "scan" || key === "shown" || key === "distance") {
+    checkOnOffWord(val, what);
+  } else if (key === "resume") {
+    if (!/^(radio|global|carrier|stop)$/i.test(val) && !/^(?:[1-9]|10)s$/i.test(val)) {
+      throw new Error(`${what}: resume ${val} is not radio, 1s to 10s, carrier or stop`);
+    }
+  } else if (key === "dwell") {
+    if (!/^radio$/i.test(val) && !/^(?:[1-9][0-9]{0,2})s$/i.test(val)) {
+      throw new Error(`${what}: dwell ${val} is not radio, or 1s to 254s`);
+    }
+  } else if (!/^(none|[1-9][0-9]{0,3})$/i.test(val)) {
+    throw new Error(`${what}: ${key} ${val} is not none, or a channel number`);
+  }
 }
 
 // MHz text to integer 10 Hz units, exact: the converter's rule. A sixth decimal is allowed only
@@ -211,6 +301,7 @@ function parseCh(line) {
   if (toks.length < 4 || toks[1].quoted || toks[3].quoted) throw new Error(`not a channel line: ${line}`);
   const number = checkNum(toks[1].text, "a channel number from 1 to 4000", 4000, line);
   const name = toks[2].text;
+  cleanName(name, `ch ${number}`);
   if (bytes(name) > 16) throw new Error(`ch ${number}: the name is ${bytes(name)} bytes, the limit is 16 bytes`);
   const rx10 = freq10(toks[3].text);
   if (rx10 === null) throw new Error(`ch ${number}: ${toks[3].text} is not a frequency in 10 Hz steps`);
@@ -247,6 +338,7 @@ function parseCh(line) {
     switch (key) {
       case "offset":
         offsetRaw = t.text;
+        cleanWord(offsetRaw, `ch ${number} offset`);
         if (/^split$/i.test(need())) {
           if (!split) {
             split = true;
@@ -260,6 +352,7 @@ function parseCh(line) {
       case "tx":
         split = true;
         txRaw = t.text;
+        cleanWord(txRaw, `ch ${number} tx`);
         tx10 = freq10(need());
         if (tx10 === null) throw new Error(`ch ${number}: tx ${val} is not a frequency in 10 Hz steps`);
         break;
@@ -318,15 +411,19 @@ function parseCh(line) {
         break;
       case "endtone":
         keep.endtone = need();
+        cleanWord(keep.endtone, `ch ${number} endtone`);
         break;
       case "tail":
         keep.tail = need();
+        cleanWord(keep.tail, `ch ${number} tail`);
         break;
       case "step":
         keep.step = need();
+        cleanWord(keep.step, `ch ${number} step`);
         break;
       case "pos":
         keep.pos = need();
+        cleanWord(keep.pos, `ch ${number} pos`);
         break;
       case "reverse":
         if (onOff(val, `ch ${number} reverse`, line)) keep.reverse = true;
@@ -352,6 +449,7 @@ function parseCh(line) {
         if (onOff(val, `ch ${number} rxonly`, line)) c.txHz = null;
         break;
       default:
+        cleanWord(t.text, `ch ${number}`);
         keep.unknown = keep.unknown ?? [];
         keep.unknown.push(t.text);
         break;
@@ -383,9 +481,15 @@ function parseZone(line) {
   const toks = tokenize(line);
   if (toks.length < 3 || toks[1].quoted || !toks[2].quoted) throw new Error(`not a zone line: ${line}`);
   const number = checkNum(toks[1].text, "a zone number from 1 to 512", 512, line);
+  cleanName(toks[2].text, `zone ${number}`);
   if (bytes(toks[2].text) > 16) throw new Error(`zone ${number}: the name is ${bytes(toks[2].text)} bytes, the limit is 16 bytes`);
+  const words = toks.slice(3).map((t) => t.text);
+  for (const w of words) {
+    cleanWord(w, `zone ${number}`);
+    checkZoneWord(w, `zone ${number}`);
+  }
   return {
-    zone: { name: toks[2].text, members: [], extra: { lodestone: { number, words: toks.slice(3).map((t) => t.text) } } },
+    zone: { name: toks[2].text, members: [], extra: { lodestone: { number, words } } },
     number,
   };
 }
@@ -447,35 +551,52 @@ function checkToneValue(t, what, id) {
   }
 }
 
-// First free channel and zone numbers for entries without a kept one, in file order.
+// Channel and zone numbers: every kept number is reserved first, so a new entry never pushes a
+// dump's channel off its number and `load` never overwrites the wrong slot. A kept number above
+// the radio's own count, below 1, or used twice is refused, not written. The rest take the first
+// free number in file order.
 function assignNumbers(channels, zones) {
-  // Kept numbers stay only when no earlier entry already took them; the rest take the first
-  // free number, so a dump's own numbers round-trip and hand-made files still load in order.
   const takenCh = new Set();
   const takenZone = new Set();
-  let chNext = 1;
-  let zoneNext = 1;
   const chNum = new Map();
   const zoneNum = new Map();
   for (const c of channels) {
-    let n = extraOf(c).number;
-    if (!Number.isInteger(n) || n < 1 || takenCh.has(n)) {
-      while (takenCh.has(chNext)) chNext++;
-      n = chNext++;
+    const n = extraOf(c).number;
+    if (n !== undefined) {
+      if (!Number.isInteger(n) || n < 1 || n > 4000) {
+        throw new Error(`${c.id ?? "-"}: kept channel number ${n} is not 1 to 4000`);
+      }
+      if (takenCh.has(n)) throw new Error(`${c.id ?? "-"}: channel number ${n} is used twice`);
+      takenCh.add(n);
+      chNum.set(c.id, n);
     }
-    takenCh.add(n);
-    chNum.set(c.id, n);
   }
   for (const z of zones) {
     const keep = (z.extra !== null && typeof z.extra === "object" && z.extra.lodestone !== null &&
       typeof z.extra.lodestone === "object" ? z.extra.lodestone : {});
-    let n = keep.number;
-    if (!Number.isInteger(n) || n < 1 || takenZone.has(n)) {
-      while (takenZone.has(zoneNext)) zoneNext++;
-      n = zoneNext++;
+    const n = keep.number;
+    if (n !== undefined) {
+      if (!Number.isInteger(n) || n < 1 || n > 512) {
+        throw new Error(`zone ${z.name ?? "-"}: kept zone number ${n} is not 1 to 512`);
+      }
+      if (takenZone.has(n)) throw new Error(`zone ${z.name ?? "-"}: zone number ${n} is used twice`);
+      takenZone.add(n);
+      zoneNum.set(z, n);
     }
-    takenZone.add(n);
-    zoneNum.set(z, n);
+  }
+  let chNext = 1;
+  for (const c of channels) {
+    if (chNum.has(c.id)) continue;
+    while (takenCh.has(chNext)) chNext++;
+    takenCh.add(chNext);
+    chNum.set(c.id, chNext++);
+  }
+  let zoneNext = 1;
+  for (const z of zones) {
+    if (zoneNum.has(z)) continue;
+    while (takenZone.has(zoneNext)) zoneNext++;
+    takenZone.add(zoneNext);
+    zoneNum.set(z, zoneNext++);
   }
   return { chNum, zoneNum };
 }
@@ -524,6 +645,7 @@ export function toLines(file) {
     }
   }
   const lines = [];
+  const lockedEarly = [];
   for (const c of channels) {
     const at = c.id ?? "-";
     if (typeof c.name !== "string" || bytes(c.name) > 16) {
@@ -540,22 +662,30 @@ export function toLines(file) {
     }
     checkToneValue(c.rxTone, "rxTone", at);
     checkToneValue(c.txTone, "txTone", at);
+    // Nothing analog is left out: a transmit with no US band privilege goes receive-only with
+    // a message naming the channel, through lockTx below for the band edges and here for a pair
+    // whose ends sit in different bands.
     if (c.txHz !== null) {
       const rx10 = c.rxHz / 10;
       const tx10 = c.txHz / 10;
       const brx = bandOf(rx10);
       const btx = bandOf(tx10);
       if (brx === null || btx === null || brx !== btx) {
-        skipped.push(`${at}: receive ${c.rxHz} and transmit ${c.txHz} are outside the same US amateur band, left out`);
-        continue;
+        c.txHz = null;
+        lockedEarly.push(`${at}: receive ${c.rxHz} and transmit ${tx10 * 10} are outside the same US amateur band; transmit off`);
       }
+    } else if (bandOf(c.rxHz / 10) === null) {
+      lockedEarly.push(`${at}: receive ${c.rxHz} is outside the US amateur bands; kept receive-only`);
     }
     lines.push({ c, n: chNum.get(c.id) });
   }
   // A CW-only transmit corner, or one outside every band, goes receive-only here through shared
   // lockTx, which names each channel it touches.
   const kept = lines.map(({ c }) => c);
-  const locked = lockTx({ channels: kept }, LIMITS.bands).map((m) => `${m.channel}: ${m.message}`);
+  const locked = [
+    ...lockedEarly,
+    ...lockTx({ channels: kept }, LIMITS.bands).map((m) => `${m.channel}: ${m.message}`),
+  ];
   // Zones first, then channels: the radio's own `dump` order, and `load` needs each zone to
   // exist before a channel joins it.
   const out = [];
@@ -565,14 +695,56 @@ export function toLines(file) {
     if (typeof z.name !== "string" || bytes(z.name) > 16) {
       throw new Error(`zone ${z.name}: the name is not within 16 bytes`);
     }
+    cleanName(z.name, `zone ${zoneNum.get(z)}`);
+    const words = (Array.isArray(keep.words) ? keep.words : []);
+    for (const w of words) {
+      cleanWord(w, `zone ${z.name}`);
+      checkZoneWord(w, `zone ${z.name}`);
+    }
     const parts = [`zone ${zoneNum.get(z)}`, quoteName(z.name)];
-    for (const w of (Array.isArray(keep.words) ? keep.words : [])) parts.push(w);
+    for (const w of words) parts.push(w);
     const text = parts.join(" ");
     if (bytes(text) > 255) throw new Error(`zone ${z.name}: the line is ${bytes(text)} bytes, the limit is 255 bytes`);
+    if (CONTROL.test(text)) throw new Error(`zone ${z.name}: the line holds a control character`);
     out.push(text);
   }
   for (const { c, n } of lines) {
     const keep = extraOf(c);
+    const at = c.id ?? "-";
+    cleanName(c.name, at);
+    // A stale NAM never beats the shared field: only a channel that is AM now reads back as NAM.
+    const modeWord = keep.mode === "NAM" && c.mode === "AM" ? "NAM" : c.mode;
+    // No smuggled word may use a key the terminal knows: it would undo the line before it.
+    for (const w of (Array.isArray(keep.unknown) ? keep.unknown : [])) {
+      cleanWord(w, `${at}`);
+      const key = w.slice(0, w.indexOf("=") < 0 ? w.length : w.indexOf("=")).toLowerCase();
+      if (KNOWN_KEYS.has(key)) throw new Error(`${at}: kept word ${w} uses a known key`);
+    }
+    if (keep.step !== undefined) {
+      cleanWord(keep.step, `${at} step`);
+      if (!STEP_WORDS.has(keep.step)) throw new Error(`${at}: step ${keep.step} is not a radio step word`);
+    }
+    if (keep.endtone !== undefined) {
+      cleanWord(keep.endtone, `${at} endtone`);
+      if (!END_WORDS.has(keep.endtone.toLowerCase())) throw new Error(`${at}: endtone ${keep.endtone} is not a radio end tone`);
+    }
+    if (keep.tail !== undefined) {
+      cleanWord(keep.tail, `${at} tail`);
+      if (!TAIL_WORDS.has(keep.tail.toLowerCase())) throw new Error(`${at}: tail ${keep.tail} is not a radio tail word`);
+    }
+    if (keep.pos !== undefined) {
+      cleanWord(keep.pos, `${at} pos`);
+      checkPosWord(keep.pos, `${at} pos`);
+    }
+    if (keep.offset !== undefined) {
+      cleanWord(keep.offset, `${at} offset`);
+      checkOffsetWord(keep.offset, `${at}`);
+    }
+    if (keep.tx !== undefined) {
+      cleanWord(keep.tx, `${at} tx`);
+      checkTxWord(keep.tx, `${at}`);
+    }
+    if (keep.busy !== undefined && keep.busy !== "on") throw new Error(`${at}: busy ${keep.busy} is not on`);
     const parts = [`ch ${n}`, quoteName(c.name), mhz5(c.rxHz / 10)];
     if (c.txHz === null) {
       parts.push(typeof keep.offset === "string" ? keep.offset : "offset=simplex");
@@ -585,7 +757,7 @@ export function toLines(file) {
       const d = c.txHz - c.rxHz;
       parts.push(`offset=${d < 0 ? "-" : "+"}${mhz5(Math.abs(d) / 10)}`);
     }
-    parts.push(`mode=${keep.mode ?? c.mode}`);
+    parts.push(`mode=${modeWord}`);
     if (sameTone(c.txTone, c.rxTone)) parts.push(`tone=${toneWord(c.txTone ?? null)}`);
     else parts.push(`txtone=${toneWord(c.txTone ?? null)}`, `rxtone=${toneWord(c.rxTone ?? null)}`);
     if (c.power !== "radio") parts.push(`power=${c.power}`);
@@ -599,16 +771,27 @@ export function toLines(file) {
     if (keep.endtone !== undefined) parts.push(`endtone=${keep.endtone}`);
     if (keep.tail !== undefined) parts.push(`tail=${keep.tail}`);
     if (keep.reverse === true) parts.push("reverse");
+    // The shared scan field wins: a channel that does not scan reads back skipped, never priority.
     if (c.scan === false) parts.push("skip");
     if (keep.aprs === true) parts.push("aprs");
     if (c.txHz === null) parts.push("rxonly");
     if (keep.hidden === true) parts.push("hidden");
-    if (keep.priority === true) parts.push("priority");
+    if (keep.priority === true && c.scan !== false) parts.push("priority");
     if (keep.imported === true) parts.push("imported");
     for (const w of (Array.isArray(keep.unknown) ? keep.unknown : [])) parts.push(w);
     if (keep.pos !== undefined) parts.push(`pos=${keep.pos}`);
     const text = parts.join(" ");
     if (bytes(text) > 255) throw new Error(`${c.id}: the line is ${bytes(text)} bytes, the limit is 255 bytes`);
+    if (CONTROL.test(text)) throw new Error(`${c.id}: the line holds a control character`);
+    // The line reads back through the terminal's own reader: a difference in transmit, power or
+    // receive-only from the channel throws instead of writing a line that undoes it.
+    const back = parseCh(text);
+    if (back.channel.txHz !== c.txHz) {
+      throw new Error(`${c.id}: the line reads back transmit ${back.channel.txHz}, not ${c.txHz}`);
+    }
+    if (back.channel.power !== c.power) {
+      throw new Error(`${c.id}: the line reads back power ${back.channel.power}, not ${c.power}`);
+    }
     out.push(text);
   }
   return { lines: out, skipped, locked };
