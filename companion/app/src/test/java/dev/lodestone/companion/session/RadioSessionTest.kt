@@ -2,6 +2,7 @@ package dev.lodestone.companion.session
 
 import dev.lodestone.companion.protocol.*
 import dev.lodestone.companion.repoFile
+import dev.lodestone.companion.sat.SatWire
 import dev.lodestone.companion.transport.*
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -221,6 +222,25 @@ class RadioSessionTest {
         assertEquals(1, g.held)
         job.cancelAndJoin()
         assertTrue("a cancelled read must stay cancelled, not return null", job.isCancelled)
+    }
+
+    @Test fun aCancelledConnectDoesNotPublishReady() = runTest(UnconfinedTestDispatcher()) {
+        val g = Gate(MockTransport(), Msg.READ_MANY); val s = mirrorSession(g)
+        g.armed = true
+        val job = async { s.connect(dev) }
+        assertEquals(1, g.held)
+        job.cancelAndJoin()
+        assertTrue("a cancelled connect must stay cancelled", job.isCancelled)
+        assertNotSame(Stage.Ready, s.connection.value.stage)
+    }
+
+    @Test fun aCancelledTuneStaysCancelled() = runTest(UnconfinedTestDispatcher()) {
+        val g = Gate(MockTransport(), Msg.TUNE); val s = mirrorSession(g); s.connect(dev)
+        g.armed = true
+        val job = async { s.tuneChannel(1, 2) }
+        assertEquals(1, g.held)
+        job.cancelAndJoin()
+        assertTrue("a cancelled tune must stay cancelled", job.isCancelled)
     }
 
     @Test fun readChannelPositionsPaginatesMultiplePagesAndDecodesCoords() = runTest(UnconfinedTestDispatcher()) {
@@ -667,6 +687,82 @@ class RadioSessionTest {
         val cleared = s.clearRad950Telemetry()
         assertEquals(0, cleared.ringLen)
     }
+
+    /** Cancels [call] while the radio is silent. The page's buttons must work again. */
+    private fun rad950CancelledCallFreesTheButtons(call: suspend RadioSession.() -> String?) = runTest(UnconfinedTestDispatcher()) {
+        val g = Gate(MockTransport(), Msg.RAD950_CAL, swallow = true); val s = mirrorSession(g); s.connect(dev)
+        g.armed = true
+        val job = async { s.call() }
+        assertTrue("the call waits for the radio", s.rad950.value.busy)
+        job.cancelAndJoin()
+        assertFalse(s.rad950.value.busy)
+    }
+
+    @Test fun aCancelledRad950RefreshFreesTheButtons() = rad950CancelledCallFreesTheButtons { refreshRad950() }
+
+    @Test fun aCancelledRad950OffsetFreesTheButtons() = rad950CancelledCallFreesTheButtons { applyRad950Offset(100) }
+
+    @Test fun aCancelledRad950ClearFreesTheButtons() = rad950CancelledCallFreesTheButtons { resetRad950Telemetry() }
+
+    /** The radio takes the first write and then says nothing more, so the refresh after a save waits. */
+    private class SilentAfterWrite(private val mock: MockTransport) : RadioTransport by mock {
+        var silent = false
+        override suspend fun write(bytes: ByteArray) {
+            if (silent) return
+            val type = FrameAssembler().feed(bytes).firstOrNull()?.type
+            mock.write(bytes)
+            if (type == Msg.WRITE || type == Msg.WRITE_MANY) silent = true
+        }
+    }
+
+    /** Cancels [save] while it re-reads the list. The caller must stop there, not go on as if it had finished. */
+    private fun cancelledSaveStops(save: suspend RadioSession.() -> String?) = runTest(UnconfinedTestDispatcher()) {
+        val t = SilentAfterWrite(MockTransport()); val s = mirrorSession(t); s.connect(dev)
+        var wentOn = false
+        val job = async { s.save(); wentOn = true }
+        assertTrue("the write reached the radio", t.silent); assertFalse(wentOn)
+        job.cancelAndJoin()
+        assertFalse(wentOn)
+    }
+
+    @Test fun aCancelledQuickMessageSaveStops() = cancelledSaveStops { saveQuickMessage(0, "TEST") }
+
+    @Test fun aCancelledContactSaveStops() = cancelledSaveStops { saveRadioContact("N0CALL", "Test") }
+
+    @Test fun aCancelledContactDeleteStops() = cancelledSaveStops { deleteRadioContact(RadioContact(0, "N0CALL", "Test")) }
+
+    @Test fun aCancelledAutoReplySaveStops() = cancelledSaveStops { saveAutoReply(AutoReply(true, 0, "", "TEST")) }
+
+    @Test fun aCancelledSatelliteSyncSendsTheRadioNothingMore() = runTest(UnconfinedTestDispatcher()) {
+        val mock = MockTransport(); val g = Gate(mock, Msg.READ_MANY, swallow = true); val s = mirrorSession(g); s.connect(dev)
+        g.armed = true
+        val before = mock.radio.requests.size
+        val job = async { s.syncSatellites(emptyList(), SatWire.Info(null, 0, 0)) }
+        assertEquals("the sync waits for the radio's satellite data", 1, g.held)
+        job.cancelAndJoin()
+        assertEquals(emptyList<Int>(), mock.radio.requests.drop(before))
+    }
+
+    /** Cancels [write] while the radio has not answered BEGIN. END must still go out, or the radio stays in its write screens. */
+    private fun cancelledWriteEndsTheSession(write: suspend RadioSession.() -> Unit) = runTest(UnconfinedTestDispatcher()) {
+        val mock = MockTransport(); val g = Gate(mock, Msg.BEGIN, swallow = true); val s = mirrorSession(g); s.connect(dev)
+        g.armed = true
+        var wentOn = false
+        val job = async { s.write(); wentOn = true }
+        assertEquals("the write waits for the answer to BEGIN", 1, g.held)
+        val before = mock.radio.requests.size
+        job.cancelAndJoin()
+        assertFalse(wentOn)
+        assertEquals(1, mock.radio.requests.drop(before).count { it == Msg.END })
+    }
+
+    @Test fun aCancelledSatelliteSyncEndsTheSession() = cancelledWriteEndsTheSession { syncSatellites(emptyList(), SatWire.Info(0, 0, 0)) }
+
+    @Test fun aCancelledAirbandWriteEndsTheSession() = cancelledWriteEndsTheSession {
+        writeAirbandChannels(listOf(ByteArray(ChannelRecord.LEN)), BooleanArray(ChannelRecord.MAX_CHANNELS))
+    }
+
+    @Test fun aCancelledSnapshotRestoreEndsTheSession() = cancelledWriteEndsTheSession { restoreSettingsSnapshot(readSettingsSnapshot()!!) }
 
     @Test fun testReadLogPagesUntilEmpty() = runTest(UnconfinedTestDispatcher()) {
         val radio = MockRadio()

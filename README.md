@@ -300,7 +300,7 @@ The transmit-capable build is the "tx" image; the "rx" (receive) image has trans
 - At power-on the transmitter is held off before anything else runs, and a fault returns the radio to that safe state.
 - Bands: transmit is allowed only inside the amateur bands of the region you chose in setup, unless Extend TX (`MENU 0 8 8 4`) is on, which allows 18-64, 136-174, 200-260 and 400-520 MHz limited to what the radio's calibration covers. Turning Extend TX on shows a warning first.
 - Emergency frequencies (121.5, 243.0 and 406.0-406.1 MHz) need a deliberate second PTT press within 5 seconds, and are refused for automatic, remote, crossband and satellite transmit.
-- Timeout: `MENU 0 8 1`, 30 to 600 seconds (default 120), with an independent backstop 5 seconds later in the radio task. A timeout cuts transmit until PTT is released.
+- Timeout: `MENU 0 8 1`, 30 to 600 seconds (default 120), including a 300 s (5 minute) choice also offered in the phone app, with an independent backstop 5 seconds later in the radio task. A timeout cuts transmit until PTT is released.
 - Busy lockout per channel, receive-only channels, and refusal when the battery voltage is out of range (cut after 500 ms out of range).
 - A duty-cycle limiter keeps long transmissions bounded.
 - All PTT keys must be seen released after boot before any transmit is allowed.
