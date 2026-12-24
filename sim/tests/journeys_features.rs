@@ -305,7 +305,7 @@ fn broadcast_slot_and_audio_priority() {
     r.run("press SLOT; press SLOT; press SIDE2; press SLOT; wait 3s");
     assert!(!r.sim.radio().live.slots[2].scanning);
     r.event(Event::FmStation).wait(2500);
-    r.expect_text("100.5").expect_text("Night Tide").expect_text("STEREO");
+    r.expect_text("100.5").expect_text("Harvest Moon").expect_text("STEREO");
     assert_eq!(r.sim.app().bcast_slot(), Some(0));
     let (mut last_open, mut muted, mut back) = (0u32, 0, 0);
     let mut was = true;
@@ -400,17 +400,17 @@ fn aprs_car_view() {
     // At 10 km: the nearest station big, five on the plot, north up.
     r.expect_text("10 km");
     r.expect_text("North up");
-    r.expect_text("N0CALL-4");
-    r.expect_text("8 in range");
+    r.expect_text("VA3ZZB-7");
+    r.expect_text("5 in range");
     // The knob steps the radius up and back, and stops at the ends.
     r.run("knob 1; expect text \"20 km\"; knob 1; expect text \"50 km\"; knob 1; expect text \"50 km\"");
     r.run("knob -1; knob -1; knob -1; expect text \"5.0 km\"");
     r.run("knob -1; knob -1; expect text \"1.0 km\"");
-    // Every sample station sits close to the invented fix: five are inside 1 km, and the nearest is named.
-    r.expect_text("5 in range");
-    r.expect_text("N0CALL-4");
+    // The nearest station is 1.8 km away: still named, but not on the plot.
+    r.expect_text("None in range");
+    r.expect_text("VA3ZZB-7");
     r.run("knob -1; expect text \"1.0 km\"");
-    r.run("knob 1; knob 1; knob 1; expect text \"10 km\"; expect text \"8 in range\"");
+    r.run("knob 1; knob 1; knob 1; expect text \"10 km\"; expect text \"5 in range\"");
     // Hold MENU: the APRS list; BACK returns to the radar.
     r.run("hold MENU; expect text \"Messages\"");
     r.press(Key::Exit);

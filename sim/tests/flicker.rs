@@ -250,7 +250,7 @@ const BUDGET: &[(&str, u64)] = &[
     ("B12 HF mode", 603000),
     ("B14 Tone search", 65000),
     // Dec 19, 2026: the list and pointing pages moved to the phone (lode-slim-13); MENU 0 3 6 opens the pass page.
-    ("B22 Satellites", 350000), // Dec 24, 2026: the sample station moved to open water, so the pass plot redraws more
+    ("B22 Satellites", 140000),
     // the picture area (240 x 192) drawn whole on opening, then the rows as they come
     ("B25 SSTV", 130000),
     ("B28 CW practice", 75000), // 59,368 pixels across the standard live updates

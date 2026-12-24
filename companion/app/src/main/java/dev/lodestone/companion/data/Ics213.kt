@@ -59,9 +59,9 @@ private val addresseeChars = Regex("[A-Z0-9-]+")
 fun ics213Validate(form: Ics213Form): List<String> {
     val problems = mutableListOf<String>()
     val to = ics213Addressee(form.to)
-    if (to.isEmpty()) problems += "Enter who the message goes to (a callsign, for example N0CALL-9)."
+    if (to.isEmpty()) problems += "Enter who the message goes to (a callsign, for example W3ABC-9)."
     else if (to.length > 9) problems += "The addressee holds at most 9 characters (a callsign with its SSID)."
-    else if (!addresseeChars.matches(to)) problems += "The addressee can hold letters, numbers and dashes only (a callsign, for example N0CALL-9)."
+    else if (!addresseeChars.matches(to)) problems += "The addressee can hold letters, numbers and dashes only (a callsign, for example W3ABC-9)."
     if (form.from.isBlank()) problems += "Enter who the message is from (name and position)."
     else if (form.from.length > 60) problems += "The sender line holds at most 60 characters."
     if (form.subject.isBlank()) problems += "Enter a subject."

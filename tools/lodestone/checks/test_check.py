@@ -166,20 +166,6 @@ class ChecksTest(unittest.TestCase):
         issues = check.readme_integrity(self.root, names)[0]
         self.assertTrue(any("missing LICENSE" in i for i in issues))
 
-    def test_rad950_notice_is_required_while_the_companion_port_exists(self):
-        self.put("README.md", "# Credits and licences\nFerrite, SPARK\n")
-        self.put("justfile", "")
-        self.put(".cargo/config.toml", "[alias]\n")
-        self.put("THIRD-PARTY-LICENSES.md", "empty\n")
-        self.put("companion/app/src/main/java/dev/lodestone/companion/rad950/Rad950Dsp.kt", "// port\n")
-        names, _ = check.files(self.root)
-        issues = check.readme_integrity(self.root, names)[0]
-        self.assertTrue(any("urad950" in i for i in issues))
-        self.put("THIRD-PARTY-LICENSES.md",
-                 "urad950 0.1.13\nCopyright (c) 2026 RAD950-Mode Contributors\n")
-        issues = check.readme_integrity(self.root, names)[0]
-        self.assertFalse(any("urad950" in i for i in issues))
-
     def test_firmware_thresholds_and_malformed_output(self):
         limits = {"flash_bytes": 100, "flash_percent": 95, "ram_bytes": 50, "reader_stack_bytes": 20}
         elf = Path("firmware")

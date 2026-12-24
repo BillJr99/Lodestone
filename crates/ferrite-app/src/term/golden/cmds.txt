@@ -224,7 +224,7 @@
 > ch 12
   writes false
   list Show(11)
-  | ch 12 "Club repeater" 443.47500 offset=+5.00000 mode=NFM txtone=100.0 rxtone=off power=low zone=2 pos=37.99,-122.99
+  | ch 12 "Club repeater" 443.47500 offset=+5.00000 mode=NFM txtone=100.0 rxtone=off power=low zone=2 pos=45.4075605,-75.6628014
 > ch 999
   writes false
   ! ch 999: no such channel
@@ -357,7 +357,7 @@
 > ch 12
   writes false
   list Show(11)
-  | ch 12 "Club -north-" 443.47500 offset=split tx=147.00000 mode=AM txtone=off rxtone=88.5 power=high zone=1 squelch=global busy=on reverse aprs rxonly hidden priority pos=37.99,-122.99
+  | ch 12 "Club -north-" 443.47500 offset=split tx=147.00000 mode=AM txtone=off rxtone=88.5 power=high zone=1 squelch=global busy=on reverse aprs rxonly hidden priority pos=45.4075605,-75.6628014
 > ch 12 end beep
   writes true
   ! end: no such field; help lists them
@@ -766,11 +766,11 @@
   | ch 2 "Calling 70 cm" 446.00000 offset=simplex mode=NFM tone=off power=low zone=1
   | ch 3 "Simplex B" 147.55500 offset=simplex mode=NFM tone=off power=low zone=1
   | ch 4 "Simplex C" 146.58000 offset=simplex mode=NFM tone=off power=low zone=1
-  | ch 10 "North hill" 146.94000 offset=-0.60000 mode=NFM txtone=100.0 rxtone=off power=low zone=2 pos=38.01,-123.01
-  | ch 12 "Club -north-" 443.47500 offset=split tx=147.00000 mode=AM txtone=off rxtone=88.5 power=high zone=1 squelch=global busy=on tail=on reverse aprs rxonly hidden priority pos=37.99,-122.99
-  | ch 15 "Downtown DCS" 444.20000 offset=+5.00000 mode=NFM txtone=D023N rxtone=off power=low zone=2 pos=38.005,-123.005
-  | ch 17 "North shore" 147.15000 offset=+0.60000 mode=NFM txtone=100.0 rxtone=off power=low zone=2 pos=37.995,-123.02
-  | ch 18 "Far east" 145.29000 offset=-0.60000 mode=NFM txtone=110.9 rxtone=off power=low zone=2 pos=38.015,-122.98
+  | ch 10 "North hill" 146.94000 offset=-0.60000 mode=NFM txtone=100.0 rxtone=off power=low zone=2 pos=45.5454922,-75.7283492
+  | ch 12 "Club -north-" 443.47500 offset=split tx=147.00000 mode=AM txtone=off rxtone=88.5 power=high zone=1 squelch=global busy=on tail=on reverse aprs rxonly hidden priority pos=45.4075605,-75.6628014
+  | ch 15 "Downtown DCS" 444.20000 offset=+5.00000 mode=NFM txtone=D023N rxtone=off power=low zone=2 pos=45.417809,-75.7116483
+  | ch 17 "Camp Fortune" 147.15000 offset=+0.60000 mode=NFM txtone=100.0 rxtone=off power=low zone=2 pos=45.1800612,-75.8958003
+  | ch 18 "Far east" 145.29000 offset=-0.60000 mode=NFM txtone=110.9 rxtone=off power=low zone=2 pos=45.3838771,-75.08452
   | ch 31 "Guard" 121.50000 offset=simplex mode=AM tone=off power=low zone=4
   | ch 32 "Tower" 119.10000 offset=simplex mode=AM tone=off power=low zone=4
   | ch 33 "ATIS" 132.95000 offset=simplex mode=AM tone=off power=low zone=4

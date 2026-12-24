@@ -30,15 +30,15 @@ fn every_station_page() {
     }
     assert_eq!(t.screen().mockup(), Some("AprsStation.png"));
     t.reads("title=\"APRS\"");
-    let wx = (0..n).find(|&i| t.s.station(i).unwrap().call.as_bytes() == b"N0CALL-3").unwrap();
+    let wx = (0..n).find(|&i| t.s.station(i).unwrap().call.as_bytes() == b"VE3OBW").unwrap();
     t.app.set.units = 1;
     let s = station(&mut t, wx);
     assert!(s.contains("mph") && s.contains("\u{b0}F"), "{s}");
     t.app.set.units = 2;
     let s = station(&mut t, wx);
     assert!(s.contains("kn"), "{s}");
-    let multi = (0..n).find(|&i| t.s.station(i).unwrap().call.as_bytes() == b"N0CALL-8").unwrap();
-    assert!(station(&mut t, multi).contains("N0CALL-2*, WIDE2-1"));
+    let multi = (0..n).find(|&i| t.s.station(i).unwrap().call.as_bytes() == b"VA3MAR").unwrap();
+    assert!(station(&mut t, multi).contains("VE3RSB-1*, WIDE2-1"));
 }
 
 /// APRS-3: a station without a position says so, and # can't save it as a waypoint; with no fix here the
@@ -58,7 +58,7 @@ fn no_position_and_no_fix() {
     t.app.aprs_call = Default::default();
     t.app.screen = Screen::Aprs(Aprs { cur: Default::default(), station: false });
     t.draw();
-    t.shows("N0CALL-11");
+    t.shows("VE3KPW-9");
 }
 
 /// APRS-44: a station last heard as FX.25 says so with the bytes fixed.
@@ -106,7 +106,7 @@ fn next_station_leaves_nothing_behind() {
 #[test]
 fn weather_station_message_drawn_above_the_hint_bar() {
     let mut t = T::new();
-    let texts = station(&mut t, 3); // N0CALL-3, the weather station
+    let texts = station(&mut t, 3); // VE3OBW, the weather station
     assert!(texts.contains("Message"), "the Message row is drawn: {texts:?}");
     assert!(t.app.drawn.table_end <= 298, "the page ends above the hint bar: {}", t.app.drawn.table_end);
 }

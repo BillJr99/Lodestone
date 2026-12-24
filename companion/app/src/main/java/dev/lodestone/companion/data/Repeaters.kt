@@ -198,12 +198,12 @@ class SqliteRepeaterStore(context: Context, name: String? = "repeaters.db") : Re
 }
 
 fun sampleChirpCsv(): String = """Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq,cToneFreq,DtcsCode,DtcsPolarity,Mode,TStep,Skip,Comment,Latitude,Longitude,Nearest City
-0,N0CALL-1,146.520000,,0.600000,,88.5,88.5,023,NN,FM,5.00,,Simplex calling,38.0000,-123.0000,Open water
-1,N0CALL-2,146.940000,-,0.600000,Tone,141.3,88.5,023,NN,FM,5.00,,North hill,38.0100,-123.0100,North hill
-2,N0CALL-3,147.060000,+,0.600000,Tone,127.3,88.5,023,NN,FM,5.00,,Far east,37.9900,-122.9900,Far east
-3,N0CALL-4,444.250000,+,5.000000,Tone,131.8,88.5,023,NN,FM,5.00,,Linked system,38.0200,-123.0200,North hill
-4,N0CALL-5,145.230000,-,0.600000,Tone,107.2,88.5,023,NN,FM,5.00,,Skywarn,37.9800,-123.0300,Open water
-5,N0CALL-6,224.640000,-,1.600000,,88.5,88.5,023,NN,FM,5.00,,1.25 m,38.0300,-122.9800,Far east
-6,N0CALL-7,442.100000,+,5.000000,TSQL,114.8,114.8,023,NN,FM,5.00,,Mountain site,38.0400,-123.0400,North hill
+0,W3XYZ,146.520000,,0.600000,,88.5,88.5,023,NN,FM,5.00,,Simplex calling,40.1234,-75.4321,Exton
+1,W3PHL,146.940000,-,0.600000,Tone,141.3,88.5,023,NN,FM,5.00,,Philadelphia wide area,39.9526,-75.1652,Philadelphia
+2,K3NJ,147.060000,+,0.600000,Tone,127.3,88.5,023,NN,FM,5.00,,North Jersey,40.7357,-74.1724,Newark
+3,W3ABC,444.250000,+,5.000000,Tone,131.8,88.5,023,NN,FM,5.00,,Linked system,40.2101,-75.3702,Norristown
+4,WA3EOC,145.230000,-,0.600000,Tone,107.2,88.5,023,NN,FM,5.00,,Skywarn,40.0452,-75.6003,Coatesville
+5,KB3FM,224.640000,-,1.600000,,88.5,88.5,023,NN,FM,5.00,,1.25 m,40.3200,-75.5100,Reading
+6,N3MTN,442.100000,+,5.000000,TSQL,114.8,114.8,023,NN,FM,5.00,,Mountain site,40.5001,-76.3003,Lebanon
 7,NOLOC,146.700000,-,0.600000,Tone,100.0,88.5,023,NN,FM,5.00,,No coordinates given,,,
 """.trimIndent()

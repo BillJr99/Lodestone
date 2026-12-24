@@ -39,7 +39,6 @@ pub fn run(scale: u32) {
             dev.clock_min = Some(((base + *t / 1000) / 60 % 1440) as u16);
             app.tick(*t, &radio.live, &store);
             app.render(fb, &radio.live, &dev, &store);
-            crate::note_screen(app);
             *t += 20;
         }
     };

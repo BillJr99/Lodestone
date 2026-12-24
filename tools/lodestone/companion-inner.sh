@@ -29,18 +29,6 @@ unzip_to() { # unzip_to ZIP DEST
 cache="${COMPANION_CACHE:-$HOME/.cache/lodestone-companion}"
 mkdir -p "$cache"
 export ANDROID_HOME="$cache/sdk" GRADLE_USER_HOME="$cache/gradle"
-# Maven Central rate-limits this host (429); the Google mirror holds the same artifacts. An init
-# script points Gradle's dependency resolution at it, so a cold cache does not stall on the limit.
-mkdir -p "$GRADLE_USER_HOME/init.d"
-cat > "$GRADLE_USER_HOME/init.d/mirror.gradle" <<'E'
-settingsEvaluated { settings ->
-    settings.dependencyResolutionManagement.repositories {
-        clear()
-        google()
-        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
-    }
-}
-E
 if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
   tmp=$(mktemp -d)
   curl -fsSL -o "$tmp/clt.zip" https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip

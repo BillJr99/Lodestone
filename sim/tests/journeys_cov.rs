@@ -282,6 +282,6 @@ fn speaker_mic_marks_the_status_bar() {
 fn terminal_gps_gga() {
     let mut r = Radio::new();
     let out = term(&mut r, ":gps");
-    assert!(out.contains("GGA, 1 s ago: $GNGGA,221320.000,3800.0000,N,12300.0000,W,1,09,0.9,-12.3,M,,M,,*58"), "{out}");
+    assert!(out.contains("GGA, 1 s ago: $GNGGA,143210.000,4525.2950,N,07541.8600,W,1,09,0.9,-12.3,M,,M,,*57"), "{out}");
     assert!(out.contains("altitude (field 9) -12.3 m, geoid separation (field 11) empty"), "{out}");
 }

@@ -2669,12 +2669,12 @@ fn aprs_frequency_back_to_the_region() {
 #[test]
 fn aprs_address_takes_the_ssid_setting() {
     let mut t = ready();
-    t.app.set.set_callsign(b"N0CALL");
-    assert_eq!(t.app.aprs_call().as_bytes(), b"N0CALL-7");
-    t.app.set.set_callsign(b"N0CALL-11");
-    assert_eq!(t.app.aprs_call().as_bytes(), b"N0CALL-7", "the setting wins over one typed in");
+    t.app.set.set_callsign(b"VE3KPW");
+    assert_eq!(t.app.aprs_call().as_bytes(), b"VE3KPW-7");
+    t.app.set.set_callsign(b"VE3KPW-9");
+    assert_eq!(t.app.aprs_call().as_bytes(), b"VE3KPW-7", "the setting wins over one typed in");
     t.app.set_aprs(crate::aprs::AprsCfg { ssid: 0, ..*t.app.aprs_cfg() });
-    assert_eq!(t.app.aprs_call().as_bytes(), b"N0CALL");
+    assert_eq!(t.app.aprs_call().as_bytes(), b"VE3KPW");
     let dev = Default::default();
     let mut b = Buf::<24>::new();
     crate::screens::groups::change(&mut t.app, &[5, 5, 1], -1);
@@ -2684,7 +2684,7 @@ fn aprs_address_takes_the_ssid_setting() {
     // the 0 5 5 row in the APRS group shows the address beacons send (it said "-9" whatever the SSID)
     t.app.set_aprs(crate::aprs::AprsCfg { ssid: 7, ..*t.app.aprs_cfg() });
     crate::screens::groups::wired(&t.app, &dev, &[5, 5], &mut b);
-    assert_eq!(b.as_bytes(), b"N0CALL-7");
+    assert_eq!(b.as_bytes(), b"VE3KPW-7");
     t.app.set.set_callsign(b"");
     assert!(t.app.aprs_call().is_empty(), "no callsign, no address");
 }

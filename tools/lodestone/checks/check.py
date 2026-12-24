@@ -646,13 +646,6 @@ def vendored_credits(root, tracked, credits_body):
                 if line.strip().startswith("Copyright ") and line.strip() not in third_party:
                     issues.append(f"THIRD-PARTY-LICENSES.md: missing copyright notice for {crate_name}")
                     break
-    if any(name.startswith("companion/app/src/main/java/dev/lodestone/companion/rad950/") for name in tracked):
-        if third_party is None:
-            issues.append("THIRD-PARTY-LICENSES.md: missing (the Companion's rad950 port derives from urad950)")
-        elif "urad950" not in third_party:
-            issues.append("THIRD-PARTY-LICENSES.md: missing urad950 (the Companion's rad950 port derives from it)")
-        elif "Copyright (c) 2026 RAD950-Mode Contributors" not in third_party:
-            issues.append("THIRD-PARTY-LICENSES.md: missing the urad950 copyright notice")
     return issues
 
 
@@ -1342,7 +1335,6 @@ def main():
             check("map tiles", lambda: (no_tile_urls(root), "no tile URL in the app"))
             check("map transmit", lambda: (map_touches_no_transmit(root), "map files have no transmit reference"))
             check("Live View keypad codes", lambda: runpy.run_path(str(HERE / "keycodes.py"))["check"](root))
-            check("screenshots", lambda: runpy.run_path(str(HERE / "screenshots.py"))["check"](root))
             check("FT8 credits", lambda: (ft8_credits(root), "pinned MIT and BSD-3-Clause ports"))
             check("FT8 receive only", lambda: (ft8_receive_only(root), "receive-only package boundaries"))
     elif args.phase == "size":

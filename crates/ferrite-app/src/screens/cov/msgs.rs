@@ -42,8 +42,8 @@ fn list_shows_states() {
     // 3 thread rows after the 3 POCSAG page rows (DEC-22 pages come first, thread_start = 3).
     // Enter each thread with OK and read its per-message states inside. A page row exists the
     // whole time, so the pager route must not fire from inside a thread (msgs.rs guard).
-    // Row 3 is N0CALL-11 (a new inbound message and an acked ours, oldest first).
-    t.taps(&[Key::Down; 3]); // to the N0CALL-11 thread row
+    // Row 3 is VE3KPW-9 (a new inbound message and an acked ours, oldest first).
+    t.taps(&[Key::Down; 3]); // to the VE3KPW-9 thread row
     t.tap(Key::Menu); // open the thread
     t.shows("acked");
     t.shows("new");
@@ -56,9 +56,9 @@ fn list_shows_states() {
     t.tap(Key::Exit); // back to the thread list
     assert_eq!(t.name(), "APRS messages", "BACK: the grouped list");
 
-    // Row 4 is N0CALL-1 (a retrying message and a read one, oldest first).
+    // Row 4 is VA3RTX (a retrying message and a read one, oldest first).
     t.tap(Key::Down);
-    t.tap(Key::Menu); // open N0CALL-1's thread
+    t.tap(Key::Menu); // open VA3RTX's thread
     t.shows("try 2/5");
     t.hides("failed");
     t.taps(&[Key::Down; 2]); // wraps inside the thread; the pager rows above do not take over
@@ -68,9 +68,9 @@ fn list_shows_states() {
     t.tap(Key::Exit); // back to the thread's messages
     t.tap(Key::Exit); // back to the thread list
 
-    // Row 5 is N0CALL-6 (a failed message), the oldest thread.
+    // Row 5 is VE3JLH (a failed message), the oldest thread.
     t.tap(Key::Down);
-    t.tap(Key::Menu); // open N0CALL-6's thread
+    t.tap(Key::Menu); // open VE3JLH's thread
     t.shows("failed");
     t.tap(Key::Menu); // open the failed message
     assert_eq!(t.name(), "APRS message");
@@ -89,54 +89,54 @@ fn delete_from_a_thread_deletes_only_that_thread() {
     let mut t = T::new();
     t.open(Dest::AprsMessages);
     let n = t.s.messages();
-    // N0CALL-1 is thread 1 (list rows: 3 pages, then N0CALL-11, N0CALL-1, N0CALL-6).
-    t.taps(&[Key::Down; 4]); // to the N0CALL-1 thread row
-    t.tap(Key::Menu); // open the N0CALL-1 thread
+    // VA3RTX is thread 1 (list rows: 3 pages, then VE3KPW-9, VA3RTX, VE3JLH).
+    t.taps(&[Key::Down; 4]); // to the VA3RTX thread row
+    t.tap(Key::Menu); // open the VA3RTX thread
     t.tap(Key::Down); // its messages are oldest first: the retrying one is second (the newest)
     t.tap(Key::Menu); // open it
     assert_eq!(t.name(), "APRS message");
     t.hold(Key::Menu); // its options
     assert!(matches!(t.screen(), Screen::Options(o) if o.of == crate::screens::opts::Of::MsgSending), "{}", t.name());
     t.taps(&[Key::Down, Key::Menu, Key::Menu]); // Delete message (asked first, then confirmed)
-    assert_eq!(t.toast(), "Message deleted / N0CALL-1");
+    assert_eq!(t.toast(), "Message deleted / VA3RTX");
     assert_eq!(t.s.messages(), n - 1);
     // The delete returns to the grouped list, not the (now stale) thread ordinal.
     assert!(matches!(t.screen(), Screen::Msgs(m) if m.thread_idx.is_none() && !m.open), "{}", t.name());
-    // The first thread's messages survive: N0CALL-11's newest is still on my way.
+    // The first thread's messages survive: VE3KPW-9's newest is still on my way.
     let ke9: Vec<_> = (0..t.s.messages())
         .filter_map(|i| t.s.message(i))
-        .filter(|m| m.peer.as_bytes() == b"N0CALL-11")
+        .filter(|m| m.peer.as_bytes() == b"VE3KPW-9")
         .collect();
-    assert_eq!(ke9.len(), 2, "both N0CALL-11 messages intact");
-    assert!((0..t.s.messages()).any(|i| t.s.message(i).is_some_and(|m| m.peer.as_bytes() == b"N0CALL-6")), "N0CALL-6 message intact");
-    assert!((0..t.s.messages()).any(|i| t.s.message(i).is_some_and(|m| m.peer.as_bytes() == b"N0CALL-1")), "the other N0CALL-1 message survives");
+    assert_eq!(ke9.len(), 2, "both VE3KPW-9 messages intact");
+    assert!((0..t.s.messages()).any(|i| t.s.message(i).is_some_and(|m| m.peer.as_bytes() == b"VE3JLH")), "VE3JLH message intact");
+    assert!((0..t.s.messages()).any(|i| t.s.message(i).is_some_and(|m| m.peer.as_bytes() == b"VA3RTX")), "the other VA3RTX message survives");
 }
 
-/// M3 regression, sole-message thread: deleting N0CALL-6's only (newest) message removes the
+/// M3 regression, sole-message thread: deleting VE3JLH's only (newest) message removes the
 /// thread, and the view must fall back to the grouped list, never onto another peer's thread.
 #[test]
 fn delete_sole_message_thread_returns_to_grouped_list() {
     let mut t = T::new();
     t.open(Dest::AprsMessages);
     let n = t.s.messages();
-    t.taps(&[Key::Down; 5]); // to the N0CALL-6 thread row (3 pages, then N0CALL-11, N0CALL-1, N0CALL-6)
-    t.tap(Key::Menu); // open the N0CALL-6 thread
+    t.taps(&[Key::Down; 5]); // to the VE3JLH thread row (3 pages, then VE3KPW-9, VA3RTX, VE3JLH)
+    t.tap(Key::Menu); // open the VE3JLH thread
     t.tap(Key::Menu); // open its only message (the failed one)
     assert_eq!(t.name(), "APRS message");
     t.hold(Key::Menu); // a failed one of ours: Send again, then Delete message
     assert!(matches!(t.screen(), Screen::Options(o) if o.of == crate::screens::opts::Of::MsgEnded), "{}", t.name());
     t.taps(&[Key::Down, Key::Menu, Key::Menu]); // Delete message (asked first, then confirmed)
-    assert_eq!(t.toast(), "Message deleted / N0CALL-6");
+    assert_eq!(t.toast(), "Message deleted / VE3JLH");
     assert_eq!(t.s.messages(), n - 1);
     assert!(matches!(t.screen(), Screen::Msgs(m) if m.thread_idx.is_none() && !m.open), "{}", t.name());
-    // The grouped list, showing the surviving peers and no N0CALL-6 message.
+    // The grouped list, showing the surviving peers and no VE3JLH message.
     t.draw();
-    t.shows("N0CALL-11");
-    t.shows("N0CALL-1");
+    t.shows("VE3KPW-9");
+    t.shows("VA3RTX");
     t.hides("73, thanks for the QSO");
 
     // And the view is the grouped list, not another peer's thread: opening the row under the
-    // cursor cannot land in N0CALL-11's or N0CALL-1's conversation by stale ordinal, because
+    // cursor cannot land in VE3KPW-9's or VA3RTX's conversation by stale ordinal, because
     // thread_idx is None. Walk the whole grouped list down to the last thread row and open it.
     t.taps(&[Key::Down; 4]); // Three pages and two surviving threads, from row zero to the last row.
     t.tap(Key::Menu);
@@ -169,20 +169,20 @@ fn moving_in_an_open_message_reads_the_next() {
 fn stop_and_send_again() {
     let mut t = T::new();
     t.open(Dest::AprsMessages);
-    t.taps(&[Key::Down; 4]); // N0CALL-1, retrying (DEC-22: two pages are newer)
+    t.taps(&[Key::Down; 4]); // VA3RTX, retrying (DEC-22: two pages are newer)
     t.hold(Key::Menu);
     assert!(matches!(t.screen(), Screen::Options(o) if o.of == crate::screens::opts::Of::MsgSending), "{}", t.name());
     t.tap(Key::Exit);
     // From the list: stop it.
     t.app.screen = Screen::Msgs(Msgs { cur: crate::screens::lists::Cursor { sel: 4, top: 0 }, open: false, thread_idx: None });
     msgs::stop_or_resend(&mut t.app, &t.s, true);
-    assert_eq!(t.toast(), "Not sending / N0CALL-1", "the sample's own rows can't change");
-    compose(&mut t, b"N0CALL-11", b"Test");
+    assert_eq!(t.toast(), "Not sending / VA3RTX", "the sample's own rows can't change");
+    compose(&mut t, b"VE3KPW-9", b"Test");
     t.tap(Key::Menu);
-    assert_eq!(t.toast(), "Message queued / N0CALL-11");
+    assert_eq!(t.toast(), "Message queued / VE3KPW-9");
     t.app.screen = Screen::Msgs(Msgs { cur: Default::default(), open: false, thread_idx: None });
     msgs::stop_or_resend(&mut t.app, &t.s, true);
-    assert_eq!(t.toast(), "Sending stopped / N0CALL-11");
+    assert_eq!(t.toast(), "Sending stopped / VE3KPW-9");
     assert_eq!(t.s.message(0).unwrap().state, MsgState::Cancelled);
     t.draw();
     t.shows("cancelled");
@@ -202,7 +202,7 @@ fn stop_and_send_again() {
     t.app.set.kiss_port = 0;
     let n = t.s.messages();
     msgs::stop_or_resend(&mut t.app, &t.s, false);
-    assert_eq!(t.toast(), "Message queued / N0CALL-11");
+    assert_eq!(t.toast(), "Message queued / VE3KPW-9");
     assert_eq!(t.s.messages(), n + 1);
     assert_eq!(t.s.message(0).unwrap().state, MsgState::Pending);
 }
@@ -213,7 +213,7 @@ fn stop_and_send_again() {
 fn multitap_keys() {
     let mut t = T::new();
     t.app.set.predictive = false;
-    compose(&mut t, b"N0CALL-11", b"");
+    compose(&mut t, b"VE3KPW-9", b"");
     t.tap(Key::Digit(2)); // a
     t.tap(Key::Hash); // capitals
     t.tap(Key::Digit(3)); // D
@@ -250,7 +250,7 @@ fn multitap_keys() {
 fn multitap_goes_round() {
     let mut t = T::new();
     t.app.set.predictive = false;
-    compose(&mut t, b"N0CALL-11", b"");
+    compose(&mut t, b"VE3KPW-9", b"");
     for _ in 0..5 {
         t.tap(Key::Digit(2)); // a b c 2 a
     }
@@ -267,15 +267,15 @@ fn multitap_goes_round() {
     t.wait(1100);
     let to = |t: &T| t.s.draft().to;
     t.tap(Key::Digit(1));
-    assert_eq!(to(&t).as_bytes(), b"N0CAL-");
+    assert_eq!(to(&t).as_bytes(), b"VE3K-");
     t.tap(Key::Digit(1));
-    assert_eq!(to(&t).as_bytes(), b"N0CAL1");
+    assert_eq!(to(&t).as_bytes(), b"VE3K1");
     t.tap(Key::Digit(1));
-    assert_eq!(to(&t).as_bytes(), b"N0CAL-");
+    assert_eq!(to(&t).as_bytes(), b"VE3K-");
     t.wait(1100);
     t.tap(Key::Digit(0)); // " 0": only the 0, a second tap stays on it
     t.tap(Key::Digit(0));
-    assert_eq!(to(&t).as_bytes(), b"N0CAL-0");
+    assert_eq!(to(&t).as_bytes(), b"VE3K-0");
 }
 
 /// APRS-17.8: V/M in compose sends a beacon (asked of the APRS task); the draft stays.
@@ -283,7 +283,7 @@ fn multitap_goes_round() {
 fn vm_in_compose_is_a_beacon() {
     let mut t = T::new();
     t.app.set_aprs_mode(true);
-    compose(&mut t, b"N0CALL-11", b"Hi");
+    compose(&mut t, b"VE3KPW-9", b"Hi");
     t.tap(Key::VfoMem);
     assert!(t.s.beacon_asked());
     assert_eq!(draft(&t), "Hi");
@@ -294,7 +294,7 @@ fn vm_in_compose_is_a_beacon() {
 #[test]
 fn predictive_case_pick_and_ok() {
     let mut t = T::new();
-    compose(&mut t, b"N0CALL-11", b"");
+    compose(&mut t, b"VE3KPW-9", b"");
     for k in [4, 6, 6, 3] {
         t.tap(Key::Digit(k)); // home / good / gone...
     }
@@ -312,7 +312,7 @@ fn predictive_case_pick_and_ok() {
 #[test]
 fn predictive_no_word_does_not_send() {
     let mut t = T::new();
-    compose(&mut t, b"N0CALL-11", b"Hi ");
+    compose(&mut t, b"VE3KPW-9", b"Hi ");
     for _ in 0..4 {
         t.tap(Key::Digit(9));
     }
@@ -333,7 +333,7 @@ fn predictive_no_word_does_not_send() {
 #[test]
 fn predictive_no_word_other_keys() {
     let mut t = T::new();
-    compose(&mut t, b"N0CALL-11", b"Hi ");
+    compose(&mut t, b"VE3KPW-9", b"Hi ");
     for _ in 0..4 {
         t.tap(Key::Digit(9));
     }
@@ -362,7 +362,7 @@ fn predictive_no_word_other_keys() {
 #[test]
 fn predictive_limit_paths() {
     let mut t = T::new();
-    compose(&mut t, b"N0CALL-11", &[b'x'; 67]);
+    compose(&mut t, b"VE3KPW-9", &[b'x'; 67]);
     t.hold(Key::Digit(7));
     assert_eq!(t.toast(), "67 characters / the APRS limit");
     t.app.toast = None;
@@ -370,7 +370,7 @@ fn predictive_limit_paths() {
     assert_eq!(t.toast(), "67 characters / the APRS limit");
     assert_eq!(draft(&t).len(), 67);
     // a word typed with one place left: its keys beep at the second
-    compose(&mut t, b"N0CALL-11", &[b'x'; 66]);
+    compose(&mut t, b"VE3KPW-9", &[b'x'; 66]);
     t.tap(Key::Digit(4));
     t.app.toast = None;
     t.tap(Key::Digit(6));
@@ -381,7 +381,7 @@ fn predictive_limit_paths() {
 #[test]
 fn send_refusals() {
     let mut t = T::new();
-    compose(&mut t, b"N0CALL-11", b"");
+    compose(&mut t, b"VE3KPW-9", b"");
     t.tap(Key::Menu); // empty: the quick list's first goes in (TEXT-6)
     let mut d = t.s.draft();
     d.text.clear();
@@ -417,7 +417,7 @@ fn service_recipient_stays_multitap() {
 #[test]
 fn hash_cycles_t9_and_multitap() {
     let mut t = T::new();
-    compose(&mut t, b"N0CALL-11", b"");
+    compose(&mut t, b"VE3KPW-9", b"");
     t.shows("Typing: T9");
     for want in ["abc", "ABC", "123", "T9"] {
         t.tap(Key::Hash);
@@ -492,11 +492,11 @@ fn delete_one() {
     t.open(Dest::AprsMessages);
     let n = t.s.messages();
     t.app.inbox = 1;
-    // Grouped list (DEC-22: three POCSAG page rows first, then one row per thread). N0CALL-11's
+    // Grouped list (DEC-22: three POCSAG page rows first, then one row per thread). VE3KPW-9's
     // thread row is row 3; inside it, oldest first, the unread one is second. Hold MENU there,
     // without opening it (opening would read it and take the badge down before the delete).
     t.taps(&[Key::Down; 3]);
-    t.tap(Key::Menu); // open the N0CALL-11 thread
+    t.tap(Key::Menu); // open the VE3KPW-9 thread
     t.tap(Key::Down); // the unread message (the acked one is first, oldest first)
     t.hold(Key::Menu);
     assert!(matches!(t.screen(), Screen::Options(o) if o.of == crate::screens::opts::Of::Msg), "{}", t.name());
@@ -504,34 +504,34 @@ fn delete_one() {
     t.tap(Key::Menu);
     assert_eq!(t.s.messages(), n, "asks first");
     t.tap(Key::Menu);
-    assert_eq!(t.toast(), "Message deleted / N0CALL-11");
+    assert_eq!(t.toast(), "Message deleted / VE3KPW-9");
     assert_eq!(t.s.messages(), n - 1);
     assert_eq!(t.app.inbox, 0, "the badge's unread one");
     // Back on the grouped list (never the stale thread ordinal); its acked message survives.
     assert!(matches!(t.screen(), Screen::Msgs(m) if m.thread_idx.is_none() && !m.open), "{}", t.name());
     let ke9: Vec<_> = (0..t.s.messages())
         .filter_map(|i| t.s.message(i))
-        .filter(|m| m.peer.as_bytes() == b"N0CALL-11")
+        .filter(|m| m.peer.as_bytes() == b"VE3KPW-9")
         .collect();
-    assert_eq!(ke9.len(), 1, "only the acked N0CALL-11 message survives");
+    assert_eq!(ke9.len(), 1, "only the acked VE3KPW-9 message survives");
     // Re-enter from Home so the walk below starts at row 0 (the delete carried the thread-local
-    // cursor onto the grouped list). The last thread row (N0CALL-6, the failed one of ours), open
+    // cursor onto the grouped list). The last thread row (VE3JLH, the failed one of ours), open
     // and deleted: the grouped list again, its thread gone, the other peers still there.
     t.tap(Key::Exit); // grouped list -> Home
     t.open(Dest::AprsMessages);
-    t.taps(&[Key::Down; 5]); // three pages, N0CALL-11, N0CALL-1, then the last row: N0CALL-6
-    t.tap(Key::Menu); // open the N0CALL-6 thread
+    t.taps(&[Key::Down; 5]); // three pages, VE3KPW-9, VA3RTX, then the last row: VE3JLH
+    t.tap(Key::Menu); // open the VE3JLH thread
     t.tap(Key::Menu); // open its only message
     assert_eq!(t.name(), "APRS message");
     t.hold(Key::Menu); // Send again, then Delete message
     t.taps(&[Key::Down, Key::Menu, Key::Menu]);
-    assert_eq!(t.toast(), "Message deleted / N0CALL-6");
+    assert_eq!(t.toast(), "Message deleted / VE3JLH");
     assert_eq!(t.s.messages(), n - 2);
     assert!(matches!(t.screen(), Screen::Msgs(m) if m.thread_idx.is_none() && !m.open), "{}", t.name());
-    assert!((0..t.s.messages()).all(|i| t.s.message(i).is_some_and(|m| m.peer.as_bytes() != b"N0CALL-6")), "N0CALL-6 thread gone");
+    assert!((0..t.s.messages()).all(|i| t.s.message(i).is_some_and(|m| m.peer.as_bytes() != b"VE3JLH")), "VE3JLH thread gone");
     t.draw();
-    t.shows("N0CALL-11");
-    t.shows("N0CALL-1");
+    t.shows("VE3KPW-9");
+    t.shows("VA3RTX");
     t.hides("73, thanks for the QSO");
 }
 
@@ -571,7 +571,7 @@ fn notices_above_the_inbox() {
     t.hold(Key::Menu);
     assert!(matches!(t.screen(), Screen::Options(o) if o.of == crate::screens::opts::Of::Msg), "{}", t.name());
     t.taps(&[Key::Menu, Key::Menu]); // Delete message, asked first
-    assert_eq!(t.toast(), "Message deleted / N0CALL-11");
+    assert_eq!(t.toast(), "Message deleted / VE3KPW-9");
     assert_eq!(t.s.messages(), n - 1);
     assert_eq!(t.s.notices(), 1, "the notice stays");
 }
@@ -580,16 +580,16 @@ fn notices_above_the_inbox() {
 fn multitap_full_recipient_keeps_its_last_character() {
     let mut t = T::new();
     t.app.set.predictive = false;
-    compose(&mut t, b"N0CALL-11", b"");
+    compose(&mut t, b"VE3KPW-9X", b"");
     t.taps(&[Key::Up, Key::Digit(2), Key::Digit(2)]);
-    assert_eq!(t.s.draft().to.as_bytes(), b"N0CALL-11");
+    assert_eq!(t.s.draft().to.as_bytes(), b"VE3KPW-9X");
 }
 
 #[test]
 fn multitap_cycles_until_one_second() {
     let mut t = T::new();
     t.app.set.predictive = false;
-    compose(&mut t, b"N0CALL-11", b"");
+    compose(&mut t, b"VE3KPW-9", b"");
     t.tap(Key::Digit(2));
     t.t += 830; // Each tap takes 150 ms. wait() rounds up to 100 ms steps.
     t.tap(Key::Digit(2));

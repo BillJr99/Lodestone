@@ -49,7 +49,6 @@ pub fn run(scale: u32) {
         let mut fb = FrameBuffer::new();
         let draw = |app: &mut App, fb: &mut FrameBuffer, live: &LiveAll, name: &str| {
             app.render(fb, live, &dev, &store);
-            crate::note_screen(app);
             crate::save(fb, &format!("m2-{name}-{tag}"), scale);
         };
         draw(&mut app, &mut fb, &live, "hits");
@@ -79,7 +78,6 @@ pub fn run(scale: u32) {
             now += 50;
             app.tick(now, &live, &store);
             app.render(&mut fb, &live, &dev, &store);
-            crate::note_screen(&app);
         }
         draw(&mut app, &mut fb, &live, "spectrum");
     }

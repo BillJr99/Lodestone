@@ -32,13 +32,23 @@ The Lodestone companion app (Android) gives the same radios a rich interface: AP
 
 ## Screenshots
 
-Simulator screens (240 by 320 pixels, synthetic data, no real callsigns or locations). Every picture in this manual is a simulator screen, not a photograph. The full set, grouped by topic, is in the [screenshot gallery](docs/lodestone/SCREENSHOTS.md).
+Simulator screens (240 by 320 pixels, synthetic data, no real callsigns or locations) of Lodestone M1. More are in the manual below; the screens of the unchanged base are kept in [docs/lodestone/screenshots/baseline/](docs/lodestone/screenshots/baseline/).
 
-| ![Home, receiving](docs/lodestone/screenshots/sim/home.png) | ![SSTV receiving](docs/lodestone/screenshots/sim/sstv-receiving.png) | ![Band scope](docs/lodestone/screenshots/sim/scope.png) |
+| ![Slot roles on: A large and operating, B tracked and monitored, C scanning](docs/lodestone/screenshots/m1/home-roles-monitor-b.png) | ![Transmitting, with the power dial under the slots](docs/lodestone/screenshots/m1/transmit.png) | ![Green phosphor theme](docs/lodestone/screenshots/m1/home-roles-phosphor.png) |
 | --- | --- | --- |
-| *Home, receiving* | *SSTV receiving* | *Band scope* |
-| ![Home, daylight palette](docs/lodestone/screenshots/sim/home-day.png) | ![HF receive](docs/lodestone/screenshots/sim/hf.png) | ![APRS messages](docs/lodestone/screenshots/sim/aprs-messages.png) |
-| *Home, daylight palette* | *HF receive* | *APRS messages* |
+| *Slot roles on: A operating, B tracked (MON), C scanning* | *Transmitting, with the power dial* | *Green phosphor theme* |
+| ![Amber theme](docs/lodestone/screenshots/m1/home-amber.png) | ![Home with slot roles, daylight palette](docs/lodestone/screenshots/m1/home-roles-day.png) | |
+| *Amber theme* | *Home with slot roles, daylight palette* | |
+
+| ![Home, daylight palette](docs/lodestone/screenshots/m1/home-day.png) | ![Home, night red palette](docs/lodestone/screenshots/m1/home-night.png) | ![Home, cyberpunk palette](docs/lodestone/screenshots/m1/home-cyber.png) |
+| --- | --- | --- |
+| *Home, daylight palette* | *Home, night red palette* | *Home, cyberpunk palette* |
+| ![Home with slot B on a channel](docs/lodestone/screenshots/m1/home-ch.png) | ![Home with a band scope under slot A](docs/lodestone/screenshots/m1/home-scope.png) | ![Band scope](docs/lodestone/screenshots/m1/scope.png) |
+| *Home with slot B on a channel* | *Home with a band scope under slot A* | *Band scope* |
+| ![Tone search](docs/lodestone/screenshots/m1/tone-search.png) | ![APRS messages](docs/lodestone/screenshots/m1/aprs-messages.png) | ![APRS slot in KISS mode](docs/lodestone/screenshots/m1/aprskiss-card-big.png) |
+| *Tone search* | *APRS messages* | *APRS slot in KISS mode* |
+| ![GPS satellites](docs/lodestone/screenshots/m1/gps-satellites.png) | ![Satellite pass](docs/lodestone/screenshots/m1/sat-pass.png) | ![HF receive](docs/lodestone/screenshots/m1/hf.png) |
+| *GPS satellites* | *Satellite pass* | *HF receive* |
 
 ## Contents
 
@@ -157,13 +167,17 @@ On a radio slot, tap **MENU (OK)** to open Quick settings, then hold **MENU (OK)
 
 Open **Decoders > CW practice** (`MENU 0 4 5`) to practice Morse. Hold the **star key** for a straight key. Press **0** to cycle through Straight, Iambic A and Iambic B. In either iambic mode, **SIDE1** or **Left** plays a dit and **SIDE2** or **Right** plays a dah. **A/B/C** swaps the paddles. **Up**, **Down** and the knob set speed from 5 to 45 WPM. Use **1** for CQ, **2** for the configured callsign, and **3** for 73. **#** opens a custom draft, **OK** previews it, and **OK** again plays it locally. All three stored messages and the draft use the same timing. The radio scans the whole keypad twice before accepting a change, at 10 ms per scan when lit or 25 ms when dark. Physical paddle fidelity at the upper speeds still requires measurement.
 
-The simulator draws every palette for every screen; the full set is in the [screenshot gallery](docs/lodestone/SCREENSHOTS.md). Home receiving, in three palettes:
+The screenshots below show a simulated receive sample.
 
-| Theme | Home receiving |
-| --- | --- |
-| Dark | ![Home receiving, Dark](docs/lodestone/screenshots/m1b/m1b-receive-dark.png) |
-| Daylight | ![Home receiving, Daylight](docs/lodestone/screenshots/m1b/m1b-receive-day.png) |
-| Night red | ![Home receiving, Night red](docs/lodestone/screenshots/m1b/m1b-receive-night.png) |
+| Theme | Home receiving | Receive meter | Favourites | Receive tab |
+| --- | --- | --- | --- | --- |
+| Dark | ![Home receiving, Dark](docs/lodestone/screenshots/m1b/m1b-receive-dark.png) | ![Receive meter, Dark](docs/lodestone/screenshots/m1b/m1b-meter-dark.png) | ![Favourites, Dark](docs/lodestone/screenshots/m1b/m1b-favourites-dark.png) | ![Receive tab, Dark](docs/lodestone/screenshots/m1b/m1b-receive-tab-dark.png) |
+| Daylight | ![Home receiving, Daylight](docs/lodestone/screenshots/m1b/m1b-receive-day.png) | ![Receive meter, Daylight](docs/lodestone/screenshots/m1b/m1b-meter-day.png) | ![Favourites, Daylight](docs/lodestone/screenshots/m1b/m1b-favourites-day.png) | ![Receive tab, Daylight](docs/lodestone/screenshots/m1b/m1b-receive-tab-day.png) |
+| Night red | ![Home receiving, Night red](docs/lodestone/screenshots/m1b/m1b-receive-night.png) | ![Receive meter, Night red](docs/lodestone/screenshots/m1b/m1b-meter-night.png) | ![Favourites, Night red](docs/lodestone/screenshots/m1b/m1b-favourites-night.png) | ![Receive tab, Night red](docs/lodestone/screenshots/m1b/m1b-receive-tab-night.png) |
+| Cyberpunk | ![Home receiving, Cyberpunk](docs/lodestone/screenshots/m1b/m1b-receive-cyber.png) | ![Receive meter, Cyberpunk](docs/lodestone/screenshots/m1b/m1b-meter-cyber.png) | ![Favourites, Cyberpunk](docs/lodestone/screenshots/m1b/m1b-favourites-cyber.png) | ![Receive tab, Cyberpunk](docs/lodestone/screenshots/m1b/m1b-receive-tab-cyber.png) |
+| Green phosphor | ![Home receiving, Green phosphor](docs/lodestone/screenshots/m1b/m1b-receive-phosphor.png) | ![Receive meter, Green phosphor](docs/lodestone/screenshots/m1b/m1b-meter-phosphor.png) | ![Favourites, Green phosphor](docs/lodestone/screenshots/m1b/m1b-favourites-phosphor.png) | ![Receive tab, Green phosphor](docs/lodestone/screenshots/m1b/m1b-receive-tab-phosphor.png) |
+| Amber | ![Home receiving, Amber](docs/lodestone/screenshots/m1b/m1b-receive-amber.png) | ![Receive meter, Amber](docs/lodestone/screenshots/m1b/m1b-meter-amber.png) | ![Favourites, Amber](docs/lodestone/screenshots/m1b/m1b-favourites-amber.png) | ![Receive tab, Amber](docs/lodestone/screenshots/m1b/m1b-receive-tab-amber.png) |
+| Oldtimer | ![Home receiving, Oldtimer](docs/lodestone/screenshots/m1b/m1b-receive-oldtimer.png) | ![Receive meter, Oldtimer](docs/lodestone/screenshots/m1b/m1b-meter-oldtimer.png) | ![Favourites, Oldtimer](docs/lodestone/screenshots/m1b/m1b-favourites-oldtimer.png) | ![Receive tab, Oldtimer](docs/lodestone/screenshots/m1b/m1b-receive-tab-oldtimer.png) |
 
 ## Menus and the quick menu
 

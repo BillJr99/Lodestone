@@ -225,12 +225,12 @@ fn full_log_inbox() {
     let r = Radio::with(Stored::Sample);
     {
         let s = r.sim.store();
-        let e = ferrite_app::data::Event { src: ferrite_app::data::Src::Aprs, ago_s: 60, freq: 14_439_000, slot: 2, unread: false, id: 0, x: 0, y: 0, pos: None, name: ferrite_ui::text::Buf::from(&b"N0CALL-13"[..]), text: ferrite_ui::text::Buf::from(&b"!4500.00N/07500.00W>"[..]) };
+        let e = ferrite_app::data::Event { src: ferrite_app::data::Src::Aprs, ago_s: 60, freq: 14_439_000, slot: 2, unread: false, id: 0, x: 0, y: 0, pos: None, name: ferrite_ui::text::Buf::from(&b"VE3ABC-9"[..]), text: ferrite_ui::text::Buf::from(&b"!4500.00N/07500.00W>"[..]) };
         for _ in 0..1100 {
             assert!(s.log(&e));
         }
         for i in 0..17 {
-            s.message_in(i % 2 == 0, b"N0CALL-13", format!("message {i}").as_bytes(), 600);
+            s.message_in(i % 2 == 0, b"VE3ABC-9", format!("message {i}").as_bytes(), 600);
         }
     }
     let img = r.sim.flash_image();

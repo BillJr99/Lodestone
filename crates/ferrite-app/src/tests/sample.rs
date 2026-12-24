@@ -61,7 +61,7 @@ fn a_sent_message_comes_first() {
     let s = Sample::new();
     let n = s.messages();
     assert!(!s.request(Op::Send), "no draft: nothing to send");
-    assert!(s.request(Op::Draft(Draft { to: Buf::from(&b"N0CALL-1"[..]), text: Buf::from(&b"hello"[..]) })));
+    assert!(s.request(Op::Draft(Draft { to: Buf::from(&b"VA3RTX"[..]), text: Buf::from(&b"hello"[..]) })));
     assert!(s.request(Op::Send));
     assert_eq!(s.messages(), n + 1);
     assert_eq!(s.draft().to.as_bytes(), b"", "the draft is sent and emptied");

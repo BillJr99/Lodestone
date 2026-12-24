@@ -721,10 +721,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         rstRcvd = "59",
         name = if (call == "N0CALL") "Net control" else null,
         comment = if (call == "N0CALL") "Weekly check-in" else null,
-        stationLat = 38.0,
-        stationLon = -123.0,
-        ownLat = 38.0001,
-        ownLon = -123.0001,
+        stationLat = 40.1234,
+        stationLon = -75.4321,
+        ownLat = 39.9526,
+        ownLon = -75.1652,
     )
 
     /** The one place a demo contact store is built: seeded before anything can read it, in memory only. */
@@ -1437,8 +1437,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
 fun demoSstv() = SstvUi(
     gallery = listOf(
-        SstvItem(1, "N0CALL-9", SstvMode.Robot36, 1, "N0CALL-9", 420, 1), SstvItem(2, "Net check-in", SstvMode.MartinM1, 2, "N0CALL-1", 3_600, 2),
-        SstvItem(3, "Summit view", SstvMode.PD90, 3, "N0CALL-2", 86_400, 3), SstvItem(4, "My test card", SstvMode.Robot36, null, null, 7_200, 4),
+        SstvItem(1, "W3ABC-9", SstvMode.Robot36, 1, "W3ABC-9", 420, 1), SstvItem(2, "Net check-in", SstvMode.MartinM1, 2, "K3DEF", 3_600, 2),
+        SstvItem(3, "Summit view", SstvMode.PD90, 3, "KB3HT-7", 86_400, 3), SstvItem(4, "My test card", SstvMode.Robot36, null, null, 7_200, 4),
     ),
     available = true,
 )

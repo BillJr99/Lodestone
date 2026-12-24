@@ -26,7 +26,7 @@ impl M {
         let mut m = M { app, s: Sample::new(), t: 1000, live: LiveAll::default(), fb: FrameBuffer::new() };
         m.wait(100);
         m.s.add_notice(Notice {
-            from: ferrite_ui::text::Buf::from(b"N0CALL-11"),
+            from: ferrite_ui::text::Buf::from(b"VE3KPW-9"),
             to: ferrite_ui::text::Buf::from(b"CQ"),
             text: ferrite_ui::text::Buf::from(b"Net at 8"),
             ago_s: 30,
@@ -99,7 +99,7 @@ fn a_deleted_thread_message_is_not_the_notice_page() {
     let mut m = M::new();
     m.step(M::msgs(Cursor { sel: 0, top: 0 }, true, None));
     let notice_page = m.app.drawn.hash[crate::screens::shared::R_PAGE];
-    // The one-message thread (N0CALL-6), and its flat message index.
+    // The one-message thread (VE3JLH), and its flat message index.
     let mut stack = [crate::screens::msgs::ThreadSummary {
         peer: Default::default(),
         newest: 0,

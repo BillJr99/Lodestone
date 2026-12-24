@@ -847,39 +847,39 @@ class MockRadio(
 
         fun demoState() = RadioState(
             activeSlot = 0, flags = 0, batteryPercent = 78, batteryMv = 7620, gps = 2, satellites = 9,
-            latitude = 38.0, longitude = -123.0,
+            latitude = 40.1234, longitude = -75.4321,
             slots = listOf(
-                SlotState(flags = 1 or 4 or 16, channel = 11, zone = 0, freq10Hz = 14_652_000, mode = 0, power = 2, signalDbm = -79, name = "N0CALL-1"),
+                SlotState(flags = 1 or 4 or 16, channel = 11, zone = 0, freq10Hz = 14_652_000, mode = 0, power = 2, signalDbm = -79, name = "W3XYZ RPT"),
                 SlotState(flags = 1, channel = 24, zone = 0, freq10Hz = 14_695_000, mode = 1, power = 1, signalDbm = null, name = "SIMPLEX 2"),
                 SlotState(flags = 16, channel = 0xFFFF, zone = 0xFFFF, freq10Hz = 14_439_000, mode = 0, power = 2, signalDbm = null, name = ""),
             ),
         )
 
         fun demoChannels() = listOf(
-            Channel(0, 0, 14_652_000, "N0CALL-1"), Channel(1, 0, 14_694_000, "SIMPLEX 1"), Channel(2, 0, 14_695_000, "SIMPLEX 2"),
-            Channel(3, 0, 14_639_000, "APRS LOCAL"), Channel(4, 0, 14_775_000, "NORTH RPT"), Channel(5, 1, 44_325_000, "70CM CALL"),
+            Channel(0, 0, 14_652_000, "W3XYZ RPT"), Channel(1, 0, 14_694_000, "SIMPLEX 1"), Channel(2, 0, 14_695_000, "SIMPLEX 2"),
+            Channel(3, 0, 14_639_000, "APRS LOCAL"), Channel(4, 0, 14_775_000, "COUNTY RPT"), Channel(5, 1, 44_325_000, "70CM CALL"),
             Channel(6, 1, 44_700_000, "ARES 70"), Channel(7, 1, 46_220_000, "SAT DOWN"), Channel(8, 2, 16_270_000, "WX 1"), Channel(9, 2, 16_255_000, "WX 3"),
         )
 
         fun demoStations() = listOf(
-            Station("N0CALL-1", "Car", 120, 14, 38.0100, -123.0100, "WIDE1-1", "Mobile, monitoring 146.52"),
-            Station("N0CALL-2", "Home", 600, 6, 38.0000, -123.0000, "direct", "Home station"),
-            Station("N0CALL-3", "Digi", 45, 41, 38.0200, -122.9900, "direct", "North hill digipeater"),
-            Station("N0CALL-4", "WX", 300, 22, 37.9900, -123.0100, "WIDE2-1", "Weather 54F 61%"),
-            Station("N0CALL-5", "HT", 1_800, 3, 38.0300, -123.0200, "WIDE1-1", "On foot"),
-            Station("N0CALL-6", "Truck", 3_600, 2, null, null, "direct", "No position"),
+            Station("W3ABC-9", "Car", 120, 14, 40.2101, -75.3702, "WIDE1-1", "Mobile, monitoring 146.52"),
+            Station("K3DEF", "Home", 600, 6, 40.0452, -75.6003, "direct", "Home station"),
+            Station("W3DIG-1", "Digi", 45, 41, 40.1500, -75.2500, "direct", "Hill digipeater"),
+            Station("N3WX", "WX", 300, 22, 40.3200, -75.5100, "WIDE2-1", "Weather 54F 61%"),
+            Station("KB3HT-7", "HT", 1_800, 3, 40.0900, -75.4800, "WIDE1-1", "On foot"),
+            Station("N3GHI-1", "Truck", 3_600, 2, null, null, "direct", "No position"),
         )
 
         fun demoWaypoints() = listOf(
-            GpsWaypoint(0, "North hill", 38.0100, -123.0100, 0),
-            GpsWaypoint(1, "Far east", 37.9900, -122.9900, 1),
+            GpsWaypoint(0, "Home", 40.1234, -75.4321, 0),
+            GpsWaypoint(1, "Hill", 40.1500, -75.4500, 1),
         )
 
         fun demoMessages() = listOf(
-            AprsMessage(true, MessageState.Unread, 0, 140, "N0CALL-1", "Net starts at 8 on the repeater"),
-            AprsMessage(false, MessageState.Acked, 1, 900, "N0CALL-1", "QSL, I will be there"),
-            AprsMessage(true, MessageState.Read, 0, 4_000, "N0CALL-2", "Thanks for the contact today"),
-            AprsMessage(false, MessageState.Failed, 4, 9_000, "N0CALL-3", "Are you on the summit?"),
+            AprsMessage(true, MessageState.Unread, 0, 140, "W3ABC-9", "Net starts at 8 on the repeater"),
+            AprsMessage(false, MessageState.Acked, 1, 900, "W3ABC-9", "QSL, I will be there"),
+            AprsMessage(true, MessageState.Read, 0, 4_000, "K3DEF", "Thanks for the contact today"),
+            AprsMessage(false, MessageState.Failed, 4, 9_000, "N3GHI-1", "Are you on the summit?"),
         )
     }
 }

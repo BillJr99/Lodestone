@@ -269,7 +269,7 @@ fn contacts_edges() {
     };
     assert_eq!(pc.write_many(what::CONTACT, &[(0, rec(b"VE9ZZZ", b"", 1))]).0, Status::NotFound as u8);
     let v = pc.st.data().version();
-    assert_eq!(pc.write_many(what::CONTACT, &[(0, rec(b"N0CALL-1", b"Ron", 0))]).0, 0);
+    assert_eq!(pc.write_many(what::CONTACT, &[(0, rec(b"VA3RTX", b"Ron", 0))]).0, 0);
     assert_eq!(pc.st.data().version(), v, "the same contact: nothing written");
     assert_eq!(pc.write_many(what::CONTACT, &[(0, std::vec![b'V'; 5])]).0, Status::BadArg as u8);
 }

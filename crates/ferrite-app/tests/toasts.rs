@@ -191,7 +191,7 @@ fn every_toast_fits_one_line() {
 /// The measuring itself: the sample toast fits, a long one doesn't, and the envelope costs room.
 #[test]
 fn toast_measure() {
-    assert!(toast_fits(b"N0CALL-11", b"On my way", true));
+    assert!(toast_fits(b"VE3KPW-9", b"On my way", true));
     assert!(!toast_fits(b"Channel-only mode", b"hold # to leave it, then PIN", false));
     let long = b"Squelch level 9 now set";
     assert!(toast_fits(long, b"", false) || !toast_fits(long, b"", true));
