@@ -47,10 +47,10 @@ A JSON object, UTF-8, two-space indent and a trailing newline:
 | `txHz` | Transmit frequency in whole hertz, or `null` for receive only. |
 | `mode` | One of `FM`, `NFM`, `AM`, `WFM`, `USB`, `LSB`, `CW`, `DMR`, `P25`, `NXDN48`, `NXDN96`, `YSF`, `M17`, `DSTAR`. |
 | `rxTone`, `txTone` | `null`, or `{"type":"ctcss","tenthsHz":1230}`, or `{"type":"dcs","code":"047","inverted":false}`. The DCS code is three octal digits kept as text so a leading zero survives. |
-| `power` | `radio`, `low`, `mid` or `high`. |
+| `power` | `radio`, `low`, `mid` or `high`. A CHIRP CSV row with another value, such as `5.0W`, reads as `radio` with the text kept in `extra.chirpPower`, because which level it means depends on the radio; it is written back while the power stays `radio`. No value reads as `radio`. |
 | `scan` | `true` or `false`: the channel is in the scan. |
 | `squelch` | A whole number. |
-| `digital` | `null`, or `{colorCode, slot, talkGroup, group}` for a digital mode. |
+| `digital` | `null`, or `{colorCode, slot, talkGroup, group}` for a digital mode. Its contents are the radio's own and are **not checked**: each radio fills it differently and `check` only requires the object shape it is given, so treat these fields as carried through untouched. |
 | `extra` | Kept exactly as read. Each radio's own fields go here and are never rewritten. |
 
 ## Limits
@@ -75,7 +75,7 @@ same list without throwing.
 Nothing is rounded, shortened or dropped silently. A frequency from CHIRP's `"146.520000"` is read with whole
 numbers, so it is exactly 146520000 and never 146519999.9999.
 
-<longcat_arg_value>## CHIRP CSV
+## CHIRP CSV
 
 `fromChirpCsv(text)` and `toChirpCsv(file)` read and write CHIRP's columns, as CHIRP defines them:
 
@@ -87,9 +87,9 @@ numbers, so it is exactly 146520000 and never 146519999.9999.
   `rToneFreq` is the tone to send and `cToneFreq` the tone to squelch on, in tenths of Hz as a decimal (`123.0` is
   1230). A one-sided tone is always a `Cross` row: `Tone->` to send it, `->Tone` to receive it, so nothing reads a
   receive-only channel back as one that transmits. A `TSQL` row carries its tone in `cToneFreq`, and the writer puts
-  that same tone in both columns rather than leaving CHIRP's `88.5` placeholder behind. When reading, CHIRP's `88.5`
-  in a column the row does not use is ignored: a `TSQL` row whose `cToneFreq` is `88.5` while `rToneFreq` is another
-  value has no tone of its own.
+  that same tone in both columns rather than leaving CHIRP's `88.5` behind. A `TSQL` row's `cToneFreq` is the tone
+  **both ways** and `rToneFreq` is ignored, so `88.5` there is a real CTCSS frequency; an empty `cToneFreq` is
+  refused.
 - `DtcsCode` is the three octal digits and `RxDtcsCode` the receive code for a `Cross` row. `DtcsPolarity` is two
   letters, the transmit first: `N` normal, `R` reversed. `CrossMode` is `Tone->Tone`, `Tone->`, `->Tone`, `DTCS->`,
   `->DTCS`, `Tone->DTCS`, `DTCS->Tone` or `DTCS->DTCS`, the left side the transmit and the right the receive.

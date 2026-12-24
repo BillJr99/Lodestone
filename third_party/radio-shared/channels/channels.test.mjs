@@ -4,6 +4,9 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname as _dn } from "node:path";
 import {
   parse,
   serialize,
@@ -319,14 +322,15 @@ test("a frequency string becomes whole hertz, not a float", () => {
 });
 
 test("the fixture file reads and checks", async () => {
-  const { readFileSync } = await import("node:fs");
   const csv = readFileSync(new URL("./fixtures/chirp.csv", import.meta.url), "utf8");
   const f = fromChirpCsv(csv);
   assert.equal(f.channels.length, 5);
   assert.equal(check(f, { ...GALENA, modes: null }).length, 0);
   assert.equal(f.channels[0].txHz, 146_340_000, "-: the receive minus the offset");
-  assert.equal(f.channels[1].txTone, null, "a TSQL row with CHIRP's 88.5 default and no tone of its own");
-  assert.equal(f.channels[1].rxTone, null);
+  // The fixture's TSQL row carries its own tone (77.0 in both columns): a row whose cToneFreq is CHIRP's 88.5
+  // placeholder is refused now, since reading it as "no tone" dropped a value silently.
+  assert.deepEqual(f.channels[1].txTone, { type: "ctcss", tenthsHz: 770 });
+  assert.deepEqual(f.channels[1].rxTone, { type: "ctcss", tenthsHz: 770 });
   assert.deepEqual(f.channels[2].txTone, { type: "dcs", code: "047", inverted: false });
   assert.deepEqual(f.channels[2].rxTone, { type: "dcs", code: "047", inverted: true }, "NR inverts the receive");
   assert.equal(f.channels[3].txHz, null, "Duplex off is receive only");
@@ -404,4 +408,105 @@ test("every pair of (none, CTCSS, DCS) on tx and rx round-trips to itself, and a
       assert.equal(r.txHz, txHz, "a receive-only channel stays receive-only");
     }
   }
+});
+
+// ---- reviewed lows (review-pi) ----
+
+test("a TSQL row uses cToneFreq both ways and ignores rToneFreq", () => {
+  // claude's check for 8bc49c0 replaced the earlier reading of this case: in CHIRP a TSQL row's cToneFreq IS the
+  // tone, both ways, so 88.5 is a real CTCSS frequency rather than an empty column.
+  const csv = CSV([row({ Name: "Placeholder", Tone: "TSQL", rToneFreq: "77.0", cToneFreq: "88.5" })]);
+  const f = fromChirpCsv(csv);
+  assert.deepEqual(f.channels[0].rxTone, { type: "ctcss", tenthsHz: 885 });
+  assert.deepEqual(f.channels[0].txTone, { type: "ctcss", tenthsHz: 885 });
+});
+
+test("a TSQL row with an empty cToneFreq is refused", () => {
+  const csv = CSV([row({ Name: "No Tone", Tone: "TSQL", cToneFreq: "" })]);
+  assert.throws(() => fromChirpCsv(csv), /cToneFreq/);
+});
+
+test("L3 the digital shape agrees between FORMAT.md and check()", () => {
+  const doc = readFileSync(new URL("./FORMAT.md", import.meta.url), "utf8");
+  assert.match(doc, /unchecked|not checked|as the radio writes it/i,
+               "FORMAT.md must say the digital block's contents are the radio's own and unchecked");
+});
+
+test("L2 shared-tests.sh searches more than one directory level", () => {
+  const sh = readFileSync(new URL("../../tools/ci/shared-tests.sh", import.meta.url), "utf8");
+  assert.match(sh, /shopt -s globstar|find /,
+               "**/*.test.mjs needs globstar, or a test nested deeper is never run");
+});
+
+test("L4 the browser page test runs in CI rather than being skipped silently", () => {
+  const yml = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
+  assert.match(yml, /channels\.page\.test\.mjs/,
+               "the page's wiring test must be part of GitHub Actions");
+  assert.doesNotMatch(yml, /channel page skipped/,
+                      "CI must not carry the gate's local skip line as its route");
+});
+
+// ---- claude check for 8bc49c0 ----
+
+test("H1 a TSQL row whose cToneFreq is CHIRP's 88.5 placeholder means that tone both ways", () => {
+  // In CHIRP a TSQL row uses cToneFreq both ways and ignores rToneFreq, so 88.5 there is the row's own tone.
+  const csv = CSV([row({ Name: "Placeholder", Tone: "TSQL", rToneFreq: "77.0", cToneFreq: "88.5" })]);
+  const f = fromChirpCsv(csv);
+  assert.deepEqual(f.channels[0].rxTone, { type: "ctcss", tenthsHz: 885 });
+  assert.deepEqual(f.channels[0].txTone, { type: "ctcss", tenthsHz: 885 });
+});
+
+test("H2 every mode in MODES round-trips to CHIRP and back", () => {
+  for (const mode of MODES) {
+    const c = CH({ mode });
+    const back = fromChirpCsv(toChirpCsv(file([c]))).channels[0];
+    assert.equal(back.mode, mode, `${mode} must come back as itself`);
+  }
+});
+
+test("M3 a Power in watts is kept, never guessed into a level", () => {
+  const file = fromChirpCsv(CSV([row({ Name: "Watts", Power: "5.0W" })]));
+  assert.equal(file.channels[0].power, "radio");
+  assert.deepEqual(file.channels[0].extra, { chirpPower: "5.0W" });
+  assert.deepEqual(fromChirpCsv(toChirpCsv(file)).channels[0].extra, { chirpPower: "5.0W" }, "the text goes out and back");
+  file.channels[0].power = "low";
+  assert.equal(fromChirpCsv(toChirpCsv(file)).channels[0].power, "low", "a level chosen later wins");
+});
+
+test("M3 an empty Power reads as the radio's own", () => {
+  const c = fromChirpCsv(CSV([row({ Name: "Empty", Power: "" })])).channels[0];
+  assert.equal(c.power, "radio");
+  assert.equal(c.extra, null);
+});
+
+test("H4 the page's module uses the shared format name and re-exports the shared rules", async () => {
+  const mod = await import("../../tools/galena/channels.mjs");
+  for (const name of ["checkChannels", "parseChannels", "serializeChannels"]) {
+    assert.equal(typeof mod[name], "function", `${name} is re-exported from shared`);
+  }
+  const json = serialize(file([CH()]));
+  // one format name: the page reads what the shared writer writes, and the shared reader reads what the page writes
+  const shared = parse(json);
+  assert.equal(shared.format, "radio-channels");
+  assert.deepEqual(mod.parseChannels(json), shared, "the page parses the shared writer's output");
+  // and a CHIRP import goes through the same rules the shared module uses
+  const chirp = fromChirpCsv(toChirpCsv(file([CH({ mode: "NXDN96" })])));
+  assert.doesNotThrow(() => mod.checkChannels(chirp), "the page accepts a file the shared importer produced");
+});
+
+test("L5 the page gives a clear message for a null file or one with no channels", async () => {
+  const mod = await import("../../tools/galena/channels.mjs");
+  assert.throws(() => mod.parseChannels("null"), /channels|channel file/,
+                "JSON null must be explained, not opened as an empty page");
+  assert.throws(() => mod.parseChannels(JSON.stringify({ format: "radio-channels", version: 1 })),
+                /channels|channel file/,
+                "a file with no channels list must say so");
+});
+
+test("L6 the gate runs the browser step only when CHANNELS_CI_IMAGE is set", () => {
+  const gate = readFileSync(new URL("../../tools/ci/gate.sh", import.meta.url), "utf8");
+  assert.match(gate, /runs in Actions/,
+               "a host with no image should say the test runs in Actions rather than naming an unpullable default");
+  assert.doesNotMatch(gate, /CHANNELS_CI_IMAGE:-mcr/,
+                      "the image must be opt-in, since Actions is where the page test runs");
 });

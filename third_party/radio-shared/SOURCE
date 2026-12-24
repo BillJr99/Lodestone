@@ -1,5 +1,5 @@
-Galena shared/channels plus shared/LICENSE, exact copy of commit 255d457
-(galena-shared-channels branch): https://github.com/BillJr99/Galena
+Galena shared/channels plus shared/LICENSE, exact copy of commit 39bcd9a
+(galena main, PR 16 merged): https://github.com/BillJr99/Galena
 Copied: channels/FORMAT.md channels/channels.mjs channels/channels.test.mjs
 channels/fixtures/chirp.csv LICENSE
 Only MIT files under Galena shared/ are copied; nothing else from Galena.
