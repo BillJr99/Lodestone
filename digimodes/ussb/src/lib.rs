@@ -13,6 +13,7 @@
 
 #![no_std]
 
+pub mod cost;
 pub mod df;
 pub mod dsp;
 
