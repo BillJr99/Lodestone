@@ -340,6 +340,24 @@ class RttyDecoderTest {
         assertTrue(out.all { it.confidence > 0 })
     }
 
+    @Test fun theBitClockIgnoresWeakToneChangesSoAQuietStartBitStillFrames() {
+        // Every zero crossing used to reset the bit clock, so a quiet start bit could restart the
+        // sample point mid-character and lose bits. A real character must decode at any level.
+        for (dbfs in intArrayOf(-10, -35, -60)) {
+            val amplitude = 32767.0 * 10.0.pow(dbfs / 20.0)
+            val text = decode(line("CQ CQ", amplitude))
+            assertTrue("$dbfs dBFS gave '$text'", text.contains("CQ CQ"))
+        }
+    }
+
+    @Test fun theBitClockToleratesANoiseSpikeInsideTheLine() {
+        // A single loud spike must not move the sampling point. The signal stays full scale; the
+        // spike is additive inside the middle of the line.
+        val random = Random(7)
+        val samples = line("RYRYRY TEST", 20_000.0, noise = 6_000.0, random = random)
+        assertTrue("spiky line decoded '${decode(samples)}'", decode(samples).contains("RYRYRY TEST"))
+    }
+
     @Test fun noiseAtTheSignalLevelDecodesNothing() {
         // Noise as loud as the signal is not a usable line any more; framing on it only produces
         // garbage characters, so the gate closes instead of guessing.
