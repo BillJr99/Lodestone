@@ -96,7 +96,7 @@ pub fn ptt(app: &mut App, slot: u8) {
     if slot == crate::aprs::APRS_SLOT && app.ariss_active() {
         // The ARISS profile owns C for listening: voice there is refused outright, never queued behind it.
         app.beep_refused();
-        return app.show_toast(crate::text::load(txt!("Not sent")).as_bytes(), crate::text::load(txt!("ARISS listening on C")).as_bytes(), false);
+        return app.show_toast(crate::text::load(txtr!("Not sent").read()).as_bytes(), crate::text::load(txtr!("ARISS listening on C").read()).as_bytes(), false);
     }
     if app.radio.mode != super::activity::Mode::Xb {
         app.go_home();
@@ -209,17 +209,17 @@ pub fn refuse(app: &mut App, slot: u8, why: Refusal) {
 pub fn auto_tx(app: &mut App, slot: u8, what: &[u8]) -> bool {
     let f = tx_freq(app, slot);
     let why: crate::text::Text = if app.managed_tuned(slot) {
-        crate::text::load(txt!("managed repeater"))
+        crate::text::load(txtr!("managed repeater").read())
     } else if txplan::emergency(f) {
-        crate::text::load(txt!("emergency frequency"))
+        crate::text::load(txtr!("emergency frequency").read())
     } else if app.set.callsign.as_bytes().is_empty() {
-        crate::text::load(txt!("no callsign set"))
+        crate::text::load(txtr!("no callsign set").read())
     } else if app.set.callsign.as_bytes().split(|&c| c == b'-').next().map_or(0, <[u8]>::len) > AX25_CALL && what != b"KISS" && what != b"SSTV" {
         // SETUP-13: AX.25 carries 6; KISS frames carry the client's own addresses; SSTV draws it, any length. An
         // SSID typed into the callsign isn't counted: 0 5 5 1's replaces it (APRS-30).
-        crate::text::load(txt!("callsign over 6"))
+        crate::text::load(txtr!("callsign over 6").read())
     } else if let Some(r) = refusal(app, slot) {
-        crate::text::load(short(r))
+        short_resident(r)
     } else {
         return true;
     };
@@ -250,7 +250,7 @@ pub fn full_digi_rf_allowed(app: &App) -> bool {
 /// A checked slot-C lease; the Radio task independently owns permit and deadline enforcement.
 pub fn full_digi_key(app: &mut App, id: u16, power: u8, now: u32) -> bool {
     let slot = crate::aprs::APRS_SLOT;
-    if !full_digi_rf_allowed(app) || app.tx_busy() || !auto_tx(app, slot, crate::text::load(txt!("Digipeat")).as_bytes()) {
+    if !full_digi_rf_allowed(app) || app.tx_busy() || !auto_tx(app, slot, b"Digipeat") {
         return false;
     }
     let region = txplan::Region::ALL.iter().position(|&r| r == app.set.tx_region()).unwrap_or(0) as u8;
@@ -268,18 +268,18 @@ pub fn data_key(app: &mut App, slot: u8, power: u8, what: &[u8]) -> bool {
     // never on C's own channel given back meanwhile (refused quietly: the frame was dropped as it was let go).
     // TX-51 (HF-6, SCOPE-13, SAT-14): none while HF mode, the scope, the counter, tone search or the satellite
     // screen runs (refused quietly: the APRS task holds its frames until the mode ends).
-    if slot == crate::aprs::APRS_SLOT && (!app.aprs_c() || app.ariss_active() != (what == crate::text::load(txt!("ARISS position")).as_bytes()))
+    if slot == crate::aprs::APRS_SLOT && (!app.aprs_c() || app.ariss_active() != (what == b"ARISS position"))
         || app.auto_tx_paused() {
         return false;
     }
     // PIN-11 (ferrite#604): nothing is sent while the power-on PIN is up, KISS frames included: they wait in
     // the APRS task's queue (the task holds its KISS branch too) and the refusal's toast says why.
     if app.pin_locked() {
-        not_sent(app, what, crate::text::load(txt!("PIN locked")).as_bytes());
+        not_sent(app, what, crate::text::load(txtr!("PIN locked").read()).as_bytes());
         return false;
     }
     if app.cat_port() != crate::cat::CatPort::Off {
-        not_sent(app, what, crate::text::load(txt!("CAT active")).as_bytes());
+        not_sent(app, what, crate::text::load(txtr!("CAT active").read()).as_bytes());
         return false;
     }
     if app.remote_tx_refused() || !auto_tx(app, slot, what) {
@@ -296,10 +296,10 @@ pub fn data_key(app: &mut App, slot: u8, power: u8, what: &[u8]) -> bool {
 /// (TX-35), then the plan and the data key-up at `power`. Unkey with [`data_unkey`].
 pub fn sstv_key(app: &mut App, slot: u8, power: u8) -> bool {
     if app.cat_port() != crate::cat::CatPort::Off {
-        not_sent(app, crate::text::load(txt!("SSTV")).as_bytes(), crate::text::load(txt!("CAT active")).as_bytes());
+        not_sent(app, b"SSTV", crate::text::load(txtr!("CAT active").read()).as_bytes());
         return false;
     }
-    if app.tx_busy() || app.remote_tx_refused() || !auto_tx(app, slot, crate::text::load(txt!("SSTV")).as_bytes()) {
+    if app.tx_busy() || app.remote_tx_refused() || !auto_tx(app, slot, b"SSTV") {
         return false;
     }
     data_begin(app); // TX-24.1: the broadcast stops first
@@ -322,13 +322,13 @@ pub fn not_sent(app: &mut App, what: &[u8], why: &[u8]) {
         match i {
             0 => {
                 h.push(what);
-                h.push(crate::text::load(txt!(" not sent:")).as_bytes());
+                h.push(crate::text::load(txtr!(" not sent:").read()).as_bytes());
             }
             1 => {
                 h.push(what);
-                h.push(crate::text::load(txt!(":")).as_bytes());
+                h.push(crate::text::load(txtr!(":").read()).as_bytes());
             }
-            _ => h.push(crate::text::load(txt!("Not sent:")).as_bytes()),
+            _ => h.push(crate::text::load(txtr!("Not sent:").read()).as_bytes()),
         }
         if h.as_bytes().len() <= 20 && w::toast_fits(h.as_bytes(), why, false) {
             break;
@@ -381,6 +381,33 @@ pub fn short(r: Refusal) -> crate::text::Txt {
         Refusal::Broadcast => txt!("broadcast playing"),
         Refusal::Cable => txt!("cable connected"),
     }
+}
+
+/// M1: [`short`]'s texts as resident flash text, for the automatic-transmission and PTT-refusal toasts that
+/// must read under flash pressure (DEGRADED shows pack short texts empty). Same arms, same order as [`short`].
+pub fn short_resident(r: Refusal) -> crate::text::Text {
+    crate::text::load(match r {
+        Refusal::OutOfBand => txtr!("outside the band plan").read(),
+        Refusal::NotCalibrated => txtr!("not calibrated there").read(),
+        Refusal::RxOnlyChannel => txtr!("receive-only channel").read(),
+        Refusal::Busy => txtr!("channel busy").read(),
+        Refusal::Battery => txtr!("battery low").read(),
+        Refusal::Locked => txtr!("transmit locked").read(),
+        Refusal::InProgress => txtr!("already transmitting").read(),
+        Refusal::NoCallsign => txtr!("no callsign set").read(),
+        Refusal::RxOnlyBuild => txtr!("receive-only build").read(),
+        Refusal::ReceiveOnlyHere => txtr!("receive only here").read(),
+        Refusal::Crossband => txtr!("repeater running").read(),
+        Refusal::RelayMismatch => txtr!("TX needs the HF relay").read(),
+        Refusal::AmRxOnly => txtr!("AM is receive only").read(),
+        Refusal::WfmRxOnly => txtr!("WFM is broadcast: RX only").read(),
+        Refusal::Emergency => txtr!("emergency: PTT twice").read(),
+        Refusal::ReleasePtt => txtr!("release PTT first").read(),
+        Refusal::PttAtBoot => txtr!("PTT held at power-on").read(),
+        Refusal::Hot => txtr!("transmitter cooling").read(),
+        Refusal::Broadcast => txtr!("broadcast playing").read(),
+        Refusal::Cable => txtr!("cable connected").read(),
+    })
 }
 
 /// The screen and menu path that fix a refusal (TX-20), if one does. The path and the name stay resident:
