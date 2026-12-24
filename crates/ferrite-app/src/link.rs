@@ -1684,7 +1684,11 @@ impl Source for Rd<'_> {
                 self.n += out.len();
                 true
             }
-            None => false,
+            // past the end for good: a record cut between two fields never reads as a whole one
+            None => {
+                self.n = self.b.len() + 1;
+                false
+            }
         }
     }
 }

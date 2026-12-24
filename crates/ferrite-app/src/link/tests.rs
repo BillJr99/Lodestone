@@ -2267,7 +2267,9 @@ fn a_short_zone_record_is_refused() {
     let mut pc = Pc::new(true);
     let zone = pc.read(what::ZONE, 0).unwrap();
     assert!(!zone.is_empty());
-    assert_eq!(pc.write(what::ZONE, 0, &zone[..zone.len() - 1], 240).0, Status::BadArg as u8);
+    for n in 1..zone.len() {
+        assert_eq!(pc.write(what::ZONE, 0, &zone[..n], 240).0, Status::BadArg as u8, "cut to {n} bytes");
+    }
     assert_eq!(pc.read(what::ZONE, 0).unwrap(), zone, "the zone is unchanged");
 }
 
