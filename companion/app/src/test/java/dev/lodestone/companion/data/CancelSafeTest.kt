@@ -1,6 +1,7 @@
 package dev.lodestone.companion.data
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -19,13 +20,17 @@ import org.junit.Test
 class CancelSafeTest {
     @Test
     fun aCancellationInsideAllowThroughIsNotSwallowed() = runTest {
+        val started = CompletableDeferred<Unit>()
         val job = launch {
             allowThrough {
-                delay(1_000)
+                started.complete(Unit)
+                delay(60_000)
                 fail("a cancelled block must not reach past its suspension point")
             }
         }
-        advanceUntilIdle()
+        // Cancel while the block is suspended. Advancing to idle first would finish the delay
+        // and hit the fail() above, which is not a cancellation.
+        started.await()
         job.cancelAndJoin()
         assertTrue("a cancelled best-effort block must not carry on", job.isCancelled)
     }
@@ -43,8 +48,8 @@ class CancelSafeTest {
     @Test
     fun anOrdinaryFailureKeepsItsMessage() = runTest {
         val failure = allowThrough { throw IllegalStateException("boom") }
-        val message = (failure as? kotlin.Result<*>)?.exceptionOrNull()?.message
-        assertEquals("boom", message)
+        // Result is a value class: a cast to Result does not see a failure at runtime.
+        assertEquals("boom", failure.exceptionOrNull()?.message)
     }
 
     @Test
