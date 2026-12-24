@@ -6,6 +6,8 @@
 //! [`step`] turns the limited deviation into the `REG_40` mantissa with 1st-order
 //! sigma-delta feedback.
 
+use core::num::NonZeroU16;
+
 /// Fold a deviation onto the passband edge it is closer to, modulo `6,000 Hz`.
 ///
 /// USB keeps `[-450, +2450] Hz`; LSB keeps `[-2450, +450] Hz`. The exact ties at `-2000 Hz`
@@ -35,12 +37,18 @@ pub const fn limit(df_hz: i16, lsb: bool) -> i16 {
 
 /// One `REG_40` sigma-delta quantization of a commanded deviation.
 ///
-/// `slope_1e4` is the `REG_40` slope in `1e-4 Hz` per mantissa step. Returns the clamped
-/// `0..=255` mantissa and the residual in `1e-4 Hz` for the next sample.
+/// `slope_1e4` is the `REG_40` slope in `1e-4 Hz` per `REG_40` bit; it is a `NonZeroU16`
+/// because a zero slope would divide by zero in a transmit path, so a zero slope is
+/// refused at construction rather than panicking while keyed.
+///
+/// `step_1e4` below is `slope_1e4 * 32`: the mantissa is written as `m << 5` (`exp 7` of
+/// the `REG_40` field), so one mantissa step covers 32 slope units, which is
+/// `slope_1e4 * 32` in `1e-4 Hz`.
+///
+/// Returns the clamped `0..=255` mantissa and the residual in `1e-4 Hz` for the next sample.
 #[inline]
-pub fn step(df_cmd: i16, lsb: bool, m0: u8, slope_1e4: u16, err_1e4: &mut i32) -> u8 {
-    assert!(slope_1e4 > 0, "REG_40 slope_1e4 must be non-zero");
-    let step_1e4 = (slope_1e4 as i32) * 32;
+pub fn step(df_cmd: i16, lsb: bool, m0: u8, slope_1e4: NonZeroU16, err_1e4: &mut i32) -> u8 {
+    let step_1e4 = (slope_1e4.get() as i32) * 32;
     let (df_lo, df_hi) = if lsb { (-2_450i16, 450i16) } else { (-450i16, 2_450i16) };
     let df_cmd = df_cmd.clamp(df_lo, df_hi);
 
@@ -60,7 +68,13 @@ pub fn step(df_cmd: i16, lsb: bool, m0: u8, slope_1e4: u16, err_1e4: &mut i32) -
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use core::num::NonZeroU16;
+
+    fn nz(v: u16) -> NonZeroU16 {
+        NonZeroU16::new(v).unwrap()
+    }
+
+use super::*;
 
     #[test]
     fn usb_keeps_the_nominal_passband() {
@@ -92,7 +106,7 @@ mod tests {
         // One step is slope_1e4 / 32 in 1e-4 Hz: 10_000e-4 / 32 = 312.5e-4 Hz. The
         // divider truncates, so 1000 Hz wants 31 steps and carries the rest.
         let mut err = 0i32;
-        let m = step(1000, false, 128, 10_000, &mut err);
+        let m = step(1000, false, 128, nz(10_000), &mut err);
         assert_eq!(m, 159);
         assert_eq!(err, 80_000);
     }
@@ -100,7 +114,7 @@ mod tests {
     #[test]
     fn a_step_that_wants_past_the_rail_saturates_and_clears_the_residual() {
         let mut err = 0i32;
-        let m = step(3000, false, 250, 10_000, &mut err);
+        let m = step(3000, false, 250, nz(10_000), &mut err);
         assert_eq!(m, 255);
         assert_eq!(err, 0, "a saturated step clears the residual");
     }
@@ -111,10 +125,10 @@ mod tests {
         // to +2 and carries the rest, which clamps at the step; the second sample
         // starts from +2 with that carried residual, so it rounds to +3.
         let mut err = 0i32;
-        let first = step(50, false, 128, 10_000, &mut err);
+        let first = step(50, false, 128, nz(10_000), &mut err);
         assert_eq!(first, 130);
         assert_eq!(err, -140_000);
-        let second = step(50, false, first, 10_000, &mut err);
+        let second = step(50, false, first, nz(10_000), &mut err);
         assert_eq!(second, 131);
         assert_eq!(err, 40_000);
     }

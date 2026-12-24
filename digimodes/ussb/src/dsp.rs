@@ -1,11 +1,13 @@
 //! The Polar EER SSB modulator and the microphone front end.
 //!
-//! [`Modulator`] turns 6 kHz or 8 kHz PCM into `(env_q8, df_hz)`: the envelope for `DAC2`
-//! and the instantaneous frequency deviation for `REG_40`. [`MicFrontEnd`] turns 12-bit
-//! `PA2` ADC counts into signed PCM, removing DC, and maps an envelope to the Class-C
-//! MOSFET gate word for `DAC2`.
+//! [`Modulator`] turns 6 kHz PCM into `(env_q8, df_hz)`: the envelope for `DAC2` and the
+//! instantaneous frequency deviation for `REG_40`. [`MicFrontEnd`] turns 12-bit `PA2` ADC
+//! counts into signed PCM, removing DC and applying a gain.
+//!
+//! Ported from Ferrite `digimodes/uft8/src/js8_psk.rs` (commit
+//! `6847fb0d4901c955a5369dd0ac9e46ccf0fe1f6c`), by Alex Harvey, PolyForm Noncommercial
+//! License 1.0.0. See `README.md` in this folder and THIRD-PARTY-LICENSES.md.
 
-/// The 4 non-zero positive odd taps `h[1], h[3], h[5], h[7]` of a 15-tap odd-symmetric
 /// equiripple Hilbert FIR for `350..2650 Hz` at `fs = 6 kHz`, in Q15. The negative taps
 /// are `-h[k]`.
 const HILBERT_ODD_Q15: [i32; 4] = [20_505, 5_937, 2_637, 1_308];
@@ -166,8 +168,10 @@ pub struct MicFrontEnd {
 }
 
 impl MicFrontEnd {
+    /// A front end with the given digital gain, clamped to `1..=32`. A gain of zero means
+    /// unity, not a surprise: zero would silence the microphone.
     pub const fn new(gain: u8) -> Self {
-        let g = if gain == 0 { 10 } else if gain > 32 { 32 } else { gain };
+        let g = if gain == 0 { 1 } else if gain > 32 { 32 } else { gain };
         Self { dc_q8: 2048 << 8, seeded: false, gain: g as i32 }
     }
 
@@ -187,17 +191,34 @@ impl MicFrontEnd {
     }
 }
 
-/// Fast `no_std` square root: one hardware `VSQRT.F32` on Cortex-M4F, three Newton-Raphson
+/// Fast `no_std` square root: one hardware `VSQRT.F32` on ARMv7E-M, three Newton-Raphson
 /// steps elsewhere.
 #[inline]
 fn sqrt(x: f32) -> f32 {
     if x <= 0.0 {
         return 0.0;
     }
-    let mut y = f32::from_bits((x.to_bits() >> 1) + 0x1FC0_0000);
-    y = 0.5 * (y + x / y);
-    y = 0.5 * (y + x / y);
-    0.5 * (y + x / y)
+    #[cfg(all(target_arch = "arm", target_feature = "vfp2sp"))]
+    {
+        let out: f32;
+        // SAFETY: `vsqrt.f32` is a pure register-only FPU instruction on ARMv7E-M.
+        unsafe {
+            core::arch::asm!(
+                "vsqrt.f32 {out}, {x}",
+                x = in(sreg) x,
+                out = out(sreg) out,
+                options(pure, nomem, nostack),
+            );
+        }
+        return out;
+    }
+    #[cfg(not(all(target_arch = "arm", target_feature = "vfp2sp")))]
+    {
+        let mut y = f32::from_bits((x.to_bits() >> 1) + 0x1FC0_0000);
+        y = 0.5 * (y + x / y);
+        y = 0.5 * (y + x / y);
+        0.5 * (y + x / y)
+    }
 }
 
 /// Minimax rational `atan2`, under `0.004 rad` across all quadrants.
@@ -224,6 +245,10 @@ fn atan2(y: f32, x: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::df::limit;
+    extern crate alloc;
+    use alloc::vec::Vec;
+    use alloc::format;
 
     #[test]
     fn a_tone_in_the_passband_keeps_its_frequency() {
@@ -290,6 +315,226 @@ mod tests {
                 assert!(env > 150, "a loud tone must sit well up the scale: {env}");
             }
         }
+    }
+
+    /// The radio's rate: 6 kHz, the 360..2640 Hz passband the Hilbert FIR is cut for.
+    const FS: f64 = 6_000.0;
+
+    /// A raised-cosine windowed tone burst, so a spectrum has no edge lines.
+    fn burst(freqs: &[f64], amp: f64, n: usize, seed: u64) -> Vec<i16> {
+        let mut out = Vec::with_capacity(n);
+        let mut state = seed | 1;
+        for i in 0..n {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let w = (i as f64 / n as f64) * core::f64::consts::PI;
+            let win = 0.5 - 0.5 * w.cos();
+            let mut s = 0.0;
+            for f in freqs {
+                s += (2.0 * core::f64::consts::PI * f * (i as f64) / FS).sin();
+            }
+            if freqs.is_empty() {
+                // Deterministic pseudo-noise: uniform -1..1, so a band measure is not all zeros.
+                s = ((state as f64) / u64::MAX as f64) * 2.0 - 1.0;
+            }
+            out.push((amp * win * s).clamp(-32_767.0, 32_767.0) as i16);
+        }
+        out
+    }
+
+    /// The rebuilt RF signal, oversampled by `os`, because at fs = 6 kHz the opposite
+    /// sideband folds onto the wanted band: the mirror of 350..2650 Hz is -2650..-350,
+    /// which aliases to 3350..5650 Hz and cannot be measured without oversampling.
+    /// The rebuilt RF signal, oversampled by `os`, measured as a complex spectrum with
+    /// signed frequency bins. Oversampling is required: at fs = 6 kHz the mirror of the
+    /// 350..2650 Hz passband lands at -2650..-350 Hz, and a plain real DFT would fold it
+    /// onto the wanted band.
+    fn spectrum(pcm: &[i16], usb: bool, fs: f64, os: usize) -> (Vec<f64>, Vec<f64>) {
+        let (envs, dfs) = run(pcm, usb);
+        let mut phase = 0.0f64;
+        let mut re = Vec::with_capacity(envs.len() * os);
+        let mut im = Vec::with_capacity(envs.len() * os);
+        let step = 2.0 * core::f64::consts::PI / (fs * os as f64);
+        for i in 0..envs.len() {
+            phase += 2.0 * core::f64::consts::PI * dfs[i] as f64 / fs;
+            let e = envs[i] as f64;
+            for k in 0..os {
+                let a = phase + step * k as f64;
+                re.push(e * a.cos());
+                im.push(e * a.sin());
+            }
+        }
+        // Drop the first quarter so the Hilbert delay line's start-up is not measured.
+        let cut = re.len() / 4;
+        re.drain(0..cut);
+        im.drain(0..cut);
+        // The FFT wants a power-of-two length, so trim to the nearest one below.
+        let mut n = 1usize;
+        while n * 2 <= re.len() {
+            n *= 2;
+        }
+        re.truncate(n);
+        im.truncate(n);
+        let win: Vec<f64> = (0..n)
+            .map(|k| {
+                let x = core::f64::consts::PI * k as f64 / (n as f64 - 1.0);
+                0.42 - 0.5 * x.cos() + 0.08 * (2.0 * x).cos()
+            })
+            .collect();
+        // Signed bins from a radix-2 FFT of the oversampled complex signal. The test-only
+        // helper: `no_std` has no FFT, so this is a plain iterative Cooley-Tukey on
+        // `alloc` buffers, which is fine for a host test.
+        let bits = n.trailing_zeros();
+        let mut yr: Vec<f64> = re.iter().zip(win.iter()).map(|(a, b)| a * b).collect();
+        let mut yi: Vec<f64> = im.iter().zip(win.iter()).map(|(a, b)| a * b).collect();
+        for i in 0..n {
+            let j = i.reverse_bits() >> (usize::BITS - bits);
+            if j > i {
+                yr.swap(i, j);
+                yi.swap(i, j);
+            }
+        }
+        let mut len = 2usize;
+        while len <= n {
+            let half = len / 2;
+            for base in (0..n).step_by(len) {
+                for k in 0..half {
+                    let ang = -2.0 * core::f64::consts::PI * k as f64 / len as f64;
+                    let (wr, wi) = (ang.cos(), ang.sin());
+                    let (ar, ai) = (yr[base + k + half], yi[base + k + half]);
+                    let tr = ar * wr - ai * wi;
+                    let ti = ar * wi + ai * wr;
+                    yr[base + k + half] = yr[base + k] - tr;
+                    yi[base + k + half] = yi[base + k] - ti;
+                    yr[base + k] += tr;
+                    yi[base + k] += ti;
+                }
+            }
+            len <<= 1;
+        }
+        let fs_out = fs * os as f64;
+        let mut freqs = Vec::with_capacity(n);
+        let mut mag = Vec::with_capacity(n);
+        for k in 0..n {
+            // `k > n/2` is the negative half of the spectrum.
+            let f = if k <= n / 2 {
+                k as f64 * fs_out / n as f64
+            } else {
+                (k as f64 - n as f64) * fs_out / n as f64
+            };
+            freqs.push(f);
+            mag.push(yr[k] * yr[k] + yi[k] * yi[k]);
+        }
+        (freqs, mag)
+    }
+
+    fn band(power: &[f64], freqs: &[f64], lo: f64, hi: f64) -> f64 {
+        freqs
+            .iter()
+            .zip(power)
+            .filter(|(f, _)| **f >= lo && **f < hi)
+            .map(|(_, p)| *p)
+            .sum()
+    }
+
+    /// Opposite-sideband energy against the wanted band, in dB.
+    fn suppression_db(pcm: &[i16], usb: bool, fs: f64) -> f64 {
+        let os = 16usize;
+        let (freqs, power) = spectrum(pcm, usb, fs, os);
+        // The measure the lane's model uses: wanted is 0..3000 Hz, the mirror is the
+        // rest of the band above 3 kHz. A real signal's mirror of 350..2650 Hz is
+        // -2650..-350, which aliases onto 3350..5650 Hz, so the opposite sideband is
+        // what sits above 3 kHz.
+        // USB's wanted band is 0..3000 Hz and its mirror is -3000..0; LSB's wanted
+        // band is -3000..0 and its mirror is 0..3000. The measure is the mirror
+        // against the wanted band.
+        let (wanted, opposite) = if usb {
+            (band(&power, &freqs, 0.0, 3_000.0), band(&power, &freqs, -3_000.0, 0.0))
+        } else {
+            (band(&power, &freqs, -3_000.0, 0.0), band(&power, &freqs, 0.0, 3_000.0))
+        };
+        10.0 * (opposite / wanted.max(1e-30)).log10()
+    }
+
+    fn run(pcm: &[i16], usb: bool) -> (Vec<u8>, Vec<i16>) {
+        let mut ssb = Modulator::new(usb);
+        let mut envs = Vec::with_capacity(pcm.len());
+        let mut dfs = Vec::with_capacity(pcm.len());
+        for i in 0..(pcm.len() + 16) {
+            let (env, df) = ssb.step_6k(if i < pcm.len() { pcm[i] } else { 0 });
+            if i >= 8 {
+                envs.push(env);
+                dfs.push(limit(df, !usb));
+            }
+        }
+        (envs, dfs)
+    }
+
+    #[test]
+    fn a_single_tone_leaves_the_opposite_sideband_below_35_db() {
+        for tone in [400.0f64, 700.0, 1200.0, 2000.0, 2600.0] {
+            let pcm = burst(&[tone], 20_000.0, 3_000, 7);
+            let (envs, dfs) = run(&pcm, true);
+            let db = suppression_db(&pcm, true, FS);
+            assert!(db <= -35.0, "{tone} Hz: opposite sideband {db:.1} dB");
+        }
+    }
+
+    #[test]
+    fn a_two_tone_leaves_the_opposite_sideband_below_35_db() {
+        for pair in [[700.0f64, 1900.0], [900.0, 2400.0]] {
+            let pcm = burst(&pair, 18_000.0, 3_000, 11);
+            let (envs, dfs) = run(&pcm, true);
+            let db = suppression_db(&pcm, true, FS);
+            assert!(db <= -35.0, "{pair:?}: opposite sideband {db:.1} dB");
+        }
+    }
+
+    #[test]
+    fn speech_band_noise_leaves_the_opposite_sideband_below_35_db() {
+        // Noise shaped into the passband by a 1 kHz-centred bandpass of the raw samples.
+        let raw = burst(&[], 24_000.0, 6_000, 21);
+        let mut pcm = Vec::with_capacity(raw.len());
+        for i in 0..raw.len() {
+            let prev = if i > 40 { raw[i - 40] } else { 0 };
+            pcm.push((raw[i] / 4 + prev / 4));
+        }
+        let (envs, dfs) = run(&pcm, true);
+        let db = suppression_db(&pcm, true, FS);
+        assert!(db <= -35.0, "speech-band noise: opposite sideband {db:.1} dB");
+    }
+
+    #[test]
+    fn silence_gives_no_envelope_and_no_deviation() {
+        let (envs, dfs) = run(&[0i16; 4096], true);
+        assert!(envs.iter().all(|&e| e == 0), "silence must not produce envelope");
+        assert!(dfs.iter().all(|&d| d == 0), "silence must not produce deviation");
+    }
+
+    #[test]
+    fn full_scale_square_and_noise_have_no_nan_or_overflow() {
+        // A square at the Nyquist edge and a full-scale noise burst.
+        let square: Vec<i16> = (0..4096).map(|i| if i % 2 == 0 { 32_767 } else { -32_767 }).collect();
+        let noise = burst(&[], 32_767.0, 4096, 5);
+        for pcm in [square, noise] {
+            let mut ssb = Modulator::new(true);
+            for &s in &pcm {
+                let (env, df) = ssb.step_6k(s);
+                assert!(env <= 255, "envelope is a u8: {env}");
+                assert!(i32::from(df).abs() <= 3_500, "deviation must stay inside the limiter: {df}");
+            }
+        }
+    }
+
+    #[test]
+    fn lsb_mirrors_usb_in_the_opposite_sideband() {
+        let pcm = burst(&[1200.0], 20_000.0, 3_000, 7);
+        let (ue, ud) = run(&pcm, true);
+        let (le, ld) = run(&pcm, false);
+        let usb_db = suppression_db(&pcm, true, FS);
+        let lsb_db = suppression_db(&pcm, false, FS);
+        assert!((usb_db - lsb_db).abs() < 1.0, "USB {usb_db:.1} dB, LSB {lsb_db:.1} dB");
     }
 
     #[test]

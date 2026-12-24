@@ -6,6 +6,10 @@
 //!   signal, the envelope goes to `DAC2` as `env_q8` and the instantaneous frequency to `REG_40` as
 //!   `df_hz`. An optional CESSB stage compresses the complex envelope before it is clipped.
 //! - [`df`]: the 6 kHz circular phase limiter and the `REG_40` sigma-delta step that follow.
+//!
+//! Ported from Ferrite `digimodes/uft8/src/js8_psk.rs` (commit
+//! `6847fb0d4901c955a5369dd0ac9e46ccf0fe1f6c`), by Alex Harvey, PolyForm Noncommercial
+//! License 1.0.0. See `README.md` in this folder and THIRD-PARTY-LICENSES.md.
 
 #![no_std]
 
