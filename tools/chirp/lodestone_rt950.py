@@ -244,8 +244,16 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
         body = raw[:len(raw) - len(ending)] if ending else raw
         zone = self._zone_of.get(number)
         word = "zone=%d" % (zone + 1) if zone is not None and zone in self._zones else "zone=none"
-        changed, n = re.subn(r"zone=(?:[0-9]+|none)", word, body, count=1)
-        if not n:
+        # Only the real field, never a quoted name such as "Net zone=1".
+        parts = re.split(r'("(?:[^"\\]|\\.)*")', body)
+        replaced = False
+        for i in range(0, len(parts), 2):
+            parts[i], n = re.subn(r"zone=(?:[0-9]+|none)", word, parts[i], count=1)
+            if n:
+                replaced = True
+                break
+        changed = "".join(parts)
+        if not replaced:
             changed = body + " " + word
         return changed + ending
 
@@ -415,9 +423,8 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
         rx = _tone_word_to_hz(rx_w)
         # CHIRP's own defaults are 88.5/88.5, so an absent side is left alone and the
         # row writer below only reads the side the cross mode names.
-        mem.dtcs = 0
-        mem.rx_dtcs = 0
-        # CHIRP rejects an empty cross_mode; the row writer only reads it when tmode is Cross.
+        # Leave CHIRP's own default DCS code alone; the row writer only reads the side
+        # the mode names, so an untouched code can never be written by mistake.
         mem.tmode = ""
         if tx is None and rx is None:
             return
@@ -619,20 +626,26 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
     def erase_memory(self, number):
         _check_channel(number)
         if number in self._channels:
+            kept = []
+            skipped = set()
             for raw in self._lines:
                 s = raw.strip()
                 try:
                     toks = shlex.split(s)
                 except ValueError:
-                    continue
+                    toks = []
                 if toks and toks[0].lower() == "ch" and len(toks) > 1 and \
                         toks[1].isdigit() and int(toks[1]) - 1 == number:
-                    self._erased_raw.add(s)
-                    break
+                    skipped.add(s)
+                    continue
+                kept.append(raw)
+            self._lines = kept
+            self._erased_raw -= skipped
             del self._channels[number]
             self._zone_of.pop(number, None)
             self._staged.discard(number)
             self._touched.discard(number)
+            self._zone_touched.discard(number)
             self._dirty = True
 
 

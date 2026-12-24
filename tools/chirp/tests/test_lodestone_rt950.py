@@ -363,6 +363,41 @@ end
             for word in words:
                 self.assertIn(word, line)
 
+    def test_a_zone_word_inside_a_quoted_name_is_not_changed(self):
+        path = os.path.join(self.tmp.name, "named.txt")
+        text = self.TONES.replace('ch 2 "My Repeater"', 'ch 2 "Net zone=1"')
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        r = drv.LodestoneRT950Radio(path)
+        model = r.get_bank_model()
+        banks = model.get_mappings()
+        model.remove_memory_from_mapping(r.get_memory(1), banks[0])
+        model.add_memory_to_mapping(r.get_memory(1), banks[1])
+        line = self.channel_line(self.saved(r), 2)
+        self.assertIn('"Net zone=1"', line)
+        self.assertTrue(line.endswith("zone=2"))
+
+    def test_erase_save_put_back_survives_further_saves(self):
+        r = self.tones_radio()
+        m = r.get_memory(1)
+        r.erase_memory(1)
+        first = self.saved(r)
+        self.assertFalse(any(l.startswith("ch 2 ") for l in first.splitlines()))
+        r.set_memory(m)
+        second = self.saved(r)
+        self.assertEqual(1, len([l for l in second.splitlines() if l.startswith("ch 2 ")]))
+        m2 = r.get_memory(1)
+        r.set_memory(m2)
+        third = self.saved(r)
+        self.assertEqual(1, len([l for l in third.splitlines() if l.startswith("ch 2 ")]))
+
+    def test_dtcs_without_an_explicit_code_keeps_chirps_default(self):
+        r = self.tones_radio()
+        m = r.get_memory(0)
+        m.tmode = "DTCS"
+        r.set_memory(m)
+        self.assertIn("tone=D023N", self.saved(r))
+
     def test_cut_short_and_newer_version_are_refused(self):
         short = os.path.join(self.tmp.name, "short.txt")
         with open(short, "w", encoding="utf-8") as f:
