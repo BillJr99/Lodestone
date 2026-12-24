@@ -199,7 +199,7 @@ impl Session {
         self.by = if trusted { crate::remote::BY_CABLE } else { crate::remote::BY_BT };
         self.run = Run::Off;
         self.many = None;
-        self.stream = None; // LINK-50: a stream belongs to the connection that asked for it
+        self.stream = None; // LINK-50: a stream ends with the connection, not the next one's
         if self.asm_key.0 != ASSEMBLING_NEARBY {
             // LINK-28: a record half assembled, or a write session under way, goes with its connection.
             (self.asm_key, self.asm_len) = ((0, 0, 0), 0);
@@ -459,6 +459,10 @@ impl Session {
             || store.nearby_raw(index).as_ref() != Some(&expected)
         {
             return Status::Refused;
+        }
+        // the payload and its 9-byte pending header share `asm` (RECORD_MAX): a longer one overflows it
+        if p.len() + 9 > RECORD_MAX {
+            return Status::BadArg;
         }
         let token = nearby_token(now, self.by);
         self.asm[..p.len()].copy_from_slice(p);
@@ -1686,7 +1690,11 @@ impl Source for Rd<'_> {
                 self.n += out.len();
                 true
             }
-            None => false,
+            // past the end for good: a record cut between two fields never reads as a whole one
+            None => {
+                self.n = self.b.len() + 1;
+                false
+            }
         }
     }
 }
@@ -1728,19 +1736,14 @@ fn radio_apply(app: &mut App, rec: &[u8]) -> Status {
     Status::Ok
 }
 
-/// Settings the link never changes (LINK-5): Extend TX, the PIN, setup, the cable port (the link
+/// Settings the link never changes (LINK-5): the region, Extend TX, the PIN, setup, the cable port (the link
 /// would lose its own port), the KISS port and the spare bytes. Dry TX (TX-48) isn't in the record at all. A written
 /// record keeps the radio's. The callsign is written, in capitals as on the radio (LINK-26, decision 77: as nicFW's
-/// RMS writes it). Low Power Mode and its Auto level are written (PWR-24.1, decision 328). The region is protected
-/// only while Remote keys is off: `apply_settings` refuses a region change then, and lets it through once they are on.
+/// RMS writes it). Low Power Mode and its Auto level are written (PWR-24.1, decision 328).
 fn keep_protected(new: &mut Settings, old: &Settings) {
     let call = new.callsign;
     new.set_callsign(call.as_bytes());
-    // LINK-5: the region is protected only while Remote keys is off; `apply_settings` refuses a region change
-    // in that case before it gets here, and lets it through with them on.
-    if !old.remote_keys {
-        new.region = old.region;
-    }
+    new.region = old.region;
     (new.extend_tx, new.extend_warned) = (old.extend_tx, old.extend_warned);
     (new.pin_mode, new.pin, new.pin_len, new.pin_misses, new.pin_wait) = (old.pin_mode, old.pin, old.pin_len, old.pin_misses, old.pin_wait);
     new.setup_done = old.setup_done;
@@ -2071,11 +2074,17 @@ fn write_room<S: ChannelStore>(app: &App, st: &S, what: u8) -> bool {
 fn apply_settings(app: &mut App, rec: &[u8]) -> Status {
     let old = *app.set;
     let mut new = old;
+    // LINK-5: a record short of a field leaves that field at its old value, so a truncated record would be
+    // partly applied and answered Ok. The whole record is required, as `READ` gives it.
+    if rec.len() != settings_record(app, &mut Window { b: &mut [], from: 0, n: 0 }) {
+        return Status::BadArg;
+    }
     new.load(&mut Rd { b: rec, n: 0 });
     new.sanitize();
     // Remote keys off: a record that arms transmit is refused whole, before the protected fields are copied back.
     // Any region change counts: the regions have no tighter-or-looser order, so a change that only tightens cannot be told
-    // from one that loosens the band plan (plan rule 4, read strictly). Change it on the radio, or turn Remote keys On.
+    // from one that loosens the band plan (plan rule 4, read strictly). The region is protected either way (`keep_protected`);
+    // change it on the radio.
     if !old.remote_keys
         && (new.vox && !old.vox || new.scan_tx && !old.scan_tx || new.extend_tx && !old.extend_tx || new.kiss_port != 0 && old.kiss_port == 0 || new.region != old.region)
     {
@@ -2194,6 +2203,10 @@ fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o:
             c.dwell.load(&mut r);
             0u8.load(&mut r); // reserved
             c.pri.load(&mut r);
+            // a load that runs off the record leaves its field at the default, so a short one is refused whole
+            if r.n != rec.len() {
+                return Status::BadArg;
+            }
             let Some(nm) = name_of::<16>(&name).filter(|n| !n.as_bytes().is_empty()) else { return o.invalid(txt!("name: 1 to 16 printable characters")) };
             if c.resume > 12 {
                 return o.invalid(txt!("resume out of range"));
@@ -2218,6 +2231,10 @@ fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o:
             p.mode.load(&mut r);
             p.narrow.load(&mut r);
             p.resume.load(&mut r);
+            // as the zone arm: a short record would leave a field at its default and be answered Ok
+            if r.n != rec.len() {
+                return Status::BadArg;
+            }
             if p.resume > 12 {
                 return o.invalid(txt!("resume out of range"));
             }

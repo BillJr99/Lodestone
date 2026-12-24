@@ -851,6 +851,56 @@ class RadioSessionTest {
         assertEquals("The radio wants its PIN first.", err.message)
     }
 
+    /** Answers `READ_MANY` of channels with a held channel at [held] only, and counts the asks. */
+    private class ChannelTransport(
+        private val mock: MockTransport,
+        private val held: Map<Int, Channel>,
+    ) : RadioTransport by mock {
+        val asked = ArrayList<Int>()
+        override suspend fun write(bytes: ByteArray) {
+            val f = FrameAssembler().feed(bytes).firstOrNull()
+            if (f != null && f.type == Msg.READ_MANY && f.payload.isNotEmpty() && (f.payload[0].toInt() and 0xFF) == Channel.WHAT) {
+                val r = Reader(f.payload); r.u8(); val first = r.u16(); r.u16()
+                asked += first
+                val recs = Writer()
+                var i = first
+                val end = minOf(first + 64, ChannelRecord.MAX_CHANNELS)
+                while (i < end) {
+                    val c = held[i]
+                    if (c != null) {
+                        val rec = Writer().u16(c.number).u16(c.zone).u32(c.freq10Hz).bytes(c.name.toByteArray(Charsets.US_ASCII).copyOf(16))
+                            .u8(0).u8(0).u16(0).u16(0).u32(0).u8(1).u8(11).u8(4).u8(0).u8(0).u8(0).u8(0).toBytes()
+                        recs.u16(i).u8(rec.size).bytes(rec)
+                    }
+                    i++
+                }
+                val next = i
+                mock.push(listOf(LinkCodec.build(f.type or LinkCodec.ANSWER, f.seq, byteArrayOf(Status.Ok.code.toByte()) + Writer().u16(next).bytes(recs.toBytes()).toBytes())))
+                return
+            }
+            mock.write(bytes)
+        }
+    }
+
+    @Test fun refreshChannelsReadsPastIndex1000AndStopsOnAnEmptyStore() = runTest(UnconfinedTestDispatcher()) {
+        val held = mapOf(
+            0 to Channel(0, 0, 14_652_000, "W3XYZ RPT"),
+            2_000 to Channel(2_000, 0, 147_000_000, "FAR IN"),
+            3_999 to Channel(3_999, 0, 446_000_000, "LAST ONE"),
+        )
+        val t = ChannelTransport(MockTransport(), held)
+        val s = session(t)
+        s.connect(dev)
+
+        s.refreshChannels()
+
+        assertEquals(listOf(0, 2_000, 3_999), s.channels.value.map { it.number })
+        assertTrue(t.asked.any { it > 1_000 }, "the walk went past 1,000: ${t.asked}")
+        // The page at 3,936 holds 3,999 and answers 4,000; that empty ask ends the walk.
+        assertEquals(ChannelRecord.MAX_CHANNELS, t.asked.last())
+        assertTrue(t.asked.size < 100, "an empty store ends the walk early, not one ask per index: ${t.asked.size}")
+    }
+
     private suspend fun expectReadLogError(s: RadioSession): RadioSession.RadioError {
         try {
             s.readLog()

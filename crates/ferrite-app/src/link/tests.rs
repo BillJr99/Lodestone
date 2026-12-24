@@ -301,8 +301,7 @@ fn read_write_are_for_large_records() {
 }
 
 /// LINK-5, LINK-7: the settings read without the PIN, write back in parts, and the protected ones
-/// (Extend TX, PIN, cable port) keep the radio's values; the callsign is written, in capitals (LINK-26). The region
-/// is protected only while Remote keys is off, which the test helper turns On, so `s.region = 3` below is taken.
+/// (region, Extend TX, PIN, cable port) keep the radio's values; the callsign is written, in capitals (LINK-26).
 #[test]
 fn settings_round_trip_keeps_protected() {
     let mut pc = Pc::new(true);
@@ -325,15 +324,16 @@ fn settings_round_trip_keeps_protected() {
     let mut w = Window { b: &mut out, from: 0, n: 0 };
     s.save(&mut w);
     let n = w.n;
+    let region = pc.app.set.region;
     assert_eq!(pc.write(what::SETTINGS, 0, &out[..n], 100).0, 0);
     assert_eq!(pc.app.set.theme, 2, "changed");
     assert_eq!(pc.app.set.callsign.as_bytes(), b"VA7FER", "the callsign is written, in capitals (LINK-26)");
-    assert_eq!((pc.app.set.region, pc.app.set.extend_tx, pc.app.set.cable_port), (3, false, 0), "the region written, the rest kept");
+    assert_eq!((pc.app.set.region, pc.app.set.extend_tx, pc.app.set.cable_port), (region, false, 0), "kept");
     assert_eq!(pc.app.set.pin, 1234, "kept, not zeroed by the masked read");
-    // Remote keys off: the same record is refused whole, and nothing is written.
+    // Remote keys off: a record that changes the region is refused whole, and nothing is written.
     pc.app.set.remote_keys = false;
     assert_eq!(pc.write(what::SETTINGS, 0, &out[..n], 100).0, Status::Refused as u8);
-    assert_eq!(pc.app.set.region, 3, "nothing written");
+    assert_eq!(pc.app.set.region, region, "nothing written");
 }
 
 /// Where the settings record holds the fields a link write never changes (`keep_protected`) and the ones it refuses
@@ -2270,6 +2270,60 @@ fn set_port_drops_a_stream_and_a_half_assembled_write() {
     assert_eq!(pc.link.progress(), None, "and the old session's progress");
 }
 
+/// LINK-50: a stream ends with its connection. `set_port` clears it, so the next (unauthenticated on Bluetooth)
+/// connection is not served the last one's records.
+#[test]
+fn a_stream_ends_with_its_connection() {
+    let mut pc = Pc::new(false);
+    (pc.app.set.pin, pc.app.set.pin_len, pc.app.set.pin_mode) = (1234, 4, 1);
+    assert_eq!(pc.ask(msg::AUTH, b"1234").0, 0);
+    let mut p = std::vec![msg::READ_MANY, what::CHANNEL];
+    p.extend_from_slice(&0u16.to_le_bytes());
+    p.extend_from_slice(&1000u16.to_le_bytes());
+    let mut w = [0u8; MAX_WIRE];
+    let n = wire::build(msg::STREAM, 7, &p, &mut w).unwrap();
+    pc.raw(&w[..n]);
+    let mut out = Wire(Vec::new());
+    pc.now += 10;
+    pc.link.poll(&mut pc.app, &pc.st, &pc.dev, &LiveAll::default(), pc.now, &mut out);
+    assert!(!out.0.is_empty(), "the stream answers");
+    // Bluetooth took the session back, so the next connection is unauthenticated
+    pc.link.set_port(false, 115_200);
+    let mut out = Wire(Vec::new());
+    for _ in 0..8 {
+        pc.now += 10;
+        pc.link.poll(&mut pc.app, &pc.st, &pc.dev, &LiveAll::default(), pc.now, &mut out);
+    }
+    assert!(out.0.is_empty(), "nothing streamed to the new connection");
+}
+
+/// LINK-5: the settings record is one whole record. A truncated one changes nothing and is refused, not partly
+/// applied and answered Ok.
+#[test]
+fn a_short_settings_record_is_refused() {
+    let mut pc = Pc::new(true);
+    let rec = pc.read(what::SETTINGS, 0).unwrap();
+    let theme = pc.app.set.theme;
+    // one byte short: the table's last field is left at its old value by a short load
+    let (s, a) = pc.write_parts(what::SETTINGS, 0, &rec[..rec.len() - 1], 100);
+    assert_eq!(s, Status::BadArg as u8, "refused, with no reason");
+    assert!(a.is_empty(), "no reason for a malformed record");
+    assert_eq!(pc.app.set.theme, theme, "nothing applied");
+    assert_eq!(pc.read(what::SETTINGS, 0).unwrap(), rec, "the record is unchanged");
+}
+
+/// LINK-41: a zone record is read whole. One cut short is refused, not applied with a default field.
+#[test]
+fn a_short_zone_record_is_refused() {
+    let mut pc = Pc::new(true);
+    let zone = pc.read(what::ZONE, 0).unwrap();
+    assert!(!zone.is_empty());
+    for n in 1..zone.len() {
+        assert_eq!(pc.write(what::ZONE, 0, &zone[..n], 240).0, Status::BadArg as u8, "cut to {n} bytes");
+    }
+    assert_eq!(pc.read(what::ZONE, 0).unwrap(), zone, "the zone is unchanged");
+}
+
 /// LINK-50: `STREAM` answers an inner request's answers back to back (`STREAM_MORE` until the last, `STREAM`), the
 /// same answers that inner request asked again from where each left off would give; a new request ends it; another
 /// inner type is `bad argument`.
@@ -2759,26 +2813,26 @@ fn remote_keys_off_refuses_settings_record_arming() {
     assert!(!pc.app.set.vox);
 }
 
-/// LINK-5, plan rule 4: with Remote keys On, a region change in a settings record is the one protected field that
-/// goes through, as `apply_settings` says it does. `keep_protected` used to copy the old region back, so the write
-/// answered Ok and the radio kept the old one.
+/// LINK-5: the link never changes the region, Remote keys On or Off. A record that changes it answers Ok (it arms
+/// nothing) and the radio keeps its own region; with Remote keys Off such a record is refused whole, as any arming one is.
 #[test]
-fn remote_keys_on_lets_a_settings_record_change_the_region() {
+fn a_settings_record_never_changes_the_region() {
     let mut pc = Pc::new(true);
     assert!(pc.app.set.remote_keys, "the test helper's On");
+    let region = pc.app.set.region;
     let before = pc.settings();
     let mut s = before;
-    s.region = before.region.wrapping_add(1) % 9;
-    assert_ne!(s.region, before.region);
-    assert_eq!(pc.put_settings(&s), 0, "Remote keys On accepts a region change");
-    assert_eq!(pc.app.set.region, s.region, "and the radio takes it");
-    assert_eq!(pc.settings().region, s.region, "and it reads back");
-    // Remote keys off: the whole record is refused, as before.
+    s.region = region.wrapping_add(1) % 9;
+    assert_ne!(s.region, region);
+    assert_eq!(pc.put_settings(&s), 0, "Remote keys On accepts the rest of the record");
+    assert_eq!(pc.app.set.region, region, "and the region is untouched");
+    assert_eq!(pc.settings().region, region, "and it reads back");
+    // Remote keys off: the same record is refused whole, and nothing is written.
     pc.app.set.remote_keys = false;
     let mut s = pc.settings();
     s.region = s.region.wrapping_add(1) % 9;
     assert_eq!(pc.put_settings(&s), Status::Refused as u8);
-    assert_ne!(pc.app.set.region, s.region, "nothing written");
+    assert_eq!(pc.app.set.region, region, "nothing written");
 }
 
 /// Remote keys, On, never arm a beacon, After voice, or the digipeater: those rows refuse `remote_in`.
