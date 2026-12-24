@@ -1514,6 +1514,14 @@ fn hf_mode_change_on_chip_1_needs_a_retune() {
     assert!(!chip::hf_off_powers_down(false), "leaving HF from chip 1 does not");
 }
 
+/// BCR-6.1, HF-19: the broadcast's start leaves the SI4732 hard-muted for the broadcast's tick to unmute, but not
+/// HF mode's AM, which nothing else unmutes (silent in 0.9.17).
+#[test]
+fn hf_am_starts_the_si4732_unmuted() {
+    assert!(chip::si_starts_muted(false), "the broadcast: muted until it is heard");
+    assert!(!chip::si_starts_muted(true), "HF mode's AM: heard at once");
+}
+
 /// TX-49.1: a receive decoder's set-up left on the keyed chip (the SAME FSK modem, with tone generator 2 on in
 /// REG_70) is turned off by the transmit set-up, as stock's "tones off": it went out as a steady tone under the voice.
 #[cfg(feature = "tx")]
