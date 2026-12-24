@@ -1783,7 +1783,7 @@ pub fn miss_text(m: &ferrite_core::audio::uafsk::Miss, peak: u16, name: &mut Buf
     name.push(if gt == 0 { b"?" } else { &h[..gt] });
     let _ = uwrite!(text, "Not decoded: {} B, peak {}%", m.len, peak as u32 * 100 / 32767);
     if m.fx25 {
-        text.push(b", FX.25");
+        text.push(crate::text::load(txt!(", FX.25")).as_bytes());
     }
     if gt < h.len() {
         text.push(b", ");
@@ -3272,6 +3272,43 @@ mod tests {
     /// ?VER the version; the others aren't answered (nor kept as messages). A numbered query is acked too.
     #[test]
     fn directed_queries_answered() {
+        let a = AprsLive::new();
+        a.beacon_last.set(Some(LastBeacon::new(0, Some(fix())))); // the hourly beacon not due
+        let cfg = QUERIES;
+        let (f, n) = frame(b"N0CALL-15", b"APRS", &[], b"!4525.51N/07554.20W>Mobile");
+        a.receive(&f[..n], 0, b"VE3XYZ-7", &cfg);
+        let (f, n) = frame(b"VA3ABC", b"APRS", &[b"VE3RPT*"], b">Via a digi");
+        a.receive(&f[..n], 10, b"VE3XYZ-7", &cfg);
+        let reply = |w: &[u8]| Some(("Query reply", w.to_vec()));
+        let pos = b"=4525.51N/07541.41W[";
+        assert_eq!(ask(&a, b"?APRSP", &[], 100), reply(pos));
+        assert_eq!(ask(&a, b"?APRS?", &[], 200), reply(pos));
+        let ver = std::format!("Lodestone {}", ferrite_core::LODESTONE_VERSION);
+        assert_eq!(ask(&a, b"?APRSS", &[], 300), reply(std::format!(">{ver}").as_bytes()));
+        assert_eq!(ask(&a, b"?APRSD", &[], 400), reply(b":N0CALL-11:Directs= N0CALL-11 N0CALL-15"));
+        assert_eq!(ask(&a, b"?APRSH N0CALL-15", &[], 500), reply(b":N0CALL-11:N0CALL-15 heard 1x, last 8 min ago"));
+        assert_eq!(ask(&a, b"?APRSH N0CALL", &[], 600), reply(b":N0CALL-11:N0CALL not heard"));
+        assert_eq!(ask(&a, b"?APRST", &[b"VE3RPT*", b"WIDE2-1"], 700), reply(b":N0CALL-11:N0CALL-11>APDR16,VE3RPT*,WIDE2-1"));
+        assert_eq!(ask(&a, b"?PING?", &[b"WIDE1-1*"], 800), reply(b":N0CALL-11:N0CALL-11>APDR16,WIDE1-1*"));
+        assert_eq!(ask(&a, b"?VER", &[], 900), reply(std::format!(":N0CALL-11:{ver}").as_bytes()));
+        assert_eq!(ask(&a, b"?APRSM", &[], 1000), None, "messages waiting: not answered");
+        assert_eq!(ask(&a, b"?APRSO", &[], 1100), None);
+        // Numbered: acked first, then answered.
+        let (f, n) = frame(b"N0CALL-11", b"APDR16", &[], b":VE3XYZ-7 :?APRSP{5");
+        a.receive(&f[..n], 1200, b"VE3XYZ-7", &cfg);
+        let mut out = [0u8; FRAME_MAX];
+        let t = a.tick(1200, Sending::All, true, b"VE3XYZ-7", Some(fix()), &cfg, &mut out);
+        assert_eq!(sent(&out, &t), b":N0CALL-11:ack5");
+        let t = a.tick(1201, Sending::All, true, b"VE3XYZ-7", Some(fix()), &cfg, &mut out);
+        assert_eq!((t.what, sent(&out, &t)), ("Query reply", pos.to_vec()));
+        // Plain text starting with ? is a message.
+        let (f, n) = frame(b"N0CALL-11", b"APDR16", &[], b":VE3XYZ-7 :?? where are you");
+        assert!(a.receive(&f[..n], 1300, b"VE3XYZ-7", &cfg).inbound.is_some());
+    }
+
+    #[test]
+    fn directed_queries_answered_without_the_pack() {
+        let _down = crate::text::PackDown::new();
         let a = AprsLive::new();
         a.beacon_last.set(Some(LastBeacon::new(0, Some(fix())))); // the hourly beacon not due
         let cfg = QUERIES;

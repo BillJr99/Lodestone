@@ -9,6 +9,8 @@ import dev.lodestone.companion.ft8.Ft8Mode
 import dev.lodestone.companion.ft8.Ft8State
 import dev.lodestone.companion.ft8.audio.AudioRecordSource
 import dev.lodestone.companion.ft8.audio.AudioSource
+import dev.lodestone.companion.guide.ShortwaveGuide
+import dev.lodestone.companion.guide.ShortwaveGuideUi
 import dev.lodestone.companion.rad950.Rad950Controller
 import dev.lodestone.companion.rad950.Rad950Mode
 import dev.lodestone.companion.rad950.Rad950State
@@ -61,6 +63,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val airportUi = MutableStateFlow(AirportUi())
     private val channelsUi = MutableStateFlow(ChannelsUi())
     private val setupWizardUi = MutableStateFlow(SetupWizardUi())
+    private val guideUi = MutableStateFlow(ShortwaveGuideUi())
     private val radiosondeUi = MutableStateFlow(RadiosondeUi())
     private val snapshotFile = java.io.File(app.filesDir, "settings_snapshot.bin")
     private var savedSnapshot: SettingsSnapshot? =
@@ -144,6 +147,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var picker: (() -> Unit)? = null
     /** Set by the activity: opens Android's file picker for a .tle or CelesTrak .json file. */
     var tlePicker: (() -> Unit)? = null
+    /** Set by the activity: opens Android's file picker for the shortwave guide's CSV. */
+    var guidePicker: (() -> Unit)? = null
     var audioPermissionRequest: (() -> Unit)? = null
     var audioPermissionCancel: (() -> Unit)? = null
     /** The microphone source both audio features share; tests substitute a fake. */
@@ -348,6 +353,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             snapshotUi,
             radioError,
             outlookUi,
+            guideUi,
         ),
     ) { v ->
         @Suppress("UNCHECKED_CAST")
@@ -371,7 +377,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             autoReply = v[40] as dev.lodestone.companion.protocol.AutoReply?,
             snapshot = v[41] as SnapshotUi,
             radioError = v[42] as String?,
-            outlook = v[43] as OutlookUi)
+            outlook = v[43] as OutlookUi,
+            guide = v[44] as ShortwaveGuideUi)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AppUiState())
 
     init {
@@ -467,6 +474,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 updateNearbyUi(NearbyUi())
             }
         }
+    }
+
+    /**
+     * The guide's CSV could not be read at all (the document died or the stream threw), so say that
+     * instead of handing an empty string to [importGuideCsv], which would report an empty file.
+     */
+    fun guideImportFailed(name: String) {
+        guideUi.value = ShortwaveGuideUi(
+            problems = listOf("The file could not be read."),
+            fileName = name,
+        )
+    }
+
+    /** The shortwave guide's CSV: parse, keep the good rows, report the bad ones. Never fatal. */
+    fun importGuideCsv(name: String, text: String) {
+        val r = ShortwaveGuide.parse(text)
+        guideUi.value = ShortwaveGuideUi(
+            userRows = r.rows,
+            problems = r.problems,
+            badRows = r.badRows,
+            fileName = name,
+            truncated = r.truncated,
+        )
     }
 
     private fun updateNearbyUi(state: NearbyUi) {
@@ -963,6 +993,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         override fun dismissUpdate() = updater.dismiss()
         override fun pickCsv() { picker?.invoke() }
         override fun importCsvSample() { importText("sample.csv", sampleChirpCsv()) }
+        override fun pickGuideCsv() { guidePicker?.invoke() }
+        override fun clearGuideCsv() { guideUi.value = ShortwaveGuideUi() }
         override fun clearRepeaters() {
             clearNearby()
             viewModelScope.launch(Dispatchers.IO) {
@@ -1392,9 +1424,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         override suspend fun applyDigi(session: Long, expected: Int, desired: Int) = cur().applyDigi(session, expected, desired)
         override suspend fun readSettingRecord(session: Long, what: Int) = cur().readSettingRecord(session, what)
         override suspend fun writeSettingRecord(session: Long, what: Int, record: ByteArray, region: Int?) = cur().writeSettingRecord(session, what, record, region)
+
         override fun readLog(onResult: (Result<List<LogRecord>>) -> Unit) {
             viewModelScope.launch {
-                onResult(runCatching { cur().readLog() })
+                // A cancellation here means the caller left, so the read stops and no result
+                // is delivered. Any other failure is delivered with its own message.
+                onResult(allowThrough { cur().readLog() })
             }
         }
     }

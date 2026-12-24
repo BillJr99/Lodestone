@@ -74,25 +74,29 @@ pub(crate) fn move_row(row: u8, d: i32, ctx: Context) -> u8 {
     (row as i32 + d).rem_euclid(count(ctx) as i32) as u8
 }
 
-fn slot_block(app: &App, slot: u8) -> Option<(&'static str, &'static str)> {
+fn slot_block(app: &App, slot: u8) -> Option<(&'static str, Option<crate::text::Resident>)> {
     let s = slot as usize % SLOTS;
     if app.locked() {
-        Some(("Locked", "Keys locked: hold # to unlock."))
+        Some(("Locked", Some(txtr!("Keys locked: hold # to unlock."))))
     } else if app.active != slot {
-        Some(("Slot changed", "Active slot changed; open again."))
+        Some(("Slot changed", Some(txtr!("Active slot changed; open again."))))
     } else if app.slots[s].on_channel() {
-        Some(("Channel mode", "Slot switched to channel mode."))
+        Some(("Channel mode", Some(txtr!("Slot switched to channel mode."))))
     } else if app.slot_off(slot) {
-        Some(("Slot off", "Slot is off: * turns it back on."))
+        Some(("Slot off", Some(txtr!("Slot is off: * turns it back on."))))
     } else if app.scan_mask & (1 << slot) != 0 {
-        Some(("Scanning", "Stop scan before changing mode."))
+        Some(("Scanning", Some(txtr!("Stop scan before changing mode."))))
     } else if app.radio.keyed.is_some() {
-        Some(("Transmitting", "Nothing changes while transmitting."))
-    } else if let Some(why) = app.greyed(Item::Mode) {
-        Some(("Blocked", why))
+        Some(("Transmitting", Some(txtr!("Nothing changes while transmitting."))))
+    } else if app.greyed(Item::Mode).is_some() {
+        Some(("Blocked", None))
     } else {
         None
     }
+}
+
+fn reason(app: &App, full: Option<crate::text::Resident>) -> crate::text::Text {
+    full.map_or_else(|| crate::text::Text::from_bytes(app.greyed(Item::Mode).unwrap_or("").as_bytes()), |t| t.read())
 }
 
 pub(crate) fn choice(app: &App, ctx: Context, idx: u8) -> Choice {
@@ -159,7 +163,7 @@ pub(crate) fn help_text(app: &App, ctx: Context, idx: u8, b: &mut Buf<64>) {
     b.clear();
     if let Context::Slot(slot) = ctx {
         if let Some((_, full)) = slot_block(app, slot) {
-            b.set(full.as_bytes());
+            b.set(reason(app, full).as_bytes());
             return;
         }
     }
@@ -185,7 +189,7 @@ pub(crate) fn path_tag(ctx: Context) -> &'static [u8] {
 pub(crate) fn confirm_slot(app: &mut App, slot: u8, row: u8) -> bool {
     if let Some((_, full)) = slot_block(app, slot) {
         app.beep_refused();
-        app.show_toast(b"Mode", full.as_bytes(), false);
+        app.show_toast(crate::text::load(txt!("Mode")).as_bytes(), reason(app, full).as_bytes(), false);
         return false;
     }
     let c = choice(app, Context::Slot(slot), row);
@@ -196,7 +200,7 @@ pub(crate) fn confirm_slot(app: &mut App, slot: u8, row: u8) -> bool {
     }
     if !slot_mode_ok(c.mode) {
         app.beep_refused();
-        app.show_toast(c.label.as_bytes(), b"Unsupported mode", false);
+        app.show_toast(c.label.as_bytes(), crate::text::load(txt!("Unsupported mode")).as_bytes(), false);
         return false;
     }
     let Some(target) = SLOT_MODE_IDS.iter().position(|&m| m == c.mode) else {
@@ -220,7 +224,7 @@ pub(crate) fn confirm_hf(app: &mut App, row: u8) -> bool {
     let patch = app.radio.ssb_patch;
     if !app.set.hf.allowed(c.mode, patch) {
         app.beep_refused();
-        app.show_toast(c.label.as_bytes(), b"Unavailable here", false);
+        app.show_toast(c.label.as_bytes(), crate::text::load(txt!("Unavailable here")).as_bytes(), false);
         return false;
     }
     if matches!(c.mode, hf::USB | hf::LSB | hf::CW) {
@@ -251,7 +255,7 @@ pub(crate) fn render(app: &mut App, lcd: &mut impl Panel, _cx: &Cx<impl ChannelS
             if sl.on_channel() {
                 chan_label(sl.ch.map_or(0, |c| c.num), &mut head);
             } else {
-                head.push("VFO \u{b7} ".as_bytes());
+                head.push(crate::text::load(txt!("VFO \u{b7} ")).as_bytes());
                 head.push(band_name(sl.freq()).as_bytes());
             }
             let mut m = Buf::<16>::new();
@@ -276,7 +280,7 @@ pub(crate) fn render(app: &mut App, lcd: &mut impl Panel, _cx: &Cx<impl ChannelS
             let mut head = Buf::<24>::new();
             head.set(b"HF");
             if !band.is_empty() {
-                head.push(" \u{b7} ".as_bytes());
+                head.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
                 head.push(band.as_bytes());
             }
             if app.dirty(R_TOP, Mix::new().h(&h.freq).h(&h.mode).h(&head).get()) {
@@ -294,7 +298,7 @@ pub(crate) fn render(app: &mut App, lcd: &mut impl Panel, _cx: &Cx<impl ChannelS
     let mut now_buf = Buf::<20>::new();
     let _ = uwrite!(now_buf, "Now {}", now_label);
     if app.dirty(R_NOTE, Mix::new().h(&now_buf).get()) {
-        w::field(lcd, 8, 130, 42, 62, 56, b"Modulation", const { &w::st(&UI_12B, TEXT, BG, Align::Left) });
+        w::field(lcd, 8, 130, 42, 62, 56, crate::text::load(txt!("Modulation")).as_bytes(), const { &w::st(&UI_12B, TEXT, BG, Align::Left) });
         w::field(lcd, 138, 94, 42, 62, 56, now_buf.as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Right) });
     }
 
@@ -320,12 +324,12 @@ pub(crate) fn render(app: &mut App, lcd: &mut impl Panel, _cx: &Cx<impl ChannelS
 }
 
 impl View for Modulation {
-    fn name(self) -> &'static str {
-        "Modulation"
+    fn name(self) -> crate::text::Txt {
+        txt!("Modulation")
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(b"Mode");
+        b.set(crate::text::load(txt!("Mode")).as_bytes());
     }
 
     fn timeout(self) -> Option<u32> {

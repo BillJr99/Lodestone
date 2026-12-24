@@ -689,7 +689,7 @@ fn remote_ptt_refused_on_the_satellite_screens() {
     let _ = t.cmds();
     let now = t.t;
     let a = t.app.active();
-    assert_eq!(t.app.remote_key(a, crate::remote::BY_CABLE, now, &s), Err("satellites: PTT on the radio"));
+    assert_eq!(t.app.remote_key(a, crate::remote::BY_CABLE, now, &s), Err(txt!("satellites: PTT on the radio")));
     assert!(t.app.radio.keyed.is_none(), "nothing keyed");
     assert!(!sat_cmds(&mut t).iter().any(|c| matches!(c, RadioCmd::Transmit { .. } | RadioCmd::SatUp(_))), "nothing transmitted");
 }

@@ -369,12 +369,12 @@ impl App {
     pub fn sstv_send(&mut self, vis: u8, src: u8) {
         // The ARISS profile owns C for packet listening: no picture leaves from its slot.
         if self.active() == crate::aprs::APRS_SLOT && self.ariss_active() {
-            return self.show_toast(b"Not sent", b"ARISS listening on C", false);
+            return self.toast_rr(txtr!("Not sent"), txtr!("ARISS listening on C"), false);
         }
         let secs = mode_secs(vis);
         let limit = self.set.tx_timeout_s();
         if secs > limit {
-            return self.show_toast(b"Too long", too_long_body(secs, limit).as_bytes(), false);
+            return self.show_toast(crate::text::load(txt!("Too long")).as_bytes(), too_long_body(secs, limit).as_bytes(), false);
         }
         let mut call = [0u8; 10];
         let c = self.set.callsign.as_bytes();

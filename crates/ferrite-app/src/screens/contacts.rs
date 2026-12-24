@@ -174,12 +174,12 @@ impl View for Contacts {
         true
     }
 
-    fn name(self) -> &'static str {
-        "Contacts"
+    fn name(self) -> crate::text::Txt {
+        txt!("Contacts")
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(b"Contacts");
+        b.set(crate::text::load(txt!("Contacts")).as_bytes());
     }
 
     fn key(self, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
@@ -214,7 +214,10 @@ impl View for Contacts {
         }
         let n = data.contacts();
         if n == 0 {
-            return app.empty(lcd, b"No contacts", b"# adds one");
+            {
+                let (pack_a, pack_b) = crate::App::two_lines(txt!("No contacts"), txt!("# adds one"));
+                return app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+            }
         }
         let mut l = Buf::<24>::new();
         let _ = uwrite!(l, "{} saved \u{b7} {} max", n, CONTACT_MAX);
@@ -282,9 +285,9 @@ pub(crate) fn sel(app: &mut App, s: Sel, store: &impl ChannelStore) {
             Some(w) => {
                 (app.set.fixed, app.set.fixed_on, app.set.fixed_alt) = (w.pos, true, 0);
                 let note: &[u8] = if app.set.aprs_fixed { w.name.as_bytes() } else { b"used when there's no fix" };
-                app.show_toast(b"Fixed position set", note, false);
+                app.show_toast(crate::text::load(txt!("Fixed position set")).as_bytes(), note, false);
             }
-            None => app.toast_t(b"Waypoint", txt!("none selected")),
+            None => app.toast_r(txtr!("Waypoint"), txt!("none selected")),
         },
         (Sel::Waypoint, Screen::Aprs(a)) => super::aprs::save_waypoint(app, d, a.cur.sel),
         // GPS-10.2: the selected waypoint deleted (the list or the one being gone to); back on the list.
@@ -297,7 +300,7 @@ pub(crate) fn sel(app: &mut App, s: Sel, store: &impl ChannelStore) {
             app.screen = Screen::Gps(super::gps::Gps { page: super::gps::Page::Waypoints, ..g });
             app.toast_t(name.as_bytes(), if done { txt!("deleted") } else { txt!("not deleted") });
         }
-        (_, _) if call.is_none() => app.toast_t(b"Contacts", txt!("nothing selected")),
+        (_, _) if call.is_none() => app.toast_r(txtr!("Contacts"), txt!("nothing selected")),
         (Sel::Message, _) => write_to(app, d, call.unwrap_or_default().as_bytes()),
         (Sel::Name, _) => {
             app.contact_call.set(call.unwrap_or_default().as_bytes());
@@ -310,7 +313,7 @@ pub(crate) fn sel(app: &mut App, s: Sel, store: &impl ChannelStore) {
         }
         (Sel::Station, _) => match heard_at(d, call.unwrap_or_default().as_bytes()) {
             Some(i) => super::aprs::Aprs::open_station(app, i, call.unwrap_or_default().as_bytes()),
-            None => app.show_toast(call.unwrap_or_default().as_bytes(), b"not in the heard list", false),
+            None => app.show_toast(call.unwrap_or_default().as_bytes(), crate::text::load(txt!("not in the heard list")).as_bytes(), false),
         },
         _ => {}
     }
@@ -321,7 +324,7 @@ pub(crate) fn typed(app: &mut App, to: TextFor, t: &[u8], store: &impl ChannelSt
     if to == TextFor::ContactCall {
         let ok = t.len() >= 3 && t.iter().all(|&c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'-');
         if !ok {
-            return app.toast_t(b"Callsign", txt!("like N0CALL-11"));
+            return app.toast_r(txtr!("Callsign"), txt!("like N0CALL-11"));
         }
         app.contact_call.set(t);
         app.back();
@@ -330,8 +333,8 @@ pub(crate) fn typed(app: &mut App, to: TextFor, t: &[u8], store: &impl ChannelSt
     let c = Contact { call: app.contact_call, name: Buf::from(t) };
     app.back();
     if store.data().request(Op::SaveContact(c)) {
-        app.show_toast(b"Contact saved", c.call.as_bytes(), false);
+        app.show_toast(crate::text::load(txt!("Contact saved")).as_bytes(), c.call.as_bytes(), false);
     } else {
-        app.toast_t(b"1016 contacts", txt!("delete one first"));
+        app.toast_r(txtr!("1016 contacts"), txt!("delete one first"));
     }
 }

@@ -501,7 +501,7 @@ impl App {
         }
         if live.relay_held != self.radio.relay_held {
             self.radio.relay_held = live.relay_held;
-            self.show_toast(b"Relay", b"wait a moment, then retune", false);
+            self.toast_tt(txt!("Relay"), txt!("wait a moment, then retune"), false);
         }
         if self.radio.keyed.is_none() {
             self.radio.dtmf_seen = live.tx.dtmf_sent;

@@ -56,6 +56,11 @@ jobs:
             -v "$HOME/.cargo/git:/root/.cargo/git" \
             lodestone-build bash tools/lodestone/gate.sh full --part host
           docker run --rm -v "$PWD:/work" lodestone-build bash tools/lodestone/gate.sh --verdict full --part host
+      - name: Return the cargo cache to the runner
+        if: always()
+        run: |
+          mkdir -p "$HOME/.cargo/registry" "$HOME/.cargo/git"
+          sudo chown -R "$USER:$USER" "$HOME/.cargo/registry" "$HOME/.cargo/git"
       - name: Gate evidence
         if: always()
         run: cat gate-evidence/status.txt 2>/dev/null >> "$GITHUB_STEP_SUMMARY" || true
@@ -128,6 +133,16 @@ jobs:
             bash tools/lodestone/gate.sh full --part fw --slice ${{ matrix.slice }}
           docker run --rm -v "$PWD:/work" lodestone-build \
             bash tools/lodestone/gate.sh --verdict full --part fw --slice ${{ matrix.slice }}
+      - name: Return the cache to the runner
+        if: always()
+        run: |
+          if [ "${{ matrix.slice }}" = companion ]; then
+            mkdir -p "$HOME/.cache/lodestone-companion"
+            sudo chown -R "$USER:$USER" "$HOME/.cache/lodestone-companion"
+          else
+            mkdir -p "$HOME/.cargo/registry" "$HOME/.cargo/git"
+            sudo chown -R "$USER:$USER" "$HOME/.cargo/registry" "$HOME/.cargo/git"
+          fi
       - name: Gate evidence
         if: always()
         run: cat gate-evidence/status.txt 2>/dev/null >> "$GITHUB_STEP_SUMMARY" || true

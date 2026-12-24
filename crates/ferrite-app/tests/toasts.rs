@@ -1,7 +1,8 @@
 //! HOME-9, INBOX-1: a toast is one line in the hint bar, with nothing cut; HOME-8: a shortcut's popup fits its box.
 //! Every toast and popup the App can show with fixed text is found in the sources (`show_toast`, `show_popup`,
-//! `notify` calls) and measured with the real fonts, as `ferrite_ui::widgets::toast` lays it out: every head the
-//! call can show against every body it can show. Text built at run time (names, frequencies) is not checked here.
+//! `notify`, and the `toast_t` / `toast_r` / `toast_tt` / `toast_rr` helpers) and measured with the real fonts,
+//! as `ferrite_ui::widgets::toast` lays it out: every head the call can show against every body it can show.
+//! Text built at run time (names, frequencies) is not checked here.
 
 use std::path::Path;
 
@@ -120,7 +121,18 @@ fn scan(dir: &Path, calls: &mut Vec<Call>) {
             continue;
         }
         let text = std::fs::read_to_string(&p).unwrap();
-        for (name, popup, fixed_icon) in [("show_toast(", false, None), ("show_popup(", true, Some(false)), ("notify(", false, Some(true))] {
+        // toast_t and toast_r always pass icon = false. toast_tt and toast_rr take it as the third argument,
+        // the same way show_toast does. The helpers replaced show_toast(load(..), load(..)) calls (review M3);
+        // leaving them out of this scan dropped the fixed-text count under the floor.
+        for (name, popup, fixed_icon) in [
+            ("show_toast(", false, None),
+            ("show_popup(", true, Some(false)),
+            ("notify(", false, Some(true)),
+            ("toast_tt(", false, None),
+            ("toast_rr(", false, None),
+            ("toast_t(", false, Some(false)),
+            ("toast_r(", false, Some(false)),
+        ] {
             let mut from = 0;
             while let Some(k) = text[from..].find(name) {
                 let at = from + k;

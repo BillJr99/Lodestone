@@ -25,7 +25,7 @@ impl Term {
             }
             out.put(b"\x1b[0m\r\nLodestone terminal (based on Ferrite ");
             out.put(version());
-            out.put("): type a command and Enter (help lists them); Ctrl-C leaves.\r\n".as_bytes());
+            out.put(txtr!("): type a command and Enter (help lists them); Ctrl-C leaves.\r\n").read().as_bytes());
             self.clear = false;
         }
         if self.dirty == 0 || out.room() < ROW_MAX {

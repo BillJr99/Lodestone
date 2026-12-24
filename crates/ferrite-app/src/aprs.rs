@@ -858,15 +858,15 @@ impl App {
             let mut f = Buf::<20>::new();
             let _ = uwrite!(f, "C on {}", Txt(crate::slot::mhz3(self.aprs_freq()).as_bytes()));
             if self.set.aprs_mute {
-                f.push(b", muted");
+                f.push(crate::text::load(txt!(", muted")).as_bytes());
             }
-            self.show_toast(b"APRS mode on", f.as_bytes(), false);
+            self.show_toast(crate::text::load(txt!("APRS mode on")).as_bytes(), f.as_bytes(), false);
         } else if let Some(h) = self.aprs_holder() {
             let mut b = Buf::<24>::new();
             let _ = uwrite!(b, "C held by {}", h.name());
-            self.show_toast(b"APRS mode off", b.as_bytes(), false); // KISS-9, APRS-29
+            self.show_toast(crate::text::load(txt!("APRS mode off")).as_bytes(), b.as_bytes(), false); // KISS-9, APRS-29
         } else {
-            self.toast_t(b"APRS mode off", txt!("slot C restored"));
+            self.toast_r(txtr!("APRS mode off"), txt!("slot C restored"));
         }
     }
 
@@ -896,10 +896,10 @@ impl App {
             1 => {
                 let mut b = Buf::<24>::new();
                 self.beacon_mode_text(&mut b);
-                self.show_toast(b"Tracker on", b.as_bytes(), false);
+                self.show_toast(crate::text::load(txt!("Tracker on")).as_bytes(), b.as_bytes(), false);
             }
-            0 if was == 3 => self.toast_t(b"KISS off", txt!("slot C restored")),
-            3 => self.show_toast(b"KISS on", crate::settings::KISS_VIA[(port as usize).saturating_sub(1) % 2].as_bytes(), false),
+            0 if was == 3 => self.toast_r(txtr!("KISS off"), txt!("slot C restored")),
+            3 => self.show_toast(txtr!("KISS on").read().as_bytes(), crate::settings::KISS_VIA[(port as usize).saturating_sub(1) % 2].as_bytes(), false),
             _ => {}
         }
     }
@@ -1028,12 +1028,12 @@ impl App {
 
     /// 0 5 4 typed (MENU-31, TERM-12): 64-300 MHz on the 5 kHz grid it is stored in; the region's own frequency
     /// is kept as "the region's" (f5k 0), as the knob does.
-    pub(crate) fn set_aprs_freq(&mut self, f: Freq10) -> Result<(), &'static str> {
+    pub(crate) fn set_aprs_freq(&mut self, f: Freq10) -> Result<(), crate::text::Resident> {
         if !(F_MIN..=F_MAX).contains(&f) {
-            return Err("Out of range: APRS takes 64-300 MHz");
+            return Err(txtr!("Out of range: APRS takes 64-300 MHz"));
         }
         if !f.is_multiple_of(500) {
-            return Err("Off the grid: APRS takes 5 kHz steps");
+            return Err(txtr!("Off the grid: APRS takes 5 kHz steps"));
         }
         let f5k = if f == region_freq(self.set.region()) { 0 } else { (f / 500) as u16 };
         self.edit_aprs(f5k as i32, |c, v| c.f5k = v as u16);
@@ -1058,12 +1058,12 @@ impl App {
         b.clear();
         let c = self.aprs;
         match (c.mode(), c.every_min()) {
-            (0, _) => b.set(b"Off"),
+            (0, _) => b.set(crate::text::load(txt!("Off")).as_bytes()),
             (_, Some(m)) => {
                 let _ = uwrite!(b, "Every {} min", m);
             }
-            _ if c.smart() => b.set(b"Smart"),
-            _ => b.set(b"Manual"),
+            _ if c.smart() => b.set(crate::text::load(txt!("Smart")).as_bytes()),
+            _ => b.set(crate::text::load(txt!("Manual")).as_bytes()),
         }
     }
 
@@ -1081,7 +1081,7 @@ impl App {
     /// True when refused.
     pub(crate) fn aprs_refuse(&mut self, s: u8) -> bool {
         let Some(h) = self.aprs_holder().filter(|_| s == APRS_SLOT) else { return false };
-        self.show_toast(b"Slot C held by", h.name().as_bytes(), false);
+        self.show_toast(crate::text::load(txt!("Slot C held by")).as_bytes(), h.name().as_bytes(), false);
         true
     }
 
@@ -1118,8 +1118,8 @@ impl App {
         if Holder::bits(self.aprs_holder()) != self.aprs_st & HELD && !self.ariss_c_is_keying_or_keyed() {
             self.c_follow();
             match self.aprs_holder() {
-                Some(h) => self.show_toast(b"Slot C held by", h.name().as_bytes(), false),
-                None => self.toast_t(b"Slot C", txt!("restored")),
+                Some(h) => self.show_toast(txtr!("Slot C held by").read().as_bytes(), h.name().as_bytes(), false),
+                None => self.toast_r(txtr!("Slot C"), txt!("restored")),
             }
         }
         if self.aprs_st & DIRTY != 0 {
@@ -1145,20 +1145,20 @@ impl App {
         b.clear();
         let st = data.beacon();
         if st.waiting && needs_relay(self.tuned_freq(self.active)) {
-            b.set(b"Beacon waiting: HF");
+            b.set(crate::text::load(txt!("Beacon waiting: HF")).as_bytes());
         } else if st.waiting {
-            b.set(b"Beacon waiting");
+            b.set(crate::text::load(txt!("Beacon waiting")).as_bytes());
         } else {
             match (self.aprs.mode(), st.next_s) {
-                (0, _) => b.set(b"Beacon off"),
-                (1, _) => b.set(b"Beacon manual"),
-                _ if self.aprs.smart() => b.set(b"Smart beacon"),
+                (0, _) => b.set(crate::text::load(txt!("Beacon off")).as_bytes()),
+                (1, _) => b.set(crate::text::load(txt!("Beacon manual")).as_bytes()),
+                _ if self.aprs.smart() => b.set(crate::text::load(txt!("Smart beacon")).as_bytes()),
                 // APRS-17.2.1 (decision 313): "Beacon in 5m", seconds in the last minute ("Beacon in 42s")
                 (_, Some(s)) => {
-                    b.set(b"Beacon in ");
+                    b.set(crate::text::load(txt!("Beacon in ")).as_bytes());
                     crate::aprs_card::soon_text(s, b);
                 }
-                (_, None) => b.set(b"Beacon soon"),
+                (_, None) => b.set(crate::text::load(txt!("Beacon soon")).as_bytes()),
             }
         }
     }
@@ -1178,7 +1178,7 @@ pub(crate) fn last_text<const N: usize>(data: &dyn Data, b: &mut Buf<N>) {
             age_text(s.ago_s, &mut a);
             let _ = uwrite!(b, "{} \u{b7} {} ago", Txt(s.call.as_bytes()), Txt(a.as_bytes()));
         }
-        _ => b.set(b"Nothing heard yet"),
+        _ => b.set(crate::text::load(txt!("Nothing heard yet")).as_bytes()),
     }
 }
 
