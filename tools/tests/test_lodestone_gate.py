@@ -529,6 +529,29 @@ class DocumentationCoverageTest(unittest.TestCase):
         self.assertEqual(set(triggers), {"push", "workflow_dispatch"})
         self.assertCountEqual(triggers["push"]["branches"], ["lodestone/**", "train/**"])
 
+    def test_gate_cache_is_readable_by_the_runner_before_save(self):
+        """Docker writes the mounted caches as root. tar then exits 2
+        (Permission denied) and the next run stays cold."""
+        gate = load(os.path.join(ROOT, "tools/ci/check_workflow_triggers.py"), "triggers")
+        doc = gate.yaml.safe_load((gate.WORKFLOWS / "gate.yml").read_text(encoding="utf-8"))
+        cargo = 'sudo chown -R "$USER:$USER" "$HOME/.cargo/registry" "$HOME/.cargo/git"'
+        companion = 'sudo chown -R "$USER:$USER" "$HOME/.cache/lodestone-companion"'
+
+        def runs(job):
+            return [s for s in job["steps"] if isinstance(s.get("run"), str)]
+
+        host = runs(doc["jobs"]["gate-host"])
+        docker_at = next(i for i, s in enumerate(host) if "docker run" in s["run"])
+        chown_at = next(i for i, s in enumerate(host) if cargo in s["run"])
+        self.assertGreater(chown_at, docker_at)
+        self.assertEqual(host[chown_at].get("if"), "always()")
+
+        fw = runs(doc["jobs"]["gate-fw-slice"])
+        docker_at = next(i for i, s in enumerate(fw) if "docker run" in s["run"])
+        chown_at = next(i for i, s in enumerate(fw) if cargo in s["run"] and companion in s["run"])
+        self.assertGreater(chown_at, docker_at)
+        self.assertEqual(fw[chown_at].get("if"), "always()")
+
 
 if __name__ == "__main__":
     unittest.main()
