@@ -244,6 +244,10 @@ if [[ "$mode" != size && "$part" != host && "$run_images" = 1 ]]; then
 fi
 
 if [[ "$mode" == full && "$part" != fw ]]; then
+  # The python suite measures the RX image, which the fw slices build in other containers: build it here first.
+  status "== build rx for the host suite start $(date -u +%H:%M:%S) =="
+  cargo fw --locked >"$E/build-rx-host.log" 2>&1
+  status "build-rx-host rc=$?"
   status "== just test start $(date -u +%H:%M:%S) =="
   just test >"$E/test.log" 2>&1
   rc=$?
