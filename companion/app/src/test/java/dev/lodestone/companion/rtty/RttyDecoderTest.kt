@@ -340,14 +340,14 @@ class RttyDecoderTest {
         assertTrue(out.all { it.confidence > 0 })
     }
 
-    @Test fun heavyNoiseStillReportsTheCharactersItGuessed() {
+    @Test fun noiseAtTheSignalLevelDecodesNothing() {
+        // Noise as loud as the signal is not a usable line any more; framing on it only produces
+        // garbage characters, so the gate closes instead of guessing.
         val random = Random(99)
         val rx = RttyDecoder(rate, config)
         val out = ArrayList<RttyChar>()
         rx.push(line("X", 12_000.0, noise = 20_000.0, random = random)) { out.add(it) }
-        assertTrue("expected at least one character, got ${out.size}", out.isNotEmpty())
-        // the guess must be the character that was sent, not merely something
-        assertTrue("guessed '${out.map { it.text }}'", out.any { it.text == 'X' })
+        assertEquals("", out.map { it.text }.joinToString(""))
     }
 
     @Test fun thePinnedCodesDecodeToThePinnedCharacters() {
