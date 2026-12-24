@@ -1233,6 +1233,10 @@ impl View for Compose {
     fn key(self, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
         use Press::*;
         let mut s = self.resolved(store);
+        // TEXT-12: whether this key moved the field (▲▼, OK on the recipient), which is the only case the text's
+        // cursor is left and the write below has to carry the whole text.
+        let field_move = matches!((e.key, e.press), (Key::Down | Key::Up, Short) if !s.quick_edit_on())
+            || matches!((e.key, e.press), (Key::Menu, Short) if s.field == 0);
         // APRS-38: the address book on an empty recipient.
         if s.book_up(store) {
             let d = store.data();
@@ -1343,14 +1347,27 @@ impl View for Compose {
                 s.key = 0;
             }
             (Key::Down | Key::Up, Short) if !s.quick_edit_on() => {
+                // TEXT-12: ▲▼ leave the cursor. Going to the recipient ends the text's cursor, so the text is
+                // written with its whole length as the tail; coming back keeps the tail where it was.
+                let tail = s.tail;
                 s.field ^= 1;
                 (s.key, s.tail) = (0, 0);
                 s.case = if s.field == 0 { 1 } else { 0 };
+                if to {
+                    // the recipient has no cursor, so the text's cursor ends: put the whole text back with the
+                    // tail at its length, or `put_text` below would write it short.
+                    put_text(app, store, Compose { tail: full_of(app, store, s).len() as u8, ..s }, full_of(app, store, s));
+                    return;
+                }
+                s.tail = tail;
             }
             (Key::Menu, Short) if to => {
+                // OK on the recipient goes to the text with the cursor at the end, as TEXT-12 says; the text
+                // itself is unchanged, so the write below carries the whole of it.
                 s.field = 1;
                 (s.key, s.tail) = (0, 0);
                 s.case = 0;
+                s.tail = full_of(app, store, s).len() as u8;
             }
             // APRS-50: the comment as typed is kept; an empty one is none
             (Key::Menu, Short) if s.comment_on() => {
@@ -1374,6 +1391,11 @@ impl View for Compose {
         if to {
             d.to.set(cur.as_bytes());
             data.request(Op::Draft(d));
+        } else if field_move {
+            // The cursor left the text (▲▼ from the text, OK on the recipient), so the text is left as the store
+            // holds it: `cur` is only the part before the cursor, and writing it would drop the rest.
+            app.screen = Screen::Compose(s);
+            return;
         } else {
             put_text(app, store, s, cur);
         }

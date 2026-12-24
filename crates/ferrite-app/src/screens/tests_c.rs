@@ -1564,6 +1564,68 @@ fn quick_page_beacon_text_is_typed_in_t9() {
     t.tap(Key::Exit);
 }
 
+/// # on the presets list creates one and opens it: the new preset is the last row, so the cursor goes there. The
+/// count the screen holds is the one before the queued request, so `sel = n - 1` opened the preset above and, with
+/// none, underflowed.
+#[test]
+fn hash_creates_a_preset_and_opens_it() {
+    use crate::data::Op;
+    let mut t = T::new();
+    t.open(Dest::RangePresets);
+    assert!(matches!(t.app.screen(), Screen::ScanLists(_)), "{}", t.name());
+    let n = t.s.data().presets();
+    t.tap(Key::Hash);
+    assert_eq!(t.s.data().presets(), n + 1, "one more preset");
+    match t.app.screen() {
+        Screen::ScanLists(s) => {
+            assert_eq!(s.cur.sel, n as u16, "the new preset's row");
+            assert!(t.s.data().preset(s.cur.sel as u8).is_some(), "and it is the new one");
+        }
+        other => panic!("{:?}", other),
+    }
+    // from an empty list: no underflow, and the one preset is opened
+    while t.s.data().presets() > 0 {
+        assert!(t.s.request(Op::DeletePreset(0)));
+    }
+    t.open(Dest::RangePresets);
+    t.tap(Key::Hash);
+    assert_eq!(t.s.data().presets(), 1);
+    assert!(matches!(t.app.screen(), Screen::ScanLists(s) if s.cur.sel == 0), "{}", t.name());
+}
+
+/// TEXT-12: ▲▼ and OK leave the cursor, so the text after it must survive. `s.tail` was set to 0 and the write
+/// dropped everything after the cursor.
+#[test]
+fn switching_fields_keeps_the_text_after_the_cursor() {
+    use crate::data::Op;
+    let mut t = T::new();
+    t.open(Dest::Compose);
+    let draft = |t: &T| t.s.data().draft();
+    let mut d = draft(&t);
+    d.to.set(b"N0CALL");
+    d.text.set(b"hello there");
+    assert!(t.s.request(Op::Draft(d)));
+    // put the cursor three characters from the end
+    let mut c = crate::screens::msgs::Compose::new();
+    c.field = 1;
+    c.tail = 3;
+    t.app.screen = Screen::Compose(c);
+    t.tap(Key::Down); // to the recipient
+    assert_eq!(draft(&t).text.as_bytes(), b"hello there", "the text after the cursor is kept");
+    assert_eq!(draft(&t).to.as_bytes(), b"N0CALL");
+    // and back to the text
+    t.tap(Key::Down);
+    assert_eq!(draft(&t).text.as_bytes(), b"hello there");
+    // OK on the recipient goes to the text with the cursor at the end, and loses nothing
+    t.tap(Key::Up);
+    t.tap(Key::Menu);
+    assert_eq!(draft(&t).text.as_bytes(), b"hello there");
+    match t.app.screen() {
+        Screen::Compose(c) => assert_eq!(c.field, 1),
+        other => panic!("{:?}", other),
+    }
+}
+
 /// SCAN-27 (ferrite#83): MENU 0 1's Range presets row says how many presets there are; it said "4 presets" always
 /// (the table's placeholder), with 0, 8 or 16.
 #[test]

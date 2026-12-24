@@ -199,6 +199,13 @@ impl Session {
         self.by = if trusted { crate::remote::BY_CABLE } else { crate::remote::BY_BT };
         self.run = Run::Off;
         self.many = None;
+        self.stream = None; // LINK-50: a stream belongs to the connection that asked for it
+        if self.asm_key.0 != ASSEMBLING_NEARBY {
+            // LINK-28: a record half assembled, or a write session under way, goes with its connection.
+            (self.asm_key, self.asm_len) = ((0, 0, 0), 0);
+            (self.session, self.total, self.done, self.cancelled) = (false, 0, 0, false);
+        }
+        self.last = 0;
         self.lz = false; // LINK-51: the shared block goes back
         self.audio = 0; // LINK-13.5: listening ends with the connection
         self.ssb = None; // LINK-73: a patch half sent is begun again
@@ -1721,14 +1728,19 @@ fn radio_apply(app: &mut App, rec: &[u8]) -> Status {
     Status::Ok
 }
 
-/// Settings the link never changes (LINK-5): the region, Extend TX, the PIN, setup, the cable port (the link
+/// Settings the link never changes (LINK-5): Extend TX, the PIN, setup, the cable port (the link
 /// would lose its own port), the KISS port and the spare bytes. Dry TX (TX-48) isn't in the record at all. A written
 /// record keeps the radio's. The callsign is written, in capitals as on the radio (LINK-26, decision 77: as nicFW's
-/// RMS writes it). Low Power Mode and its Auto level are written (PWR-24.1, decision 328).
+/// RMS writes it). Low Power Mode and its Auto level are written (PWR-24.1, decision 328). The region is protected
+/// only while Remote keys is off: `apply_settings` refuses a region change then, and lets it through once they are on.
 fn keep_protected(new: &mut Settings, old: &Settings) {
     let call = new.callsign;
     new.set_callsign(call.as_bytes());
-    new.region = old.region;
+    // LINK-5: the region is protected only while Remote keys is off; `apply_settings` refuses a region change
+    // in that case before it gets here, and lets it through with them on.
+    if !old.remote_keys {
+        new.region = old.region;
+    }
     (new.extend_tx, new.extend_warned) = (old.extend_tx, old.extend_warned);
     (new.pin_mode, new.pin, new.pin_len, new.pin_misses, new.pin_wait) = (old.pin_mode, old.pin, old.pin_len, old.pin_misses, old.pin_wait);
     new.setup_done = old.setup_done;
