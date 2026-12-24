@@ -41,6 +41,13 @@ class CancelSafeTest {
     }
 
     @Test
+    fun anOrdinaryFailureKeepsItsMessage() = runTest {
+        val failure = allowThrough { throw IllegalStateException("boom") }
+        val message = (failure as? kotlin.Result<*>)?.exceptionOrNull()?.message
+        assertEquals("boom", message)
+    }
+
+    @Test
     fun runCatchingWouldSwallowTheSameCancellation() = runTest {
         // The behaviour this helper replaces: runCatching keeps going after a cancel.
         var wentOn = false
