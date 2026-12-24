@@ -20,15 +20,22 @@ LINK = re.compile(r"""!?\[[^\]]*\]\(\s*([^)\s]+?)(?:\s+"[^"]*")?\s*\)|<img[^>]+s
 
 
 def added_or_changed(root: Path) -> set[Path]:
-    """The PNGs this branch adds or changes, against origin/master (empty when there is no diff)."""
+    """The PNGs this branch adds or changes, against origin/master (empty when there is no baseline)."""
+    base = "origin/master"
+    try:
+        subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "--quiet", base],
+                       capture_output=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        # A copied source tree has no baseline to diff against: the branch budget cannot be measured.
+        return set()
     try:
         out = subprocess.run(
             ["git", "-C", str(root), "diff", "--name-only", "--diff-filter=AM",
-             "origin/master", "--", SHOTS],
+             base, "--", SHOTS],
             capture_output=True, text=True, check=True,
         ).stdout
     except (OSError, subprocess.CalledProcessError) as exc:
-        print(f"{SHOTS}: git diff against origin/master failed: {exc}", file=sys.stderr)
+        print(f"{SHOTS}: git diff against {base} failed: {exc}", file=sys.stderr)
         raise SystemExit(1)
     return {Path(line.strip()) for line in out.splitlines() if line.strip().lower().endswith(".png")}
 
