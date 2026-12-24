@@ -507,7 +507,9 @@ impl App {
     }
 
     pub(crate) fn knob_busy(&self) -> bool {
-        self.knob_at.is_some_and(|t| (self.now.wrapping_sub(t) as i32) < KNOB_REST_MS as i32)
+        // unsigned, and both ways: a step can carry a time just ahead of the last tick's, and a delta of half
+        // the u32 range in the past must not read as a few milliseconds (the old `as i32` made it stick on)
+        self.knob_at.is_some_and(|t| self.now.wrapping_sub(t) < KNOB_REST_MS || t.wrapping_sub(self.now) < KNOB_REST_MS)
     }
 
     /// HOME-13: region r is on the screen and waits while the knob turns; it redraws once the knob rests (its
