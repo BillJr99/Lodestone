@@ -113,7 +113,7 @@ impl App {
         self.scan_mask = 0;
         self.c_follow(); // APRS gives C back; watch goes to the active slot alone
         self.out.push(RadioCmd::LowPower(true));
-        self.show_toast(b"Low Power Mode", b"hold SIDE1+2: off", false);
+        self.toast_rr(txtr!("Low Power Mode"), txtr!("hold SIDE1+2: off"), false);
     }
 
     /// Out: `keys` when SIDE1 + SIDE2 did it (On becomes Off; Auto holds off until the battery is back up).
@@ -130,7 +130,7 @@ impl App {
         self.c_follow(); // watch and APRS as set
         self.out.push(RadioCmd::LowPower(false));
         self.reconcile_mode(); // the strip or a broadcast come back
-        self.show_toast(b"Low Power Mode", b"off", false);
+        self.toast_rr(txtr!("Low Power Mode"), txtr!("off"), false);
     }
 
     /// PWR-24.4: a side key went down in the mode with the other already held: both are taken (their own
@@ -174,7 +174,7 @@ impl App {
 
     /// PWR-24.4: what the mode doesn't do (a scan, a mode screen) says so.
     pub(crate) fn lpm_refuse(&mut self) {
-        self.show_toast(b"Low Power Mode", b"hold SIDE1+2: off", false); // the way out, when it's wanted
+        self.toast_rr(txtr!("Low Power Mode"), txtr!("hold SIDE1+2: off"), false); // the way out, when it's wanted
     }
 
     /// PWR-24: Bluetooth on as 0 9 2 1 says, but never in the mode.

@@ -36,7 +36,7 @@ const RECENT: i32 = 16;
 /// SSTV-1: refused while transmitting or repeating, as the satellite screen (SAT-1); a running scan stops.
 pub fn open(app: &mut App) -> Screen {
     if app.radio.keyed.is_some() || app.radio.mode == super::activity::Mode::Xb {
-        app.show_toast(b"SSTV", if app.radio.keyed.is_some() { b"not keyed" } else { b"stop repeater first" }, false);
+        app.toast_tt(txt!("SSTV"), if app.radio.keyed.is_some() { txt!("not keyed") } else { txt!("stop repeater first") }, false);
         return app.screen;
     }
     app.sstv_enter();
@@ -193,11 +193,11 @@ impl Sstv {
             let frames = ferrite_core::usstv::Mode::by_vis(t.vis).map_or(1, |m| m.frames);
             let left = mode_secs(t.vis).saturating_sub(app.now.wrapping_sub(t.at_ms) / 1000);
             let _ = ufmt::uwrite!(l2, "Line {} of {}, {}:{}{} left", app.sstv.frame + 1, frames, left / 60, if left % 60 < 10 { "0" } else { "" }, left % 60);
-            l3.set(b"BACK stops");
+            l3.set(crate::text::load(txt!("BACK stops")).as_bytes());
             return;
         }
         if app.sstv.send.is_some() {
-            l1.set(b"Keying...");
+            l1.set(crate::text::load(txt!("Keying...")).as_bytes());
             return;
         }
         if let Some(i) = send {
@@ -206,7 +206,7 @@ impl Sstv {
             let s = mode_secs(vis);
             let f = w::freq3(super::transmit::tx_freq(app, app.active));
             let _ = ufmt::uwrite!(l2, "{}:{}{} on {}, {}", s / 60, if s % 60 < 10 { "0" } else { "" }, s % 60, ["A", "B", "C"][app.active as usize % 3], Bytes(f.as_bytes()));
-            l3.set(b"OK sends, BACK goes back");
+            l3.set(crate::text::load(txt!("OK sends, BACK goes back")).as_bytes());
             return;
         }
         let listening = |l: &mut Buf<40>| {
@@ -222,8 +222,8 @@ impl Sstv {
             let total = ferrite_core::usstv::Mode::by_vis(rx.vis).map_or(LINES as u16, |m| m.lines);
             let _ = ufmt::uwrite!(l2, "Line {} of {}", rx.lines, total);
         } else if v == VIEW_CARD {
-            l1.set(b"Test card");
-            l2.set(b"Drawn with your callsign");
+            l1.set(crate::text::load(txt!("Test card")).as_bytes());
+            l2.set(crate::text::load(txt!("Drawn with your callsign")).as_bytes());
         } else {
             match header(st, v) {
                 Some(h) if h.kind == sstv::KIND_SEND => {
@@ -233,7 +233,7 @@ impl Sstv {
                 }
                 Some(h) => {
                     l1.push(sstv::mode_name(h.vis).as_bytes());
-                    l1.push(b", received");
+                    l1.push(crate::text::load(txt!(", received")).as_bytes());
                     if h.freq != 0 {
                         l2.push(w::freq3(h.freq).as_bytes());
                     }
@@ -243,17 +243,17 @@ impl Sstv {
                 }
                 None if v < sstv::FIRST_RX => {
                     let _ = ufmt::uwrite!(l1, "To send {}: empty", v + 1);
-                    l2.set(b"Console writes pictures here");
+                    l2.set(crate::text::load(txt!("Console writes pictures here")).as_bytes());
                 }
-                None => l1.set(b"Nothing received yet"),
+                None => l1.set(crate::text::load(txt!("Nothing received yet")).as_bytes()),
             }
         }
         // SSTV-2.5: once # is pressed (or the capture profile seeds it, M4), the mode waited for and what the
         // next press does; M4: with the watch on, this screen pauses it (SSTV-1), and the line says so.
         let paused = !cfg!(all(feature = "bringup", target_os = "none")) && app.set.sstv_watch;
         match app.sstv.forced_vis() {
-            None if !app.sstv.picked() => if paused { l3.set(b"Watch paused") } else { listening(l3) },
-            None => if paused { l3.set(b"Mode: Auto, watch paused") } else { l3.set(b"Mode: Auto (# next)") },
+            None if !app.sstv.picked() => if paused { l3.set(crate::text::load(txt!("Watch paused")).as_bytes()) } else { listening(l3) },
+            None => if paused { l3.set(crate::text::load(txt!("Mode: Auto, watch paused")).as_bytes()) } else { l3.set(crate::text::load(txt!("Mode: Auto (# next)")).as_bytes()) },
             Some(vis) => {
                 if paused {
                     let _ = ufmt::uwrite!(l3, "Mode: {}, watch paused", sstv::mode_name(vis));
@@ -266,8 +266,8 @@ impl Sstv {
 }
 
 impl View for Sstv {
-    fn name(self) -> &'static str {
-        "SSTV"
+    fn name(self) -> crate::text::Txt {
+        txt!("SSTV")
     }
 
     fn key(self, app: &mut App, e: KeyEvent, st: &impl ChannelStore) {
@@ -298,7 +298,7 @@ impl View for Sstv {
             (Key::Menu, Short) => {
                 let v = app.sstv.view;
                 if v != VIEW_CARD && header(st, v).is_none_or(|h| h.lines.is_none()) {
-                    return app.show_toast(b"Nothing to send", b"", false);
+                    return app.show_toast(crate::text::load(txt!("Nothing to send")).as_bytes(), b"", false);
                 }
                 app.screen = Screen::Sstv(Sstv { send: Some(0) });
             }
@@ -316,7 +316,7 @@ impl View for Sstv {
     fn ptt(self, app: &mut App, down: bool) {
         if app.sstv.tx.is_some() || app.sstv.send.is_some() {
             if down {
-                app.show_toast(b"Sending SSTV", b"BACK stops it", false);
+                app.toast_tt(txt!("Sending SSTV"), txt!("BACK stops it"), false);
             }
             return;
         }
@@ -353,7 +353,7 @@ impl View for Sstv {
                 let top = if total == 0 { 0 } else { target };
                 ferrite_ui::canvas::banded(lcd, 0, TOP + top, 240, H - top, BG, |lcd| {
                     if total == 0 {
-                        w::field(lcd, 8, 224, TOP + 80, TOP + 104, TOP + 97, b"No picture", const { &w::st(&UI_12, DIM, BG, Align::Center) });
+                        w::field(lcd, 8, 224, TOP + 80, TOP + 104, TOP + 97, crate::text::load(txt!("No picture")).as_bytes(), const { &w::st(&UI_12, DIM, BG, Align::Center) });
                     }
                 });
             }

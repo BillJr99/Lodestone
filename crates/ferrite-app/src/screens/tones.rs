@@ -155,7 +155,7 @@ fn kind(t: u16) -> &'static str {
 fn text(t: u16, b: &mut Buf<16>) {
     tone_text(t, b);
     if b.is_empty() {
-        b.set(b"Off");
+        b.set(crate::text::load(txt!("Off")).as_bytes());
     }
 }
 
@@ -187,12 +187,12 @@ pub fn typed_tone(v: u16, dcs: Option<u16>) -> Option<u16> {
 }
 
 impl View for Tones {
-    fn name(self) -> &'static str {
-        "Tone picker"
+    fn name(self) -> crate::text::Txt {
+        txt!("Tone picker")
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(b"Tones");
+        b.set(crate::text::load(txt!("Tones")).as_bytes());
     }
 
     fn timeout(self) -> Option<u32> {
@@ -362,8 +362,8 @@ impl Tones {
         }
         if app.dirty(R_NOTE, Mix::new().h(&1u8).h(&end).get()) {
             // the radio's own setting for this row: End tone 0 8 4, Tail removal 0 8 8 2
-            let note: &[u8] = if end { b"Global: the radio's, MENU 0 8 4" } else { b"Global: radio's, MENU 0 8 8 2" };
-            w::field(lcd, 8, 224, 216, 233, 229, note, const { &w::st(&UI_12, DIM, BG, Align::Center) });
+            let note = if end { txt!("Global: the radio's, MENU 0 8 4") } else { txt!("Global: radio's, MENU 0 8 8 2") };
+            w::field(lcd, 8, 224, 216, 233, 229, crate::text::load(note).as_bytes(), const { &w::st(&UI_12, DIM, BG, Align::Center) });
         }
         app.help_txt(lcd, 250, 46, txt!("This channel's end tone and tail removal."), b"MENU 4");
     }

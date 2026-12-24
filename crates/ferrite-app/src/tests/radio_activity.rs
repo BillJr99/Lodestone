@@ -465,7 +465,7 @@ fn scan_hit_list() {
     t.hold(Key::VfoMem);
     assert_eq!(t.app.screen(), list, "hold V/M: still the list");
     t.hold(Key::Digit(9));
-    assert_eq!((t.app.screen().name(), t.freq()), ("Save as channel", a));
+    assert_eq!((crate::text::load(t.app.screen().name()).as_str(), t.freq()), ("Save as channel", a));
 }
 
 /// SCAN-16: ▲▼ set the direction; stopped on a hit they leave it at once.

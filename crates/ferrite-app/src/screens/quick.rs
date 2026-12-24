@@ -26,8 +26,8 @@ pub struct Quick {
 }
 
 impl View for Quick {
-    fn name(self) -> &'static str {
-        "Quick"
+    fn name(self) -> crate::text::Txt {
+        txt!("Quick")
     }
 
     fn mockup(self) -> Option<&'static str> {
@@ -116,7 +116,7 @@ impl View for Quick {
         if sl.on_channel() {
             chan_label(sl.ch.map_or(0, |c| c.num), &mut head);
         } else {
-            head.push("VFO \u{b7} ".as_bytes());
+            head.push(crate::text::load(txt!("VFO \u{b7} ")).as_bytes());
             head.push(band_name(sl.freq()).as_bytes());
         }
         let mut m = Buf::<16>::new();
@@ -194,7 +194,7 @@ pub(crate) fn row_value(app: &App, item: Item) -> Buf<32> {
         // OK uses it)
         let mut h = Buf::<24>::new();
         super::shared::heard_text(heard(app), app.slot(app.active).cfg().rx_tone, &mut h);
-        v.set(b"heard");
+        v.set(crate::text::load(txt!("heard")).as_bytes());
         v.push(&h.as_bytes()[5..]);
     }
     v
@@ -220,7 +220,7 @@ fn render_fm(app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>, ro
     let f = (app.tuned_freq(a) / 1000) as u16;
     let mut fb = Buf::<16>::new();
     fm::fm_mhz(f, &mut fb);
-    fb.push(b" MHz");
+    fb.push(crate::text::load(txt!(" MHz")).as_bytes());
     if let Some(clear) = app.dirty_shape(R_TOP, Mix::new().h(&a).h(&fb).get(), true) {
         if clear {
             body_relayout(app, lcd);

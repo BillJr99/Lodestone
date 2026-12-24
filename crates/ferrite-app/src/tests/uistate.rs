@@ -506,7 +506,7 @@ fn readback_enum_words_and_helpers() {
     use ferrite_core::msg::{CalFault, CalState};
 
     let mut l = Line::new();
-    uistate::kns(&mut l, "a b c", &[1, 20, 300]);
+    uistate::kns(&mut l, txtr!("a b c"), &[1, 20, 300]);
     assert_eq!(l.as_bytes(), b" a=1 b=20 c=300");
 
     l.clear();
@@ -525,13 +525,13 @@ fn readback_enum_words_and_helpers() {
         (Mode::Sat, "sat"),
     ] {
         l.clear();
-        uistate::kw(&mut l, " mode=", "off scope strip tone counter fm hf xb sat", m as usize);
+        uistate::kw(&mut l, " mode=", txtr!("off scope strip tone counter fm hf xb sat"), m as usize);
         assert_eq!(std::str::from_utf8(l.as_bytes()).unwrap(), std::format!(" mode={want}"));
     }
 
     for (g, want) in [(GpsState::Off, "off"), (GpsState::Searching, "searching"), (GpsState::Fix, "fix")] {
         l.clear();
-        uistate::kw(&mut l, " gps=", "off searching fix", g as usize);
+        uistate::kw(&mut l, " gps=", txtr!("off searching fix"), g as usize);
         assert_eq!(std::str::from_utf8(l.as_bytes()).unwrap(), std::format!(" gps={want}"));
     }
 
@@ -543,7 +543,7 @@ fn readback_enum_words_and_helpers() {
         (CalState::CrcMismatch, "crc_mismatch"),
     ] {
         l.clear();
-        uistate::kw(&mut l, "cal state=", "unknown ok blank invalid crc_mismatch", c as usize);
+        uistate::kw(&mut l, "cal state=", txtr!("unknown ok blank invalid crc_mismatch"), c as usize);
         assert_eq!(std::str::from_utf8(l.as_bytes()).unwrap(), std::format!("cal state={want}"));
     }
 
@@ -557,7 +557,7 @@ fn readback_enum_words_and_helpers() {
         (CalFault::Unchecked, "unchecked"),
     ] {
         l.clear();
-        uistate::kw(&mut l, " fault=", "none pa_curve level_order windows trim tone_gain unchecked", f as usize);
+        uistate::kw(&mut l, " fault=", txtr!("none pa_curve level_order windows trim tone_gain unchecked"), f as usize);
         assert_eq!(std::str::from_utf8(l.as_bytes()).unwrap(), std::format!(" fault={want}"));
     }
 }
