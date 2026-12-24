@@ -90,6 +90,28 @@ this check from its checklist and report totals.
 3. Leave HF mode and re-enter it ten times, staying on the same frequency; each entry must tune and play.
 4. Pass: every switch and every re-entry takes effect, with no stuck mode and no silent receiver.
 
+## SI4732 heard-frequency error against WWV
+
+**HF-19.1** is a manual, receive-only check. Leave the transmitter off: no key-up and no dummy load.
+Record the tuned kHz, the displayed frequency at zero beat and the correction it implies in your bench notes.
+
+The SI4732 hears a little off the frequency shown, and the error repeats for each tuned kHz (up to about
+300 Hz on one radio measured by PocketFox). `correction_hz` in `crates/ferrite-core/src/ssb.rs` is 0 until
+this measurement fills it, so the numbers below are what the owner records to set it.
+
+1. On the radio, open HF mode in USB with the SSB patch loaded. Leave the transmitter off.
+2. Tune to a known carrier: WWV on 5, 10, 15 or 20 MHz, or another station whose frequency you know to 1 Hz.
+3. Zero-beat the carrier: nudge the frequency in 10 Hz steps until the carrier is a steady tone. Record the
+   frequency the radio shows (D) and the carrier's true frequency (T).
+4. The error is heard minus shown, so at zero beat it is T - D, and `correction_hz` is its opposite: D - T.
+   Record that number for the tuned kHz.
+5. Repeat at several tuned kHz across the band, including the lowest and the highest you use, and in more
+   than one band. The error repeats per tuned kHz, so a correction table may key on the tuned kHz.
+6. Check each correction stays inside the BFO's +/-16383 Hz range. With a correction in place the tune
+   command is unchanged, so the radio still tunes to the same grid point and only the heard frequency moves.
+7. Pass: the offsets repeat within a few Hz on a second run, every correction is inside the BFO range, and
+   the tuned frequency is the same before and after the correction.
+
 ## FM broadcast settings from the phone
 
 Verifies B31. It does not key the transmitter and sends no transmit path: it only reads and writes the settings record over Link.
