@@ -54,6 +54,12 @@ impl App {
         matches!(self.screen, Screen::Packet(_))
     }
 
+    /// Whether the terminal has a session open (the radio's tasks, which are outside this crate, poll the
+    /// engine only while it does).
+    pub fn packet_open(&self) -> bool {
+        self.packet.is_some()
+    }
+
     /// The session's state, for the store the screen and the APRS task read.
     pub(crate) fn packet_state(&mut self) -> crate::data::PacketState {
         let mut out = crate::data::PacketState::default();
