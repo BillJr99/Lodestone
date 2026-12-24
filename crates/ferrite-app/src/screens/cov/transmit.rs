@@ -575,3 +575,38 @@ fn safety_toasts_keep_head_and_body_without_the_pack() {
     let (h, _) = head_body(&mut t);
     assert!(!h.is_empty(), "No remote TX: head");
 }
+
+/// M1: SSTV refused because ARISS owns C still names the refusal when the pack cannot be read.
+/// RED: both toast strings are pack text, so the toast is blank.
+#[test]
+fn sstv_ariss_refusal_keeps_its_toast_without_the_pack() {
+    let mut t = T::ready();
+    t.app.active = crate::aprs::APRS_SLOT;
+    t.app.screen = Screen::Ariss(crate::screens::aprs::Ariss { listening: true, ..Default::default() });
+    let _down = crate::text::PackDown::new();
+    t.app.sstv_send(0, 0);
+    assert_eq!(t.toast(), "Not sent / ARISS listening on C");
+}
+
+/// M1: the refused screen's state line names `short`'s words when the pack cannot be read.
+/// RED: the line loads the pack copy, which is empty.
+#[test]
+fn refused_state_line_names_the_reason_without_the_pack() {
+    use crate::term::cmd::Line;
+    let mut t = T::ready();
+    let _down = crate::text::PackDown::new();
+    t.app.screen = Screen::TxRefused(TxRefused { why: Refusal::Busy, slot: 0 });
+    let mut l = Line::new();
+    let mut hit = String::new();
+    for i in 0..80 {
+        if !crate::uistate::line(&t.app, &t.s, &t.dev, &t.live, i, &mut l) {
+            break;
+        }
+        let s = String::from_utf8_lossy(l.as_bytes()).into_owned();
+        if s.contains("refused") {
+            hit = s;
+            break;
+        }
+    }
+    assert!(hit.contains("why=\"channel busy\""), "{hit}");
+}
