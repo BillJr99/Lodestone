@@ -39,6 +39,7 @@ class Ft8EncoderTest {
     @Test fun aMessageThatWouldNotDecodeToItselfIsRefused() {
         for (text in listOf(
             "W1AW K1ABC -35", "W1AW K1ABC -31", "W1AW K1ABC ABCD",
+            "W1AW K1ABC -00", "W1AW  K1ABC",
             "hello, world!", "ABCDEFGHIJKLMN"
         )) {
             assertRefused(text)
@@ -82,7 +83,8 @@ class Ft8EncoderTest {
         "HELLO WORLD", "CQ 123", "CQ ABCD", "W1AW K1ABC", "W1AW K1ABC +05", "W1AW K1ABC -30",
         "W1AW/P K1ABC", "W1AW K1ABC/P", "3DA0XYZ K1ABC", "3XA0XYZ K1ABC", "K1ABC W1AW RR73",
         "K1ABC W1AW RRR", "K1ABC W1ABC 73", "CQ W1AW", "DE K1ABC", "QRZ K1ABC", "K1ABC W1AW FN31",
-        "ABCDEFGHIJKLM", "ABC", "AB", "R-09", "W1AW K1ABC RRR", "W1AW K1ABC 73", "CQ 001", "CQ 999"
+        "ABCDEFGHIJKLM", "ABC", "AB", "R-09", "W1AW K1ABC RRR", "W1AW K1ABC 73", "CQ 001", "CQ 999",
+        "W1AW K1ABC +00"
     )
 
     private val referenceTones = mapOf(

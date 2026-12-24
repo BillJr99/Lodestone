@@ -20,8 +20,11 @@ private val LETTERS_SPACE = " $LETTERS"
  * (174, 91) LDPC code and Gray mapped onto the data symbols, with the three Costas
  * sync arrays at symbols 0, 36 and 72. Nothing here touches a radio or audio.
  */
-internal fun encodeTones(text: String): IntArray {
-    val payload = encodePayload(text)
+internal fun encodeTones(input: String): IntArray {
+    val payload = encodePayload(input)
+    if (unpackMessage(payload, CallsignTable()) != input.trim()) {
+        throw IllegalArgumentException("'$input' would not decode to the same text")
+    }
     val withCrc = addCrc(payload)
     val codeword = encodeCodeword(withCrc)
     return mapTones(codeword)
