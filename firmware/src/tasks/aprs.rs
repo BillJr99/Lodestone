@@ -24,7 +24,6 @@ use ferrite_app::aprs_live::uaprs::kiss;
 use ferrite_app::aprs_live::{Clear, ClearWait, Sending, CLEAR_WAIT_MS, FRAME_MAX};
 const _: () = assert!(FRAME_MAX == kiss::FRAME_MAX);
 use ferrite_app::data::{Data, Event, MsgState, Src};
-use ferrite_app::packet::WIRE_MAX;
 use ferrite_app::screens::{msgs, transmit};
 use ferrite_app::App;
 use ferrite_core::msg::{DecoderKind, DspCmd, LiveAll};
