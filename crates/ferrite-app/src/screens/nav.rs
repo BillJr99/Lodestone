@@ -546,7 +546,7 @@ pub fn shortcut(app: &mut App, d: u8, store: &impl ChannelStore) {
         1 => app.open(Dest::BandScope), // SCOPE-1
         // HOME-4.2: where PTT can't transmit, hold 2 says why instead of changing a power that isn't used
         2 => match super::transmit::tx_block(app, app.active) {
-            Some(r) => app.show_toast(crate::text::load(txtr!("No TX").read()).as_bytes(),  super::transmit::short_resident(r).as_bytes(),  false),
+            Some(r) => app.show_toast(txtr!("No TX").read().as_bytes(),  super::transmit::short_resident(r).as_bytes(),  false),
             None => cycle(app, Item::Power),
         },
         3 => app.open(Dest::Value(Item::Squelch)),
