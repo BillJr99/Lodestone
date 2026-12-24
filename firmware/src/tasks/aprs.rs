@@ -42,18 +42,6 @@ const TXDELAY_10MS: u8 = 30;
 /// KISS drops reach the event log at most this often.
 const KISS_REPORT_MS: u32 = 5_000;
 
-/// The packet terminal's task side (M5 slice 3): the frame the App's engine hands over, in chunks, and the state
-/// the screen reads. The frame goes out through the same clear-channel and data key-up as an APRS frame, so the
-/// region, dry-TX and auto-TX rules apply.
-#[derive(Default)]
-struct PacketTask {
-    frame: [u8; WIRE_MAX],
-    len: u8,
-}
-
-/// How many chunks a frame is sent in.
-const PACKET_CHUNKS: usize = WIRE_MAX.div_ceil(5);
-
 enum Tx {
     Idle,
     /// [`Aprs::frame`] (a `what`) waits for a clear moment (APRS-10, APRS-29).
@@ -88,7 +76,6 @@ pub struct Aprs {
     kiss: kiss::Tnc,
     /// The packet terminal's session (M5 slice 3): the frame the App's engine wants to send, in chunks, and the
     /// state to report back to the store. The engine itself is in the App (PLAN 3.1).
-    packet: PacketTask,
     /// The clock of the last KISS byte, for a frame queued in the middle of a turn.
     now_ms: u32,
     access: kiss::Access,
@@ -101,7 +88,7 @@ pub struct Aprs {
 impl Aprs {
     pub fn new() -> Self {
         let params = kiss::Params { tx_delay: TXDELAY_10MS, ..kiss::Params::default() };
-        Aprs { on: false, ariss_rx: false, last_s: u32::MAX, tx: Tx::Idle, frame: Frame { digi_id: 0, len: 0, txdelay_10ms: 0, txtail_10ms: 0, fx25: 0, level: 1, b: [0; FRAME_MAX] }, kiss: kiss::Tnc::new(params), packet: PacketTask::default(), now_ms: 0, access: kiss::Access::default(), clear: ClearWait::default(), seed: 0x2545_F491,
+        Aprs { on: false, ariss_rx: false, last_s: u32::MAX, tx: Tx::Idle, frame: Frame { digi_id: 0, len: 0, txdelay_10ms: 0, txtail_10ms: 0, fx25: 0, level: 1, b: [0; FRAME_MAX] }, kiss: kiss::Tnc::new(params) now_ms: 0, access: kiss::Access::default(), clear: ClearWait::default(), seed: 0x2545_F491,
             #[cfg(all(feature = "tx", feature = "digi-eval"))]
             digi: DigiOwner { context: None, route: 0, pending_id: 0, playing: false, waiting: false, clearing: false },
         }
