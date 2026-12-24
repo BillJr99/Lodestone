@@ -9,7 +9,7 @@
 //! per-level gains, and it holds the whole refusal rule list as one pure function. It touches no register, no PTT
 //! and no key-up: the key-up is slice 2b, in the transmit image only.
 
-use crate::freq::Freq10;
+use crate::freq::{mhz, Freq10};
 use crate::txplan::{self, Region};
 
 /// The tones one FT8 transmission sends.
@@ -24,7 +24,9 @@ pub const TONE_SPACING_MILLI_HZ: u64 = 6_250;
 pub const MAX_SPACING_ERROR_MILLI_HZ: u64 = 500;
 /// The guard above the carrier that must also be inside the band, in 10 Hz units (50 Hz).
 pub const GUARD: Freq10 = 5;
-/// A start later than this many milliseconds into the slot is refused: the 79 tones no longer fit.
+/// A start later than this many milliseconds into the slot is refused. The 79 tones of 160 ms run 12.64 s, so they
+/// would still fit if they started up to 2.36 s in, but a receiver that starts late loses sync and the first
+/// tones: the real limit is one second.
 pub const LATE_START_MS: u32 = 1_000;
 /// One tone's duration, milliseconds.
 pub const SYMBOL_MS: u32 = 160;
@@ -40,6 +42,9 @@ pub enum Refusal {
     SlopeUnset,
     /// The carrier, or the carrier plus the guard, is outside what [`txplan`] allows.
     OutOfBand,
+    /// FT8 is a data emission: the carrier and the carrier plus [`GUARD`] must both sit in one of the region's data
+    /// segments. In the US that is 47 CFR 97.305(c); every region other than the US is refused here.
+    NotDataSegment,
     /// Busy lockout: the channel is in use.
     Busy,
     /// The radio is PIN locked.
@@ -58,6 +63,27 @@ pub enum Refusal {
     GainRange,
     /// Even the best carrier word leaves a spacing error over [`MAX_SPACING_ERROR_MILLI_HZ`].
     Spacing,
+}
+
+/// The US data segments for the bands [`txplan`] knows, in 10 Hz units: 47 CFR § 97.305(c), read at eCFR on
+/// 2026-12-24 (title 47, part 97, section 97.305(c)). Each pair is `(low, high)`, low included and high excluded,
+/// the same half-open rule [`txplan::check`] uses. FT8 is a data emission, so the carrier and the carrier plus
+/// [`GUARD`] must both sit in one of these.
+const US_DATA_SEGMENTS: &[(Freq10, Freq10)] = &[
+    (mhz(18) + 6_800, mhz(18) + 11_000),  // 17 m: 18.068-18.110 MHz, RTTY and data.
+    (mhz(21), mhz(21) + 20_000),          // 15 m: 21.000-21.200 MHz, RTTY and data.
+    (mhz(24) + 89_000, mhz(24) + 93_000), // 12 m: 24.890-24.930 MHz, RTTY and data.
+    (mhz(28), mhz(28) + 30_000),          // 10 m: 28.000-28.300 MHz, RTTY and data (28.300 up is phone).
+    (mhz(50) + 10_000, mhz(54)),          // 6 m: 50.100-54.000 MHz, data (50.000-50.100 is CW and beacon).
+    (mhz(144) + 10_000, mhz(148)),        // 2 m: 144.100-148.000 MHz, data (144.000-144.100 is CW).
+    (mhz(222), mhz(225)),                 // 1.25 m: 222.000-225.000 MHz, RTTY and data.
+    (mhz(420), mhz(450)),                 // 70 cm: 420.000-450.000 MHz, the whole band is data.
+];
+
+/// Whether `word` sits in one of the US data segments ([`US_DATA_SEGMENTS`]). A region other than the US is
+/// always refused: this table is US law, and the other regions' data segments are not in this build.
+pub fn us_data_ok(region: Region, word: Freq10) -> bool {
+    region == Region::Us && US_DATA_SEGMENTS.iter().any(|&(lo, hi)| lo <= word && word < hi)
 }
 
 /// What the planner needs to know about the radio and the slot. Nothing here is a register or a hardware path.
@@ -86,7 +112,7 @@ pub struct Context {
 impl Default for Context {
     fn default() -> Self {
         Context {
-            tx_image: true,
+            tx_image: false,
             enabled: false,
             busy: false,
             pin_locked: false,
@@ -153,6 +179,9 @@ pub fn refusal(ctx: &Context, offset: Freq10, slope_milli_hz: u32, start_ms: u32
     if txplan::check(offset.saturating_add(GUARD), ctx.region, ctx.extend).is_err() {
         return Some(Refusal::OutOfBand);
     }
+    if !(us_data_ok(ctx.region, offset) && us_data_ok(ctx.region, offset.saturating_add(GUARD))) {
+        return Some(Refusal::NotDataSegment);
+    }
     if ctx.busy {
         return Some(Refusal::Busy);
     }
@@ -191,6 +220,11 @@ pub fn plan(req: &Req) -> Result<Plan, Refusal> {
             continue;
         }
         if txplan::check(carrier_word.saturating_add(GUARD), req.ctx.region, req.ctx.extend).is_err() {
+            continue;
+        }
+        if !(us_data_ok(req.ctx.region, carrier_word)
+            && us_data_ok(req.ctx.region, carrier_word.saturating_add(GUARD)))
+        {
             continue;
         }
         if let Some(candidate) = build(carrier_word, req.offset, req.slope_milli_hz) {
@@ -329,6 +363,9 @@ mod tests {
         assert_eq!(refusal(&ok_ctx(), TEST_OFFSET, 0, 0), Some(Refusal::SlopeUnset));
         assert_eq!(refusal(&ok_ctx(), mhz(28) - 1, 500, 0), Some(Refusal::OutOfBand), "below 10 m");
         assert_eq!(refusal(&ok_ctx(), mhz(29) + 69_995, 500, 0), Some(Refusal::OutOfBand), "29.69995 + 50 Hz is past 29.7");
+        assert_eq!(refusal(&ok_ctx(), mhz(28) + 40_000, 500, 0), Some(Refusal::NotDataSegment), "28.4 is phone");
+        assert_eq!(refusal(&Context { region: Region::Canada, ..ok_ctx() }, TEST_OFFSET, 500, 0),
+            Some(Refusal::NotDataSegment), "only the US has data segments here");
         assert_eq!(refusal(&Context { busy: true, ..ok_ctx() }, TEST_OFFSET, 500, 0), Some(Refusal::Busy));
         assert_eq!(refusal(&Context { pin_locked: true, ..ok_ctx() }, TEST_OFFSET, 500, 0), Some(Refusal::PinLocked));
         assert_eq!(refusal(&Context { cat: true, ..ok_ctx() }, TEST_OFFSET, 500, 0), Some(Refusal::Cat));
@@ -339,14 +376,35 @@ mod tests {
         assert_eq!(refusal(&ok_ctx(), TEST_OFFSET, 500, 1_000), None, "1.0 s is the last allowed start");
     }
 
-    /// The band edges: the carrier and the carrier plus 50 Hz must both be inside the segment.
+    /// The band edges are data-segment edges now: FT8 is a data emission, so the carrier and the carrier plus the
+    /// guard must both sit in a US data segment. The 10 m data segment is 28.000 to 28.300 MHz, so 29.6 MHz is
+    /// refused; Extend TX opens the hardware window but does not widen the segments.
     #[test]
     fn band_edges() {
         let t = tones("3140652000000001006774623106034423003140652734564663621004325777226765323140652");
-        assert!(plan(&req(&t, mhz(28), 500, ok_ctx())).is_ok(), "28.0 MHz is the 10 m bottom");
-        assert!(plan(&req(&t, mhz(29) + 69_990, 500, ok_ctx())).is_ok(), "29.6999 + 50 Hz is inside");
-        assert_eq!(plan(&req(&t, mhz(29) + 69_995, 500, ok_ctx())), Err(Refusal::OutOfBand));
-        assert_eq!(plan(&req(&t, mhz(28) - 1, 500, ok_ctx())), Err(Refusal::OutOfBand));
+        assert!(plan(&req(&t, TEST_OFFSET, 500, ok_ctx())).is_ok(), "28.000 is the data bottom");
+        assert!(plan(&req(&t, mhz(28) + 29_994, 500, ok_ctx())).is_ok(), "28.29994 + 50 Hz is inside");
+        assert_eq!(refusal(&ok_ctx(), mhz(28) + 29_995, 500, 0), Some(Refusal::NotDataSegment), "28.29995 + 50 Hz is past 28.300");
+        assert_eq!(refusal(&ok_ctx(), mhz(28) + 30_000, 500, 0), Some(Refusal::NotDataSegment), "28.300 is phone");
+        assert_eq!(refusal(&ok_ctx(), mhz(29) + 60_000, 500, 0), Some(Refusal::NotDataSegment), "29.600 is phone");
+        assert_eq!(refusal(&Context { extend: true, ..ok_ctx() }, mhz(29) + 69_990, 500, 0),
+            Some(Refusal::NotDataSegment), "Extend TX opens 18-64 MHz but not the data segments");
+        assert_eq!(refusal(&ok_ctx(), TEST_OFFSET - 1, 500, 0), Some(Refusal::OutOfBand), "below 10 m");
+    }
+
+    /// Every US data segment: the bottom edge is in, 10 Hz below it is out, the top edge is out (half-open) and
+    /// 10 Hz below the top is in. A region other than the US is always refused.
+    #[test]
+    fn us_data_segments_edges() {
+        for &(lo, hi) in US_DATA_SEGMENTS {
+            assert!(us_data_ok(Region::Us, lo), "bottom edge {lo} is in");
+            assert!(!us_data_ok(Region::Us, hi), "top edge {hi} is out");
+            assert!(!us_data_ok(Region::Us, lo - 1), "10 Hz below {lo} is out");
+            assert!(us_data_ok(Region::Us, hi - 1), "10 Hz below the top is in");
+        }
+        for r in [Region::Canada, Region::Uk, Region::Europe, Region::Australia, Region::NewZealand, Region::Japan, Region::Other] {
+            assert!(!us_data_ok(r, mhz(28)), "{r:?} is refused");
+        }
     }
 
     /// A tone that is not 0..=7 is refused, and a start after 1.0 s is refused.
