@@ -9,7 +9,7 @@
 //! per-level gains, and it holds the whole refusal rule list as one pure function. It touches no register, no PTT
 //! and no key-up: the key-up is slice 2b, in the transmit image only.
 
-use crate::freq::{Freq10, mhz};
+use crate::freq::Freq10;
 use crate::txplan::{self, Region};
 
 /// The tones one FT8 transmission sends.
@@ -262,6 +262,7 @@ const TEST_OFFSET: Freq10 = mhz(28);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::freq::mhz;
 
     fn ok_ctx() -> Context {
         Context { tx_image: true, enabled: true, ..Context::default() }
