@@ -1286,4 +1286,5 @@ generator matrix `G[8][4]` and the field offsets `bits2val(dat_bits, 32)` from `
 checksum's linear map from `m10ptu.c` (cross-checked against the implementation on every fixture). Other
 fixtures are synthetic and each family has negative fixtures. The ECEF-to-geodetic step uses `libm`
 (MIT/Apache-2.0, credited in THIRD-PARTY-LICENSES.md) for `sqrt`/`atan2` on a `no_std` target. Accessed 2026-12-06.
+- **Ferrite SSB DSP.** The SSB transmit DSP in `digimodes/ussb` is ported from Ferrite's `js8_psk.rs` (commit `6847fb0d4901c955a5369dd0ac9e46ccf0fe1f6c`), by Alex Harvey, under the PolyForm Noncommercial License 1.0.0. See [digimodes/ussb/README.md](digimodes/ussb/README.md) and [UPSTREAM.md](UPSTREAM.md).
 - **Third-party crates and fonts** keep their own licences: see [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md), and the dependency inventory in [docs/lodestone/m0/REFERENCES.md](docs/lodestone/m0/REFERENCES.md).
