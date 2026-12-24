@@ -95,8 +95,8 @@ class RttyDecoder(
     private var spaceQ = 0.0
     private var markPower = 0.0
     private var spacePower = 0.0
-    private var toneEnergy = 0.0
-    private var windowEnergy = 0.0
+    private var louderTone = 0.0
+    private var windowPower = 0.0
 
     private var clock = 0
     private var previous = 0.0
@@ -138,16 +138,11 @@ class RttyDecoder(
     private fun step(sample: Int, found: (RttyChar) -> Unit) {
         correlate(sample)
         val now = discriminator()
-        // Framing needs usable signal. The tone bins are a sum over `average` samples while the
-        // window is a mean square, so they must be put on one footing before comparing: one tone's
-        // energy is `average * power`, and the residual energy in the window is what noise alone
-        // would show. Silence has no residual and noise fills it, so a quiet but clean line frames
-        // while noise cannot supply a start bit.
-        // Two tone bins against the whole window, both averaged over about four bits. A real tone puts
-        // most of its energy in one bin; noise spreads evenly, so it reaches a share near one only by
-        // chance. The absolute floor still catches digital silence.
-        val totalEnergy = windowEnergy
-        if (toneEnergy < SILENCE_FLOOR || totalEnergy > 0.0 && toneEnergy / totalEnergy < TONE_SHARE) {
+        // Peak-to-average ratio of the louder tone against the window. One tone holds a real line, so
+        // the ratio is high; noise shares its energy evenly and stays near one no matter the level.
+        // The absolute floor still catches digital silence.
+        val share = 2.0 * louderTone / (average * average * windowPower)
+        if (louderTone < SILENCE_FLOOR || windowPower <= 0.0 || share < TONE_SHARE) {
             bits = 0
             word = 0
             clock = 0
@@ -195,8 +190,8 @@ class RttyDecoder(
         spacePower = spaceI * spaceI + spaceQ * spaceQ
         // Slow averages for the framing gate only: about four bits. A short average lets one loud
         // burst look like signal and open a frame, which is how long noise used to decode.
-        toneEnergy += ((markPower + spacePower) - toneEnergy) / residualAverage
-        windowEnergy += (sample.toDouble() * sample - windowEnergy) / residualAverage
+        louderTone += (max(markPower, spacePower) - louderTone) / residualAverage
+        windowPower += (sample.toDouble() * sample - windowPower) / residualAverage
     }
 
     private fun takeBit(value: Double, found: (RttyChar) -> Unit) {
