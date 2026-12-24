@@ -154,7 +154,11 @@ class AprsMail(
         var reply: String? = null
         repeat(CHALLENGE_TRIES) {
             val next = awaitReply() ?: return@repeat
-            if (next.trim().length == 3 && next.trim().all { it.isDigit() }) { reply = next.trim(); return@repeat }
+            val text = next.trim()
+            if (text.length == 3 && text.all { it.isDigit() }) {
+                reply = text
+                return@repeat
+            }
         }
         val digits = reply ?: return stop("login: no three-digit challenge")
         if (digits.any { it - '0' !in 1..password.length }) {
@@ -315,7 +319,11 @@ class AprsMail(
         }
 
         /** The six RESP characters in a random order, so the password ones are not grouped. */
-        internal fun shuffle(six: String): String = six.toMutableList().apply { shuffle(random) }.joinToString("")
+        internal fun shuffle(six: String): String {
+            val chars = six.toMutableList()
+            chars.shuffle(random)
+            return chars.joinToString("")
+        }
 
         private const val ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
     }
