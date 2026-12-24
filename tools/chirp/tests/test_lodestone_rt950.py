@@ -259,6 +259,110 @@ end
         self.assertIn(b"\r\n", raw)
         self.assertNotIn(b"\r\r", raw)
 
+    TONES = """# Ferrite dump v1, firmware test
+zone 1 "Home base" scan=on
+zone 2 "Away" scan=on
+ch 1 "Calling" 146.52000 offset=simplex mode=NFM tone=off power=low zone=1
+ch 2 "My Repeater" 146.94000 offset=-0.60000 mode=FM txtone=off rxtone=100.0 power=high zone=1
+ch 3 "Tx dcs" 146.94000 offset=-0.60000 mode=FM txtone=D023N rxtone=off power=high zone=1
+ch 4 "Rx dcs" 146.94000 offset=-0.60000 mode=FM txtone=off rxtone=D023N power=high zone=1
+end
+"""
+
+    def tones_radio(self):
+        path = os.path.join(self.tmp.name, "tones.txt")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(self.TONES)
+        return drv.LodestoneRT950Radio(path)
+
+    def channel_line(self, text, number):
+        return [l for l in text.splitlines() if l.startswith("ch %d " % number)][0]
+
+    def test_single_sided_tones_survive_a_rename(self):
+        cases = {
+            2: ("txtone=off", "rxtone=100.0"),
+            3: ("txtone=D023N", "rxtone=off"),
+            4: ("txtone=off", "rxtone=D023N"),
+        }
+        for number, words in cases.items():
+            r = self.tones_radio()
+            m = r.get_memory(number - 1)
+            m.name = "X"
+            r.set_memory(m)
+            line = self.channel_line(self.saved(r), number)
+            for word in words:
+                self.assertIn(word, line)
+            self.assertFalse(any(t.startswith("tone=") for t in line.split()))
+
+    def test_a_new_channel_edited_again_is_saved_once(self):
+        r = self.tones_radio()
+        m = chirp_common.Memory(9)
+        m.freq = 147_000_000
+        m.mode = "FM"
+        m.name = "New"
+        r.set_memory(m)
+        m = r.get_memory(9)
+        m.name = "Second"
+        r.set_memory(m)
+        lines = [l for l in self.saved(r).splitlines() if l.startswith("ch 10 ")]
+        self.assertEqual(1, len(lines))
+        self.assertIn('"Second"', lines[0])
+
+    def test_an_erased_number_used_again_writes_one_line(self):
+        r = self.tones_radio()
+        r.erase_memory(1)
+        m = chirp_common.Memory(1)
+        m.freq = 147_000_000
+        m.mode = "FM"
+        m.name = "Back"
+        r.set_memory(m)
+        lines = [l for l in self.saved(r).splitlines() if l.startswith("ch 2 ")]
+        self.assertEqual(1, len(lines))
+        self.assertIn('"Back"', lines[0])
+
+    def test_moving_a_zone_changes_only_the_zone_word(self):
+        r = self.tones_radio()
+        model = r.get_bank_model()
+        banks = model.get_mappings()
+        model.remove_memory_from_mapping(r.get_memory(1), banks[0])
+        model.add_memory_to_mapping(r.get_memory(1), banks[1])
+        text = self.saved(r)
+        line = self.channel_line(text, 2)
+        self.assertIn("zone=2", line)
+        self.assertNotIn("zone=1", line)
+        self.assertIn('"My Repeater"', line)
+        self.assertIn("rxtone=100.0", line)
+
+    def test_a_new_channel_can_be_put_in_a_zone(self):
+        r = self.tones_radio()
+        m = chirp_common.Memory(9)
+        m.freq = 147_000_000
+        m.mode = "FM"
+        m.name = "New"
+        r.set_memory(m)
+        model = r.get_bank_model()
+        model.add_memory_to_mapping(r.get_memory(9), model.get_mappings()[1])
+        line = self.channel_line(self.saved(r), 10)
+        self.assertIn("zone=2", line)
+
+    def test_an_unchanged_memory_keeps_every_modelled_word(self):
+        wanted = {
+            1: ("offset=simplex", "mode=NFM", "tone=off", "power=low", "zone=1"),
+            2: ("offset=-0.60000", "mode=FM", "txtone=off", "rxtone=100.0",
+                "power=high", "zone=1"),
+            3: ("offset=-0.60000", "mode=FM", "txtone=D023N", "rxtone=off",
+                "power=high", "zone=1"),
+            4: ("offset=-0.60000", "mode=FM", "txtone=off", "rxtone=D023N",
+                "power=high", "zone=1"),
+        }
+        for number, words in wanted.items():
+            r = self.tones_radio()
+            m = r.get_memory(number - 1)
+            r.set_memory(m)
+            line = self.channel_line(self.saved(r), number)
+            for word in words:
+                self.assertIn(word, line)
+
     def test_cut_short_and_newer_version_are_refused(self):
         short = os.path.join(self.tmp.name, "short.txt")
         with open(short, "w", encoding="utf-8") as f:

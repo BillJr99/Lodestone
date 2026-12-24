@@ -85,10 +85,9 @@ def _tone_word_to_hz(word):
 
 
 class _Channel:
-    def __init__(self, number, items, raw=True):
+    def __init__(self, number, items):
         self.number = number          # 0-based
         self.items = items            # ordered tokens after 'ch <n>'
-        self.raw = raw                # True: file line; False: parsed; None: staged new
 
 
 class _Zone:
@@ -122,7 +121,9 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
         self._zones = {}
         self._zone_of = {}
         self._touched = set()
-        self._removed = set()
+        self._zone_touched = set()
+        self._staged = set()
+        self._erased_raw = set()
         self._eol = "\n"
         self._dirty = False
         if isinstance(pipe, (str, bytes)) or hasattr(pipe, "read"):
@@ -189,7 +190,9 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
         self._zones = {}
         self._zone_of = {}
         self._touched = set()
-        self._removed = set()
+        self._zone_touched = set()
+        self._staged = set()
+        self._erased_raw = set()
         self._dirty = False
         for idx, line in enumerate(raw_lines):
             s = line.strip()
@@ -212,7 +215,7 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
                     raise errors.RadioError(
                         "line %d: channel %d is outside 1 to 4000" %
                         (idx + 1, num + 1))
-                self._channels[num] = _Channel(num, toks[2:], raw=True)
+                self._channels[num] = _Channel(num, toks[2:])
                 self._zone_of[num] = self._parse_zone_number(toks[2:])
             elif kind == "zone":
                 if len(toks) < 3 or not toks[1].isdigit():
@@ -231,39 +234,59 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
             f.write(data)
         os.replace(tmp, filename)
 
+    @staticmethod
+    def _ending(raw):
+        return "\r\n" if raw.endswith("\r\n") else ("\n" if raw.endswith("\n") else "")
+
+    def _zone_only_line(self, raw, number):
+        """Change just the zone word of an otherwise untouched raw line."""
+        ending = self._ending(raw)
+        body = raw[:len(raw) - len(ending)] if ending else raw
+        zone = self._zone_of.get(number)
+        word = "zone=%d" % (zone + 1) if zone is not None and zone in self._zones else "zone=none"
+        changed, n = re.subn(r"zone=(?:[0-9]+|none)", word, body, count=1)
+        if not n:
+            changed = body + " " + word
+        return changed + ending
+
     def _render(self):
         if not self._dirty and self._text:
             return self._text
         out = []
         for raw in self._lines:
             s = raw.strip()
-            ending = raw[len(s):] if s else ""
             if s and not s.startswith("#"):
                 toks = shlex.split(s)
                 if toks and toks[0].lower() == "ch" and len(toks) > 1 and \
                         toks[1].isdigit():
                     number = int(toks[1]) - 1
-                    if number in self._removed:
+                    if s in self._erased_raw:
                         continue
-                    ch = self._channels.get(number)
-                    if ch is not None and number in self._touched:
+                    if number in self._touched:
+                        ch = self._channels[number]
                         items = self._sync_zone(ch.items,
                                                self._zone_of.get(number))
                         out.append("ch %d %s%s" % (number + 1,
-                                                  " ".join(items), ending))
+                                                  " ".join(items),
+                                                  self._ending(raw)))
+                        continue
+                    if number in self._zone_touched:
+                        out.append(self._zone_only_line(raw, number))
                         continue
             out.append(raw)
-        new_channels = [c for n, c in sorted(self._channels.items())
-                        if c.raw is None and n not in self._removed]
-        # Channels created this session are appended before 'end'.
-        if new_channels:
+        staged = sorted(n for n in self._channels if n in self._staged)
+        if staged:
             while out and out[-1].strip() == "":
                 out.pop()
             end_at = next((i for i, l in enumerate(out)
                            if l.strip().lower() == "end"), len(out))
-            for c in new_channels:
-                out.insert(end_at, "ch %d %s%s" % (c.number + 1,
-                                                   " ".join(c.items), self._eol))
+            for n in staged:
+                ch = self._channels[n]
+                items = self._sync_zone(ch.items, self._zone_of.get(n))
+                out.insert(end_at, "ch %d %s%s" % (n + 1, " ".join(items),
+                                                   self._eol))
+        self._lines = out
+        self._staged.clear()
         return "".join(out)
 
     # ---- features -------------------------------------------------------
@@ -386,10 +409,17 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
         return mem
 
     def _apply_tones(self, mem, tx_w, rx_w):
+        """CHIRP's convention: Tone is transmit only; TSQL and DTCS are both directions;
+        a single receive side or a split pair is Cross. `tone=` in the file means both."""
         tx = _tone_word_to_hz(tx_w)
         rx = _tone_word_to_hz(rx_w)
+        # CHIRP's own defaults are 88.5/88.5, so an absent side is left alone and the
+        # row writer below only reads the side the cross mode names.
+        mem.dtcs = 0
+        mem.rx_dtcs = 0
+        # CHIRP rejects an empty cross_mode; the row writer only reads it when tmode is Cross.
+        mem.tmode = ""
         if tx is None and rx is None:
-            mem.tmode = ""
             return
         mem.dtcs_polarity = "%s%s" % (
             "R" if (tx and tx[0] == "dtcs" and tx[2]) else "N",
@@ -402,28 +432,18 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
                 mem.tmode = "TSQL"
                 mem.ctone = rx[1]
             return
-        # A tone in one direction only is Tone (transmit) or TSQL (receive), never Cross.
-        if tx and not rx:
-            if tx[0] == "dtcs":
-                mem.tmode = "DTCS"
-                mem.dtcs = tx[1]
-            else:
-                mem.tmode = "Tone"
-                mem.rtone = tx[1]
+        left = "DTCS" if tx and tx[0] == "dtcs" else ("Tone" if tx else "")
+        right = "DTCS" if rx and rx[0] == "dtcs" else ("Tone" if rx else "")
+        if tx and not rx and tx[0] != "dtcs":
+            mem.tmode = "Tone"
+            mem.rtone = tx[1]
             return
-        if rx and not tx:
-            if rx[0] == "dtcs":
-                mem.tmode = "DTCS"
-                mem.dtcs = rx[1]
-            else:
-                mem.tmode = "TSQL"
-                mem.ctone = rx[1]
+        if rx and not tx and rx[0] != "dtcs":
+            mem.tmode = "Cross"
+            mem.cross_mode = "->Tone"
+            mem.ctone = rx[1]
             return
         mem.tmode = "Cross"
-        left = "DTCS" if tx and tx[0] == "dtcs" else (
-            "Tone" if tx else "")
-        right = "DTCS" if rx and rx[0] == "dtcs" else (
-            "Tone" if rx else "")
         mem.cross_mode = "%s->%s" % (left, right)
         if tx:
             if tx[0] == "dtcs":
@@ -466,13 +486,14 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
         elif mem.tmode == "Cross":
             row["Tone"] = "Cross"
             row["CrossMode"] = mem.cross_mode
-            if mem.rtone:
+            tx_kind, rx_kind = (part.strip() for part in mem.cross_mode.split("->", 1))
+            if tx_kind == "Tone" and mem.rtone:
                 row["rToneFreq"] = "%.1f" % mem.rtone
-            if mem.ctone:
+            if rx_kind == "Tone" and mem.ctone:
                 row["cToneFreq"] = "%.1f" % mem.ctone
-            if mem.dtcs:
+            if tx_kind == "DTCS" and mem.dtcs:
                 row["DtcsCode"] = "%03d" % mem.dtcs
-            if mem.rx_dtcs:
+            if rx_kind == "DTCS" and mem.rx_dtcs:
                 row["RxDtcsCode"] = "%03d" % mem.rx_dtcs
             row["DtcsPolarity"] = mem.dtcs_polarity
         return row
@@ -573,15 +594,16 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
         if rx_only:
             fields.append("rxonly")
         items = self._channel_items(mem.number)
-        if items is None:
+        is_new = items is None
+        if is_new:
             items = list(fields)
-            staged = None
         else:
             items = self._replace_fields(items, fields)
-            staged = False
-        self._removed.discard(mem.number)
-        self._channels[mem.number] = _Channel(mem.number, items, raw=staged)
-        self._zone_of.setdefault(mem.number, None)
+        self._channels[mem.number] = _Channel(mem.number, items)
+        if mem.number not in self._zone_of:
+            self._zone_of[mem.number] = None
+        if is_new:
+            self._staged.add(mem.number)
         self._touched.add(mem.number)
         self._dirty = True
 
@@ -597,9 +619,19 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
     def erase_memory(self, number):
         _check_channel(number)
         if number in self._channels:
+            for raw in self._lines:
+                s = raw.strip()
+                try:
+                    toks = shlex.split(s)
+                except ValueError:
+                    continue
+                if toks and toks[0].lower() == "ch" and len(toks) > 1 and \
+                        toks[1].isdigit() and int(toks[1]) - 1 == number:
+                    self._erased_raw.add(s)
+                    break
             del self._channels[number]
             self._zone_of.pop(number, None)
-            self._removed.add(number)
+            self._staged.discard(number)
             self._touched.discard(number)
             self._dirty = True
 
@@ -658,11 +690,13 @@ class LodestoneBankModel(chirp_common.BankModel):
     def add_memory_to_mapping(self, memory, bank):
         _check_channel(memory.number)
         self._radio._zone_of[memory.number] = bank.get_index()
+        self._radio._zone_touched.add(memory.number)
         self._radio._dirty = True
 
     def remove_memory_from_mapping(self, memory, bank):
         if self._radio._zone_of.get(memory.number) == bank.get_index():
             self._radio._zone_of[memory.number] = None
+            self._radio._zone_touched.add(memory.number)
             self._radio._dirty = True
 
     def get_mapping_index(self, memory, mapping):
@@ -671,6 +705,7 @@ class LodestoneBankModel(chirp_common.BankModel):
 
     def set_mapping_index(self, memory, mapping, index):
         self._radio._zone_of[memory.number] = mapping.get_index()
+        self._radio._zone_touched.add(memory.number)
         self._radio._dirty = True
 
 
