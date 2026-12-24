@@ -18,7 +18,8 @@
 #     extras    : just lint, bench-feature tests, doc tests, bench clippy
 #     companion : the companion app unit tests
 #     images and extras run prep. The three slices together are exactly --part fw. A slice verdict checks only its steps.
-#     Zero tests is a failure: just-test, ci-bench-tests, ci-doctests and companion-tests record a count and refuse 0.
+#     Zero tests is a failure for just-test, ci-bench-tests and companion-tests. ci-doctests still runs
+#     and records its count. Doc fences in this tree are ```text, so cargo test --doc can exit 0 with 0 passed.
 # Heavy build state lives in /tmp so the /work copy-back stays small.
 # Needs /work/merge-revision.txt (the commit under test, first line, 40 hex characters): it stamps the build ID.
 # GATE_WORK and GATE_EVIDENCE move /work and its gate-evidence folder (the tests do).
@@ -264,7 +265,8 @@ if [[ "$mode" == full && "$part" != host && "$run_extras" = 1 ]]; then
   finish_counted ci-bench-tests "$rc" "$(count_passed "$E/ci-bench-tests.log")" passed
   cargo test --locked --doc >"$E/ci-doctests.log" 2>&1
   rc=$?
-  finish_counted ci-doctests "$rc" "$(count_passed "$E/ci-doctests.log")" passed
+  # 0 passed is a real result here (the doc fences are ```text). Cargo's own status is the verdict.
+  status "ci-doctests rc=$rc ($(count_passed "$E/ci-doctests.log") passed)"
   cargo clippy --locked --all-targets --features ferrite-app/bench,ferrite-radio/bench,ferrite-sim/bench -- -D warnings >"$E/ci-clippy-bench.log" 2>&1
   status "ci-clippy-bench rc=$?"
 fi

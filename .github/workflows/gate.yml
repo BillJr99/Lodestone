@@ -5,7 +5,8 @@ name: gate
 #               and the tools that read job names still see one pass or fail for that part.
 #   Images, extras and companion run at once. Together they are exactly gate.sh full --part fw.
 #   The summary fails when a slice is missing, a step other than prep ran in two slices, a required
-#   step did not pass, or a test step reports 0 tests.
+#   step did not pass, companion reports 0 runs, bench reports 0 passed, or the doc-test count is
+#   missing. A recorded doc-test count of 0 is a pass: the doc fences in this tree are text.
 # Every job is skipped while the repository is private: Actions minutes are free only for public repositories.
 on:
   push:

@@ -6,7 +6,8 @@
 DIR contains gate-evidence-fw-<slice>/status.txt for images, extras and companion
 (the layout actions/download-artifact writes). Exits 1 when a slice is missing,
 a step other than prep passed in two slices, a required fw step did not pass,
-or the companion unit-test count is missing or 0.
+or the companion unit-test count is missing or 0, the bench count is 0, or the
+doc-test count was not recorded. A recorded doc-test count of 0 is a pass.
 
 Standard library only.
 """
@@ -109,8 +110,8 @@ def check(directory):
         bad.append("companion tests: %s" % ("missing count" if n is None else "0 run"))
     if bench == 0:
         bad.append("ci-bench-tests: 0 passed")
-    if docs == 0:
-        bad.append("ci-doctests: 0 passed")
+    if docs is None:
+        bad.append("ci-doctests: missing count")
     lines.extend("FAILED " + b for b in bad)
     return lines, 1 if bad else 0
 

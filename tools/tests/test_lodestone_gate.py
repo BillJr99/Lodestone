@@ -175,6 +175,40 @@ class GateTest(unittest.TestCase):
         self.assertIn("TESTS companion=12 bench=40 doctests=7", result.stdout)
         self.assertIn("CHECKS ", result.stdout)
 
+    def test_summary_allows_zero_rust_doctests(self):
+        # Doc fences in this tree are ```text. cargo test --doc exits 0 with 0 passed.
+        images = self.steps("full", "--part", "fw", "--slice", "images")
+        extras = self.steps("full", "--part", "fw", "--slice", "extras")
+        companion = self.steps("full", "--part", "fw", "--slice", "companion")
+
+        def line(step):
+            if step == "companion-tests":
+                return "companion-tests rc=0 (== unit tests: 12 run, 0 failed, 0 errors, 0 skipped)"
+            if step == "ci-bench-tests":
+                return "ci-bench-tests rc=0 (40 passed)"
+            if step == "ci-doctests":
+                return "ci-doctests rc=0 (0 passed)"
+            return step + " rc=0"
+
+        with tempfile.TemporaryDirectory() as td:
+            result = self._summary(td, {
+                "images": [line(s) for s in images],
+                "extras": [line(s) for s in extras],
+                "companion": [line(s) for s in companion],
+            })
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("TESTS companion=12 bench=40 doctests=0", result.stdout)
+        bare = [line(s) for s in extras]
+        bare[bare.index("ci-doctests rc=0 (0 passed)")] = "ci-doctests rc=0"
+        with tempfile.TemporaryDirectory() as td:
+            missing = self._summary(td, {
+                "images": [line(s) for s in images],
+                "extras": bare,
+                "companion": [line(s) for s in companion],
+            })
+        self.assertEqual(missing.returncode, 1, missing.stdout)
+        self.assertIn("ci-doctests: missing count", missing.stdout)
+
     def test_summary_fails_on_a_missing_slice_a_shared_step_or_zero_tests(self):
         images = self.steps("full", "--part", "fw", "--slice", "images")
         extras = self.steps("full", "--part", "fw", "--slice", "extras")
