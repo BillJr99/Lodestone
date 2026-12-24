@@ -20,3 +20,13 @@ class PhoneBenchTest(unittest.TestCase):
         self.assertRegex(manual, rf"## {title}\s+Verifies B31\.")
         changes = (ROOT / "CHANGES-LODESTONE.md").read_text()
         self.assertRegex(changes, r"FM broadcast settings.*bench check B31\b")
+
+    def test_timeout_check_marks_transmit_in_the_index(self):
+        manual = (ROOT / "docs/lodestone/BENCH-TESTS.md").read_text()
+        rows = [line for line in manual.splitlines() if line.startswith("| B32 |")]
+        self.assertEqual(rows, ["| B32 | Transmit timeout at 300 s | yes |"])
+
+    def test_timeout_check_includes_the_dummy_load_warning(self):
+        manual = (ROOT / "docs/lodestone/BENCH-TESTS.md").read_text()
+        warning = next(line for line in manual.splitlines() if "key the transmitter." in line)
+        self.assertRegex(warning, r"\bB32\b.*key the transmitter\..*dummy load")

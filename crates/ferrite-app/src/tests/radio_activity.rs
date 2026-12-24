@@ -248,6 +248,21 @@ fn timeout_follows_the_setting() {
     assert!(t.cmds().contains(&RadioCmd::Transmit { slot: 0, on: false }));
 }
 
+/// TX-30: the 300 s choice cuts off at five minutes, with the Radio task's backstop following the setting.
+#[test]
+fn timeout_cuts_off_at_300s() {
+    let mut t = ready();
+    t.app.set.tx_timeout = 10; // 300 s
+    t.app.send_radio_settings();
+    assert!(t.cmds().contains(&RadioCmd::TxTimeout(300)), "the Radio task's backstop follows");
+    ptt(&mut t, true);
+    t.cmds();
+    t.wait(299_000);
+    assert!(!t.cmds().contains(&RadioCmd::Transmit { slot: 0, on: false }), "not before the setting");
+    t.wait(1_200);
+    assert!(t.cmds().contains(&RadioCmd::Transmit { slot: 0, on: false }));
+}
+
 /// TX-3.1, TX-3.2: on an emergency frequency the first PTT only prompts; a second within 5 s transmits.
 #[test]
 fn emergency_frequency_needs_ptt_twice() {
