@@ -22,7 +22,7 @@ import org.junit.Test
  */
 class AprsMailTest {
 
-    /** A scripted gateway: it numbers what it sends, answers from [inbox], and refuses when told. */
+    /** A scripted gateway: it numbers what it sends, records sends and stops, and answers in order. */
     private class FakeGateway(
         override val callsign: String = "WLNK-1",
     ) : AprsMailGateway {
