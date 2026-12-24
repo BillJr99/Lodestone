@@ -87,7 +87,7 @@ pub struct Aprs {
 impl Aprs {
     pub fn new() -> Self {
         let params = kiss::Params { tx_delay: TXDELAY_10MS, ..kiss::Params::default() };
-        Aprs { on: false, ariss_rx: false, last_s: u32::MAX, tx: Tx::Idle, frame: Frame { digi_id: 0, len: 0, txdelay_10ms: 0, txtail_10ms: 0, fx25: 0, level: 1, b: [0; FRAME_MAX] }, kiss: kiss::Tnc::new(params) now_ms: 0, access: kiss::Access::default(), clear: ClearWait::default(), seed: 0x2545_F491,
+        Aprs { on: false, ariss_rx: false, last_s: u32::MAX, tx: Tx::Idle, frame: Frame { digi_id: 0, len: 0, txdelay_10ms: 0, txtail_10ms: 0, fx25: 0, level: 1, b: [0; FRAME_MAX] }, kiss: kiss::Tnc::new(params), access: kiss::Access::default(), clear: ClearWait::default(), seed: 0x2545_F491,
             #[cfg(all(feature = "tx", feature = "digi-eval"))]
             digi: DigiOwner { context: None, route: 0, pending_id: 0, playing: false, waiting: false, clearing: false },
         }
