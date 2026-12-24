@@ -132,7 +132,7 @@ class AprsMail(
     private fun inbox(): List<AprsMessage> {
         val fromGateway = gateway.inbound.filter { it.peer == gateway.callsign || gateway.callsign.isEmpty() }
         val kept = if (listed.isEmpty()) fromGateway else fromGateway.filter { (it.peer to it.text) in listed }
-        return AprsMessages.dedup(kept.map { AprsListMessage(it) }, DEDUP_SECONDS)
+        return AprsMessages.dedup(kept.map { AprsListMessage(it) }, DEDUP_SECONDS).map { it.message }
     }
 
     // ---- login ----------------------------------------------------------------------------
