@@ -201,10 +201,9 @@ class AprsMailTest {
         val g = FakeGateway()
         val m = mail(g)
         val subject = "S".repeat(90)
-        False(m.begin("sam@example.test")
+        assertFalse(m.begin("sam@example.test", subject))
         assertNotNull(m.failure)
-        assertTrue(m.failure!!.contains("${m.to.length + subject.length - 67}") ||
-            m.failure!!.contains("take off"), m.failure!!)
+        assertTrue(m.failure!!.contains("take off"))
         assertEquals(0, g.sent.size)
     }
 
