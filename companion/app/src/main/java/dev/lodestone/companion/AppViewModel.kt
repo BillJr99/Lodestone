@@ -1402,7 +1402,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     ?: Result.failure(IllegalStateException("the log read failed")))
             }
         }
-<longcat_arg_value>
     }
 }
 
