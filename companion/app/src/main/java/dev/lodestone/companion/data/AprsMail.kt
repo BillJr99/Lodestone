@@ -58,7 +58,7 @@ class AprsMail(
         complete = false
         failure = null
         return sendCommand("SP ${addressee(this.to)} ${this.subject}").let { ok ->
-            if (!ok) stop("SP was refused") else true
+            if (!ok) false else true
         }
     }
 
@@ -171,11 +171,19 @@ class AprsMail(
     }
 
     /** Sends one command line, treating an ack as success. */
+    /**
+     * Sends one command and waits for its acknowledgement. A reply that refuses the command is not
+     * an acknowledgement, so it stops the exchange and says what was refused.
+     */
     private suspend fun sendCommand(text: String): Boolean {
-        return when (gateway.send(gateway.callsign, text)) {
-            is SendResult.Failed -> false
-            is SendResult.Queued -> awaitReply() != null
+        when (gateway.send(gateway.callsign, text)) {
+            is SendResult.Failed -> return stop("$text was refused")
+            is SendResult.Queued -> Unit
         }
+        val reply = awaitReply()
+        if (reply == null) return stop("$text got no acknowledgement")
+        if (isReject(reply)) return stop("$text was rejected: $reply")
+        return true
     }
 
     private suspend fun awaitAck() {

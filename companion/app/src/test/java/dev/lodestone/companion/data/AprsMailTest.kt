@@ -90,12 +90,12 @@ class AprsMailTest {
         val m = mail(g)
         g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "M0: ok"))
         m.begin("sam@example.test", "Hi")
-        m.sendLine("first")
-        assertFalse(m.sendLine("second"))     // the exchange already stopped
+        assertFalse(m.sendLine("first"))      // never acked, so it stops
 
         assertEquals(4, g.sent.size)          // SP + three attempts at the first line
         assertFalse(m.complete)
-        assertTrue(m.failure!!.contains("first"))
+        // The line is recorded before it is sent, so the failed one is line 2 of the compose.
+        assertTrue(m.failure!!.contains("line 2"))
         assertTrue(m.failure!!.contains("no acknowledgement"))
     }
 
