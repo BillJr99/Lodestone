@@ -71,7 +71,7 @@ class AppViewModelReadLogCancelTest {
     }
 
     private fun install(model: AppViewModel, transport: QuietLogTransport): RadioSession {
-        val session = RadioSession(transport, model.viewModelScope, requestTimeoutMs = 1_000, keepaliveMs = 1_000_000)
+        val session = RadioSession(transport, model.viewModelScope, requestTimeoutMs = 5_000, keepaliveMs = 1_000_000)
         val field = AppViewModel::class.java.getDeclaredField("session").apply { isAccessible = true }
         (field.get(model) as MutableStateFlow<RadioSession?>).value = session
         return session
@@ -88,15 +88,13 @@ class AppViewModelReadLogCancelTest {
 
         val delivered = ArrayList<Result<List<LogRecord>>>()
         model.actions.readLog { delivered.add(it) }
-        val deadline = System.currentTimeMillis() + 500
-        while (transport.logRead == 0 && System.currentTimeMillis() < deadline) {
-            shadowOf(Looper.getMainLooper()).idle()
-        }
+        // idle() would also run the request timeout and deliver a failure before the cancel.
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(200))
         assertTrue("the read was made", transport.logRead > 0)
 
         // Leaving clears the view model scope, which is the coroutine the read runs on.
         model.viewModelScope.coroutineContext[Job]!!.cancel()
-        shadowOf(Looper.getMainLooper()).idle()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(6))
         assertEquals("a cancelled read must not deliver", 0, delivered.size)
     }
 
