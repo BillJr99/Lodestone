@@ -163,7 +163,7 @@ class AprsMailTest {
 
         for (bad in listOf("/EX", "P", "SP other@x.test again", "SMS someone hello")) {
             val before = g.sent.size
-            assertFalse("accepted \"$bad\"", m.sendLine(bad))
+            False("accepted \"$bad\"")
             assertTrue(m.failure!!.contains("end or restart"))
             assertEquals(before, g.sent.size)     // nothing went out
         }
@@ -201,7 +201,7 @@ class AprsMailTest {
         val g = FakeGateway()
         val m = mail(g)
         val subject = "S".repeat(90)
-        assertFalse(m.begin("sam@example.test", subject))
+        False(m.begin("sam@example.test")
         assertNotNull(m.failure)
         assertTrue(m.failure!!.contains("${m.to.length + subject.length - 67}") ||
             m.failure!!.contains("take off"), m.failure!!)
