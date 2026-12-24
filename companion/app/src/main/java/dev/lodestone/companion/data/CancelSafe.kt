@@ -1,6 +1,9 @@
 package dev.lodestone.companion.data
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * Runs [block], letting a cancellation through and returning every other failure.
@@ -14,6 +17,13 @@ import kotlinx.coroutines.CancellationException
 internal suspend fun <T> allowThrough(block: suspend () -> T): Result<T> {
     try {
         return Result.success(block())
+    } catch (e: TimeoutCancellationException) {
+        // `withTimeout` ends with a TimeoutCancellationException, which is a
+        // CancellationException: without this arm the wait is rethrown as a cancellation and
+        // the caller never reaches its failure state. A timeout is the block's own answer,
+        // not the caller leaving, unless the caller really did leave.
+        coroutineContext.ensureActive()
+        return Result.failure(e)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

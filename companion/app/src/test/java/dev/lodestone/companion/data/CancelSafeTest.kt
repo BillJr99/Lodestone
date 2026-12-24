@@ -7,6 +7,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.TimeoutCancellationException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -63,6 +65,25 @@ class CancelSafeTest {
         advanceUntilIdle()
         job.cancelAndJoin()
         assertEquals(true, wentOn)
+    }
+
+    @Test
+    fun aTimeoutInsideAllowThroughIsAFailureNotACancellation() = runTest {
+        val result = allowThrough { withTimeout(10) { delay(1_000) } }
+        assertTrue("a timeout must be a failure, not a rethrow: $result", result.isFailure)
+        assertTrue(result.exceptionOrNull() is TimeoutCancellationException)
+    }
+
+    @Test
+    fun aTimeoutWhileTheCallerIsCancelledStillThrows() = runTest {
+        val job = launch {
+            allowThrough {
+                try { withTimeout(1_000) { delay(10_000) } }
+                catch (e: CancellationException) { throw e }
+            }
+        }
+        advanceUntilIdle()
+        job.cancelAndJoin()
     }
 
     @Test
