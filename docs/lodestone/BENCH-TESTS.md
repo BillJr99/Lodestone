@@ -12,7 +12,7 @@ Companion lists cable recovery checks R01 through R11. Record the result of each
 
 The radio itself shows no untested warning. The README, the Companion and the install script carry it, so a radio with Lodestone on it gives no sign beyond "unofficial build" on its boot screen.
 
-Checks B12 to B18, B20 and B21 key the transmitter. Do them by hand into a 50 ohm dummy load with power set low; no agent and no app keys the radio for you.
+Checks B12 to B18, B20, B21 and B32 key the transmitter. Do them by hand into a 50 ohm dummy load with power set low; no agent and no app keys the radio for you.
 
 | ID | Check | Keys TX |
 |---|---|---|
@@ -45,7 +45,7 @@ Checks B12 to B18, B20 and B21 key the transmitter. Do them by hand into a 50 oh
 | B27 | HF band outlook against WWV | no |
 | B29 | SSTV receive Martin M2, Scottie S2, Scottie DX and PD50 | no |
 | B31 | FM broadcast settings from the phone | no |
-| B32 | Transmit timeout at 300 s | no |
+| B32 | Transmit timeout at 300 s | yes |
 
 B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. B29 is the receive check for the four modes this slice added (Martin M2, Scottie S2, Scottie DX, PD50): a picture in each, from a bench encoder into a dummy load or a second receiver, saved whole on the radio. Follow [B31](#fm-broadcast-settings-from-the-phone) to compare the phone's FM broadcast settings with the radio menu. Record [HF-SI4732-01](#hf-mode-change-and-si4732-recovery) separately because it has no Companion checklist entry. B32 is the 300 s transmit timeout: key up into a dummy load with the timeout at 300 s and confirm the radio unkeys at five minutes with the beep after, and watch the heat throughout. Each stays open until it is run on a radio or a handset.
 The steps and pass criteria for each are in `companion/app/src/main/java/dev/lodestone/companion/data/BenchChecks.kt`.
