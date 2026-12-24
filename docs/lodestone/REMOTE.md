@@ -9,8 +9,12 @@ Two transports, one `RadioTransport` (`companion/app/src/main/java/dev/lodestone
 
 | transport | file | carries |
 | --- | --- | --- |
-| USB serial | `BleTransport.kt`'s sibling `MockTransport`/`RadioTransport`, opened in `RadioSession.connect` | the same frame set as Bluetooth: a CAT-less command channel at 115200 8N1 |
-| Bluetooth | `BleTransport.kt` | RFCOMM bytes, framed as the radio's command frames |
+| Bluetooth | `transport/BleTransport.kt`, handed to `RadioSession` (`session/RadioSession.kt`), which reads `transport/RadioTransport.kt` | RFCOMM bytes, framed as the radio's command frames |
+
+There is no USB path in the Companion today: nothing under `companion/app/src/main/java/` opens `UsbManager` or
+carries `usb-serial-for-android`, and the manifest declares no USB-device intent filter. A network transport is the
+first carrier that could reach a radio not on the phone's own bus, so this design describes adding one behind
+`RadioTransport` rather than renaming an existing cable one.
 
 Both end at `RadioSession` (`session/RadioSession.kt`), which sends the message vocabulary in
 `protocol/Messages.kt`: `HELLO`, `AUTH`, `INFO`, `SLOT`, `BAUD`, then the reads (`READ`, `READ_MANY`, `USED`,
@@ -28,7 +32,13 @@ A command is a read when it answers without changing the radio's state. The term
 
 | reads | writes or actions |
 | --- | --- |
-| `get`, `ui`, `bench` (info only), `dump`, `gps`, `help`, `?`, `load`, `sat` | `set`, `ch`, `zone`, `preset`, `home`, `quick`, `slot`, `key`, `knob`, `xb`, `clear`, and every `dev-cmds` entry: `mem`, `mem32`, `gpio`, `mic`, `af`, `txtest`, `bk`, `fsk`, `meter`, `synthfsk`, `pin`, `si`, `bt`, `rx`, `lcd`, `crash`, `dac` |
+| `help`, `?`, `dump`, `bench`, `sat`, `gps`, `ui`, `ui keys`, `ui status`, `ui radio`, `get ...` | everything else, including `sat add`, `sat del N`, `gps query`, `gps nmea off|on`, `gps standby N` and `load` (which opens the settings upload) |
+
+Three of those first words are not enough on their own, because they take an argument that writes: `sat add`
+pastes a TLE, `sat del N` deletes a satellite, `gps query|nmea|standby` send to the GPS module, and `load` opens
+the settings upload. The server allows whole forms, not words. `get` is safe at any depth: `term/cmd.rs`'s
+`value(app, dev, path, ...)` only reads and formats, calls no setter and sends nothing to the radio, so no path
+through it writes. `bench` takes no argument (`bench info` does not exist; a numbered bench drives hardware).
 
 `bench` needs care: `bench info` reports, while the numbered benches drive hardware (and `txtest` is a bench that
 transmits). A network link therefore allows `bench` only for its `info` form, never an index.
