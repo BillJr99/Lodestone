@@ -1,5 +1,7 @@
 # Lodestone downstream changes
 
+- FT8 transmit slice 2a (`crates/ferrite-core/src/ft8tx.rs`): the sums and the refusal rules, and nothing that keys. The 79 tones, the wanted carrier and the slope measured on the radio become the carrier word and the eight per-level gains, with the worst error against the ideal 6.25 Hz grid; the whole rule list (transmit image, setting on, slope set, US band with the carrier and carrier + 50 Hz inside, not busy, not PIN locked, not CAT, not remote, not Dry TX, start within 1.0 s) is one pure function. Compiled only in the transmit image and the host tests, so the receive image's flash and RAM delta is 0. Host unit tests only; nothing transmitted.
+
 - FT8 transmit slice 1 (`companion/app/src/main/java/dev/lodestone/companion/ft8/Ft8Encoder.kt`): text to the 79 FT8 tone numbers, pure Kotlin, no radio, no audio, no screen. Ported from the pinned ft8_lib pack and encode path (MIT, `9fec6ca`), and the tone lists are pinned against a throwaway-container build of that reference. The encoder refuses a message that would not decode back to the same text (a non-standard call, a report below -30, free text over 13 characters, empty text). Host unit tests only; nothing transmitted.
 
 - The stack check now includes the flash writer's live frames when a task runs during a flash wait. It also checks the ticker and the writer's own deepest call path. See `tools/lodestone/analyze_tx_stack.py`, `tools/lodestone/gate.sh` and `tools/tests/test_lodestone_gate.py`. No radio operation changed.
