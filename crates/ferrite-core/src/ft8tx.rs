@@ -255,14 +255,13 @@ pub fn slot(plan: &Plan, tones: &[u8; TONE_COUNT], start_ms: u32) -> [Option<u8>
     out
 }
 
-/// The US 10 m band's bottom edge, for the tests.
-#[cfg(test)]
-const TEST_OFFSET: Freq10 = mhz(28);
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::freq::mhz;
+
+    /// The US 10 m band's bottom edge.
+    const TEST_OFFSET: Freq10 = mhz(28);
 
     fn ok_ctx() -> Context {
         Context { tx_image: true, enabled: true, ..Context::default() }
