@@ -87,7 +87,7 @@ const TRAFFIC: [TrafficRow; 15] = {
     use crate::aprs_traffic::Kind::*;
     [
         (6000, Position, "N0CALL-10", "", "", 1),
-        (4800, Message, "N0CALL-1", "VA7FER-9", "Net at 8 tonight?", 1),
+        (4800, Message, "N0CALL-1", "N0CALL-9", "Net at 8 tonight?", 1),
         (4500, Position, "N0CALL-9", "", "", 1),
         (3600, Position, "N0CALL-8", "", "", 2),
         (3120, Status, "N0CALL-7", "", "", 1),
@@ -98,9 +98,9 @@ const TRAFFIC: [TrafficRow; 15] = {
         (720, Position, "N0CALL-4", "", "", 1),
         (540, Weather, "N0CALL-3", "", "", 3),
         (300, Telemetry, "N0CALL-2", "", "", 1),
-        (260, Ack, "N0CALL-11", "VA7FER-9", "12", 1),
+        (260, Ack, "N0CALL-11", "N0CALL-9", "12", 1),
         (240, Position, "N0CALL-1", "", "", 1),
-        (120, Message, "N0CALL-11", "VA7FER-9", "On my way", 1),
+        (120, Message, "N0CALL-11", "N0CALL-9", "On my way", 1),
     ]
 };
 
@@ -179,13 +179,13 @@ const SKIPS: [Freq10; 3] = [mhz(146) + 94_000, mhz(147) + 15_000, mhz(145) + 29_
 /// HF recent, newest first: frequency and mode (as `Param::Mode`: 2 AM, 3 USB, 4 LSB, 5 CW).
 const HF: [(Freq10, u8); 6] = [(707_400, 3), (1_407_400, 3), (376_000, 4), (1_013_600, 3), (703_000, 5), (607_000, 2)];
 
-/// The sample radio's settings: the look review's callsign, Canada (as the mock-ups have it), HF recent, and GPS on
+/// The sample radio's settings: the look review's callsign, the US (as the mock-ups have it), HF recent, and GPS on
 /// (off by default since decision 235, GPS-1.4; the sample shows the position screens with a fix).
 pub fn settings() -> Settings {
     let mut s = Settings::DEFAULT;
     s.gps = crate::settings::GPS_ON;
-    s.set_callsign(b"VA7FER");
-    s.set_region(Some(ferrite_core::txplan::Region::Canada));
+    s.set_callsign(b"N0CALL");
+    s.set_region(Some(ferrite_core::txplan::Region::Us));
     s.setup_done = true;
     for (r, &(f, m)) in s.hf.recent.iter_mut().zip(&HF) {
         *r = f | (m as u32) << 28;
@@ -196,8 +196,8 @@ pub fn settings() -> Settings {
 /// The sample owner card (SETUP-11), shown at boot (0 7 3 3): the sim's boot-owner shot and tests.
 pub fn owner_card(s: &mut Settings) {
     s.owner[0].set(b"Sam Fernandez");
-    s.owner[1].set(b"+1 604 555 0142");
-    s.owner[2].set(b"va7fer@example.org");
+    s.owner[1].set(b"+1 555 555 0142");
+    s.owner[2].set(b"n0call@example.org");
     s.boot_card = true;
 }
 
@@ -338,7 +338,7 @@ impl Sample {
             heard_cleared: Cell::new(false),
             version: Cell::new(1),
             fix: Cell::new(Some(Fix { pos: HERE, three_d: true, alt_m: 74, speed_kmh: 0, heading: 0, hdop_x10: 9, used: 9, age_s: 1, utc_s: 18 * 3600 + 32 * 60 + 5, phone: false })),
-            call: Cell::new(Some(txt("VA7FER-9"))),
+            call: Cell::new(Some(txt("N0CALL-9"))),
             pos_set: core::array::from_fn(|_| Cell::new(None)),
             no_positions: Cell::new(false),
         }

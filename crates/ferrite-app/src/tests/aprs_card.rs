@@ -572,9 +572,9 @@ fn traffic_page_lists_every_packet() {
     };
     let r = rows(&a);
     assert_eq!(r.len(), 10, "a page of compact rows: {r:?}");
-    assert_eq!(r[0], r#"traffic "N0CALL-11 > VA7FER-9" "\"On my way\"" "2 min" sel"#);
+    assert_eq!(r[0], r#"traffic "N0CALL-11 > N0CALL-9" "\"On my way\"" "2 min" sel"#);
     assert!(r[1].starts_with(r#"traffic "N0CALL-1" "position · "#) && r[1].contains(" km "), "with the distance: {r:?}");
-    assert_eq!(r[2], r#"traffic "N0CALL-11 > VA7FER-9" "ack 12" "4 min""#);
+    assert_eq!(r[2], r#"traffic "N0CALL-11 > N0CALL-9" "ack 12" "4 min""#);
     assert!(r[3].starts_with(r#"traffic "N0CALL-2" "telemetry""#), "{r:?}");
     assert_eq!(r[4], r#"traffic "N0CALL-3" "weather · x3" "9 min""#);
     assert!(r.iter().any(|l| l.starts_with(r#"traffic "N0CALL-4 > N0CALL-6" "\"QSY 446.100\"""#)), "to another station: {r:?}");

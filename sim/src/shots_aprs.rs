@@ -50,6 +50,7 @@ impl Shot {
             }
             self.app.tick(self.t, &self.radio.live, &self.store);
             self.app.render(&mut self.fb, &self.radio.live, &self.dev, &self.store);
+            crate::note_screen(&self.app);
             self.t += 20;
         }
     }
@@ -86,6 +87,7 @@ impl Shot {
         for _ in 0..3 {
             self.app.tick(self.t, &self.radio.live, &self.store);
             self.app.render(&mut self.fb, &self.radio.live, &self.dev, &self.store);
+            crate::note_screen(&self.app);
             self.t += 20;
         }
         crate::save(&self.fb, name, self.scale);

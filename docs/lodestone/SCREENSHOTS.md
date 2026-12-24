@@ -7,7 +7,7 @@ callsigns and coordinates are invented. To redraw them, run
 
 ## Simulator screens, current master
 
-`docs/lodestone/screenshots/sim/`, 305 pictures.
+`docs/lodestone/screenshots/sim/`, 304 pictures.
 
 | ![Add Repeater](screenshots/sim/add-repeater.png) | ![Adv Squelch](screenshots/sim/adv-squelch.png) | ![Alert](screenshots/sim/alert.png) |
 | --- | --- | --- |
@@ -73,29 +73,29 @@ callsigns and coordinates are invented. To redraw them, run
 | --- | --- | --- |
 | *Browse Recent* | *Browse Zone* | *Browse* |
 | | | |
-| ![Calibration](screenshots/sim/calibration.png) | ![Chips Stable](screenshots/sim/chips-stable.png) | ![Confirm](screenshots/sim/confirm.png) |
+| ![Calibration](screenshots/sim/calibration.png) | ![Confirm](screenshots/sim/confirm.png) | ![Counter](screenshots/sim/counter.png) |
 | --- | --- | --- |
-| *Calibration* | *Chips Stable* | *Confirm* |
+| *Calibration* | *Confirm* | *Counter* |
 | | | |
-| ![Counter](screenshots/sim/counter.png) | ![Dtmf Dialer](screenshots/sim/dtmf-dialer.png) | ![Dtmf Memories](screenshots/sim/dtmf-memories.png) |
+| ![Dtmf Dialer](screenshots/sim/dtmf-dialer.png) | ![Dtmf Memories](screenshots/sim/dtmf-memories.png) | ![Empty Battery](screenshots/sim/empty-battery.png) |
 | --- | --- | --- |
-| *Counter* | *Dtmf Dialer* | *Dtmf Memories* |
+| *Dtmf Dialer* | *Dtmf Memories* | *Empty Battery* |
 | | | |
-| ![Empty Battery](screenshots/sim/empty-battery.png) | ![Entry Channel](screenshots/sim/entry-channel.png) | ![Entry Freq](screenshots/sim/entry-freq.png) |
+| ![Entry Channel](screenshots/sim/entry-channel.png) | ![Entry Freq](screenshots/sim/entry-freq.png) | ![Entry Refused](screenshots/sim/entry-refused.png) |
 | --- | --- | --- |
-| *Empty Battery* | *Entry Channel* | *Entry Freq* |
+| *Entry Channel* | *Entry Freq* | *Entry Refused* |
 | | | |
-| ![Entry Refused](screenshots/sim/entry-refused.png) | ![Extend TX](screenshots/sim/extend-tx.png) | ![FM Menu](screenshots/sim/fm-menu.png) |
+| ![Extend TX](screenshots/sim/extend-tx.png) | ![FM Menu](screenshots/sim/fm-menu.png) | ![GPS Position Moving](screenshots/sim/gps-position-moving.png) |
 | --- | --- | --- |
-| *Entry Refused* | *Extend TX* | *FM Menu* |
+| *Extend TX* | *FM Menu* | *GPS Position Moving* |
 | | | |
-| ![GPS Position Moving](screenshots/sim/gps-position-moving.png) | ![GPS Position](screenshots/sim/gps-position.png) | ![GPS sky view](screenshots/sim/gps-satellites.png) |
+| ![GPS Position](screenshots/sim/gps-position.png) | ![GPS sky view](screenshots/sim/gps-satellites.png) | ![Settings group 5, APRS](screenshots/sim/group-5.png) |
 | --- | --- | --- |
-| *GPS Position Moving* | *GPS Position* | *GPS sky view* |
+| *GPS Position* | *GPS sky view* | *Settings group 5, APRS* |
 | | | |
-| ![Settings group 5, APRS](screenshots/sim/group-5.png) | ![Settings group 9, system](screenshots/sim/group-9.png) | ![HF AM](screenshots/sim/hf-am.png) |
+| ![Settings group 9, system](screenshots/sim/group-9.png) | ![Help](screenshots/sim/help.png) | ![HF AM](screenshots/sim/hf-am.png) |
 | --- | --- | --- |
-| *Settings group 5, APRS* | *Settings group 9, system* | *HF AM* |
+| *Settings group 9, system* | *Help* | *HF AM* |
 | | | |
 | ![HF mode loading the patch](screenshots/sim/hf-loading.png) | ![HF Menu](screenshots/sim/hf-menu.png) | ![HF Recent](screenshots/sim/hf-recent.png) |
 | --- | --- | --- |
@@ -361,61 +361,61 @@ callsigns and coordinates are invented. To redraw them, run
 | --- | --- | --- |
 | *SSTV Start Cyber* | *SSTV Start Day* | *SSTV Start Night* |
 | | | |
-| ![SSTV Start Phosphor](screenshots/sim/sstv-start-phosphor.png) | ![SSTV Start](screenshots/sim/sstv-start.png) | ![Status](screenshots/sim/status.png) |
+| ![SSTV Start Phosphor](screenshots/sim/sstv-start-phosphor.png) | ![SSTV Start](screenshots/sim/sstv-start.png) | ![Text](screenshots/sim/text.png) |
 | --- | --- | --- |
-| *SSTV Start Phosphor* | *SSTV Start* | *Status* |
+| *SSTV Start Phosphor* | *SSTV Start* | *Text* |
 | | | |
-| ![Text](screenshots/sim/text.png) | ![Theme Extras Clock Menu](screenshots/sim/theme-extras-clock-menu.png) | ![Theme Extras Display Menu](screenshots/sim/theme-extras-display-menu.png) |
+| ![Theme Extras Clock Menu](screenshots/sim/theme-extras-clock-menu.png) | ![Theme Extras Display Menu](screenshots/sim/theme-extras-display-menu.png) | ![Custom cyan theme](screenshots/sim/theme-extras-home-custom-cyan.png) |
 | --- | --- | --- |
-| *Text* | *Theme Extras Clock Menu* | *Theme Extras Display Menu* |
+| *Theme Extras Clock Menu* | *Theme Extras Display Menu* | *Custom cyan theme* |
 | | | |
-| ![Custom cyan theme](screenshots/sim/theme-extras-home-custom-cyan.png) | ![Custom yellow theme](screenshots/sim/theme-extras-home-custom-yellow.png) | ![Green LCD theme](screenshots/sim/theme-extras-home-green-lcd.png) |
+| ![Custom yellow theme](screenshots/sim/theme-extras-home-custom-yellow.png) | ![Green LCD theme](screenshots/sim/theme-extras-home-green-lcd.png) | ![Toast](screenshots/sim/toast.png) |
 | --- | --- | --- |
-| *Custom cyan theme* | *Custom yellow theme* | *Green LCD theme* |
+| *Custom yellow theme* | *Green LCD theme* | *Toast* |
 | | | |
-| ![Toast](screenshots/sim/toast.png) | ![Tone Found](screenshots/sim/tone-found.png) | ![Tone Search](screenshots/sim/tone-search.png) |
+| ![Tone Found](screenshots/sim/tone-found.png) | ![Tone Search](screenshots/sim/tone-search.png) | ![Tones](screenshots/sim/tones.png) |
 | --- | --- | --- |
-| *Toast* | *Tone Found* | *Tone Search* |
+| *Tone Found* | *Tone Search* | *Tones* |
 | | | |
-| ![Tones](screenshots/sim/tones.png) | ![Transmit Amber](screenshots/sim/transmit-amber.png) | ![Transmit Ch](screenshots/sim/transmit-ch.png) |
+| ![Transmit Amber](screenshots/sim/transmit-amber.png) | ![Transmit Ch](screenshots/sim/transmit-ch.png) | ![Transmit Cyber](screenshots/sim/transmit-cyber.png) |
 | --- | --- | --- |
-| *Tones* | *Transmit Amber* | *Transmit Ch* |
+| *Transmit Amber* | *Transmit Ch* | *Transmit Cyber* |
 | | | |
-| ![Transmit Cyber](screenshots/sim/transmit-cyber.png) | ![Transmit Day](screenshots/sim/transmit-day.png) | ![Transmit Night](screenshots/sim/transmit-night.png) |
+| ![Transmit Day](screenshots/sim/transmit-day.png) | ![Transmit Night](screenshots/sim/transmit-night.png) | ![Transmit Phosphor](screenshots/sim/transmit-phosphor.png) |
 | --- | --- | --- |
-| *Transmit Cyber* | *Transmit Day* | *Transmit Night* |
+| *Transmit Day* | *Transmit Night* | *Transmit Phosphor* |
 | | | |
-| ![Transmit Phosphor](screenshots/sim/transmit-phosphor.png) | ![Transmit Roles](screenshots/sim/transmit-roles.png) | ![Transmit](screenshots/sim/transmit.png) |
+| ![Transmit Roles](screenshots/sim/transmit-roles.png) | ![Transmit](screenshots/sim/transmit.png) | ![TX Emergency](screenshots/sim/tx-emergency.png) |
 | --- | --- | --- |
-| *Transmit Phosphor* | *Transmit Roles* | *Transmit* |
+| *Transmit Roles* | *Transmit* | *TX Emergency* |
 | | | |
-| ![TX Emergency](screenshots/sim/tx-emergency.png) | ![TX Refused Amber](screenshots/sim/tx-refused-amber.png) | ![TX Refused Cyber](screenshots/sim/tx-refused-cyber.png) |
+| ![TX Refused Amber](screenshots/sim/tx-refused-amber.png) | ![TX Refused Cyber](screenshots/sim/tx-refused-cyber.png) | ![TX Refused Day](screenshots/sim/tx-refused-day.png) |
 | --- | --- | --- |
-| *TX Emergency* | *TX Refused Amber* | *TX Refused Cyber* |
+| *TX Refused Amber* | *TX Refused Cyber* | *TX Refused Day* |
 | | | |
-| ![TX Refused Day](screenshots/sim/tx-refused-day.png) | ![TX Refused Night](screenshots/sim/tx-refused-night.png) | ![TX Refused Phosphor](screenshots/sim/tx-refused-phosphor.png) |
+| ![TX Refused Night](screenshots/sim/tx-refused-night.png) | ![TX Refused Phosphor](screenshots/sim/tx-refused-phosphor.png) | ![TX Refused Relay](screenshots/sim/tx-refused-relay.png) |
 | --- | --- | --- |
-| *TX Refused Day* | *TX Refused Night* | *TX Refused Phosphor* |
+| *TX Refused Night* | *TX Refused Phosphor* | *TX Refused Relay* |
 | | | |
-| ![TX Refused Relay](screenshots/sim/tx-refused-relay.png) | ![TX Refused](screenshots/sim/tx-refused.png) | ![Value Offset](screenshots/sim/value-offset.png) |
+| ![TX Refused](screenshots/sim/tx-refused.png) | ![Value Offset](screenshots/sim/value-offset.png) | ![Value Squelch](screenshots/sim/value-squelch.png) |
 | --- | --- | --- |
-| *TX Refused Relay* | *TX Refused* | *Value Offset* |
+| *TX Refused* | *Value Offset* | *Value Squelch* |
 | | | |
-| ![Value Squelch](screenshots/sim/value-squelch.png) | ![Waypoint Go Moving](screenshots/sim/waypoint-go-moving.png) | ![Waypoint Go](screenshots/sim/waypoint-go.png) |
+| ![Waypoint Go Moving](screenshots/sim/waypoint-go-moving.png) | ![Waypoint Go](screenshots/sim/waypoint-go.png) | ![Waypoints](screenshots/sim/waypoints.png) |
 | --- | --- | --- |
-| *Value Squelch* | *Waypoint Go Moving* | *Waypoint Go* |
+| *Waypoint Go Moving* | *Waypoint Go* | *Waypoints* |
 | | | |
-| ![Waypoints](screenshots/sim/waypoints.png) | ![Write Progress](screenshots/sim/write-progress.png) | ![Xb Passing](screenshots/sim/xb-passing.png) |
+| ![Write Progress](screenshots/sim/write-progress.png) | ![Xb Passing](screenshots/sim/xb-passing.png) | ![Xb Ready](screenshots/sim/xb-ready.png) |
 | --- | --- | --- |
-| *Waypoints* | *Write Progress* | *Xb Passing* |
+| *Write Progress* | *Xb Passing* | *Xb Ready* |
 | | | |
-| ![Xb Ready](screenshots/sim/xb-ready.png) | ![Xb Start](screenshots/sim/xb-start.png) | ![Zone Delete](screenshots/sim/zone-delete.png) |
+| ![Xb Start](screenshots/sim/xb-start.png) | ![Zone Delete](screenshots/sim/zone-delete.png) | ![Zone Edit](screenshots/sim/zone-edit.png) |
 | --- | --- | --- |
-| *Xb Ready* | *Xb Start* | *Zone Delete* |
+| *Xb Start* | *Zone Delete* | *Zone Edit* |
 | | | |
-| ![Zone Edit](screenshots/sim/zone-edit.png) | ![Zones](screenshots/sim/zones.png) |
-| --- | --- |
-| *Zone Edit* | *Zones* |
+| ![Zones](screenshots/sim/zones.png) |
+| --- |
+| *Zones* |
 
 ## Lodestone Companion, phone, light and dark
 
@@ -1027,4 +1027,4 @@ callsigns and coordinates are invented. To redraw them, run
 | *Xb Ready* | *Zone Edit* | *Zones* |
 | | | |
 
-737 pictures in total.
+736 pictures in total.

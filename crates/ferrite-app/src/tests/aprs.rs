@@ -582,7 +582,7 @@ fn station_shows_its_last_message() {
     let mut s = a.s.station(0).unwrap();
     assert_eq!(s.call.as_bytes(), b"N0CALL-11");
     crate::screens::aprs::last_message(&mut s, &a.s, Some(10 * 60));
-    assert_eq!((s.msg.as_bytes(), s.msg_to.as_bytes(), s.msg_min), (&b"On my way"[..], &b"VA7FER-9"[..], Some(10 * 60 - 2)));
+    assert_eq!((s.msg.as_bytes(), s.msg_to.as_bytes(), s.msg_min), (&b"On my way"[..], &b"N0CALL-9"[..], Some(10 * 60 - 2)));
     // a notice (APRS-6.4) isn't Traffic: one meaning only
     a.s.add_notice(crate::data::Notice { from: Buf::from(b"N0CALL-11"), to: Buf::from(b"CQ"), text: Buf::from(b"Net at 8"), ago_s: 30, unread: true });
     crate::screens::aprs::last_message(&mut s, &a.s, Some(10 * 60));

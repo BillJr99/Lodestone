@@ -16,6 +16,8 @@ DOCS = ("README.md", "docs/lodestone/SCREENSHOTS.md")
 MAX_BYTES = 200 * 1024
 MAX_TOTAL = 15 * 1024 * 1024
 PNG = b"\x89PNG\r\n\x1a\n"
+# Not a screen, so not a gallery entry (see tools/lodestone/shot_gallery.py).
+HIDE = {"chips-stable"}
 LINK = re.compile(r"""!?\[[^\]]*\]\(\s*([^)\s]+?)(?:\s+"[^"]*")?\s*\)|<img[^>]+src=["']([^"']+)["']""")
 
 
@@ -42,7 +44,7 @@ def added_or_changed(root: Path) -> set[Path]:
 
 def picture_links(root: Path) -> tuple[list[str], str]:
     folder = root / SHOTS
-    pictures = sorted(p for p in folder.rglob("*.png"))
+    pictures = sorted(p for p in folder.rglob("*.png") if p.stem not in HIDE)
     if not pictures:
         return [f"{SHOTS}: no PNGs found"], ""
 

@@ -5,14 +5,14 @@ import org.junit.Test
 
 class RepeaterTest {
     private val sample = ChirpCsv.parse(sampleChirpCsv())
-    // The demo radio's position (Exton area).
-    private val lat = 40.1234; private val lon = -75.4321
+    // The demo radio's position (open water, 38 N 123 W).
+    private val lat = 38.0; private val lon = -123.0
 
     @Test fun chirpParsesTheSampleFile() {
         assertEquals(8, sample.repeaters.size); assertEquals(0, sample.skipped); assertEquals(7, sample.withPosition)
         val r = sample.repeaters[1]
-        assertEquals("W3PHL", r.name); assertEquals(146.94, r.rxMhz, 1e-9); assertEquals("-", r.duplex); assertEquals(146.34, r.txMhz, 1e-9)
-        assertEquals("Tone", r.toneMode); assertEquals(141.3, r.toneHz!!, 1e-9); assertEquals("Philadelphia", r.city)
+        assertEquals("N0CALL-2", r.name); assertEquals(146.94, r.rxMhz, 1e-9); assertEquals("-", r.duplex); assertEquals(146.34, r.txMhz, 1e-9)
+        assertEquals("Tone", r.toneMode); assertEquals(141.3, r.toneHz!!, 1e-9); assertEquals("North hill", r.city)
         assertEquals(449.25, sample.repeaters[3].txMhz, 1e-9)
         assertFalse(sample.repeaters[7].hasPosition)
     }
@@ -43,10 +43,10 @@ class RepeaterTest {
 
     @Test fun nearestFirstWithinRadius() {
         val s = SubsetSelector.select(sample.repeaters, lat, lon, SubsetParams(radiusKm = 60.0, maxCount = 20, byteBudget = 4096))
-        assertEquals("W3XYZ", s.chosen.first().repeater.name); assertTrue(s.chosen.first().distanceKm < 1.0)
+        assertEquals("N0CALL-1", s.chosen.first().repeater.name); assertTrue(s.chosen.first().distanceKm < 1.0)
         assertEquals(s.chosen.map { it.distanceKm }, s.chosen.map { it.distanceKm }.sorted())
         assertTrue(s.chosen.all { it.distanceKm <= 60.0 })
-        assertFalse(s.chosen.any { it.repeater.name == "K3NJ" }) // about 120 km away
+        assertFalse(s.chosen.any { it.repeater.name == "NOLOC" }) // no position: never chosen
         assertEquals(1, s.withoutPosition); assertEquals("radius", s.limit)
     }
 
@@ -64,14 +64,14 @@ class RepeaterTest {
     @Test fun nothingInRangeAndRadiusEdge() {
         assertEquals("none", SubsetSelector.select(sample.repeaters, 0.0, 0.0, SubsetParams()).limit)
         val tight = SubsetSelector.select(sample.repeaters, lat, lon, SubsetParams(radiusKm = 0.5))
-        assertEquals(listOf("W3XYZ"), tight.chosen.map { it.repeater.name })
+        assertEquals(listOf("N0CALL-1"), tight.chosen.map { it.repeater.name })
     }
 
     @Test fun refreshOnlyAfterMovingPastTheThreshold() {
-        assertTrue(RefreshPolicy.shouldRefresh(null, null, 40.0, -75.0, 5.0))
-        assertFalse(RefreshPolicy.shouldRefresh(40.0, -75.0, null, null, 5.0))
-        assertFalse(RefreshPolicy.shouldRefresh(40.0, -75.0, 40.01, -75.0, 5.0))
-        assertTrue(RefreshPolicy.shouldRefresh(40.0, -75.0, 40.1, -75.0, 5.0)) // about 11 km
+        assertTrue(RefreshPolicy.shouldRefresh(null, null, 38.0, -123.0, 5.0))
+        assertFalse(RefreshPolicy.shouldRefresh(38.0, -123.0, null, null, 5.0))
+        assertFalse(RefreshPolicy.shouldRefresh(38.0, -123.0, 38.01, -123.0, 5.0))
+        assertTrue(RefreshPolicy.shouldRefresh(38.0, -123.0, 38.1, -123.0, 5.0)) // about 11 km
     }
 
     @Test fun memoryStoreReplacesDuplicates() {

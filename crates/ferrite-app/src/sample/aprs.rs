@@ -293,7 +293,7 @@ impl AprsSim {
         let k = self.inbound.get();
         if up >= IN_FIRST_S + k as u32 * IN_EVERY_S {
             let (from, text) = INBOUND[k as usize % INBOUND.len()];
-            self.traffic.push(crate::aprs_traffic::Kind::Message, true, from.as_bytes(), b"VA7FER-9", text.as_bytes());
+            self.traffic.push(crate::aprs_traffic::Kind::Message, true, from.as_bytes(), b"N0CALL-9", text.as_bytes());
             let msg = Message { inbound: true, peer: Buf::from(from.as_bytes()), text: Buf::from(text.as_bytes()), ago_s: 0, state: MsgState::Unread, to: Buf::new() };
             self.push(Live { msg, at_s: now_s, tries: 0, next_s: 0, ack_s: None });
             self.inbound.set(k + 1);
@@ -384,7 +384,7 @@ mod tests {
     fn age_crossing_counts_with_aprs_off() {
         let a = AprsSim::new();
         a.traffic.set_now(4_000);
-        a.traffic.push(crate::aprs_traffic::Kind::Message, true, b"N0CALL-11", b"VA7FER-9", b"ack 12");
+        a.traffic.push(crate::aprs_traffic::Kind::Message, true, b"N0CALL-11", b"N0CALL-9", b"ack 12");
         a.tick(4_240, false, false, &|_| false, None); // 4 min
         assert!(a.tick(4_300, false, false, &|_| false, None).changed, "4 min to 5 min");
     }

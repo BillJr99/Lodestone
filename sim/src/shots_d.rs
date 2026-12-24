@@ -30,6 +30,7 @@ impl Shot {
             self.radio.step(self.t as f32 / 1000.0, self.app.active());
             self.app.tick(self.t, &self.radio.live, &store);
             self.app.render(&mut self.fb, &self.radio.live, &self.dev, &store);
+            crate::note_screen(&self.app);
             self.t += 20;
         }
     }
@@ -102,7 +103,7 @@ pub fn run(scale: u32) {
     s.keys(&[D(7), D(7), D(7)]);
     s.save("setup-2-callsign");
     s.press(Key::Menu, 80);
-    s.press(Key::Down, 80); // Canada
+    for _ in 0..6 { s.press(Key::Down, 80); } // United States
     s.save("setup-3-region");
     s.press(Key::Menu, 80);
     s.keys(&[D(2), Key::Star]);
@@ -226,7 +227,7 @@ pub fn run(scale: u32) {
     let mut a = AlertInfo::NONE;
     a.event.set(b"Severe thunderstorm warning");
     a.areas.set("Open water".as_bytes());
-    a.from.set(b"Env. Canada");
+    a.from.set(b"NWS");
     (a.issued, a.until, a.slot, a.freq) = (14 * 60 + 28, 15 * 60 + 15, 2, 16_255_000);
     s.app.raise_alert(&a);
     s.run(100);

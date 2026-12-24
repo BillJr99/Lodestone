@@ -1232,7 +1232,7 @@ class RadioSession(
     /** Sends an APRS message through the radio. */
     suspend fun sendMessage(to: String, text: String): SendResult {
         val t = to.trim().uppercase()
-        if (t.isEmpty() || t.length > 9) return SendResult.Failed("Enter the station's callsign, up to 9 characters (for example W3ABC-9).")
+        if (t.isEmpty() || t.length > 9) return SendResult.Failed("Enter the station's callsign, up to 9 characters (for example N0CALL-9).")
         if (text.isBlank()) return SendResult.Failed("Type a message first.")
         if (text.length > 67) return SendResult.Failed("An APRS message holds at most 67 characters; this one has ${text.length}.")
         return try {

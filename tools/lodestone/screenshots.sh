@@ -36,6 +36,8 @@ draw_sim() {
     run=$(last_run)
     [ -n "$run" ] || { echo "screenshots: no .dockrun-out run directory" >&2; exit 1; }
     cp -f "$run"/target/sim/*.png "$sim_dir/"
+    mkdir -p "$repo/target/sim"
+    cp -f "$run"/target/sim/shots.tsv "$repo/target/sim/shots.tsv"
   else
     cargo sim --scale 1
     cp -f target/sim/*.png "$sim_dir/"
@@ -46,7 +48,8 @@ draw_companion() {
   mkdir -p "$comp_dir"
   echo "== companion screens"
   if command -v bill-dockrun >/dev/null 2>&1; then
-    bill-dockrun --copy "$repo" --dockerfile "$build_image" -- \
+    dockrun_env=(--env ROBOLECTRIC_REPO=https://maven-central.storage-download.googleapis.com/maven2/)
+    bill-dockrun --copy "$repo" --dockerfile "$build_image" "${dockrun_env[@]}" -- \
       bash -c 'cd /work && LODESTONE_SCREENSHOT_DIR="$PWD/docs/lodestone/screenshots/companion" tools/lodestone/companion-inner.sh test'
     run=$(last_run)
     [ -n "$run" ] || { echo "screenshots: no .dockrun-out run directory" >&2; exit 1; }
@@ -63,6 +66,18 @@ optimise() {
   # Only oxipng 9.1.0: a newer release could change the pixels. Without it the pictures stay as drawn.
   if command -v oxipng >/dev/null 2>&1 && [ "$(oxipng --version 2>/dev/null | awk '{print $2}')" = "${OXIPNG_VERSION:-9.1.0}" ]; then
     find docs/lodestone/screenshots -name '*.png' -print0 | xargs -0 -r oxipng -o 4 --strip safe -q
+  elif command -v bill-dockrun >/dev/null 2>&1; then
+    # The host has no oxipng: run the pinned release in a throwaway container on minipc.
+    bill-dockrun --copy "$repo" --image rust:1.82 -- bash -c '
+      set -e; cd /tmp
+      curl -fsSL -o o.tgz https://github.com/oxipng/oxipng/releases/download/v9.1.0/oxipng-9.1.0-x86_64-unknown-linux-musl.tar.gz
+      tar xzf o.tgz
+      bin=$(find /tmp -name oxipng -type f | head -1)
+      find /work/docs/lodestone/screenshots -name "*.png" -print0 | xargs -0 -r "$bin" -o 4 --strip safe -q
+    '
+    run=$(last_run)
+    [ -n "$run" ] || { echo "screenshots: no .dockrun-out run directory" >&2; exit 1; }
+    cp -a "$run"/docs/lodestone/screenshots/. docs/lodestone/screenshots/
   else
     echo "oxipng ${OXIPNG_VERSION:-9.1.0} not found; leaving the PNGs as drawn" >&2
   fi
@@ -77,5 +92,6 @@ esac
 
 optimise
 python3 -I tools/lodestone/shot_gallery.py
+python3 -I tools/lodestone/checks/shot_titles.py
 python3 -I tools/lodestone/checks/screenshots.py
 echo "done: docs/lodestone/screenshots"

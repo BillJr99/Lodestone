@@ -25,6 +25,9 @@ SECTIONS = [
 ACRONYMS = {"aprs": "APRS", "gps": "GPS", "hf": "HF", "sstv": "SSTV", "cw": "CW", "rtty": "RTTY",
             "wefax": "WEFAX", "fm": "FM", "am": "AM", "usb": "USB", "lsb": "LSB", "vfo": "VFO",
             "kiss": "KISS", "tx": "TX", "rx": "RX", "bcr": "BCR", "ui": "UI", "m1": "M1", "m2": "M2"}
+# Files that are not a screen and so are not gallery entries: chips-stable is a strip of four chip
+# states (sim/src/main.rs, HOME-4), not one screen.
+HIDE = {"chips-stable"}
 # Filenames whose words are not a plain caption.
 NAMES = {
     "000-home": "Home, the first screen",
@@ -88,7 +91,7 @@ def main() -> int:
         directory = SHOTS / folder
         if not directory.is_dir():
             continue
-        pictures = sorted(directory.glob("*.png"))
+        pictures = sorted(p for p in directory.glob("*.png") if p.stem not in HIDE)
         if not pictures:
             continue
         total += len(pictures)

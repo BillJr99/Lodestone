@@ -39,10 +39,10 @@ pub fn sample_app(app: &mut ferrite_app::App, store: &impl ChannelStore) {
     app.set_vfo_cfg(0, cfg(1000, -60_000));
     app.set_channel(1, 1, 1, store);
     app.set_watch(2);
-    app.set_region(Some(Region::Canada), false); // as the mock-ups have it
+    app.set_region(Some(Region::Us), false); // as the mock-ups have it
 }
 
-/// An app on the sample settings ([`ferrite_app::sample::settings`]: callsign, Canada, HF recent), kept for
+/// An app on the sample settings ([`ferrite_app::sample::settings`]: callsign, the US, HF recent), kept for
 /// the program's life as the firmware keeps its own.
 pub fn app() -> ferrite_app::App {
     let set = Box::leak(Box::new(ferrite_app::sample::settings()));
