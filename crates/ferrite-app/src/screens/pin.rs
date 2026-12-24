@@ -202,7 +202,7 @@ impl Pin {
         }
         app.pin_miss();
         Pin { n: 0, ..self }.put(app);
-        app.show_toast(crate::text::load(txt!("Wrong PIN")).as_bytes(),  b"",  false);
+        app.show_toast(crate::text::load(txtr!("Wrong PIN").read()).as_bytes(),  b"",  false);
     }
 }
 
@@ -258,9 +258,9 @@ impl App {
             return RemotePin::Ok;
         }
         if self.pin_miss() {
-            self.show_toast(crate::text::load(txt!("PIN locked 30 s")).as_bytes(), crate::text::load(txt!("Bluetooth")).as_bytes(),  false);
+            self.show_toast(crate::text::load(txtr!("PIN locked 30 s").read()).as_bytes(), crate::text::load(txtr!("Bluetooth").read()).as_bytes(),  false);
         } else {
-            self.show_toast(crate::text::load(txt!("Wrong PIN")).as_bytes(), crate::text::load(txt!("Bluetooth")).as_bytes(),  false);
+            self.show_toast(crate::text::load(txtr!("Wrong PIN").read()).as_bytes(), crate::text::load(txtr!("Bluetooth").read()).as_bytes(),  false);
         }
         RemotePin::Wrong
     }

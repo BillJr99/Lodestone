@@ -865,7 +865,7 @@ fn texts() {
     rs.push_str("macro_rules! txtr {\n");
     for l in &resident {
         writeln!(rs, "    (\"{}\") => {{ $crate::text::Resident({}) }};", l.raw, data.len()).unwrap();
-        // the length byte counts bytes of encoded payload, not symbols (the 5/13-bit code packs them)
+        // the length byte counts decoded bytes, not encoded payload bytes (the 5/13-bit code packs them)
         data.push(l.value.len() as u8);
         let (mut bits, mut n) = (0u32, 0);
         for &c in &l.value {

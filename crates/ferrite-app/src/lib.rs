@@ -2162,7 +2162,8 @@ impl App {
         self.show_toast(head, body, false);
     }
 
-    /// A toast whose body is in the text pack (UPD-22, ferrite#470): without the pack, the head alone.
+    /// A toast whose body is in the text pack (UPD-22, ferrite#470): without the pack, the head alone. Heads, and
+    /// the bodies of safety and state toasts (locks, transmit, power), stay in the MCU's flash.
     #[inline(never)]
     pub(crate) fn toast_t(&mut self, head: &[u8], body: crate::text::Txt) {
         self.show_toast(head, crate::text::load(body).as_bytes(), false);

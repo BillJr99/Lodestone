@@ -127,18 +127,18 @@ impl App {
         }
         // TX-35: not a person pressing PTT, so never an emergency frequency, and never the prompt's second press.
         if matches!(self.screen, Screen::Emergency(_)) || txplan::emergency(transmit::tx_freq(self, s)) {
-            self.show_toast(crate::text::load(txt!("No remote TX")).as_bytes(), crate::text::load(txt!("emergency frequency")).as_bytes(),  false);
+            self.show_toast(crate::text::load(txtr!("No remote TX").read()).as_bytes(), crate::text::load(txtr!("emergency frequency").read()).as_bytes(),  false);
             return Err(txt!("emergency frequency: only PTT on the radio, twice"));
         }
         // APRS-21.3: the APRS frequency on A or B is data only while C is the APRS slot: PTT on the radio, twice.
         if self.aprs_voice_gate(s) {
-            self.show_toast(crate::text::load(txt!("No remote TX")).as_bytes(), crate::text::load(txt!("APRS frequency")).as_bytes(),  false);
+            self.show_toast(crate::text::load(txtr!("No remote TX").read()).as_bytes(), crate::text::load(txtr!("APRS frequency").read()).as_bytes(),  false);
             return Err(txt!("APRS frequency: data only: PTT on the radio, twice"));
         }
         // LINK-20.16: never on the satellite screens: their PTT keys the satellite's uplink (SAT_SLOT), not the slot's,
         // so a remote key-up there went out for a moment and was then let go (black, Nov 30, 2026); PTT on the radio
         if matches!(self.screen, Screen::Sat(_)) {
-            self.show_toast(crate::text::load(txt!("No remote TX")).as_bytes(), crate::text::load(txt!("satellites")).as_bytes(),  false);
+            self.show_toast(crate::text::load(txtr!("No remote TX").read()).as_bytes(), crate::text::load(txtr!("satellites").read()).as_bytes(),  false);
             return Err(txt!("satellites: PTT on the radio"));
         }
         // APRS-18: a PTT there sends or opens a message; remote PTT is voice only.
@@ -190,7 +190,7 @@ impl App {
             RemoteEnd::LocalPtt => b"PTT on the radio",
             _ => return,
         };
-        self.show_toast(crate::text::load(txt!("Remote PTT ended")).as_bytes(),  body,  false);
+        self.show_toast(crate::text::load(txtr!("Remote PTT ended").read()).as_bytes(),  body,  false);
     }
 
     /// `by`'s session closed or started over (LINK-20, LINK-28): the remote transmission it keyed ends as a cut, and
@@ -457,7 +457,7 @@ impl App {
     /// every setting that arms transmit asks this first; a remote key stops the repeater but never starts it.
     pub(crate) fn remote_tx_refused(&mut self) -> bool {
         if self.remote_in {
-            self.show_toast(crate::text::load(txt!("Remote keys")).as_bytes(), crate::text::load(txt!("never transmit")).as_bytes(),  false);
+            self.show_toast(crate::text::load(txtr!("Remote keys").read()).as_bytes(), crate::text::load(txtr!("never transmit").read()).as_bytes(),  false);
         }
         self.remote_in
     }
