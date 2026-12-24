@@ -132,6 +132,22 @@ class RttyDecoderTest {
         assertEquals("", decode(ShortArray(rate) { (random.nextInt(-12_000, 12_000)).toShort() }))
     }
 
+    @Test fun longNoiseAtSeveralLevelsDecodesNothing() {
+        // A second is luck. Noise that runs for the length of a real transmission must not open a
+        // frame at any amplitude near and below the signal level.
+        for (sigma in intArrayOf(300, 1_000, 5_000)) {
+            val random = Random(sigma)
+            val text = StringBuilder()
+            val rx = RttyDecoder(rate, config)
+            repeat(20) {
+                val noise = ShortArray(rate) { (random.nextInt(-sigma, sigma + 1)).toShort() }
+                rx.push(noise) { text.append(it.text) }
+            }
+            rx.finish { text.append(it.text) }
+            assertTrue("noise at sigma $sigma decoded '${text}'", text.isEmpty())
+        }
+    }
+
     @Test fun aCharacterSplitAcrossPushesStillDecodes() {
         val samples = line("HELLO WORLD", 20_000.0)
         val rx = RttyDecoder(rate, config)
