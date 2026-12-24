@@ -1373,7 +1373,7 @@ mod tests {
     /// M4: the SSTV capture profile (0 4 1) survives a save; a record from before it reads Auto (0).
     #[test]
     fn sstv_profile_round_trips_and_older_records_read_auto() {
-        for sstv_profile in 0..=5u8 {
+        for sstv_profile in 0..=9u8 {
             let settings = Settings { sstv_profile, ..Settings::DEFAULT };
             let mut v = Vec2(std::vec::Vec::new());
             settings.save(&mut v);
@@ -1498,6 +1498,22 @@ mod tests {
         assert_eq!((b.mic_gain, b.tx_timeout_s()), (8, 120), "TX-30: an older record's timeout is the default");
         b.load(&mut SliceSource(&v.0));
         assert_eq!(b.mic_gain, 8);
+    }
+
+    /// TX-30: the 300 s choice (stored 10) round-trips, and older stored values keep their meaning.
+    #[test]
+    fn tx_timeout_300s_round_trips_and_old_values_hold() {
+        for (stored, secs) in [(1u8, 30u32), (4, 120), (10, 300), (17, 510), (20, 600)] {
+            let mut a = Settings::DEFAULT;
+            a.tx_timeout = stored;
+            let mut v = Vec2(std::vec::Vec::new());
+            a.save(&mut v);
+            let mut b = Settings::DEFAULT;
+            b.load(&mut SliceSource(&v.0));
+            assert_eq!((b.tx_timeout, b.tx_timeout_s()), (stored, secs));
+        }
+        assert_eq!(Settings { tx_timeout: 0, ..Settings::DEFAULT }.tx_timeout_s(), 30, "clamps low");
+        assert_eq!(Settings { tx_timeout: 21, ..Settings::DEFAULT }.tx_timeout_s(), 600, "clamps high");
     }
 
     /// The settings' length, the settings and the slots must fit the store's 1 KB record (ferrite-store
