@@ -1,3 +1,4 @@
 Lodestone changes Copyright 2026 William Mongan, also offered under the PolyForm Noncommercial License 1.0.0
 (see LICENSE.md, which keeps Ferrite's text and Required Notice lines unchanged). Third-party parts keep their own
 licenses (see THIRD-PARTY-LICENSES.md).
+third_party/radio-shared is an exact copy of Galena shared/channels plus shared/LICENSE (MIT, 2026 The Galena contributors; see third_party/radio-shared/SOURCE).

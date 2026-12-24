@@ -39,6 +39,7 @@ test *args:
         {{py}} -m unittest -q tools/test_ffw.py >> $log 2>&1 && {{py}} -m unittest discover -q -s tools/tests >> $log 2>&1 \
             && {{py}} -m unittest discover -q -s tools/lodestone/checks >> $log 2>&1 \
             && echo "tools: ok" || { echo "tools: FAILED"; bad=1; }
+        node --test "web/channels/*.test.mjs" >> $log 2>&1 && echo "web-channels: ok" || { echo "web-channels: FAILED"; bad=1; }
     fi
     [ $bad -eq 0 ] || echo "failed: target/just/test.log"
     exit $bad
