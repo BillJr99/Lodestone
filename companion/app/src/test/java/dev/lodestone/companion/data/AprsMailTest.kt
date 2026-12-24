@@ -151,7 +151,7 @@ class AprsMailTest {
         m.cancel()                             // from the test's side, mid-wait
 
         assertTrue(job.isCancelled || !job.isActive)
-        assertTrue(m.failure!!.contains("cancelled"), m.failure!!)
+        assertTrue(m.failure!!.contains("cancelled"))
         assertEquals(listOf("WLNK-1" to "first"), g.stopped)
     }
 
