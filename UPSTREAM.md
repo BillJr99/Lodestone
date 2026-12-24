@@ -16,6 +16,7 @@ Required Notice: Copyright 2026 Alex Harvey (https://ferritefw.dev)
 
 ## Selected safety fixes
 
+- Ferrite v0.9.13 by Alex Harvey. Adapted the Radio task's synchronous helpers from [3dbda71b](https://github.com/FerriteFW/ferrite/commit/3dbda71b2fcfc535b8699334909da0955f52b356) and the DSP stack changes from [71fcf31c](https://github.com/FerriteFW/ferrite/commit/71fcf31cf6702cc7cd4a07caa7ebfab90d1d390f). Lodestone already polls playback in a separate frame. It keeps its managed tuning, watch samples and bench features.
 - Ferrite v0.9.13 [9eac4696](https://github.com/FerriteFW/ferrite/commit/9eac4696e51581039c9e95fb0005ca49f1b3613d) by Alex Harvey (UPD-31, #463). Adapted the SPI channel name fonts to Lodestone’s glyph runs and VU meter. Applied the HOME-4 field clearing rule from 56a914b6 to the fallback font.
 - Ferrite v0.9.13 [18f3f31c](https://github.com/FerriteFW/ferrite/commit/18f3f31c4cbf4a477e4ac38ef2f86636d5df64b4) by Alex Harvey (KEY-9, ferrite#470). Lodestone uses packed strings for fixed hint bars and builds a list at runtime for labels that depend on the current screen.
 
