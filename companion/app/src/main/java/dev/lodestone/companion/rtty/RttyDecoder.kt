@@ -93,7 +93,7 @@ class RttyDecoder(
     private var markPower = 0.0
     private var spacePower = 0.0
     private var windowPower = 0.0
-    private var noisePower = 0.0
+    private var noiseEnergy = 0.0
 
     private var clock = 0
     private var previous = 0.0
@@ -134,13 +134,15 @@ class RttyDecoder(
 
     private fun step(sample: Int, found: (RttyChar) -> Unit) {
         correlate(sample)
+<longcat_arg_value>
         val now = discriminator()
-        // Framing needs usable signal. The test is the share of the window's energy that sits in
-        // the two tones, which does not move with the audio level, plus a very low absolute floor
-        // so digital silence is still silence. A quiet but clean signal therefore frames, while
-        // silence cannot supply start or data bits.
-        val toneEnergy = markPower + spacePower
-        val totalEnergy = toneEnergy + noisePower
+        // Framing needs usable signal. The tone bins are a sum over `average` samples while the
+        // window is a mean square, so they must be put on one footing before comparing: one tone's
+        // energy is `average * power`, and the residual energy in the window is what noise alone
+        // would show. Silence has no residual and noise fills it, so a quiet but clean line frames
+        // while noise cannot supply a start bit.
+        val toneEnergy = average.toDouble() * (markPower + spacePower)
+        val totalEnergy = windowPower + noiseEnergy
         if (toneEnergy < SILENCE_FLOOR || totalEnergy > 0.0 && toneEnergy / totalEnergy < TONE_SHARE) {
             bits = 0
             word = 0
@@ -187,9 +189,10 @@ class RttyDecoder(
         spaceQ += sample * sine(spacePhase) - spaceQ / average
         markPower = markI * markI + markQ * markQ
         spacePower = spaceI * spaceI + spaceQ * spaceQ
-        // Residual energy: the window's total minus what the two tone bins hold.
+        // Mean square of the window, for the framing gate's residual energy.
         windowPower += (sample.toDouble() * sample - windowPower) / average
-        noisePower = (windowPower - markPower - spacePower).coerceAtLeast(0.0)
+        val residual = (windowPower * average - markPower - spacePower).coerceAtLeast(0.0)
+        noiseEnergy += (residual - noiseEnergy) / average
     }
 
     private fun takeBit(value: Double, found: (RttyChar) -> Unit) {
@@ -246,7 +249,6 @@ class RttyDecoder(
     companion object {
         private const val PHASE = 1L shl 32
 
-        /** Minimum mark-plus-space power for a bit to count as signal; below it the line is silent. */
         /** Absolute floor below which the window is treated as digital silence. */
         private const val SILENCE_FLOOR = 1.0e6
 
