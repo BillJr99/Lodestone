@@ -81,7 +81,7 @@ class AppViewModelReadLogCancelTest {
         val session = RadioSession(transport, scope, requestTimeoutMs = 1_000, keepaliveMs = 1_000_000)
         val field = AppViewModel::class.java.getDeclaredField("session").apply { isAccessible = true }
         (field.get(model) as MutableStateFlow<RadioSession?>).value = session
-        session.connect(Device("00:00:00:00:00:01", "mock", -58), LinkMode.Link)
+        scope.launch { session.connect(Device("00:00:00:00:00:01", "mock", -58).id, LinkMode.Link) }
         shadowOf(Looper.getMainLooper()).idle()
 
         val delivered = ArrayList<Result<List<LogRecord>>>()

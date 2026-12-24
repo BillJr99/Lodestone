@@ -5,7 +5,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -27,6 +27,7 @@ class CancelSafeTest {
         }
         advanceUntilIdle()
         job.cancelAndJoin()
+        assertTrue("a cancelled best-effort block must not carry on", job.isCancelled)
     }
 
     @Test
