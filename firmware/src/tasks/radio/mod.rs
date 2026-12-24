@@ -778,7 +778,20 @@ async fn si_start(&mut self, mode: SiMode) -> Result<(), si4732::Error> {
     if mode == SiMode::Fm {
         let _ = self.si.rds_on(d); // BCR-2: station name and radio text
     }
-    si_apply(&mut self.si, self.si_opts)
+    si_apply(&mut self.si, self.si_opts)?;
+    // BCR-6 (ferrite#679): the chip powers up unmuted (RX_HARD_MUTE 0), so it starts hard-muted, as stock mutes it
+    // whenever it isn't heard; `bcast_audio` unmutes it on its next tick if it plays. Without this a muted broadcast
+    // slot left it playing, and each time another slot or the key-up's end opened the speaker the broadcast came
+    // through with it.
+    self.si.mute(true, d)?;
+    self.si_heard = false;
+    self.live.set_bcast_heard(false);
+    // HF-19: HF mode's AM starts here too (from power-up, or on a chip the broadcast already had in AM, muted or
+    // not), and no tick unmutes it in HF mode, so it plays at once (it was silent in 0.9.17).
+    if !radio_chip::si_starts_muted(self.hf.is_some()) {
+        self.si.mute(false, d)?;
+    }
+    Ok(())
 }
 }
 
