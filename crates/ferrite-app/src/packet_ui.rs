@@ -50,7 +50,7 @@ impl App {
     }
 
     /// The screen is the packet terminal: the session holds C.
-    pub(crate) fn screen_packet(&self) -> bool {
+    pub fn screen_packet(&self) -> bool {
         matches!(self.screen, Screen::Packet(_))
     }
 
