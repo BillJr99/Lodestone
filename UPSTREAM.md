@@ -10,10 +10,17 @@ Lodestone is an unofficial build based on Ferrite. It is not supported by the Fe
 
 Required Notice: Copyright 2026 Alex Harvey (https://ferritefw.dev)
 
+
+- Ferrite v0.9.17 [ebb3d1bd](https://github.com/FerriteFW/ferrite/commit/ebb3d1bd41c5ba0627c7b136c5d26d3a2d1da65f) (#679, BCR-6, Alex Harvey). A broadcast slot muted or off no longer leaks: `App::bcast_plays` (`crates/ferrite-app/src/bcast.rs`) replaces the two `radio.bcast.is_some()` checks in `wanted_mode` and `reconcile_mode` (`crates/ferrite-app/src/screens/activity.rs`), so an off slot leaves FM and the SI4732 is powered down, and `si_start` (`firmware/src/tasks/radio/mod.rs`) hard-mutes the chip after every start for the broadcast's tick to unmute. Host tests only. Nothing transmitted.
+- Ferrite v0.9.18 [a580dc9f](https://github.com/FerriteFW/ferrite/commit/a580dc9f4637d33597e1425e56f4262e4ff0e89a) (HF-19, BCR-6.1, Alex Harvey). `chip::si_starts_muted` (`crates/ferrite-radio/src/chip.rs`) keeps HF mode's AM unmuted on a start, also on a chip the broadcast already had up in AM; 0.9.17's mute left HF AM silent. Host tests only. Nothing transmitted.
+
 ## Selected safety fixes
 
 - Ferrite v0.9.13 by Alex Harvey. Adapted [5d2d3eac](https://github.com/FerriteFW/ferrite/commit/5d2d3eacdf5d7f1eda51a3949ec068d442306c5e) for the plain terminal, [89743802](https://github.com/FerriteFW/ferrite/commit/897438027b653c5ba2f353d498db2b4a8aa2a659) for the saved colour byte and Lodestone’s 0 9 8 menu, and [d6299129](https://github.com/FerriteFW/ferrite/commit/d6299129d815f011f9c44fd63f7ca5fee0b921da) for the Bluetooth scan test.
 
+- Ferrite v0.9.13 [1a302285](https://github.com/FerriteFW/ferrite/commit/1a302285670ca210e8103f80fc630a079adfb625) by Alex Harvey moves flash writes into the main loop (SAFE-8.6, #477). Lodestone also uses the channel queue rules from [ba4dfb36](https://github.com/FerriteFW/ferrite/commit/ba4dfb36595cbbee8ef3ed656d05f763831c6ed4) (CHAN-38). A full queue delays a permitted write. A write to a protected channel is refused.
+
+- Ferrite v0.9.13 by Alex Harvey. Adapted the Radio task's synchronous helpers from [3dbda71b](https://github.com/FerriteFW/ferrite/commit/3dbda71b2fcfc535b8699334909da0955f52b356) and the DSP stack changes from [71fcf31c](https://github.com/FerriteFW/ferrite/commit/71fcf31cf6702cc7cd4a07caa7ebfab90d1d390f). Lodestone already polls playback in a separate frame. It keeps its managed tuning, watch samples and bench features.
 - Ferrite v0.9.13 [9eac4696](https://github.com/FerriteFW/ferrite/commit/9eac4696e51581039c9e95fb0005ca49f1b3613d) by Alex Harvey (UPD-31, #463). Adapted the SPI channel name fonts to Lodestone’s glyph runs and VU meter. Applied the HOME-4 field clearing rule from 56a914b6 to the fallback font.
 - Ferrite v0.9.13 [18f3f31c](https://github.com/FerriteFW/ferrite/commit/18f3f31c4cbf4a477e4ac38ef2f86636d5df64b4) by Alex Harvey (KEY-9, ferrite#470). Lodestone uses packed strings for fixed hint bars and builds a list at runtime for labels that depend on the current screen.
 
@@ -62,5 +69,7 @@ Required Notice: Copyright 2026 Alex Harvey (https://ferritefw.dev)
 - Ferrite issues [#760](https://github.com/FerriteFW/ferrite/issues/760) and [#757](https://github.com/FerriteFW/ferrite/issues/757) (both open, no upstream code): the source of the SI4732 recovery finding fixed here, in our own code. #760: one failed I2C command left the chip half on (a failed `POWER_DOWN` skipped the reset and input switches, `power_down` cleared the mode before the command, and `power_up_start` recorded the mode before the volume and options). #757: AM to FM on the same HF frequency changed only the label, because `tune_start` compares only slot and frequency. Fixed in `firmware/src/tasks/radio/{mod,hf}.rs`, `drivers/si4732` and `crates/ferrite-radio/src/chip.rs`.
 
 - Ferrite v0.9.17 (Alex Harvey): [681a0e4f57699fe4f65f3c125991062c88a31d58](https://github.com/FerriteFW/ferrite/commit/681a0e4f57699fe4f65f3c125991062c88a31d58) (WATCH-8.1, #615: a chip whose slots Battery Save turned off parks the slot it was on and resumes it first when they return, so two watched slots sharing one chip take the short on-phases in turn instead of every wake returning the chip to the active slot). Ported here; host tests only, nothing transmitted.
+
+- Ferrite v0.9.18 [64d15820](https://github.com/FerriteFW/ferrite/commit/64d15820a31bcd426968bf4873f9f3ded7a2bd6f) by Alex Harvey (GPS-25, ferrite#749). GPS Auto keeps the last fix while the module sleeps: `crates/ferrite-app/src/gpsdata.rs` gains an `enabled` cell, set by the UI loop from the settings (`firmware/src/tasks/gps.rs`), so a fix is dropped only when GPS goes Off or Low Power Mode comes on, not when Auto powers the module down; the three-minute age limit is unchanged, and a beacon now sends a fix a few minutes old instead of waking the module for a new one. Lodestone keeps its own beacon rule, so the fixed position still stands in while the module is off.
 
 These changes retain Ferrite's Required Notice and [PolyForm Noncommercial License 1.0.0](LICENSE.md).

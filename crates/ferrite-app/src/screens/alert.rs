@@ -72,8 +72,8 @@ impl View for Alert {
         true
     }
 
-    fn name(self) -> &'static str {
-        "Alert"
+    fn name(self) -> crate::text::Txt {
+        txt!("Alert")
     }
 
     fn mockup(self) -> Option<&'static str> {

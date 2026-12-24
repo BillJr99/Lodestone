@@ -109,40 +109,40 @@ impl App {
     }
 
     /// Changes slot `s` as the keypad would, or refuses the whole change with the reason (nothing changed).
-    pub fn slot_apply(&mut self, s: u8, ch: &SlotChange, _store: &impl ChannelStore) -> Result<(), &'static str> {
+    pub fn slot_apply(&mut self, s: u8, ch: &SlotChange, _store: &impl ChannelStore) -> Result<(), crate::text::Resident> {
         if s as usize >= SLOTS {
-            return Err("no such slot: A, B or C");
+            return Err(txtr!("no such slot: A, B or C"));
         }
         if ch.mode.is_some_and(|m| !crate::slot::slot_mode_ok(m)) {
-            return Err("mode: fm, nfm, am, nam or wfm");
+            return Err(txtr!("mode: fm, nfm, am, nam or wfm"));
         }
         if let Some(m) = ch.mode.filter(|_| !ch.vfo && ch.freq.is_none() && self.slots[s as usize].on_channel()) {
             let mut c = *self.slots[s as usize].cfg();
             let at = crate::slot::SLOT_MODE_IDS.iter().position(|&x| x == m).unwrap_or(0) as i32;
             let _ = Item::Mode.set(&mut c, at, 0);
             if self.channel_ok(s, c).is_err() {
-                return Err("mode: not on this channel's frequency (CHAN-26)");
+                return Err(txtr!("mode: not on this channel's frequency (CHAN-26)"));
             }
         }
         if ch.power.is_some_and(|p| p > 2) {
-            return Err("power: low, mid or high");
+            return Err(txtr!("power: low, mid or high"));
         }
         if ch.touches_slot() {
             if self.radio.keyed.is_some() {
-                return Err("transmitting: nothing changes while keyed (TX-22)");
+                return Err(txtr!("transmitting: nothing changes while keyed (TX-22)"));
             }
             if self.set.chan_only {
-                return Err("channel-only mode: only the active slot can change (PIN-5)");
+                return Err(txtr!("channel-only mode: only the active slot can change (PIN-5)"));
             }
             if self.aprs_slot(s) {
                 return Err(self.aprs_held());
             }
             if self.scan_mask & 1 << s != 0 {
-                return Err("the slot is scanning: SIDE2 stops it");
+                return Err(txtr!("the slot is scanning: SIDE2 stops it"));
             }
             if let Some(f) = ch.freq {
                 if self.slots[s as usize].on_channel() && !ch.vfo {
-                    return Err("the slot is on a channel: add vfo to tune its VFO");
+                    return Err(txtr!("the slot is on a channel: add vfo to tune its VFO"));
                 }
                 if let Some(why) = entry::refuse(f) {
                     return Err(why);
@@ -155,17 +155,17 @@ impl App {
                         return Err(why);
                     }
                     if tx > ferrite_core::freq::mhz(1000) {
-                        return Err("split: never TX above 1000 MHz");
+                        return Err(txtr!("split: never TX above 1000 MHz"));
                     }
                 } else if v.unsigned_abs() >= ferrite_core::freq::mhz(100) {
-                    return Err("offset: under 100 MHz");
+                    return Err(txtr!("offset: under 100 MHz"));
                 }
                 // TX-37 on the frequency the slot will have.
                 let rx = ch.freq.unwrap_or_else(|| self.tuned_freq(s));
                 let mut c = self.tuned_cfg(s);
                 (c.offset, c.split) = (v, split);
                 if !ferrite_core::txplan::relay_ok(c.rx_of(rx), c.tx_of(rx)) {
-                    return Err("TX would need the other band relay from RX (TX-37)");
+                    return Err(txtr!("TX would need the other band relay from RX (TX-37)"));
                 }
             }
         }
@@ -210,34 +210,34 @@ impl App {
     }
 
     /// Why the APRS slot can't be changed (APRS-19).
-    fn aprs_held(&self) -> &'static str {
+    fn aprs_held(&self) -> crate::text::Resident {
         match self.aprs_holder() {
-            Some(crate::aprs::Holder::Kiss) => "slot C held by KISS (KISS-9)",
-            Some(crate::aprs::Holder::Beacon) => "slot C held by Tracker (APRS-29.2)",
-            _ => "slot C held by APRS mode (APRS-19)",
+            Some(crate::aprs::Holder::Kiss) => txtr!("slot C held by KISS (KISS-9)"),
+            Some(crate::aprs::Holder::Beacon) => txtr!("slot C held by Tracker (APRS-29.2)"),
+            _ => txtr!("slot C held by APRS mode (APRS-19)"),
         }
     }
 
     /// LINK-68: tunes slot `s` as home's keys would with it active, or refuses with the reason (nothing changed).
     /// The active slot stays as it was, except for a scan's start: the scanned slot becomes the active one.
-    pub fn slot_tune(&mut self, s: u8, t: Tune, store: &impl ChannelStore) -> Result<(), &'static str> {
+    pub fn slot_tune(&mut self, s: u8, t: Tune, store: &impl ChannelStore) -> Result<(), crate::text::Resident> {
         use crate::screens::home;
         if s as usize >= SLOTS {
-            return Err("no such slot: A, B or C");
+            return Err(txtr!("no such slot: A, B or C"));
         }
         if self.radio.keyed.is_some() {
-            return Err("transmitting: nothing changes while keyed (TX-22)");
+            return Err(txtr!("transmitting: nothing changes while keyed (TX-22)"));
         }
         if self.set.chan_only && s != self.active {
-            return Err("channel-only mode: only the active slot can change (PIN-5)");
+            return Err(txtr!("channel-only mode: only the active slot can change (PIN-5)"));
         }
         // LINK-68: on, muted or off as \* sets them, on any slot; the APRS slot mutes (APRS-2), never off
         if let Tune::Quiet(q) = t {
             if q == 2 && self.aprs_slot(s) {
-                return Err("the APRS slot is never off (HOME-15.1)");
+                return Err(txtr!("the APRS slot is never off (HOME-15.1)"));
             }
             if q == 2 && self.scan_mask & 1 << s != 0 {
-                return Err("the slot is scanning: stop the scan first");
+                return Err(txtr!("the slot is scanning: stop the scan first"));
             }
             home::set_quiet(self, s, q);
             return Ok(());
@@ -247,32 +247,32 @@ impl App {
         }
         let scanning = self.scan_mask & 1 << s != 0;
         if scanning && !matches!(t, Tune::Scan(_)) {
-            return Err("the slot is scanning: stop the scan first");
+            return Err(txtr!("the slot is scanning: stop the scan first"));
         }
         let sl = &self.slots[s as usize];
         // what the keys would refuse, checked first
         let target = match t {
             Tune::Channel(num) => match store.by_num(num) {
-                None => return Err("no channel by that number"),
-                Some((c, _)) if c.hf_mode_only() => return Err("below 18 MHz: HF mode recalls it (CHAN-26)"),
+                None => return Err(txtr!("no channel by that number")),
+                Some((c, _)) if c.hf_mode_only() => return Err(txtr!("below 18 MHz: HF mode recalls it (CHAN-26)")),
                 Some(found) => Some(found),
             },
-            Tune::Step(_) if sl.on_channel() && store.zone_len(sl.zone) == 0 => return Err("the slot's zone is empty"),
+            Tune::Step(_) if sl.on_channel() && store.zone_len(sl.zone) == 0 => return Err(txtr!("the slot's zone is empty")),
             Tune::Zone(z) => {
                 if z >= store.zones() {
-                    return Err("no such zone");
+                    return Err(txtr!("no such zone"));
                 }
                 match home::first_slot_channel(store, z) {
-                    Some(p) => Some((store.zone_at(z, p).ok_or("no such zone")?, p)),
-                    None => return Err("that zone has no channel this slot can take"),
+                    Some(p) => Some((store.zone_at(z, p).ok_or(txtr!("no such zone"))?, p)),
+                    None => return Err(txtr!("that zone has no channel this slot can take")),
                 }
             }
             Tune::Scan(true) if !scanning => {
                 if self.low_power() {
-                    return Err("Low Power Mode: no scans (PWR-24.4)");
+                    return Err(txtr!("Low Power Mode: no scans (PWR-24.4)"));
                 }
                 if self.slot_off(s) {
-                    return Err("the slot is off: * turns it back on (HOME-15.4)");
+                    return Err(txtr!("the slot is off: * turns it back on (HOME-15.4)"));
                 }
                 None
             }

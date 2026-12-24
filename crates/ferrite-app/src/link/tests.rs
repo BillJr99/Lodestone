@@ -198,7 +198,7 @@ fn hello_and_info_give_the_build() {
         (false, false, true, 0x80),
         (true, true, false, 3),     // TX-48: a tx build with Dry TX on
         (true, true, true, 0x83),   // TX-48.1: the tx-bench build as it starts
-        (true, false, true, 0x81),  // ... with Dry TX turned off by hand
+        (true, false, true, 0x81), // ... with Dry TX turned off by hand
         (false, true, false, 0),    // no transmit: nothing to hold
     ] {
         let mut pc = Pc::new(true);
@@ -379,11 +379,12 @@ fn settings_record_offsets_the_companion_uses() {
         span(|s| s.spare_temp = 0, |s| s.spare_temp = 1),
         span(|s| s.spare_lock = 0, |s| s.spare_lock = 1),
         span(|s| s.remote_keys = false, |s| s.remote_keys = true),
+        span(|s| s.tx_timeout = 9, |s| s.tx_timeout = 10), // TX-30: offset 399, one byte
         (saved(&Settings::DEFAULT).len(), 0),
     ];
     let want = [
         (71, 1), (72, 1), (73, 1), (80, 1), (81, 4), (85, 1), (86, 1), (87, 2), (93, 1), (94, 1), (95, 1), (96, 1), (251, 1),
-        (306, 1), (307, 1), (308, 30), (345, 1), (375, 1), (389, 1), (392, 1), (397, 1), (402, 1), (436, 1), (439, 0),
+        (306, 1), (307, 1), (308, 30), (345, 1), (375, 1), (389, 1), (392, 1), (397, 1), (402, 1), (436, 1), (399, 1), (439, 0),
     ];
     assert_eq!(got, want, "(offset, bytes) in the order above, then the record's length");
     let (mut off, mut on) = (Settings::DEFAULT, Settings::DEFAULT);
@@ -663,7 +664,7 @@ fn remote_ptt_keepalive_timeout() {
     assert!(!pc.app.tx_cut);
     assert_eq!(pc.app.screen(), Screen::Home);
     let (s, a) = pc.ptt(Ptt::Alive);
-    assert_eq!((s, text(&a)), (Status::Invalid as u8, RemoteEnd::Keepalive.text()));
+    assert_eq!((s, text(&a)), (Status::Invalid as u8, crate::text::load(RemoteEnd::Keepalive.text()).as_str()));
 }
 
 /// LINK-20.5, LINK-28: the session closing or moving port ends a remote transmission, as a cut (TX-47.4).
@@ -675,7 +676,7 @@ fn remote_ptt_ends_with_the_session() {
     pc.link.set_port(false, 115_200); // Bluetooth took the session, or the cable took it back
     pc.pass(50, &LiveAll::default());
     assert!(cut(&pc.cmds()) && !pc.app.remote_keyed());
-    assert_eq!(text(&pc.ptt(Ptt::Alive).1), RemoteEnd::Session.text());
+    assert_eq!(text(&pc.ptt(Ptt::Alive).1), crate::text::load(RemoteEnd::Session.text()).as_str());
 }
 
 /// LINK-20.5: a new `HELLO` on the session that keyed is the session starting over: the transmission ends at once,
@@ -689,7 +690,7 @@ fn remote_ptt_ends_with_a_new_hello() {
     assert_eq!(pc.ask(msg::HELLO, &[PROTOCOL]).0, Status::Ok as u8);
     assert!(!pc.app.remote_keyed(), "unkeyed by the HELLO itself");
     assert!(cut(&pc.cmds()), "as a cut");
-    assert_eq!(text(&pc.ptt(Ptt::Alive).1), RemoteEnd::Session.text());
+    assert_eq!(text(&pc.ptt(Ptt::Alive).1), crate::text::load(RemoteEnd::Session.text()).as_str());
 }
 
 fn refusal_beeps(v: &[RadioCmd]) -> usize {
@@ -753,7 +754,7 @@ fn remote_ptt_refusals_pass_through() {
         t += 500;
     }
     assert!(!pc.app.remote_keyed());
-    assert_eq!(text(&pc.ptt(Ptt::Alive).1), RemoteEnd::Timeout.text());
+    assert_eq!(text(&pc.ptt(Ptt::Alive).1), crate::text::load(RemoteEnd::Timeout.text()).as_str());
 }
 
 /// LINK-20.9, LINK-20.10, TX-35.1, TX-35.5: a remote key-up never transmits on an emergency frequency, never opens the
@@ -806,7 +807,7 @@ fn remote_ptt_local_ptt_wins() {
     let c = pc.cmds();
     assert!(unkeyed(&c) && !keyed(&c), "unkeyed, and the press keys nothing");
     assert!(!pc.app.remote_keyed());
-    assert_eq!(text(&pc.ptt(Ptt::Alive).1), RemoteEnd::LocalPtt.text());
+    assert_eq!(text(&pc.ptt(Ptt::Alive).1), crate::text::load(RemoteEnd::LocalPtt.text()).as_str());
     let (s, a) = pc.ptt(Ptt::On(key::ACTIVE));
     assert_eq!((s, text(&a)), (Status::Invalid as u8, "PTT held on the radio"));
     pc.app.key_up(Key::PTT, pc.now + 200, &pc.st);
@@ -2866,6 +2867,7 @@ fn satellite_wire_reasons_map_to_the_same_text() {
     ];
     for why in WHY {
         let txt = super::lists::sat_txt(why);
-        assert_eq!(crate::text::load(txt).or(crate::term::cmd::NO_PACK), why.as_bytes(), "{why:?}");
+        let fallback = crate::term::cmd::no_pack();
+        assert_eq!(crate::text::load(txt).or(fallback.as_bytes()), why.as_bytes(), "{why:?}");
     }
 }

@@ -154,7 +154,8 @@ fn entry_reasons_fit_one_line() {
     use ferrite_ui::assets::UI_12;
     use ferrite_ui::gfx::text4_width;
     for f in [mhz(7), mhz(700), mhz(2000)] {
-        let why = crate::screens::entry::refuse(f).expect("refused");
+        let text = crate::screens::entry::refuse(f).expect("refused").read();
+        let why = text.as_str();
         assert!(text4_width(why.as_bytes(), &UI_12) <= 224, "{why}: wraps on the entry screen");
         let (head, body) = why.split_once(": ").unwrap();
         assert!(ferrite_ui::widgets::toast_fits(head.as_bytes(), body.as_bytes(), false), "{why}: toast cut");

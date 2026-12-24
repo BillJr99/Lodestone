@@ -55,11 +55,11 @@ pub(crate) fn text_of(app: &App, item: Item, i: i32, b: &mut Buf<16>) {
     b.clear();
     match item {
         Item::Watch => b.set(WATCH_TEXT[i as usize % 3].as_bytes()),
-        Item::BatterySave if i == 0 => b.set(b"Off"),
+        Item::BatterySave if i == 0 => b.set(crate::text::load(txt!("Off")).as_bytes()),
         Item::BatterySave => {
             let _ = uwrite!(b, "Level {}", i);
         }
-        Item::Offset if i == 3 => b.set(b"Split"), // VFO-16: its TX frequency is typed (OK)
+        Item::Offset if i == 3 => b.set(crate::text::load(txt!("Split")).as_bytes()), // VFO-16: its TX frequency is typed (OK)
         _ => {
             let mut c = *app.slots[app.active as usize].cfg();
             let shift = crate::slot::band_shift(band_near(app.slots[app.active as usize].freq()), app.set.region());
@@ -75,7 +75,7 @@ fn tx_line(app: &App, i: i32, b: &mut Buf<24>) {
     let mut c = *s.cfg();
     let shift = crate::slot::band_shift(band_near(s.freq()), app.set.region());
     Item::Offset.set(&mut c, i, shift);
-    b.set(b"TX ");
+    b.set(crate::text::load(txt!("TX ")).as_bytes());
     b.push(w::freq3(c.tx_of(s.freq())).as_bytes());
 }
 
@@ -94,8 +94,8 @@ const BOX_Y: i32 = 44;
 const BOX_H: i32 = 162;
 
 impl View for Value {
-    fn name(self) -> &'static str {
-        "Value editor"
+    fn name(self) -> crate::text::Txt {
+        txt!("Value editor")
     }
 
     fn mockup(self) -> Option<&'static str> {
@@ -159,9 +159,9 @@ impl View for Value {
             _ => item.default_of(),
         };
         text_of(app, item, d, &mut dt);
-        def.push(b"default ");
+        def.push(crate::text::load(txt!("default ")).as_bytes());
         def.push(dt.as_bytes());
-        def.push(" \u{b7} ".as_bytes());
+        def.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
         def.push(match item {
             Item::Watch | Item::BatterySave => b"radio".as_slice(),
             _ if app.slots[a as usize].on_channel() => b"channel",
@@ -268,7 +268,7 @@ impl Value {
                     b.fill_r(x, y, 14, 5, 1, if i <= v { BLUE } else { LINE });
                     w::field(b, x - 4, 22, y + 7, y + 22, y + 19, &[b'0' + i as u8], const { &w::st(&UI_12, SUB, BG, Align::Center) });
                 }
-                w::field(b, 15, 200, y + 23, y + 40, y + 36, b"Signal now", const { &w::st(&UI_12, SUB, BG, Align::Left) });
+                w::field(b, 15, 200, y + 23, y + 40, y + 36, crate::text::load(txt!("Signal now")).as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Left) });
             });
         }
         let rssi = cx.live.slots[app.active as usize].rssi_raw; // SQL-12.1, SQL-12.4: the level as read, open or closed
@@ -286,9 +286,9 @@ impl Value {
                 b.fill(open, by - 2, 2, 14, BLUE);
             });
             let mut t = Buf::<48>::new();
-            t.set(b"Noise ");
+            t.set(crate::text::load(txt!("Noise ")).as_bytes());
             t.push(st.as_bytes());
-            t.push(" \u{b7} audio opens past the blue line, live".as_bytes());
+            t.push(crate::text::load(txt!(" \u{b7} audio opens past the blue line, live")).as_bytes());
             super::forms::para(lcd, 15, by + 13, 212, 2, 16, t.as_bytes(), &UI_12, SUB, BG);
         }
     }

@@ -84,15 +84,33 @@ pub const CW_PITCH_HZ: u32 = 700;
 /// the same 28 kHz grid). SSB_BFO takes ±16383.
 pub const BFO_MAX_HZ: u32 = 14_000;
 
+/// HF-19.1: the SI4732's heard frequency is off by a small amount that repeats for each tuned kHz (PocketFox
+/// measures up to 300 Hz on one radio; Lodestone has not checked it). This is the correction in Hz to add to
+/// the heard frequency, 0 until it is measured on the bench (BENCH-TESTS.md). It rides on SSB_BFO only:
+/// [`tune`] subtracts it from the BFO term, so the tune command never changes and the heard frequency moves
+/// by `+correction`. The measurement repeats per tuned kHz, so a table may round `freq` to the grid point.
+pub fn correction_hz(freq: crate::freq::Freq10) -> i32 {
+    let _ = freq;
+    0
+}
+
 /// HF-19.1: how the SI4732 tunes a frequency (10 Hz units) in SSB: the kHz for its tune command, the nearest point
 /// of a 28 kHz grid (kept inside the chip's 149-30000 kHz), the sideband (true = USB; CW is USB), and the rest as
 /// SSB_BFO in Hz. CW tunes [`CW_PITCH_HZ`] below. The chip hears the tune minus SSB_BFO, so the rest goes
 /// negated (ferrite#368: sent as it was, 7074.53 was heard at 7073.47; the ATS Mini's firmware negates it too).
+/// [`correction_hz`] rides on the BFO term.
 pub fn tune(freq: crate::freq::Freq10, mode_usb: bool, cw: bool) -> (u16, bool, i16) {
+    tune_corrected(freq, mode_usb, cw, correction_hz(freq))
+}
+
+/// [`tune`] with an explicit correction in Hz, so a test can check the mechanism before the bench table exists.
+/// The correction is subtracted from the BFO term: the chip hears tune - BFO, so the heard frequency moves by
+/// `+corr` and the tune command is unchanged.
+fn tune_corrected(freq: crate::freq::Freq10, mode_usb: bool, cw: bool, corr: i32) -> (u16, bool, i16) {
     let f = if cw { freq.saturating_sub(CW_PITCH_HZ / 10) } else { freq };
     let half = BFO_MAX_HZ / 10;
     let khz = ((f + half) / (2 * half) * (2 * BFO_MAX_HZ / 1000)).clamp(149, 30_000);
-    (khz as u16, mode_usb || cw, (khz as i32 * 1000 - (f * 10) as i32).clamp(-16_383, 16_383) as i16) // the clamp: only below the chip's range
+    (khz as u16, mode_usb || cw, (khz as i32 * 1000 - (f * 10) as i32 - corr).clamp(-16_383, 16_383) as i16) // the clamp: only below the chip's range
 }
 
 /// HF-19: SSB_MODE's audio bandwidth code for the HF screen's SSB filter (its order: 3, 2.2, 1.2, 0.5 kHz; the
@@ -129,6 +147,19 @@ mod tests {
             assert_eq!(at(k * 100 - 10), at(k * 100), "{k} kHz: 100 Hz below on the same tune");
             assert_eq!(at(k * 100 + 10), at(k * 100));
         }
+    }
+
+    /// HF-19.1: the bench correction rides on the BFO only: the tune command is unchanged and the heard
+    /// frequency moves by the correction, clamped to the BFO's range. 0 until measured.
+    #[test]
+    fn correction_rides_on_the_bfo_only() {
+        let (khz, usb, bfo) = tune_corrected(707_453, false, false, 300);
+        assert_eq!((khz, usb), (7084, false), "the tune command is unchanged");
+        assert_eq!(bfo, 9_170, "9.47 kHz - 300 Hz");
+        assert_eq!(khz as i32 * 1000 - bfo as i32, 7_074_530 + 300, "heard 300 Hz higher");
+        let (_, _, bfo) = tune_corrected(707_000, true, false, -3_000);
+        assert_eq!(bfo, 16_383, "clamped to the BFO's top");
+        assert_eq!(correction_hz(707_453), 0, "0 until measured");
     }
 
     /// HF-19.1: the screen's SSB filters to the chip's codes.

@@ -54,8 +54,8 @@ pub(crate) fn listen(app: &mut App, f: Freq10, tone: u16, store: &impl ChannelSt
 }
 
 impl View for Track {
-    fn name(self) -> &'static str {
-        "B Tracking"
+    fn name(self) -> crate::text::Txt {
+        txt!("B Tracking")
     }
 
     fn key(self, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
@@ -69,7 +69,7 @@ impl View for Track {
                     app.tracking.clear_preview();
                     app.set_vfo_cfg(B, cfg);
                     app.screen = Screen::Track(Track { preview: None, ..self });
-                    app.show_toast(b"Offset accepted", b"Slot B", false);
+                    app.toast_tt(txt!("Offset accepted"), txt!("Slot B"), false);
                 }
                 (Key::Exit, Short, _) => app.screen = Screen::Track(Track { preview: None, ..self }),
                 _ => {}
@@ -103,7 +103,7 @@ impl View for Track {
             }
             (Key::Digit(d @ 1..=3), Long) if hit.freq != 0 => {
                 app.tracking.set_scratch((d - 1) as usize, hit);
-                app.show_toast(b"Scratch saved", w::freq3(hit.freq).as_bytes(), false);
+                app.show_toast(crate::text::load(txt!("Scratch saved")).as_bytes(), w::freq3(hit.freq).as_bytes(), false);
             }
             (Key::Up | Key::Down, Short | Repeat) => {
                 let n = if self.scratch { tracking::SCRATCH } else { tracking::CAP };
@@ -129,7 +129,7 @@ impl View for Track {
         if !app.dirty(R_PAGE, app.tracking.state_hash_into(Mix::new().h(&self)).get()) {
             return;
         }
-        line(app, lcd, R_TOP, 44, if rx_only { b"Slot B  |  Receive only" } else { b"Slot B  |  Receive tracking" }, true);
+        line(app, lcd, R_TOP, 44, crate::text::load(if rx_only { txt!("Slot B  |  Receive only") } else { txt!("Slot B  |  Receive tracking") }).as_bytes(), true);
         // Both views own the same row rectangles. Empty rows erase old content on a layout change.
         for i in 0..tracking::CAP {
             let mut b = Buf::<40>::new();
@@ -137,21 +137,21 @@ impl View for Track {
                 match i {
                     0 => b.push(p.source.label()),
                     1 => {
-                        b.push(b"RX ");
+                        b.push(crate::text::load(txt!("RX ")).as_bytes());
                         b.push(w::freq3(p.rx).as_bytes());
                     }
                     2 => {
-                        b.push(b"Candidate TX ");
+                        b.push(crate::text::load(txt!("Candidate TX ")).as_bytes());
                         b.push(w::freq3(p.tx).as_bytes());
                     }
                     3 => {
                         let mut tone = Buf::<16>::new();
                         crate::slot::tone_text(p.tone, &mut tone);
-                        b.push(b"Candidate tone ");
+                        b.push(crate::text::load(txt!("Candidate tone ")).as_bytes());
                         b.push(if tone.is_empty() { b"none" } else { tone.as_bytes() });
                     }
-                    6 => b.push(b"OK sets offset and TX tone."),
-                    7 => b.push(b"BACK keeps slot B receive-only."),
+                    6 => b.push(crate::text::load(txt!("OK sets offset and TX tone.")).as_bytes()),
+                    7 => b.push(crate::text::load(txt!("BACK keeps slot B receive-only.")).as_bytes()),
                     _ => {}
                 }
                 i == 0
@@ -161,7 +161,7 @@ impl View for Track {
                 if has_slot {
                     let _ = uwrite!(b, "{}  ", i + 1);
                     if h.freq == 0 {
-                        b.push(b"Empty");
+                        b.push(crate::text::load(txt!("Empty")).as_bytes());
                     } else {
                         b.push(w::freq3(h.freq).as_bytes());
                         let _ = uwrite!(b, "  {}dBm  {}x", h.peak, h.count);
@@ -172,21 +172,21 @@ impl View for Track {
             line(app, lcd, R_ROW + i, 69 + 22 * i as i32, b.as_bytes(), selected);
         }
         let mut observed = Buf::<32>::new();
-        let (actions, capture): (&[u8], &[u8]) = if self.preview.is_none() {
+        let (actions, capture) = if self.preview.is_none() {
             let mut tone = Buf::<16>::new();
             crate::slot::tone_text(hit.tone, &mut tone);
             if !tone.is_empty() {
-                observed.push(b"Observed tone: ");
+                observed.push(crate::text::load(txt!("Observed tone: ")).as_bytes());
                 observed.push(tone.as_bytes());
             }
-            let actions: &[u8] = if self.scratch { b"Hold 1-3 to copy into scratch" } else { b"1 Scope  2 Scan  3 Skip current" };
-            (actions, b"4 Capture tone  5 Heatmap")
+            let actions = if self.scratch { txt!("Hold 1-3 to copy into scratch") } else { txt!("1 Scope  2 Scan  3 Skip current") };
+            (actions, txt!("4 Capture tone  5 Heatmap"))
         } else {
-            (b"", b"")
+            (txt!(""), txt!(""))
         };
         line(app, lcd, R_NOTE, 244, observed.as_bytes(), false);
-        line(app, lcd, R_LINE, 264, actions, false);
-        line(app, lcd, R_LINE + 1, 284, capture, false);
+        line(app, lcd, R_LINE, 264, crate::text::load(actions).as_bytes(), false);
+        line(app, lcd, R_LINE + 1, 284, crate::text::load(capture).as_bytes(), false);
     }
 
     fn hints(self, _: &App) -> HintList {

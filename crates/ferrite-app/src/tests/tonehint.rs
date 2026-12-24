@@ -48,6 +48,17 @@ fn heard_dcs_names_both_polarities() {
     assert_eq!(b.as_bytes(), b"Heard D047N/D023I", "on a D047N slot");
 }
 
+/// M2: the slash between the two DCS names is a literal, so it is still there when the pack cannot be read.
+/// RED: `txt!("/")` reads empty and the two codes run together.
+#[test]
+fn heard_dcs_keeps_its_slash_without_the_pack() {
+    let _down = crate::text::PackDown::new();
+    let mut b = Buf::<24>::new();
+    let (d023n, d047n) = (DCS_FLAG | 0o023, DCS_FLAG | 0o047);
+    heard_text(d047n, d023n, &mut b);
+    assert!(b.as_bytes().contains(&b'/'), "slash: {:?}", b.as_bytes());
+}
+
 /// TSRCH-13: a hint replaces the slot's state on its card, in amber, in all three home layouts; it changes no
 /// slot and opens no screen.
 #[test]

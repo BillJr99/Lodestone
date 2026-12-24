@@ -51,7 +51,7 @@ def check_lines(path):
     errs, n = [], 0
     for no, l in enumerate(raw, 1):
         l = l.strip()
-        if not l or l.startswith("#"):
+        if not l or l.startswith("#") or l == "end":
             continue
         n += 1
         words = l.split()

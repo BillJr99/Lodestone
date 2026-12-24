@@ -45,7 +45,12 @@ impl Entry {
 
     /// The value shown until the setting is wired (a list shows a summary).
     pub fn value(self) -> &'static str {
-        self.parts().1
+        // Repeated defaults use one byte. The label and value remain available without SPI.
+        let value = self.parts().1;
+        match value.as_bytes() {
+            [n @ 1..=10] => crate::COMMON_DEFAULTS[*n as usize - 1],
+            _ => value,
+        }
     }
 
     /// The help line's text in the pack (MENU-15; UPD-22).
@@ -114,7 +119,7 @@ impl IntoIterator for Items {
 
 #[cfg(not(all(feature = "bringup", target_os = "none")))]
 macro_rules! capture_row {
-    () => { concat!("SSTV capture|Auto|", txtc!("Capture only this mode. Auto follows each picture."), "\0") };
+    () => { concat!("SSTV capture|", common!("Auto"), "|", txtc!("Capture only this mode. Auto follows each picture."), "\0") };
 }
 #[cfg(all(feature = "bringup", target_os = "none"))]
 macro_rules! capture_row {
@@ -123,7 +128,7 @@ macro_rules! capture_row {
 
 #[cfg(feature = "bench")]
 macro_rules! log_row {
-    () => { concat!("Cable log|Off|", txtc!("Plain log on the cable at power on."), "\0") };
+    () => { concat!("Cable log|", common!("Off"), "|", txtc!("Plain log on the cable at power on."), "\0") };
 }
 #[cfg(not(feature = "bench"))]
 macro_rules! log_row {
@@ -135,7 +140,7 @@ const G1: Items = Items(concat!(
     "Resume|5 s|", txtc!("When a stopped scan moves on."), "\0",
     "Priority check|Every 2 s|", txtc!("Look at the priority channels."), "\0",
     "Range presets|4 presets|", txtc!("Named ranges to scan."), "\0",
-    "Skip list|Empty|", txtc!("Frequencies * skipped in this scan."), "\0",
+    "Skip list|", common!("Empty"), "|", txtc!("Frequencies * skipped in this scan."), "\0",
     "Advanced||", txtc!("Pause time, direction, scan inputs, return to."), "\0",
 ));
 const G2: Items = Items(concat!(
@@ -158,26 +163,26 @@ const BRINGUP: bool = cfg!(all(feature = "bringup", target_os = "none"));
 
 const G4: Items = Items(concat!(
     capture_row!(),
-    "DTMF decode|On|", txtc!("DTMF digits heard, on the slot's card."), "\0",
-    "Popups|On|", txtc!("A 3 s toast for each decode."), "\0",
-    "Weather alerts|On|", txtc!("SAME and your location codes."), "\0",
+    "DTMF decode|", common!("On"), "|", txtc!("DTMF digits heard, on the slot's card."), "\0",
+    "Popups|", common!("On"), "|", txtc!("A 3 s toast for each decode."), "\0",
+    "Weather alerts|", common!("On"), "|", txtc!("SAME and your location codes."), "\0",
     "CW practice||", txtc!("Key Morse and read the decoded text."), "\0",
-    "SSTV watch|Off|", txtc!("Capture pictures with the screen closed."), "\0",
+    "SSTV watch|", common!("Off"), "|", txtc!("Capture pictures with the screen closed."), "\0",
 ));
 const G5: Items = Items(concat!(
     "Heard||", txtc!("Stations heard, newest first."), "\0",
     "Messages||", txtc!("Messages sent to you and by you."), "\0",
-    "APRS mode|Off|", txtc!("Off, Tracker (beacons only), On or KISS."), "\0",
+    "APRS mode|", common!("Off"), "|", txtc!("Off, Tracker (beacons only), On or KISS."), "\0",
     "Frequency|144.390|", txtc!("OK types it; # the region's."), "\0",
     "My station|SSID 9|", txtc!("SSID, symbol, comment, position."), "\0",
-    "Beacon|Off|", txtc!("When to beacon: manual, timed, smart."), "\0",
-    "Digipeat|Off|", txtc!("Relay others' packets."), "\0",
+    "Beacon|", common!("Off"), "|", txtc!("When to beacon: manual, timed, smart."), "\0",
+    "Digipeat|", common!("Off"), "|", txtc!("Relay others' packets."), "\0",
     // The KISS TNC (the mailbox beside it waits until it is built, decision 245).
     "KISS port|Bluetooth|", txtc!("Where 0 5 3's KISS goes: cable or Bluetooth."), "\0",
     "Advanced||", txtc!("Path, TX delay and level, FX.25."), "\0",
 ));
 const G6: Items = Items(concat!(
-    "GPS|Auto|", txtc!("Off, Auto (when needed) or On."), "\0",
+    "GPS|", common!("Auto"), "|", txtc!("Off, Auto (when needed) or On."), "\0",
     "Position||", txtc!("Fix, satellites, position, grid."), "\0",
     "Coordinates|DDM|", txtc!("Decimal, DDM, DMS or grid square."), "\0",
     "Units|Metric|", txtc!("Distance, altitude and speed units."), "\0",
@@ -185,33 +190,33 @@ const G6: Items = Items(concat!(
     "Clock|24 h|", txtc!("Clock, date, or set by hand."), "\0",
     "Waypoints||", txtc!("Marked places; go to one."), "\0",
     "GPS off during|Never|", txtc!("Turn the GPS off while receiving, transmitting or both."), "\0",
-    "Fixed position|None|", txtc!("Used when there is no fix."), "\0",
+    "Fixed position|", common!("None"), "|", txtc!("Used when there is no fix."), "\0",
 ));
 const G7: Items = Items(concat!(
     "Theme|Dark|", txtc!("Dark, daylight, night red, cyberpunk, LCD or custom."), "\0",
     "Layout|Watch|", txtc!("What home shows."), "\0",
-    "Display|Bars|", txtc!("S-meter, power-on message, boot screen, theme colour."), "\0",
+    "Display|", common!("Bars"), "|", txtc!("S-meter, power-on message, boot screen, theme colour."), "\0",
     "Backlight|15 s|", txtc!("Timeout, brightness, wake."), "\0",
     "Sounds|Beep on|", txtc!("Key beep, volume, alert tones."), "\0",
     "LEDs|RX, TX, heartbeat|", txtc!("And a flash while the screen is dark."), "\0",
-    "Power saving|Level 1|", txtc!("Battery Save, Low Power Mode."), "\0",
-    "Auto power off|Off|", txtc!("Off after a time without key or signal."), "\0",
+    "Power saving|", common!("Level 1"), "|", txtc!("Battery Save, Low Power Mode."), "\0",
+    "Auto power off|", common!("Off"), "|", txtc!("Off after a time without key or signal."), "\0",
     "Menu timeout|30 s|", txtc!("An idle menu returns home."), "\0",
 ));
 const G8: Items = Items(concat!(
     "Timeout|120 s|", txtc!("Transmit stops after this; a beep says so."), "\0",
-    "VOX|Off|", txtc!("Voice-operated transmit."), "\0",
+    "VOX|", common!("Off"), "|", txtc!("Voice-operated transmit."), "\0",
     "Mic gain|8|", txtc!("Higher is louder: 1-12. 10-12 for quiet mics."), "\0",
-    "End tone|Off|", txtc!("A short tone as you let go of PTT."), "\0",
-    "DTMF|100 ms|", txtc!("Dialer, memories, timing."), "\0",
-    "Callsign and ID|Empty|", txtc!("Your callsign, and CW ID."), "\0",
-    "Busy lockout default|Off|", txtc!("For new channels and the VFO."), "\0",
+    "End tone|", common!("Off"), "|", txtc!("A short tone as you let go of PTT."), "\0",
+    "DTMF|", common!("100 ms"), "|", txtc!("Dialer, memories, timing."), "\0",
+    "Callsign and ID|", common!("Empty"), "|", txtc!("Your callsign, and CW ID."), "\0",
+    "Busy lockout default|", common!("Off"), "|", txtc!("For new channels and the VFO."), "\0",
     "Advanced||", txtc!("Subtone level, tail, Extend TX, Dry TX."), "\0",
 ));
 const G9: Items = Items(concat!(
     "Keys and lock|Manual lock|", txtc!("Auto lock, shortcuts."), "\0",
     "Connections|BT off|", txtc!("Bluetooth, link status, cable port, CAT, remote keys."), "\0",
-    "PIN and lock|Off|", txtc!("PIN lock, channel-only mode, PIN."), "\0",
+    "PIN and lock|", common!("Off"), "|", txtc!("PIN lock, channel-only mode, PIN."), "\0",
     "Region|Not set|", txtc!("Your amateur bands and defaults."), "\0",
     "Squelch|Chip|", txtc!("Decided by the chip as stock, or in software."), "\0",
     "SSB patch||", txtc!("USB, LSB and CW in HF mode."), "\0",
@@ -226,65 +231,65 @@ const SHORT: [&str; 9] = ["Scan", "Channels", "Tools", "Decoders", "APRS", "GPS"
 /// The third-level lists, by group and item.
 pub(crate) const SUBS: [((u8, u8), Items); 22] = [
     ((1, 6), Items(concat!(
-        "Pause time|1 min|", txtc!("# on home pauses watch this long."), "\0",
+        "Pause time|", common!("1 min"), "|", txtc!("# on home pauses watch this long."), "\0",
         "Direction|Up|", txtc!("Scan up or down."), "\0",
-        "Scan inputs|Off|", txtc!("Also a channel's TX frequency."), "\0",
+        "Scan inputs|", common!("Off"), "|", txtc!("Also a channel's TX frequency."), "\0",
         "Return to|Last hit|", txtc!("Where a stopped scan returns."), "\0",
-        "Slot roles|Off|", txtc!("A voice and PTT, B tracked (SIDE1), C APRS."), "\0",
+        "Slot roles|", common!("Off"), "|", txtc!("A voice and PTT, B tracked (SIDE1), C APRS."), "\0",
         "B Tracking||", txtc!("Slot B scope, scan hits and scratch memories."), "\0",
     ))),
     ((2, 5), Items(concat!(
         "Step|100 kHz|", txtc!("Tuning step."), "\0",
-        "AGC|Auto|", txtc!("Auto, or a fixed gain: 1 the most, 10 the least."), "\0",
-        "Radio monitor|On|", txtc!("A slot opening interrupts the broadcast."), "\0",
-        "Sleep timer|Off|", txtc!("End the broadcast after a time."), "\0",
+        "AGC|", common!("Auto"), "|", txtc!("Auto, or a fixed gain: 1 the most, 10 the least."), "\0",
+        "Radio monitor|", common!("On"), "|", txtc!("A slot opening interrupts the broadcast."), "\0",
+        "Sleep timer|", common!("Off"), "|", txtc!("End the broadcast after a time."), "\0",
     ))),
     ((3, 1), Items(concat!(
         "Bars|60|", txtc!("Bars across; span is bars x step."), "\0",
         "Step|25 kHz|", txtc!("Distance between bars."), "\0",
         "Sweep speed|10 ms|", txtc!("Time on each point."), "\0",
-        "Trigger|Off|", txtc!("Over the line: monitor or log."), "\0",
-        "Waterfall row|Off|", txtc!("History under the scope."), "\0",
+        "Trigger|", common!("Off"), "|", txtc!("Over the line: monitor or log."), "\0",
+        "Waterfall row|", common!("Off"), "|", txtc!("History under the scope."), "\0",
         "Open band scope||", txtc!("Sweep around the active slot. Home: hold 1."), "\0",
     ))),
     ((4, 4), Items(concat!(
-        "SAME|On|", txtc!("Decode weather alerts."), "\0",
-        "Location codes|None|", txtc!("Up to 8 FIPS or CLC codes."), "\0",
+        "SAME|", common!("On"), "|", txtc!("Decode weather alerts."), "\0",
+        "Location codes|", common!("None"), "|", txtc!("Up to 8 FIPS or CLC codes."), "\0",
     ))),
     ((5, 5), Items(concat!(
         "SSID|7 Handheld|", txtc!("0-15 after your callsign."), "\0",
         "Symbol|Person|", txtc!("Your map symbol."), "\0",
-        "Comment|Empty|", txtc!("Up to 40 characters."), "\0",
+        "Comment|", common!("Empty"), "|", txtc!("Up to 40 characters."), "\0",
         "Position source|GPS|", txtc!("GPS, or always the fixed position."), "\0",
-        "Fixed position|None|", txtc!("Used without GPS."), "\0",
+        "Fixed position|", common!("None"), "|", txtc!("Used without GPS."), "\0",
         "Ambiguity|Exact|", txtc!("Digits dropped from your position."), "\0",
         "Format|Uncompressed|", txtc!("Uncompressed, compressed (exact only), or Mic-E."), "\0",
-        "Mic-E status|Off|", txtc!("Status used when format is Mic-E."), "\0",
+        "Mic-E status|", common!("Off"), "|", txtc!("Status used when format is Mic-E."), "\0",
     ))),
     ((5, 6), Items(concat!(
-        "Mode|Off|", txtc!("Manual, timed or smart."), "\0",
-        "After voice TX|Off|", txtc!("Beacon after you talk."), "\0",
+        "Mode|", common!("Off"), "|", txtc!("Manual, timed or smart."), "\0",
+        "After voice TX|", common!("Off"), "|", txtc!("Beacon after you talk."), "\0",
         "Power|Low|", txtc!("Beacon and message power."), "\0",
-        "Telemetry|Off|", txtc!("Battery, temperature, power in the comment."), "\0",
+        "Telemetry|", common!("Off"), "|", txtc!("Battery, temperature, power in the comment."), "\0",
         "Text rate|All|", txtc!("How often timed beacons carry your beacon text."), "\0",
     ))),
     ((5, 7), Items(concat!(
-        "Digipeat|Off|", txtc!("Relay others' packets."), "\0",
+        "Digipeat|", common!("Off"), "|", txtc!("Relay others' packets."), "\0",
         "Aliases|WIDE1-1|", txtc!("WIDE1-1, and your call if chosen."), "\0",
         "Wait|0 s|", txtc!("Delay before relaying, 0-5 s."), "\0",
         "Max path hops|2|", txtc!("Total used and remaining path hops in Full."), "\0",
-        "Viscous|Off|", txtc!("Cancel if another station relays during the wait."), "\0",
+        "Viscous|", common!("Off"), "|", txtc!("Cancel if another station relays during the wait."), "\0",
     ))),
     ((5, 9), Items(concat!(
         "Path|WIDE1-1,WIDE2-1|", txtc!("The digipeater path; most use WIDE1-1,WIDE2-1."), "\0",
-        "Custom path|None|", txtc!("Your own path, like WIDE2-2: OK types it."), "\0",
-        "TX delay|300 ms|", txtc!("Carrier before data."), "\0",
+        "Custom path|", common!("None"), "|", txtc!("Your own path, like WIDE2-2: OK types it."), "\0",
+        "TX delay|", common!("300 ms"), "|", txtc!("Carrier before data."), "\0",
         "Deviation|Mid|", txtc!("How wide your packets swing; power is 0 5 6 3."), "\0",
         "FX.25 on TX|16 bytes|", txtc!("Error correction on what you send."), "\0",
-        "Mute speaker|On|", txtc!("Mute packets on the speaker."), "\0",
+        "Mute speaker|", common!("On"), "|", txtc!("Mute packets on the speaker."), "\0",
         "Shared VHF|APRS first|", txtc!("APRS first favours C; A·B first favours A and B."), "\0",
-        "Decode log|Off|", txtc!("Log packets heard with a bad checksum, to find misses."), "\0",
-        "Auto reply|Off|", txtc!("Reply while you're away: who, when and what. OK opens."), "\0",
+        "Decode log|", common!("Off"), "|", txtc!("Log packets heard with a bad checksum, to find misses."), "\0",
+        "Auto reply|", common!("Off"), "|", txtc!("Reply while you're away: who, when and what. OK opens."), "\0",
     ))),
     ((6, 6), Items(concat!(
         "Clock|24 h, GPS|", txtc!("12 or 24 h, and GPS time."), "\0",
@@ -292,70 +297,70 @@ pub(crate) const SUBS: [((u8, u8), Items); 22] = [
         "Set by hand||", txtc!("OK types the date and time by hand."), "\0",
     ))),
     ((7, 3), Items(concat!(
-        "S-meter|Bars|", txtc!("Bars or dBm."), "\0",
+        "S-meter|", common!("Bars"), "|", txtc!("Bars or dBm."), "\0",
         "Power-on text|Callsign|", txtc!("Off, callsign or text."), "\0",
         "Boot screen|Logo|", txtc!("Logo, or the owner card."), "\0",
         "Theme colour|Cyan|", txtc!("Hue for Custom theme (applies in Custom only)."), "\0",
-        "Peak hold|On|", txtc!("The receive meter keeps a peak marker, 3 s, then decay."), "\0",
+        "Peak hold|", common!("On"), "|", txtc!("The receive meter keeps a peak marker, 3 s, then decay."), "\0",
     ))),
     ((7, 4), Items(concat!(
-        "Timeout|1 min|", txtc!("Backlight off after this."), "\0",
+        "Timeout|", common!("1 min"), "|", txtc!("Backlight off after this."), "\0",
         "Brightness|7|", txtc!("1-10; night red keeps its own."), "\0",
-        "On transmit|On|", txtc!("Light up while transmitting."), "\0",
+        "On transmit|", common!("On"), "|", txtc!("Light up while transmitting."), "\0",
         "Wake on|Keys and RX|", txtc!("What wakes the screen."), "\0",
         "Key light|With screen|", txtc!("Off, with the screen, on key press, always."), "\0",
     ))),
     ((7, 5), Items(concat!(
-        "Key beep|On|", txtc!("Beep on key presses."), "\0",
+        "Key beep|", common!("On"), "|", txtc!("Beep on key presses."), "\0",
         "Beep volume|3|", txtc!("Low, mid or high."), "\0",
-        "Alert tones|On|", txtc!("Tones for alerts."), "\0",
-        "Arrival tone|On|", txtc!("A tone on reaching a waypoint."), "\0",
+        "Alert tones|", common!("On"), "|", txtc!("Tones for alerts."), "\0",
+        "Arrival tone|", common!("On"), "|", txtc!("A tone on reaching a waypoint."), "\0",
         "Message sound|Packet|", txtc!("Sound for a message to you."), "\0",
         "Message volume|Max|", txtc!("How loud the message sound is."), "\0",
     ))),
     ((7, 7), Items(concat!(
-        "Battery Save|Level 1|", txtc!("Receiver sleep: longer life, slower."), "\0",
-        "Low Power Mode|Off|", txtc!("One VFO, everything else off. SIDE1+SIDE2 hold: leave."), "\0",
+        "Battery Save|", common!("Level 1"), "|", txtc!("Receiver sleep: longer life, slower."), "\0",
+        "Low Power Mode|", common!("Off"), "|", txtc!("One VFO, everything else off. SIDE1+SIDE2 hold: leave."), "\0",
         "Auto below|20 %|", txtc!("Auto turns it on below this battery."), "\0",
     ))),
     ((8, 2), Items(concat!(
-        "VOX|Off|", txtc!("Transmit when you talk."), "\0",
+        "VOX|", common!("Off"), "|", txtc!("Transmit when you talk."), "\0",
         "Level|5|", txtc!("Higher needs a louder voice: 1 keys easiest."), "\0",
         "Tail|2 s|", txtc!("Hang time after speech."), "\0",
     ))),
     ((8, 5), Items(concat!(
         "Dialer||", txtc!("Type and send DTMF."), "\0",
         "Memories||", txtc!("16 stored sequences."), "\0",
-        "Speed|100 ms|", txtc!("Each tone and each gap."), "\0",
-        "Sidetone|On|", txtc!("Hear the digits you send."), "\0",
-        "Start delay|300 ms|", txtc!("Wait after key-up so a repeater opens."), "\0",
+        "Speed|", common!("100 ms"), "|", txtc!("Each tone and each gap."), "\0",
+        "Sidetone|", common!("On"), "|", txtc!("Hear the digits you send."), "\0",
+        "Start delay|", common!("300 ms"), "|", txtc!("Wait after key-up so a repeater opens."), "\0",
     ))),
     ((8, 6), Items(concat!(
-        "Callsign|Empty|", txtc!("For APRS, CW ID, power-on message."), "\0",
-        "CW ID|Off|", txtc!("Send your callsign in CW."), "\0",
+        "Callsign|", common!("Empty"), "|", txtc!("For APRS, CW ID, power-on message."), "\0",
+        "CW ID|", common!("Off"), "|", txtc!("Send your callsign in CW."), "\0",
     ))),
     ((8, 8), Items(concat!(
         "Subtone level|Normal|", txtc!("CTCSS/DCS strength: raise for a deaf repeater."), "\0",
-        "Tail removal|Off|", txtc!("Receive, transmit or both."), "\0",
+        "Tail removal|", common!("Off"), "|", txtc!("Receive, transmit or both."), "\0",
         "Phase|55 Hz|", txtc!("55 Hz or a phase shift."), "\0",
-        "Extend TX|Off|", txtc!("Transmit beyond the amateur bands."), "\0",
-        "Dry TX|Off|", txtc!("Key with no RF out: bench tests."), "\0",
+        "Extend TX|", common!("Off"), "|", txtc!("Transmit beyond the amateur bands."), "\0",
+        "Dry TX|", common!("Off"), "|", txtc!("Key with no RF out: bench tests."), "\0",
     ))),
     ((9, 1), Items(concat!(
-        "Auto lock|Off|", txtc!("Lock the keys after a time."), "\0",
+        "Auto lock|", common!("Off"), "|", txtc!("Lock the keys after a time."), "\0",
         "Shortcuts||", txtc!("What holding each digit on home does."), "\0",
     ))),
     ((9, 2), Items(concat!(
-        "Bluetooth|Off|", txtc!("The Bluetooth link to the web app."), "\0",
+        "Bluetooth|", common!("Off"), "|", txtc!("The Bluetooth link to the web app."), "\0",
         "Link status||", txtc!("Cable and Bluetooth now."), "\0",
-        "Cable port|Auto|", txtc!("Auto, link or terminal; KISS is 0 5 8."), "\0",
-        "CAT control|Off|", txtc!("FT-817 CAT on cable or Bluetooth; off at boot."), "\0",
-        "Remote keys|Off|", txtc!("Let a cable or Bluetooth client press keys. Never transmits."), "\0",
+        "Cable port|", common!("Auto"), "|", txtc!("Auto, link or terminal; KISS is 0 5 8."), "\0",
+        "CAT control|", common!("Off"), "|", txtc!("FT-817 CAT on cable or Bluetooth; off at boot."), "\0",
+        "Remote keys|", common!("Off"), "|", txtc!("Let a cable or Bluetooth client press keys. Never transmits."), "\0",
     ))),
     ((9, 3), Items(concat!(
-        "PIN lock|Off|", txtc!("Ask for the PIN at power on, or unlock too."), "\0",
-        "Channel-only mode|Off|", txtc!("Hide VFO and editing."), "\0",
-        "Change PIN|None|", txtc!("Type a new PIN; the old one first."), "\0",
+        "PIN lock|", common!("Off"), "|", txtc!("Ask for the PIN at power on, or unlock too."), "\0",
+        "Channel-only mode|", common!("Off"), "|", txtc!("Hide VFO and editing."), "\0",
+        "Change PIN|", common!("None"), "|", txtc!("Type a new PIN; the old one first."), "\0",
     ))),
     ((9, 7), Items(concat!(
         "Run setup again||", txtc!("The first-boot questions."), "\0",
@@ -1355,7 +1360,7 @@ pub(crate) fn change(app: &mut App, p: &[u8], d: i32) -> bool {
         [7, 4, 2] => *s.brightness_mut() = (s.brightness() as i32 + d).clamp(1, 10) as u8, // DISP-16, DISP-23
         [8, 2] => return change(app, &[8, 2, 1], d),
         // VOX-10: CW ID needs a callsign
-        [8, 6, 2] if s.callsign.as_bytes().is_empty() => app.show_toast(b"CW ID", CW_ID_NO_CALL.as_bytes(), false),
+        [8, 6, 2] if s.callsign.as_bytes().is_empty() => app.show_toast(txtr!("CW ID").read().as_bytes(), CW_ID_NO_CALL.as_bytes(), false),
         [8, 8, 4] => set_extend(app, !app.set.extend_tx),
         // TX-48: the radio's own keys only, never the link's remote keys (also greyed for them).
         [8, 8, 5] if !app.remote_in => app.set_dry_tx(!app.dry_tx()),
@@ -1363,7 +1368,7 @@ pub(crate) fn change(app: &mut App, p: &[u8], d: i32) -> bool {
         [9, 2, 4] if !app.remote_in => {
             let next = crate::cat::CatPort::from_u8(cycle(app.cat_port() as u8, d, 3));
             if let Err(why) = app.set_cat_port(next) {
-                app.show_toast(b"CAT control", why.as_bytes(), false);
+                app.show_toast(crate::text::load(txt!("CAT control")).as_bytes(), why.as_bytes(), false);
                 return false;
             }
         }
@@ -1587,8 +1592,8 @@ pub(crate) fn set_extend(app: &mut App, on: bool) {
 }
 
 impl View for Group {
-    fn name(self) -> &'static str {
-        "Settings group"
+    fn name(self) -> crate::text::Txt {
+        txt!("Settings group")
     }
 
     fn mockup(self) -> Option<&'static str> {
@@ -1622,7 +1627,7 @@ impl View for Group {
                 let g = Group { row: d - 1, ..self };
                 g.open(app, false);
             }
-            (Key::Digit(_), Short) => app.toast_t(b"No item", txt!("with that number")),
+            (Key::Digit(_), Short) => app.toast_r(txtr!("No item"), txt!("with that number")),
             (Key::Menu, Short) => self.open(app, true),
             (Key::Hash, Short) => reset(app, &p[..pl]),
             (Key::Star, Short) => app.do_undo(),
@@ -1818,7 +1823,7 @@ pub(crate) fn open_path(app: &mut App, p: &[u8], name: &str, ok: bool) {
                 for x in p {
                     let _ = uwrite!(b, " {}", x);
                 }
-                app.show_toast(b.as_bytes(), b"setting comes next", false);
+                app.show_toast(b.as_bytes(), crate::text::load(txt!("setting comes next")).as_bytes(), false);
             }
         }
     }

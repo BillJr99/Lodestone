@@ -217,8 +217,8 @@ pub struct Options {
 }
 
 impl View for Options {
-    fn name(self) -> &'static str {
-        "Options"
+    fn name(self) -> crate::text::Txt {
+        txt!("Options")
     }
 
     fn timeout(self) -> Option<u32> {
@@ -266,7 +266,7 @@ impl View for Options {
                     }
                     if let Some(why) = app.kiss_holds_aprs().filter(|_| matches!(op, Op::BeaconNow | Op::Send)) {
                         app.back();
-                        return app.show_toast(b"Not sent", why.as_bytes(), false); // KISS-10
+                        return app.show_toast(txtr!("Not sent").read().as_bytes(), why.as_bytes(), false); // KISS-10
                     }
                     app.back();
                     if store.data().request(op) {
@@ -277,7 +277,7 @@ impl View for Options {
                             Op::ClearMessages => app.inbox = 0, // APRS-46
                             _ => {}
                         }
-                        app.show_toast(label.as_bytes(), b"done", false);
+                        app.show_toast(label.as_bytes(), crate::text::load(txt!("done")).as_bytes(), false);
                     } else {
                         let why: &[u8] = match op {
                             Op::BeaconNow if !app.set.callsign.as_bytes().is_empty() => b"callsign over 6", // SETUP-13.1
@@ -306,26 +306,26 @@ impl View for Options {
                     let m = crate::settings::ARRIVAL_M[app.set.arrival as usize];
                     let mut v = Buf::<12>::new();
                     match m {
-                        0 => v.set(b"off"),
-                        1000 => v.set(b"1 km"),
+                        0 => v.set(crate::text::load(txt!("off")).as_bytes()),
+                        1000 => v.set(crate::text::load(txt!("1 km")).as_bytes()),
                         _ => {
                             let _ = ufmt::uwrite!(v, "{} m", m);
                         }
                     }
-                    app.show_toast(b"Arrival alarm", v.as_bytes(), false);
+                    app.show_toast(crate::text::load(txt!("Arrival alarm")).as_bytes(), v.as_bytes(), false);
                 }
                 Act::Retries => {
                     let c = app.aprs_cfg();
                     let n = (c.retries.min(crate::aprs::RETRIES_DEFAULT) + 1) % (crate::aprs::RETRIES_DEFAULT + 1);
                     app.edit_aprs(n as i32, |c, v| c.retries = v as u8);
                     app.back();
-                    app.show_toast(b"Message retries", retries_text(n).as_bytes(), false);
+                    app.show_toast(crate::text::load(txt!("Message retries")).as_bytes(), retries_text(n).as_bytes(), false);
                 }
                 Act::ShowHidden => {
                     app.set.show_hidden = !app.set.show_hidden;
                     app.back();
                     let on: &[u8] = if app.set.show_hidden { b"shown" } else { b"left out" };
-                    app.show_toast(b"Hidden channels", on, false);
+                    app.show_toast(crate::text::load(txt!("Hidden channels")).as_bytes(), on, false);
                 }
             },
             (Key::Exit, Short) if self.confirm => app.screen = Screen::Options(Options { confirm: false, ..self }),
@@ -362,7 +362,7 @@ impl View for Options {
         } else {
             let mut p = Buf::<24>::new();
             p.set(title(self.of));
-            p.push(b" MENU");
+            p.push(crate::text::load(txt!(" MENU")).as_bytes());
             // under the rows and "0 Full menu": six or seven rows push it down
             let y = opts_help_y(all.len());
             app.help_txt(lcd, y, 46, help, p.as_bytes());
@@ -382,7 +382,7 @@ impl View for Options {
 fn retries_text(n: u8) -> Buf<4> {
     let mut b = Buf::<4>::new();
     if n == 0 {
-        b.set(b"off");
+        b.set(crate::text::load(txt!("off")).as_bytes());
     } else {
         let _ = ufmt::uwrite!(b, "{}", n.min(crate::aprs::RETRIES_DEFAULT));
     }
@@ -440,6 +440,6 @@ pub(crate) fn send_beacon(app: &mut App, store: &impl ChannelStore) -> Result<()
     if !store.data().request(Op::BeaconNow) {
         return Err(("Beacon now", if app.set.callsign.as_bytes().is_empty() { "set a callsign first" } else { "callsign over 6" }));
     }
-    app.toast_t(b"Beacon now", txt!("done"));
+    app.toast_r(txtr!("Beacon now"), txt!("done"));
     Ok(())
 }

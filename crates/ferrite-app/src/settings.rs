@@ -825,7 +825,7 @@ impl Settings {
 }
 
 pub fn tz_text(q: i8, b: &mut Buf<16>) {
-    b.set(b"UTC");
+    b.set(crate::text::load(txt!("UTC")).as_bytes());
     if q != 0 {
         let a = q.unsigned_abs();
         let _ = uwrite!(b, "{}{}", if q < 0 { "-" } else { "+" }, a / 4);

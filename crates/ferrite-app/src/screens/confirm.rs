@@ -82,50 +82,50 @@ pub fn ask(app: &mut App, ask: Ask) {
 }
 
 /// Title, what goes, what stays (PIN-7: what will be cleared and what is kept; the last two in the text pack, UPD-22).
-pub(crate) fn words(ask: Ask) -> (&'static str, Option<Txt>, Txt, &'static str) {
+pub(crate) fn words(ask: Ask) -> (crate::text::Txt, Option<Txt>, Txt, crate::text::Txt) {
     match ask {
         Ask::Reset { armed } => (
-            if armed { "Hold # for 3 s to reset" } else { "Reset the radio?" },
+            if armed { txt!("Hold # for 3 s to reset") } else { txt!("Reset the radio?") },
             Some(txt!("Every setting and the PIN, channels, zones, range presets, the home channel, messages, the event log, waypoints. Setup runs again.")),
             txt!("Calibration, the SSB patch, the bootloader."),
-            "Reset",
+            txt!("Reset"),
         ),
-        Ask::DeleteChannel(_) => ("Delete this channel?", None, txt!("Every other channel, and the zone it was in."), "Delete"),
-        Ask::DeleteZone(_) => ("Delete this zone?", None, txt!("Its channels: they move to no zone and stay in All."), "Delete"),
-        Ask::DeletePreset(_) => ("Delete this range?", Some(txt!("Its skipped frequencies too.")), txt!("Every other range preset, and the channels."), "Delete"),
-        Ask::ClearSkips => ("Clear the skip list?", None, txt!("The channels and frequencies themselves, and the range presets."), "Clear"),
-        Ask::ClearRecent => ("Clear the recent list?", None, txt!("The HF VFOs and your channels."), "Clear"),
-        Ask::ToneTx(_) => ("Set the TX tone too?", None, txt!("The RX tone is already set. BACK leaves TX as it is."), "Set"),
+        Ask::DeleteChannel(_) => (txt!("Delete this channel?"), None, txt!("Every other channel, and the zone it was in."), txt!("Delete")),
+        Ask::DeleteZone(_) => (txt!("Delete this zone?"), None, txt!("Its channels: they move to no zone and stay in All."), txt!("Delete")),
+        Ask::DeletePreset(_) => (txt!("Delete this range?"), Some(txt!("Its skipped frequencies too.")), txt!("Every other range preset, and the channels."), txt!("Delete")),
+        Ask::ClearSkips => (txt!("Clear the skip list?"), None, txt!("The channels and frequencies themselves, and the range presets."), txt!("Clear")),
+        Ask::ClearRecent => (txt!("Clear the recent list?"), None, txt!("The HF VFOs and your channels."), txt!("Clear")),
+        Ask::ToneTx(_) => (txt!("Set the TX tone too?"), None, txt!("The RX tone is already set. BACK leaves TX as it is."), txt!("Set")),
         Ask::AcceptCal => (
-            "Use the calibration as it is?",
+            txt!("Use the calibration as it is?"),
             Some(txt!("the firmware's record of it. It changed since Lodestone first read it: another firmware may have written it.")),
             txt!("The calibration, read only. Each value is checked first: it is used only if all of them pass."),
-            "Use it",
+            txt!("Use it"),
         ),
         Ask::CopyToVfo => (
-            "Copy to VFO?",
+            txt!("Copy to VFO?"),
             Some(txt!("The VFO's frequency and settings: the channel's take their place.")),
             txt!("The channel, untouched: V/M goes back to it."),
-            "Copy",
+            txt!("Copy"),
         ),
         Ask::ResetNearbyPending => (
-            "Resetting the radio",
+            txt!("Resetting the radio"),
             Some(txt!("Waiting for storage to verify the reset.")),
             txt!("Calibration, the SSB patch, the bootloader."),
-            "Wait",
+            txt!("Wait"),
         ),
         Ask::FullDigi(_) => (
-            "Full digipeat?",
+            txt!("Full digipeat?"),
             Some(txt!("Repeats eligible packets on this frequency and puts your callsign in their path.")),
             txt!("The channel is shared. After power-on the wait for airtime credit is 160 s."),
-            "Arm",
+            txt!("Arm"),
         ),
     }
 }
 
 impl View for Confirm {
-    fn name(self) -> &'static str {
-        "Confirm"
+    fn name(self) -> crate::text::Txt {
+        txt!("Confirm")
     }
 
     fn timeout(self) -> Option<u32> {
@@ -153,7 +153,7 @@ impl View for Confirm {
                     app.delete_channel(num, store); // slots to VFO, no longer home (CHAN-18)
                     let mut l = Buf::<32>::new();
                     chan_label(num, &mut l);
-                    app.show_toast(l.as_bytes(), b"deleted", false);
+                    app.show_toast(l.as_bytes(), crate::text::load(txt!("deleted")).as_bytes(), false);
                     app.back();
                     if let Screen::Browse(b) = app.screen {
                         app.screen = Screen::Browse(super::browse::after_delete(b, store, app));
@@ -165,7 +165,7 @@ impl View for Confirm {
                         app.write(ChanWrite::DeleteZone(z));
                     }
                     app.zone_deleted(z); // CHAN-12.1
-                    app.show_toast(name.as_bytes(), b"deleted", false);
+                    app.show_toast(name.as_bytes(), crate::text::load(txt!("deleted")).as_bytes(), false);
                     app.back();
                     if let Screen::Zones(_) = app.screen {
                         app.screen = Screen::Zones(super::zones::after_delete(store));
@@ -175,7 +175,7 @@ impl View for Confirm {
                     let d = store.data();
                     let name = d.preset(i).map(|p| p.name);
                     if d.request(Op::DeletePreset(i)) {
-                        app.show_toast(b"Deleted", name.as_ref().map_or(b"".as_slice(), |n| n.as_bytes()), false);
+                        app.show_toast(crate::text::load(txt!("Deleted")).as_bytes(), name.as_ref().map_or(b"".as_slice(), |n| n.as_bytes()), false);
                     }
                     app.back();
                     if let Screen::ScanLists(s) = app.screen {
@@ -184,7 +184,7 @@ impl View for Confirm {
                 }
                 Ask::ClearSkips => {
                     store.data().request(Op::ClearSkips);
-                    app.toast_t(b"Skip list", txt!("cleared"));
+                    app.toast_r(txtr!("Skip list"), txt!("cleared"));
                     app.back();
                     if let Screen::ScanLists(s) = app.screen {
                         app.screen = Screen::ScanLists(super::scanlists::ScanLists { cur: Default::default(), ..s });
@@ -192,7 +192,7 @@ impl View for Confirm {
                 }
                 Ask::ClearRecent => {
                     app.set.hf.recent = [0; super::hf::RECENT];
-                    app.toast_t(b"Recent list", txt!("cleared"));
+                    app.toast_r(txtr!("Recent list"), txt!("cleared"));
                     app.back();
                     if let Screen::Recall(_) = app.screen {
                         app.screen = Screen::Recall(super::recall::Recall { cur: Default::default() });
@@ -214,7 +214,7 @@ impl View for Confirm {
                 Ask::AcceptCal => {
                     app.back();
                     if store.data().request(Op::AcceptCal) {
-                        app.show_toast(b"Calibration", b"checking", false);
+                        app.toast_tt(txt!("Calibration"), txt!("checking"), false);
                     }
                 }
                 Ask::FullDigi(bits) => {
@@ -229,7 +229,7 @@ impl View for Confirm {
             (Key::Hash, Press::Short) if matches!(self.ask, Ask::ToneTx(_)) && app.slot(app.active).on_channel() => {
                 app.save_channel(app.active, None);
                 app.back();
-                app.toast_t(b"Tone saved", txt!("in the channel"));
+                app.toast_r(txtr!("Tone saved"), txt!("in the channel"));
             }
             (Key::Exit, Press::Short) if self.ask == (Ask::Reset { armed: true }) => {
                 app.screen = Screen::Confirm(Confirm { ask: Ask::Reset { armed: false }, since: 0, ..self })
@@ -257,7 +257,7 @@ impl View for Confirm {
     fn render(self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
         let (mut title, goes, kept, _) = words(self.ask);
         if self.since != 0 {
-            title = ["Resetting in 3 s", "Resetting in 2 s", "Resetting in 1 s"][(app.now.wrapping_sub(self.since) / 1000).min(2) as usize];
+            title = [txt!("Resetting in 3 s"), txt!("Resetting in 2 s"), txt!("Resetting in 1 s")][(app.now.wrapping_sub(self.since) / 1000).min(2) as usize];
         }
         // What it names: the channel (the one to delete, or the active slot's for the copy), the zone, the tone.
         let mut what = Buf::<40>::new();
@@ -273,11 +273,11 @@ impl View for Confirm {
                     chan_label(n, &mut l);
                     what.push(l.as_bytes());
                     if let Some(c) = cx.store.get(n) {
-                        what.push(" \u{b7} ".as_bytes());
+                        what.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
                         what.push(c.name());
                         // The frequency only when it fits whole: a cut-off number is worse than none.
                         let mut full = what;
-                        full.push(" \u{b7} ".as_bytes());
+                        full.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
                         full.push(w::freq3(c.rx).as_bytes());
                         if ferrite_ui::gfx::text4_width(full.as_bytes(), &UI_12B) <= 208 {
                             what = full;
@@ -297,10 +297,10 @@ impl View for Confirm {
             }
             Ask::Reset { .. } | Ask::AcceptCal | Ask::ClearSkips | Ask::ClearRecent | Ask::FullDigi(_) | Ask::ResetNearbyPending => {}
         }
-        if app.dirty(R_TOP, Mix::new().h(&self.ask).h(&what).h(&title).get()) {
+        if app.dirty(R_TOP, Mix::new().h(&self.ask).h(&what).h(&title.0).get()) {
             lcd.fill(0, 21, 240, 279, BG);
             let col = if matches!(self.ask, Ask::ToneTx(_) | Ask::CopyToVfo) { TEXT } else { AMBER };
-            w::field(lcd, 12, 216, 36, 54, 50, title.as_bytes(), &w::st(&UI_12B, col, BG, Align::Left));
+            w::field(lcd, 12, 216, 36, 54, 50, crate::text::load(title).as_bytes(), &w::st(&UI_12B, col, BG, Align::Left));
             let mut y = 64;
             if !what.is_empty() {
                 lcd.fill_r(8, y, 224, 30, 2, SURFACE);
@@ -325,12 +325,15 @@ impl View for Confirm {
                 crate::hints!("OK" "TX too", "BACK" "RX only").list()
             };
         }
-        match words(self.ask).3 {
-            "Reset" if self.ask == (Ask::Reset { armed: true }) => crate::hints!("Hold #" "Reset", "BACK" "Cancel").list(),
-            "Reset" => crate::hints!("OK" "Next", "BACK" "Cancel").list(),
-            "Set" => crate::hints!("OK" "Set", "BACK" "Cancel").list(),
-            "Copy" => crate::hints!("OK" "Copy", "BACK" "Cancel").list(),
-            "Wait" => super::Hints::NONE.list(),
+        let (_, _, _, verb) = words(self.ask);
+        match verb {
+            t if t == txt!("Reset") && self.ask == (Ask::Reset { armed: true }) => {
+                crate::hints!("Hold #" "Reset", "BACK" "Cancel").list()
+            }
+            txt!("Reset") => crate::hints!("OK" "Next", "BACK" "Cancel").list(),
+            txt!("Set") => crate::hints!("OK" "Set", "BACK" "Cancel").list(),
+            txt!("Copy") => crate::hints!("OK" "Copy", "BACK" "Cancel").list(),
+            txt!("Wait") => super::Hints::NONE.list(),
             _ => crate::hints!("OK" "Delete", "BACK" "Cancel").list(),
         }
     }
@@ -341,7 +344,7 @@ impl View for Confirm {
 pub(crate) fn reset_all(app: &mut App, store: &impl ChannelStore, hardware_keyed: bool) {
     if store.nearby_ownership() != crate::nearby::NearbyOwnership::Free {
         if hardware_keyed || app.radio.keyed.is_some() || !store.nearby_factory_reset() {
-            app.show_toast(b"Nearby protected", b"Reset refused", false);
+            app.toast_tt(txt!("Nearby protected"), txt!("Reset refused"), false);
             return;
         }
         if let Screen::Confirm(confirm) = &mut app.screen {
@@ -363,7 +366,7 @@ pub(crate) fn progress_nearby_reset(app: &mut App, store: &impl ChannelStore) {
         finish_reset(app);
     } else {
         app.back();
-        app.show_toast(b"Nearby", b"Reset blocked", false);
+        app.toast_tt(txt!("Nearby"), txt!("Reset blocked"), false);
     }
 }
 
@@ -379,7 +382,7 @@ fn finish_reset(app: &mut App) {
     (app.inbox, app.log_unread, app.alert, app.pages_unread) = (0, 0, 0, 0);
     app.reset_aprs();
     app.first_boot();
-    app.show_toast(b"Reset done", b"", false);
+    app.show_toast(crate::text::load(txt!("Reset done")).as_bytes(), b"", false);
 }
 
 /// Every setting back to its default, the PIN with them (PIN-4); channels, calibration and the SSB patch are

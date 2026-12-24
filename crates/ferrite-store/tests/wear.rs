@@ -97,7 +97,7 @@ fn a_heavy_day_on_the_keypad() {
     assert!(scratch <= 3, "a scratch sector took {scratch} erases");
 }
 
-/// A Console bulk write of 1,000 changed channels through the Storage task's queue (8 deep, merged per sector):
+/// A Console bulk write of 1,000 changed channels through the store writer's queue (8 deep, merged per sector):
 /// each channel sector is erased about 63 / 8 times, each scratch sector a few times.
 #[test]
 fn a_console_bulk_write() {
@@ -107,14 +107,14 @@ fn a_console_bulk_write() {
     }
     let before = s.nor().erases.clone();
     s.set_deferred(true);
-    // The link's WRITE_MANY fills the queue; the Storage task takes a job, which merges what is queued behind it.
+    // The link's WRITE_MANY fills the queue; the store writer takes a job, which merges what is queued behind it.
     let mut n = 0u16;
     while n < 1000 || s.has_jobs() {
         while n < 1000 && s.apply(ChanWrite::Put { ch: channel(n, NO_ZONE, 14_400_000 + n as u32 * 125, "New", DEFAULT_CFG), from: None }) {
             n += 1;
         }
         if let Some(j) = s.next_job() {
-            ferrite_store::block(s.run(j));
+            s.run(j);
         }
     }
     s.set_deferred(false);
@@ -148,7 +148,7 @@ fn a_console_position_import() {
             jobs.next();
         }
         if let Some(j) = s.next_job() {
-            ferrite_store::block(s.run(j));
+            s.run(j);
         }
     }
     let w = worst(&before, &s.nor().erases);
@@ -164,7 +164,7 @@ fn a_console_position_import() {
     for n in 0..1000u16 {
         assert!(s.apply(ChanWrite::Pos { num: n, pos: Some(at(n)) }));
         while let Some(j) = s.next_job() {
-            ferrite_store::block(s.run(j));
+            s.run(j);
         }
     }
     assert_eq!(s.nor().erases, before, "positions as stored: no erase");

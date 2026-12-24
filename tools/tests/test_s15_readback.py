@@ -15,12 +15,12 @@ class S15ReadbackHelpersTest(unittest.TestCase):
 
     def test_kns_helper_defined_and_used(self) -> None:
         src = UISTATE.read_text(encoding="utf-8")
-        self.assertIn("pub(crate) fn kns(l: &mut Line, keys: &str, vals: &[u32])", src)
+        self.assertIn("pub(crate) fn kns(l: &mut Line, keys: Resident, vals: &[u32])", src)
         self.assertGreaterEqual(src.count("kns(l, "), 10)
 
     def test_kw_helper_defined_and_used(self) -> None:
         src = UISTATE.read_text(encoding="utf-8")
-        self.assertIn("pub(crate) fn kw(l: &mut Line, head: &str, words: &str, i: usize)", src)
+        self.assertIn("pub(crate) fn kw(l: &mut Line, head: &str, words: Resident, i: usize)", src)
         self.assertIn("off scope strip tone counter fm hf xb sat", src)
         self.assertGreaterEqual(src.count("kw(l, "), 5)
 
@@ -40,7 +40,7 @@ class S15ReadbackHelpersTest(unittest.TestCase):
         )
         self.assertRegex(
             src,
-            r"/// \[`ferrite_core::msg::GpsState`\]'s names, in its order\.\nconst GPS_WORDS: &str =",
+            r'/// \[`ferrite_core::msg::GpsState`\]\'s names, in its order\.\nconst GPS_WORDS: Resident = txtr!\("off searching fix"\);',
         )
         self.assertIn("assert!(CalState::CrcMismatch as usize == 4 && CalFault::Unchecked as usize == 6)", src)
 

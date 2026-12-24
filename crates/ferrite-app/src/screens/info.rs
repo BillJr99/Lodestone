@@ -52,7 +52,7 @@ pub(crate) type InfoRow = (&'static str, Val<()>);
 
 /// A page: status-bar name, rows, the note at the foot, hints.
 pub(crate) struct PageDef {
-    pub title: &'static str,
+    pub title: crate::text::Txt,
     pub rows: &'static [InfoRow],
     /// The note at the foot, in the text pack (UPD-22).
     pub note: Note,
@@ -268,13 +268,13 @@ const BACK_ONLY: Hints = crate::hints!("BACK" "Back");
 pub(crate) fn def(p: Page) -> PageDef {
     match p {
         Page::System => PageDef {
-            title: "System",
+            title: txt!("System"),
             rows: &SYSTEM,
             note: Note::Txt(txt!("Live: CPU is the share of the last 10 s the MCU was awake; RAM is the statics and the stack's peak since power-on; Clock is the MCU's speed now and its switches.")),
             hints: crate::hints!(LR "Manual", "BACK" "Back"),
         },
         Page::Checks => PageDef {
-            title: "Self-test",
+            title: txt!("Self-test"),
             rows: &CHECKS,
             note: Note::Txt(txt!("A failed check never stops receive. Transmit needs the MCU and calibration checks to pass.")),
             hints: crate::hints!(LR "System", "BACK" "Back"),
@@ -283,42 +283,42 @@ pub(crate) fn def(p: Page) -> PageDef {
         Page::Help(h) => {
             // HOME-10: # names the help page it goes to; ◀▶ still go round the read-only pages
             let (title, hints) = match h {
-                Help::Digits => ("Holds", crate::hints!("#" "Home keys", "BACK" "Back")),
-                Help::HomeKeys => ("Home keys", crate::hints!("#" "Side keys", "BACK" "Back")),
-                Help::SideKeys => ("Side keys", crate::hints!("#" "Menu numbers", "BACK" "Back")),
-                Help::MenuNos => ("Menu numbers", crate::hints!("#" "Manual", "BACK" "Back")),
-                Help::Manual => ("Manual", crate::hints!("#" "Holds", "BACK" "Back")),
+                Help::Digits => (txt!("Holds"), crate::hints!("#" "Home keys", "BACK" "Back")),
+                Help::HomeKeys => (txt!("Home keys"), crate::hints!("#" "Side keys", "BACK" "Back")),
+                Help::SideKeys => (txt!("Side keys"), crate::hints!("#" "Menu numbers", "BACK" "Back")),
+                Help::MenuNos => (txt!("Menu numbers"), crate::hints!("#" "Manual", "BACK" "Back")),
+                Help::Manual => (txt!("Manual"), crate::hints!("#" "Holds", "BACK" "Back")),
             };
             PageDef { title, rows: &NONE, note: Note::None, hints }
         }
         Page::Calibration => PageDef {
-            title: "Calibrate",
+            title: txt!("Calibrate"),
             rows: &CALIBRATION,
             note: Note::Txt(txt!("Read only: Lodestone never writes the factory calibration. A failed check locks transmit on every band.")),
             hints: BACK_ONLY,
         },
         Page::AdvSquelch => PageDef {
-            title: "Squelch",
+            title: txt!("Squelch"),
             rows: &ADV_SQUELCH,
             note: Note::Txt(txt!("Noise open, ceiling, RSSI open, glitch and hysteresis per band come from the calibration. Editing comes later.")),
             hints: BACK_ONLY,
         },
         Page::SsbPatch => PageDef {
-            title: "SSB patch",
+            title: txt!("SSB patch"),
             rows: &SSB_PATCH,
             note: Note::Txt(txt!("Import it from your own stock firmware with the flasher (--ssb-from) or the web app. Without it HF mode has AM only.")),
             hints: BACK_ONLY,
         },
         Page::SsbConfirm => PageDef {
-            title: "SSB patch",
+            title: txt!("SSB patch"),
             rows: &NONE,
             note: Note::None,
             hints: crate::hints!("OK" "Use it", "BACK" "Not now"),
         },
-        Page::PowerOff | Page::EmptyBattery => PageDef { title: "Power", rows: &NONE, note: Note::None, hints: Hints::NONE },
-        Page::FinishUpdate => PageDef { title: "Update", rows: &NONE, note: Note::None, hints: crate::hints!("BACK" "Use it") },
+        Page::PowerOff | Page::EmptyBattery => PageDef { title: txt!("Power"), rows: &NONE, note: Note::None, hints: Hints::NONE },
+        Page::FinishUpdate => PageDef { title: txt!("Update"), rows: &NONE, note: Note::None, hints: crate::hints!("BACK" "Use it") },
         Page::Mailbox => PageDef {
-            title: "Mailbox",
+            title: txt!("Mailbox"),
             rows: &MAILBOX,
             note: Note::Txt(txt!("Callers connect to your callsign-SSID at 1200 baud to leave and read mail. Settings come with the packet station.")),
             hints: BACK_ONLY,
@@ -340,7 +340,7 @@ pub(crate) fn note_text(p: Page, n: Note) -> crate::text::Text {
     match n {
         Note::None => crate::text::Text::EMPTY,
         Note::Txt(_) if p == Page::Checks && !crate::text::present() => {
-            crate::text::Text::from_bytes(b"Text pack missing: install this version's update file (.ffw) again with the web app or flash.py.")
+            txtr!("Text pack missing: install this version's update file (.ffw) again with the web app or flash.py.").read()
         }
         Note::Txt(t) => crate::text::load(t),
     }
@@ -348,32 +348,25 @@ pub(crate) fn note_text(p: Page, n: Note) -> crate::text::Text {
 
 /// Pages that are a message, not rows: heading, text lines, colour.
 /// `busy`: raw SPI writes are coming over the link (DISP-30's transfer), the update being written (UPD-16.1).
-pub(crate) fn message(p: Page, dev: &Device, busy: bool, b: &mut Buf<40>) -> Option<(&'static str, &'static str, u16)> {
-    Some(match p {
-        Page::SsbConfirm => (
-            "Unknown SSB patch",
-            "The patch in flash doesn't match a known stock version. Use it for USB, LSB and CW? You can change this in MENU 0 9 6.",
-            AMBER,
-        ),
-        Page::PowerOff => ("Saving...", "Finishing writes, then off.", TEXT),
+///
+/// The bodies are resident text ([`crate::text::txtr!`]), read into `body`, so they leave the image. `b` is the
+/// middle line: the battery voltage, or the part being written.
+pub(crate) fn message(p: Page, dev: &Device, busy: bool, b: &mut Buf<40>, body: &mut Buf<200>) -> Option<(crate::text::Resident, u16)> {
+    if p == Page::EmptyBattery {
+        volts(b, dev.battery_mv);
+    }
+    let (head, text, c) = match p {
+        Page::SsbConfirm => (txtr!("Unknown SSB patch"), txtr!("The patch in flash doesn't match a known stock version. Use it for USB, LSB and CW? You can change this in MENU 0 9 6."), AMBER),
+        Page::PowerOff => (txtr!("Saving..."), txtr!("Finishing writes, then off."), TEXT),
         // UPD-16.1: while Console (or flash.py) writes the radio's flash, say so, with a moving bar
-        Page::FinishUpdate if busy => (
-            "Updating...",
-            "Writing the update to the radio's flash. Keep the cable in; the radio restarts when it's done.",
-            BLUE,
-        ),
+        Page::FinishUpdate if busy => (txtr!("Updating..."), txtr!("Writing the update to the radio's flash. Keep the cable in; the radio restarts when it's done."), BLUE),
         // UPD-16: nothing is lost; the radio works, but saves nothing until Console has moved the data
-        Page::FinishUpdate => (
-            "Finish the update",
-            "Your channels and settings are waiting in the old layout. Connect the cable and open the web app to finish the update. Until then nothing is saved.",
-            AMBER,
-        ),
-        Page::EmptyBattery => {
-            volts(b, dev.battery_mv);
-            ("Battery empty", "Switching off safely.", RED)
-        }
+        Page::FinishUpdate => (txtr!("Finish the update"), txtr!("Your channels and settings are waiting in the old layout. Connect the cable and open the web app to finish the update. Until then nothing is saved."), AMBER),
+        Page::EmptyBattery => (txtr!("Battery empty"), txtr!("Switching off safely."), RED),
         _ => return None,
-    })
+    };
+    body.set(text.read().as_bytes());
+    Some((head, c))
 }
 
 impl View for Info {
@@ -382,7 +375,7 @@ impl View for Info {
         true
     }
 
-    fn name(self) -> &'static str {
+    fn name(self) -> crate::text::Txt {
         def(self.page).title
     }
 
@@ -404,7 +397,7 @@ impl View for Info {
             (Page::Calibration, Key::Menu) if app.cal_changed => super::confirm::ask(app, super::confirm::Ask::AcceptCal),
             (Page::SsbConfirm, Key::Menu) => {
                 app.back();
-                app.show_toast(b"SSB patch", b"in use", false);
+                app.toast_rr(txtr!("SSB patch"), txtr!("in use"), false);
             }
             (Page::Help(h), Key::Hash) => app.screen = Screen::Info(Info { page: Page::Help(next_help(h)) }), // HOME-10
             (_, Key::Exit) => app.back(),
@@ -429,13 +422,15 @@ impl View for Info {
             return help::render(app, lcd, h);
         }
         let mut b = Buf::<40>::new();
+        let mut body = Buf::<200>::new();
         let busy = app.transferring();
-        if let Some((head, text, c)) = message(self.page, cx.dev, busy, &mut b) {
+        if let Some((head, c)) = message(self.page, cx.dev, busy, &mut b, &mut body) {
+            let head = head.read();
             // UPD-16.2: which part, and whether it is being written or read back (each part's bar runs twice)
             if let (Page::FinishUpdate, true, (i, n @ 1..)) = (self.page, busy, app.update_part) {
                 let _ = uwrite!(b, "Part {} of {}: {}", i, n, if app.update_checking { "checking" } else { "writing" });
             }
-            app.message(lcd, head.as_bytes(), b.as_bytes(), text.as_bytes(), c);
+            app.message(lcd, head.as_bytes(), b.as_bytes(), body.as_bytes(), c);
             if self.page == Page::PowerOff || self.page == Page::FinishUpdate && busy {
                 // A bar that moves while writes finish (PWR-17) or the update is written (UPD-16.1).
                 let pct = ((app.now / 40) % 100) as u8;
