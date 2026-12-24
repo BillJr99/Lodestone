@@ -2877,6 +2877,8 @@ mod nav;
 mod list_more;
 /// The command line's refusals and rare answers (TERM-12).
 mod cmd_more;
+/// M16: a data transmission from the terminal (`tx`).
+mod tx_cmd;
 /// Every page's bytes for a key script (TERM-11, TERM-16; decision 342).
 mod pages_golden;
 /// The pages that match the radio's own screens (TERM-48 to TERM-52).

@@ -1719,6 +1719,8 @@ enum C {
     Load,
     Sat,
     Clear,
+    /// M16: a data transmission from the terminal, keyed or ended.
+    Tx,
     #[cfg(feature = "dev-cmds")]
     Mem(bool),
     #[cfg(feature = "dev-cmds")]
@@ -1783,6 +1785,7 @@ const CMDS: &[(&str, C)] = &[
     ("load", C::Load),
     ("sat", C::Sat),
     ("clear", C::Clear),
+    ("tx", C::Tx),
 ];
 
 pub fn run<S: ChannelStore>(app: &mut App, st: &S, dev: &Device, line: &[u8], loading: bool) -> Result<Done, Msg> {
@@ -1852,6 +1855,7 @@ fn line_run<S: ChannelStore>(app: &mut App, st: &S, dev: &Device, loading: bool,
         C::Load => Ok(Done::Load),
         C::Sat => sat(st, t, loading),
         C::Clear => clear(app, st, t),
+        C::Tx => tx(app, t),
     }
 }
 
@@ -1931,6 +1935,54 @@ fn knob<S: ChannelStore>(app: &mut App, st: &S, t: &mut Toks) -> Result<Done, No
         Ok(()) => Ok(Done::Said(fmt(txtr!("knob {}{}").read().as_str(), &[Arg::from(if neg { "-" } else { "+" }), Arg::from(n as u32)]))),
         Err(r) => Err(no!(t, "knob: {}", r.text())),
     }
+}
+
+// ---- A data transmission from the terminal (M16) ----
+
+/// `tx`, `tx on` or `tx A` keys a data transmission on the active slot (or that one); `tx off` ends it. The
+/// satellite gateway's scheduler and a phone app that already speaks the link's commands drive this; it is the
+/// same key-up the APRS task makes for its own frames ([`crate::screens::transmit::data_key`]), so every check
+/// the firmware applies holds here too.
+///
+/// It is a **data** key-up, not PTT: no transmit screen (a data transmission has none), the automatic checks
+/// (`auto_tx`: build, battery, the band plan, calibration, the relay, the callsign, CAT, the PIN, remote keys)
+/// rather than a person's PTT path. Refused quietly when it cannot go, as an automatic transmission is; the line
+/// still answers why.
+fn tx(app: &mut App, t: &mut Toks) -> Result<Done, No> {
+    use crate::screens::transmit;
+    let usage = txt!("tx, tx on or tx A|B|C: a data transmission; tx off ends it");
+    let w = t.word_t(usage)?;
+    if same(w, b"off") {
+        if !app.radio.data_keyed {
+            return Ok(Done::Said(Msg::from(b"not keyed")));
+        }
+        let slot = if app.aprs_slot(app.active()) { crate::aprs::APRS_SLOT } else { app.active() };
+        transmit::data_unkey(app, slot);
+        return Ok(Done::Said(Msg::from(b"Ended")));
+    }
+    // `tx on`, `tx A`..`tx C`: the slot a name gives, else the active one. Nothing else may follow.
+    let slot = match w.len() {
+        1 if (b'a'..=b'c').contains(&w[0].to_ascii_lowercase()) => w[0].to_ascii_lowercase() - b'a',
+        _ if same(w, b"on") => app.active(),
+        _ => return Err(t.say_t(usage)),
+    };
+    if t.next()?.is_some() {
+        return Err(t.say_t(usage));
+    }
+    // HOME-15.4: an off slot powers down; nothing keys there, whatever the key-up is.
+    if app.slot_off(slot) {
+        return Err(no!(t, "tx: slot {} is off (* turns it back on)", Bytes(&[b'A' + slot])));
+    }
+    let power = app.tuned_cfg(slot).power;
+    if !transmit::data_key(app, slot, power, b"M16") {
+        // Refused by the checks (the PIN, CAT, remote keys, the band plan, the build): say the same reason the
+        // toasts give, so the terminal's answer matches what the radio shows. `data_key` already showed the
+        // refusal as a toast; this names it in the line's answer too.
+        let r = transmit::refusal(app, slot).unwrap_or(ferrite_core::txplan::Refusal::InProgress);
+        let why = transmit::short_resident(r);
+        return Err(no!(t, "tx: {}", Arg::from(Bytes(why.as_bytes()))));
+    }
+    Ok(Done::Said(fmt(txtr!("Keyed {}").read().as_str(), &[Arg::from(Bytes(&[b'A' + slot]))])))
 }
 
 // ---- The crossband repeater (XB-20) ----
@@ -2888,7 +2940,7 @@ pub fn list_line<S: ChannelStore>(app: &App, st: &S, dev: &Device, live: &ferrit
     }
 }
 
-static HELP: [Txt; 22] = [
+static HELP: [Txt; 23] = [
     txt!("Commands: type : then one of these, and Enter. A dump is made of the same lines."),
     txt!(""),
     txt!("  set 0 7 1 Dark         a setting, by its number in the radio's menu"),
@@ -2911,6 +2963,7 @@ static HELP: [Txt; 22] = [
     txt!("  clear channels N       delete every channel (N: how many there are)"),
     txt!("  gps                    the GPS module's last GGA sentence, its age and heights"),
     txt!("  xb   xb start  xb stop the crossband repeater: its state; start it as its # does; stop it"),
+    txt!("  tx   tx on  tx A   a data transmission, on the active slot or that one; tx off ends it"),
 ];
 /// TERM-38: the bench commands' help in a bench build, or where they are in a user build.
 #[cfg(feature = "dev-cmds")]

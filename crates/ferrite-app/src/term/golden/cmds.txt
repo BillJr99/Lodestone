@@ -35,6 +35,7 @@
   |   clear channels N       delete every channel (N: how many there are)
   |   gps                    the GPS module's last GGA sentence, its age and heights
   |   xb   xb start  xb stop the crossband repeater: its state; start it as its # does; stop it
+  |   tx   tx on  tx A   a data transmission, on the active slot or that one; tx off ends it
   | 
   | Bench commands: mem mem32 gpio bk si bt rx mic txtest fsk, gps query|nmea|standby:
   |   not in this build; a bench build (bring-up, tx-bench) has them.
@@ -63,6 +64,7 @@
   |   clear channels N       delete every channel (N: how many there are)
   |   gps                    the GPS module's last GGA sentence, its age and heights
   |   xb   xb start  xb stop the crossband repeater: its state; start it as its # does; stop it
+  |   tx   tx on  tx A   a data transmission, on the active slot or that one; tx off ends it
   | 
   | Bench commands: mem mem32 gpio bk si bt rx mic txtest fsk, gps query|nmea|standby:
   |   not in this build; a bench build (bring-up, tx-bench) has them.
@@ -91,6 +93,7 @@
   |   clear channels N       delete every channel (N: how many there are)
   |   gps                    the GPS module's last GGA sentence, its age and heights
   |   xb   xb start  xb stop the crossband repeater: its state; start it as its # does; stop it
+  |   tx   tx on  tx A   a data transmission, on the active slot or that one; tx off ends it
   | 
   | Bench commands: mem mem32 gpio bk si bt rx mic txtest fsk, gps query|nmea|standby:
   |   not in this build; a bench build (bring-up, tx-bench) has them.
