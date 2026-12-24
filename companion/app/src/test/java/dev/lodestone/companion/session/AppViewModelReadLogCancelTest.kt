@@ -10,20 +10,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.lodestone.companion.AppViewModel
 import dev.lodestone.companion.data.AppPrefs
 import dev.lodestone.companion.protocol.LogRecord
-import dev.lodestone.companion.transport.Device
-import dev.lodestone.companion.transport.LinkMode
-import dev.lodestone.companion.transport.MockTransport
 import dev.lodestone.companion.transport.RadioTransport
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -64,8 +56,7 @@ class AppViewModelReadLogCancelTest {
         override suspend fun unlockFastRate(): Boolean = false
     }
 
-    @Test
-    fun aReadTheUserLeavesDoesNotDeliverItsResult() {
+    private fun model(): AppViewModel {
         lateinit var model: AppViewModel
         activity.scenario.onActivity { owner ->
             AppPrefs(owner.application).dailyCheck = false
@@ -76,23 +67,47 @@ class AppViewModelReadLogCancelTest {
             }
             model = ViewModelProvider(owner, factory)[AppViewModel::class.java]
         }
-        val transport = QuietLogTransport()
-        val scope = CoroutineScope(UnconfinedTestDispatcher())
-        val session = RadioSession(transport, scope, requestTimeoutMs = 1_000, keepaliveMs = 1_000_000)
+        return model
+    }
+
+    private fun install(model: AppViewModel, transport: QuietLogTransport): RadioSession {
+        val session = RadioSession(transport, model.viewModelScope, requestTimeoutMs = 1_000, keepaliveMs = 1_000_000)
         val field = AppViewModel::class.java.getDeclaredField("session").apply { isAccessible = true }
         (field.get(model) as MutableStateFlow<RadioSession?>).value = session
-        scope.launch { session.connect(Device("00:00:00:00:00:01", "mock", -58).id, LinkMode.Link) }
-        shadowOf(Looper.getMainLooper()).idle()
+        return session
+    }
+
+    @Test
+    fun aReadTheUserLeavesDoesNotDeliverItsResult() {
+        val model = model()
+        val transport = QuietLogTransport()
+        // Connected, but no handshake: the log read can go out and then wait. Session.connect would
+        // hold the request lock on HELLO, so the log read would never be sent.
+        runBlocking { transport.connect("00:00:00:00:00:01") }
+        install(model, transport)
 
         val delivered = ArrayList<Result<List<LogRecord>>>()
-        val job = scope.launch(Dispatchers.Main) {
-            model.actions.readLog { delivered.add(it) }
+        model.actions.readLog { delivered.add(it) }
+        val deadline = System.currentTimeMillis() + 500
+        while (transport.logRead == 0 && System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
         }
-        shadowOf(Looper.getMainLooper()).idle()
         assertTrue("the read was made", transport.logRead > 0)
 
-        job.cancel()
+        // Leaving clears the view model scope, which is the coroutine the read runs on.
+        model.viewModelScope.coroutineContext[Job]!!.cancel()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals("a cancelled read must not deliver", 0, delivered.size)
+    }
+
+    @Test
+    fun aFailedReadDeliversTheRadiosMessage() {
+        val model = model()
+        install(model, QuietLogTransport())
+        val delivered = ArrayList<Result<List<LogRecord>>>()
+        model.actions.readLog { delivered.add(it) }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, delivered.size)
+        assertEquals("Link mode is not connected.", delivered[0].exceptionOrNull()?.message)
     }
 }
