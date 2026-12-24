@@ -101,6 +101,18 @@ Verifies B31. It does not key the transmitter and sends no transmit path: it onl
 
 Pass: the radio's `MENU 0 2 5` matches what the phone saved, and a value changed on the radio is not reverted by a phone save.
 
+## A muted or off broadcast slot cannot be heard, and off powers the receiver down
+
+Verifies BCR-6.1 (upstream `ebb3d1bd` #679 and `a580dc9f` HF-19). Receive only: it does not key the transmitter. Before this change the SI4732 powered up unmuted and stayed unmuted while its slot was muted from the start, so a broadcast slot muted from the start kept playing and leaked whenever another slot opened the shared speaker, and an off slot left the chip running.
+
+1. Switch the radio off and on. Tune slot A to a broadcast station in the band (87.5-108 MHz), so the broadcast plays and its card shows the station, and tune slot B to a strong FM channel.
+2. Press \* once on slot A (HOME-15: muted). The station stops. With slot B active, open the speaker with a signal on B (or press keys with key beeps on): only B is heard, never A's station underneath it.
+3. Press \* again within a second (HOME-15.1: \* \* turns the slot off). Slot A's card shows off. On the cable terminal run `ui radio` and read the receive lines: no FM broadcast receiver is on, where the release before this one left the SI4732 running for the off slot.
+4. Press \* a third time to put slot A on. The broadcast plays again from the same station.
+5. With slot B active, tune it to an HF frequency in the 10 m band and enter HF mode in AM there: the signal is audible at once, with no key and no dead air while the chip starts.
+
+Pass: every step as written. A muted broadcast slot heard under another slot's audio, an off slot still showing an FM receiver in `ui radio`, a broadcast that does not come back with \*, or silent HF AM is a fail; note the step and save the `ui radio` output.
+
 ## Cable recovery checks
 
 Use [the stock recovery guide](BACKUP.md) and a spare radio. The following checks stay manual.
