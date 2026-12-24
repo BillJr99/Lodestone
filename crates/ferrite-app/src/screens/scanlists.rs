@@ -222,12 +222,18 @@ impl View for ScanLists {
                 app.rows_end(lcd, rows, ROWS2, ROW2_H);
                 app.list_cue(lcd, self.cur, n, ROWS2, ROW2_H, rows, &ALL);
                 if n == 0 {
-                    app.empty(lcd, crate::text::load(txt!("No range presets")).as_bytes(), crate::text::load(txt!("# makes one")).as_bytes());
+                    {
+                        let (pack_a, pack_b) = crate::App::two_lines(txt!("No range presets"), txt!("# makes one"));
+                        app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+                    }
                 }
             }
             Page::Edit(row) => {
                 let Some(p) = data.preset(self.cur.sel as u8) else {
-                    return app.empty(lcd, crate::text::load(txt!("No such preset")).as_bytes(), crate::text::load(txt!("MENU 0 1 4 lists them")).as_bytes());
+                    {
+                        let (pack_a, pack_b) = crate::App::two_lines(txt!("No such preset"), txt!("MENU 0 1 4 lists them"));
+                        return app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+                    }
                 };
                 let mut r = Buf::<24>::new();
                 range_text(&p, &mut r);
@@ -296,7 +302,10 @@ impl View for ScanLists {
                 app.rows_end(lcd, rows, ROWS2, ROW2_H);
                 app.list_cue(lcd, self.cur, n, ROWS2, ROW2_H, rows, &ALL);
                 if n == 0 {
-                    app.empty(lcd, crate::text::load(txt!("Nothing skipped")).as_bytes(), crate::text::load(txt!("* on a hit skips it this scan")).as_bytes());
+                    {
+                        let (pack_a, pack_b) = crate::App::two_lines(txt!("Nothing skipped"), txt!("* on a hit skips it this scan"));
+                        app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+                    }
                 }
             }
         }

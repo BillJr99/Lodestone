@@ -171,13 +171,19 @@ impl View for Car {
         radius_text(self.radius, &mut r);
         app.list_head(lcd, crate::text::load(txt!("Nearest")).as_bytes(), r.as_bytes());
         let Some(f) = fix else {
-            app.empty(lcd, crate::text::load(txt!("No GPS fix here")).as_bytes(), crate::text::load(txt!("The radar needs a position of its own")).as_bytes());
+            {
+                let (pack_a, pack_b) = crate::App::two_lines(txt!("No GPS fix here"), txt!("The radar needs a position of its own"));
+                app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+            }
             return;
         };
         let radius = radius_m(self.radius);
         let s = scan(data, f.pos, radius);
         if s.positioned == 0 {
-            app.empty(lcd, crate::text::load(txt!("No positioned stations")).as_bytes(), crate::text::load(txt!("Stations plot once one sends a position")).as_bytes());
+            {
+                let (pack_a, pack_b) = crate::App::two_lines(txt!("No positioned stations"), txt!("Stations plot once one sends a position"));
+                app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+            }
             return;
         }
         let Some(near) = s.nearest else { return };

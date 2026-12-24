@@ -612,7 +612,10 @@ impl View for Msgs {
             app.rows_end(lcd, rows, ROWS2, ROW2_H);
             app.list_cue(lcd, self.cur, n16, ROWS2, ROW2_H, rows, &ALL);
             if n16 == 0 {
-                app.empty(lcd, crate::text::load(txt!("No messages")).as_bytes(), crate::text::load(txt!("# writes one")).as_bytes());
+                {
+                    let (pack_a, pack_b) = crate::App::two_lines(txt!("No messages"), txt!("# writes one"));
+                    app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+                }
             }
             return;
         }
@@ -705,7 +708,10 @@ impl View for Msgs {
         app.rows_end(lcd, rows, ROWS2, ROW2_H);
         app.list_cue(lcd, self.cur, n16, ROWS2, ROW2_H, rows, &ALL);
         if n16 == 0 {
-            app.empty(lcd, crate::text::load(txt!("No messages")).as_bytes(), crate::text::load(txt!("# writes one")).as_bytes());
+            {
+                let (pack_a, pack_b) = crate::App::two_lines(txt!("No messages"), txt!("# writes one"));
+                app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+            }
         }
     }
 

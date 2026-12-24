@@ -446,7 +446,10 @@ impl View for Browse {
                 _ => (txt!("No channels here"), txt!("Hold 9 on a VFO to save one")),
             };
             if app.dirty(R_NOTE, Mix::new().h(&a.0).h(&b.0).get()) {
-                App::empty_now(lcd, crate::text::load(a).as_bytes(), crate::text::load(b).as_bytes());
+                {
+                    let (pack_a, pack_b) = crate::App::two_lines(a, b);
+                    App::empty_now(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+                }
             }
         }
         if app.drawn.hash[R_HELP] != 0 {

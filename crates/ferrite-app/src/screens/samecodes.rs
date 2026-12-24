@@ -101,7 +101,10 @@ impl View for SameCodes {
         app.page(lcd, app.set.wx_region());
         if !app.set.wx_region() {
             app.list_head(lcd, crate::text::load(txt!("Location codes")).as_bytes(), b"");
-            app.empty(lcd, crate::text::load(txt!("US and Canada only")).as_bytes(), crate::text::load(txt!("SAME alerts aren't sent here")).as_bytes());
+            {
+                let (pack_a, pack_b) = crate::App::two_lines(txt!("US and Canada only"), txt!("SAME alerts aren't sent here"));
+                app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+            }
             return;
         }
         let used = app.set.same_codes.iter().filter(|&&c| c != 0).count();

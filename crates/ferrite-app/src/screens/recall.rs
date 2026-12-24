@@ -81,7 +81,10 @@ impl View for Recall {
         app.rows_end(lcd, rows, ROWS1_FULL, ROW1_H);
         app.list_cue(lcd, self.cur, count, ROWS1_FULL, ROW1_H, rows, &ALL);
         if count == 0 {
-            app.empty(lcd, crate::text::load(txt!("Nothing yet")).as_bytes(), crate::text::load(txt!("10 s on a frequency adds it")).as_bytes());
+            {
+                let (pack_a, pack_b) = crate::App::two_lines(txt!("Nothing yet"), txt!("10 s on a frequency adds it"));
+                app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+            }
         }
     }
 

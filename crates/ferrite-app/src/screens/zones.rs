@@ -833,7 +833,10 @@ impl View for Zones {
         let more = cur.more(n, vis, rows, &k);
         app.scroll_cue(lcd, (first, vis as usize), LIST_Y + first as i32 * ZROW_H, vis as i32 * ZROW_H, more, cur.top as u32, vis as u32, n as u32);
         if rows == 0 {
-            app.empty(lcd, crate::text::load(txt!("No zones")).as_bytes(), crate::text::load(txt!("# makes one")).as_bytes());
+            {
+                let (pack_a, pack_b) = crate::App::two_lines(txt!("No zones"), txt!("# makes one"));
+                app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+            }
         } else {
             app.drawn.hash[R_NOTE] = 0;
         }

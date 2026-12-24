@@ -214,7 +214,10 @@ impl View for Contacts {
         }
         let n = data.contacts();
         if n == 0 {
-            return app.empty(lcd, crate::text::load(txt!("No contacts")).as_bytes(), crate::text::load(txt!("# adds one")).as_bytes());
+            {
+                let (pack_a, pack_b) = crate::App::two_lines(txt!("No contacts"), txt!("# adds one"));
+                return app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+            }
         }
         let mut l = Buf::<24>::new();
         let _ = uwrite!(l, "{} saved \u{b7} {} max", n, CONTACT_MAX);

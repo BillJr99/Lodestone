@@ -412,11 +412,11 @@ fn not_sent_toast_fits() {
     let mut t = T::ready();
     let refusals: Vec<crate::text::Text> = ALL.iter().chain([&Refusal::WfmRxOnly]).map(|r| crate::text::load(tx::short(*r))).collect();
     let whys: Vec<crate::text::Text> = refusals.into_iter().chain([
-        crate::text::load(txt!("emergency frequency")),
-        crate::text::load(txt!("no callsign set")),
-        crate::text::load(txt!("callsign over 6")),
-        crate::text::load(txt!("no position")),
-        crate::text::load(txt!("channel busy")),
+        crate::text::Text::from_bytes(b"emergency frequency"),
+        crate::text::Text::from_bytes(b"no callsign set"),
+        crate::text::Text::from_bytes(b"callsign over 6"),
+        crate::text::Text::from_bytes(b"no position"),
+        crate::text::Text::from_bytes(b"channel busy"),
     ]).collect();
     for why in whys {
         let why = why.as_str();

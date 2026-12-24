@@ -232,7 +232,10 @@ fn position(app: &mut App, lcd: &mut impl Panel, data: &dyn Data, fix: Option<Fi
         // in bands, with the message when the fix went: no blank page between (DISP-25)
         ferrite_ui::canvas::banded(lcd, 0, HEAD_Y + 21, 240, 298 - HEAD_Y - 21, BG, |lcd| {
             if fix.is_none() {
-                App::empty_now(lcd, crate::text::load(none.0).as_bytes(), crate::text::load(none.1).as_bytes());
+                {
+                    let (pack_a, pack_b) = crate::App::two_lines(none.0, none.1);
+                    App::empty_now(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+                }
             }
         });
         if fix.is_none() {
@@ -241,7 +244,10 @@ fn position(app: &mut App, lcd: &mut impl Panel, data: &dyn Data, fix: Option<Fi
     }
     let Some(f) = fix else {
         if app.dirty(R_NOTE, key) {
-            App::empty_now(lcd, crate::text::load(none.0).as_bytes(), crate::text::load(none.1).as_bytes());
+            {
+                let (pack_a, pack_b) = crate::App::two_lines(none.0, none.1);
+                App::empty_now(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+            }
         }
         return;
     };
@@ -515,7 +521,10 @@ fn waypoints(app: &mut App, lcd: &mut impl Panel, data: &dyn Data, fix: Option<F
     app.rows_end(lcd, rows, ROWS2, ROW2_H);
     app.list_cue(lcd, cur, n, ROWS2, ROW2_H, rows, &ALL);
     if n == 0 {
-        app.empty(lcd, crate::text::load(txt!("No waypoints")).as_bytes(), crate::text::load(txt!("# marks one here")).as_bytes());
+        {
+            let (pack_a, pack_b) = crate::App::two_lines(txt!("No waypoints"), txt!("# marks one here"));
+            app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+        }
     }
 }
 
@@ -546,7 +555,10 @@ fn dial(lcd: &mut impl Panel, cx: i32, cy: i32, r: i32, course: Option<u16>, bea
 /// C15: one waypoint: the dial, its distance big, the bearing and, while moving, the time to get there.
 fn go(app: &mut App, lcd: &mut impl Panel, data: &dyn Data, fix: Option<Fix>, i: u16) {
     let Some(wp) = data.waypoint(i) else {
-        return app.empty(lcd, crate::text::load(txt!("No such waypoint")).as_bytes(), crate::text::load(txt!("MENU 0 6 7 lists them")).as_bytes());
+        {
+            let (pack_a, pack_b) = crate::App::two_lines(txt!("No such waypoint"), txt!("MENU 0 6 7 lists them"));
+            return app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+        }
     };
     let units = app.set.units;
     let where_ = fix.map(|f| dist_bearing(f.pos, wp.pos));

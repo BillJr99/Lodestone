@@ -198,7 +198,10 @@ impl Aprs {
                     last_message(&mut s, data, cx.dev.clock_min);
                     station(app, lcd, &s, data, cx.dev)
                 }
-                None => app.empty(lcd, crate::text::load(txt!("No such station")).as_bytes(), crate::text::load(txt!("The heard list changed")).as_bytes()),
+                None => {
+                    let (pack_a, pack_b) = crate::App::two_lines(txt!("No such station"), txt!("The heard list changed"));
+                    app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes())
+                },
             }
             return;
         }
@@ -255,7 +258,10 @@ impl Aprs {
         app.rows_end(lcd, rows, ROWS2, ROW2_H);
         app.list_cue(lcd, self.cur, n, ROWS2, ROW2_H, rows, &ALL);
         if n == 0 {
-            app.empty(lcd, crate::text::load(txt!("No stations heard yet")).as_bytes(), crate::text::load(txt!("APRS listens on the APRS frequency")).as_bytes());
+            {
+                let (pack_a, pack_b) = crate::App::two_lines(txt!("No stations heard yet"), txt!("APRS listens on the APRS frequency"));
+                app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+            }
         }
     }
 }
@@ -329,7 +335,10 @@ impl View for Sent {
         app.rows_end(lcd, rows, ROWS2, ROW2_H);
         app.list_cue(lcd, self.cur, n, ROWS2, ROW2_H, rows, &ALL);
         if n == 0 {
-            app.empty(lcd, crate::text::load(txt!("No beacons sent since power-on")).as_bytes(), crate::text::load(txt!("Beacons show here as they go")).as_bytes());
+            {
+                let (pack_a, pack_b) = crate::App::two_lines(txt!("No beacons sent since power-on"), txt!("Beacons show here as they go"));
+                app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+            }
         }
     }
 
@@ -465,7 +474,10 @@ impl View for Traffic {
         app.rows_end(lcd, rows, ROWS2C, ROW2C_H);
         app.list_cue(lcd, self.cur, n, ROWS2C, ROW2C_H, rows, &ALL);
         if n == 0 {
-            app.empty(lcd, crate::text::load(txt!("Nothing heard yet")).as_bytes(), crate::text::load(txt!("Every packet shows here, RAM only")).as_bytes());
+            {
+                let (pack_a, pack_b) = crate::App::two_lines(txt!("Nothing heard yet"), txt!("Every packet shows here, RAM only"));
+                app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+            }
         }
     }
 
@@ -543,7 +555,10 @@ impl View for Ariss {
         if !app.gate((self, data.version(), cx.dev.clock_min, app.now / 1000, blocked)) {
             return;
         }
-        app.list_head(lcd, crate::text::load(txt!("ARISS")).as_bytes(), crate::text::load(txt!("145.825 MHz, ARISS")).as_bytes());
+        {
+            let (pack_a, pack_b) = crate::App::two_lines(txt!("ARISS"), txt!("145.825 MHz, ARISS"));
+            app.list_head(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+        }
         let (head, sub) = if self.confirm {
             (txt!("Send one position?"), Some(txt!("OK sends once, path ARISS")))
         } else if self.listening && app.aprs_holder() == Some(crate::aprs::Holder::Ariss) {

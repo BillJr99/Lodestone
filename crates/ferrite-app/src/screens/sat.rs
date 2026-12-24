@@ -231,7 +231,10 @@ impl View for SatScr {
             let name = [txt!("Low"), txt!("Mid"), txt!("High")][pr.power as usize];
             let body = if self.page & TX != 0 { txt!("from the next key-up") } else { name };
             let head = if self.page & TX != 0 { [txt!("Uplink power: Low"), txt!("Uplink power: Mid"), txt!("Uplink power: High")][pr.power as usize] } else { txt!("Uplink power") };
-            app.show_popup(crate::text::load(head).as_bytes(), crate::text::load(body).as_bytes());
+            {
+                let (pack_a, pack_b) = crate::App::two_lines(head, body);
+                app.show_popup(pack_a.as_bytes(), pack_b.as_bytes());
+            }
             return;
         }
         if !matches!(e.press, Press::Short | Press::Repeat) {
@@ -628,7 +631,10 @@ fn plot(app: &mut App, lcd: &mut impl Panel, p: &Pass, now: u32, g: (i32, i32, i
 fn pass_page(app: &mut App, lcd: &mut impl Panel, s: SatScr, live: &LiveAll) {
     let Some((p, sat, t, pr)) = app.sat_cur() else {
         if app.dirty(15, 1) {
-            app.empty(lcd, crate::text::load(txt!("No pass open")).as_bytes(), crate::text::load(txt!("Sync from the phone")).as_bytes());
+            {
+                let (pack_a, pack_b) = crate::App::two_lines(txt!("No pass open"), txt!("Sync from the phone"));
+                app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+            }
         }
         return;
     };
