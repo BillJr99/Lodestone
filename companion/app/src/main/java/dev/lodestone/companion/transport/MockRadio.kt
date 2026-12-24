@@ -374,6 +374,7 @@ class MockRadio(
                     val end = minOf(first.toLong() + count.toLong(), ChannelRecord.MAX_CHANNELS.toLong()).toInt()
                     val recs = Writer()
                     var i = first
+                    var lastHeld = -1
                     while (i < end) {
                         val c = channelStore[i]
                         if (c != null) {
@@ -383,10 +384,14 @@ class MockRadio(
                                 .u8(CHANNEL_MODE).u8(0).u16(0).u16(0).u32(0).u8(1).u8(11).u8(4).u8(0).u8(0).u8(0).u8(0).toBytes()
                             if (2 + recs.toBytes().size + 3 + rec.size > LinkCodec.MAX_PAYLOAD) break
                             recs.u16(i).u8(rec.size).bytes(rec)
+                            lastHeld = i
                         }
                         i++
                     }
-                    val next = if (i > first) i else first + 1
+                    // The radio answers the next index to ask from as one past the last held record in the
+                    // window, not one past the last record packed into this frame: a reader walks the whole
+                    // store even when a gap follows the last channel.
+                    val next = if (lastHeld >= first) lastHeld + 1 else first + 1
                     listOf(answer(f, Status.Ok, Writer().u16(next).bytes(recs.toBytes()).toBytes()))
                 }
             }

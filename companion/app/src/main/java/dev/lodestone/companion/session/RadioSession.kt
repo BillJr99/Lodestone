@@ -298,9 +298,13 @@ class RadioSession(
         while (from < ChannelRecord.MAX_CHANNELS) {
             val (next, page) = Channel.parseMany(ask(Msg.READ_MANY, Requests.readMany(Channel.WHAT, from, 64)).requireOk().data)
             all += page
-            if (page.isEmpty() || next <= from) break
+            // An empty page is not the end of the store: the radio answers the
+            // next index past the last record it holds in the window, so a gap
+            // after the last channel would otherwise stop the walk there.
+            if (next <= from) break
             from = next
-            if (++pages > ChannelRecord.MAX_CHANNELS) break
+            pages++
+            if (pages > ChannelRecord.MAX_CHANNELS) break
         }
         _channels.value = all.distinctBy { it.number }
     }
