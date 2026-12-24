@@ -501,6 +501,7 @@ fn other_row_names_what_holds_c() {
 fn ariss_position_frame_refused_without_ariss_pack_down() {
     let mut keyed = T::ready();
     keyed.app.set.aprs_mode = true;
+    keyed.app.screen = Screen::Ariss(crate::screens::aprs::Ariss { listening: true, ..Default::default() });
     keyed.app.set.set_callsign(b"VE3XYZ-7");
     assert!(tx::data_key(&mut keyed.app, crate::aprs::APRS_SLOT, 0, b"ARISS position"), "control: keys with the pack");
     assert!(keyed.cmds().iter().any(|c| matches!(c, RadioCmd::TransmitData { on: true, .. })));
@@ -512,6 +513,14 @@ fn ariss_position_frame_refused_without_ariss_pack_down() {
     assert!(!t.app.ariss_active());
     assert!(!tx::data_key(&mut t.app, crate::aprs::APRS_SLOT, 0, b"ARISS position"), "ARISS off: refused");
     assert!(t.cmds().is_empty());
+}
+
+/// M1: the resident refusal twin says the same words as the pack text when the pack reads.
+#[test]
+fn short_resident_matches_short_with_the_pack() {
+    for why in ALL.iter().chain([&Refusal::WfmRxOnly]) {
+        assert_eq!(tx::short_resident(*why).as_bytes(), crate::text::load(tx::short(*why)).as_bytes(), "{why:?}");
+    }
 }
 
 /// H1: a long callsign still keys SSTV when the pack is unreadable.
@@ -536,8 +545,9 @@ fn safety_toasts_keep_head_and_body_without_the_pack() {
         let x = t.app.toast.as_ref().expect("a toast");
         (String::from_utf8_lossy(x.head.as_bytes()).into_owned(), String::from_utf8_lossy(x.body.as_bytes()).into_owned())
     };
-    for why in ALL {
-        tx::not_sent(&mut t.app, b"Beacon", crate::text::load(tx::short(why)).as_bytes());
+    for why in ALL.iter().chain([&Refusal::WfmRxOnly]) {
+        let body = tx::short_resident(*why);
+        tx::not_sent(&mut t.app, b"Beacon", body.as_bytes());
         let (h, b) = head_body(&mut t);
         assert!(!h.is_empty(), "{why:?}: head");
         assert!(!b.is_empty(), "{why:?}: body");
