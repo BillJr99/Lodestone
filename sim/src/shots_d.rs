@@ -225,7 +225,7 @@ pub fn run(scale: u32) {
     // A weather alert as in the Alert mock-up.
     let mut a = AlertInfo::NONE;
     a.event.set(b"Severe thunderstorm warning");
-    a.areas.set("Ottawa \u{b7} Gatineau".as_bytes());
+    a.areas.set("Open water".as_bytes());
     a.from.set(b"Env. Canada");
     (a.issued, a.until, a.slot, a.freq) = (14 * 60 + 28, 15 * 60 + 15, 2, 16_255_000);
     s.app.raise_alert(&a);

@@ -9,6 +9,7 @@ their size (they are not this branch's cost).
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 SHOTS = "docs/lodestone/screenshots"
 DOCS = ("README.md", "docs/lodestone/SCREENSHOTS.md")
@@ -26,8 +27,9 @@ def added_or_changed(root: Path) -> set[Path]:
              "origin/master", "--", SHOTS],
             capture_output=True, text=True, check=True,
         ).stdout
-    except (OSError, subprocess.CalledProcessError):
-        return set()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        print(f"{SHOTS}: git diff against origin/master failed: {exc}", file=sys.stderr)
+        raise SystemExit(1)
     return {Path(line.strip()) for line in out.splitlines() if line.strip().lower().endswith(".png")}
 
 

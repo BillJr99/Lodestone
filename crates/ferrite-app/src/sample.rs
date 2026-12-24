@@ -1,6 +1,6 @@
 //! A radio's worth of sample records: channels in zones (some with positions), an event log, APRS stations
 //! and messages, a GPS fix with satellites, waypoints, range presets and HF recent, all
-//! around Ottawa. The simulator and the host tests read them through the same traits the firmware's stores
+//! around an invented open-water spot. The simulator and the host tests read them through the same traits the firmware's stores
 //! implement ([`ChannelStore`], [`Data`]); requests ([`Op`]) change them, so deleting, skipping or marking
 //! shows on screen. Host memory only: nothing here is linked into the firmware (it doesn't use it).
 
@@ -46,7 +46,7 @@ const CHANNELS: [Channel; 21] = [
     channel(14, 1, mhz(444) + 20_000, "Downtown DCS", cfg(DCS_FLAG | 0o023, 500_000)),
     channel(30, 3, mhz(121) + 50_000, "Guard", AIR),
     channel(31, 3, mhz(119) + 10_000, "Tower", AIR),
-    channel(16, 1, mhz(147) + 15_000, "Camp Fortune", cfg(1000, 60_000)),
+    channel(16, 1, mhz(147) + 15_000, "North shore", cfg(1000, 60_000)),
     channel(17, 1, mhz(145) + 29_000, "Far east", cfg(1109, -60_000)),
     channel(32, 3, mhz(132) + 95_000, "ATIS", AIR),
     channel(40, 4, mhz(156) + 80_000, "Marine 16", WIDE),
@@ -63,15 +63,15 @@ const CHANNELS: [Channel; 21] = [
 
 /// Channels with a position (CHAN-2), by number.
 const CHAN_POS: [(u16, Pos); 5] = [
-    (9, Pos { lat: 455_454_922, lon: -757_283_492 }),
-    (11, Pos { lat: 454_075_605, lon: -756_628_014 }),
-    (14, Pos { lat: 454_178_090, lon: -757_116_483 }),
-    (16, Pos { lat: 451_800_612, lon: -758_958_003 }),
-    (17, Pos { lat: 453_838_771, lon: -750_845_200 }),
+    (9, Pos { lat: 380_100_000, lon: -1_230_100_000 }),
+    (11, Pos { lat: 379_900_000, lon: -1_229_900_000 }),
+    (14, Pos { lat: 380_050_000, lon: -1_230_050_000 }),
+    (16, Pos { lat: 379_950_000, lon: -1_230_200_000 }),
+    (17, Pos { lat: 380_150_000, lon: -1_229_800_000 }),
 ];
 
-/// Where the sample radio is: Parliament Hill, Ottawa.
-pub const HERE: Pos = Pos { lat: 454_215_000, lon: -756_972_000 };
+/// Where the sample radio is: open water, far from any city or named place.
+pub const HERE: Pos = Pos { lat: 380_000_000, lon: -1_230_000_000 };
 
 const fn at(lat: i32, lon: i32) -> Option<Pos> {
     Some(Pos { lat, lon })
@@ -86,68 +86,68 @@ type TrafficRow = (u32, crate::aprs_traffic::Kind, &'static str, &'static str, &
 const TRAFFIC: [TrafficRow; 15] = {
     use crate::aprs_traffic::Kind::*;
     [
-        (6000, Position, "VA3TCJ", "", "", 1),
-        (4800, Message, "VA3RTX", "VA7FER-9", "Net at 8 tonight?", 1),
-        (4500, Position, "VE3TOS-5", "", "", 1),
-        (3600, Position, "VA3MAR", "", "", 2),
-        (3120, Status, "VE3XK-9", "", "", 1),
-        (2040, Position, "VE3JLH", "", "", 1),
-        (1500, Object, "VE3RSB-1", "", "CLUBNET", 1),
-        (1260, ThirdParty, "VE2GPA-10", "VE3ABC-9", "", 1),
-        (900, Message, "VA3ZZB-7", "VE3JLH", "QSY 446.100", 1),
-        (720, Position, "VA3ZZB-7", "", "", 1),
-        (540, Weather, "VE3OBW", "", "", 3),
-        (300, Telemetry, "VE3RSB-1", "", "", 1),
-        (260, Ack, "VE3KPW-9", "VA7FER-9", "12", 1),
-        (240, Position, "VA3RTX", "", "", 1),
-        (120, Message, "VE3KPW-9", "VA7FER-9", "On my way", 1),
+        (6000, Position, "N0CALL-10", "", "", 1),
+        (4800, Message, "N0CALL-1", "VA7FER-9", "Net at 8 tonight?", 1),
+        (4500, Position, "N0CALL-9", "", "", 1),
+        (3600, Position, "N0CALL-8", "", "", 2),
+        (3120, Status, "N0CALL-7", "", "", 1),
+        (2040, Position, "N0CALL-6", "", "", 1),
+        (1500, Object, "N0CALL-2", "", "CLUBNET", 1),
+        (1260, ThirdParty, "N0CALL-5", "N0CALL-13", "", 1),
+        (900, Message, "N0CALL-4", "N0CALL-6", "QSY 446.100", 1),
+        (720, Position, "N0CALL-4", "", "", 1),
+        (540, Weather, "N0CALL-3", "", "", 3),
+        (300, Telemetry, "N0CALL-2", "", "", 1),
+        (260, Ack, "N0CALL-11", "VA7FER-9", "12", 1),
+        (240, Position, "N0CALL-1", "", "", 1),
+        (120, Message, "N0CALL-11", "VA7FER-9", "On my way", 1),
     ]
 };
 
 const STATIONS: [StationRow; 11] = [
-    ("VE3KPW-9", Sym::Car, at(454_467_741, -756_572_082), 120, "", Some((92, 54)), Some(87), 6, "Mobile, on 146.520"),
-    ("VA3RTX", Sym::Home, at(454_633_076, -758_249_370), 240, "VE3RSB-1*", None, Some(102), 14, "Ron, Kanata. QRV 2 m/70 cm"),
-    ("VE3RSB-1", Sym::Digi, at(456_158_696, -755_964_076), 300, "", None, Some(212), 31, "Fill-in digi, Gatineau"),
-    ("VE3OBW", Sym::Wx, at(452_778_355, -757_716_987), 540, "VE3RSB-1*", None, Some(95), 9, "270/007g012t072r004h65b10123 Ottawa WX"),
-    ("VA3ZZB-7", Sym::Ht, at(454_243_110, -756_744_871), 720, "", Some((10, 4)), Some(71), 3, "On foot"),
-    ("VE2GPA-10", Sym::IGate, at(455_383_826, -752_396_720), 1260, "WIDE2*", None, None, 22, "RX-only iGate"),
-    ("VE3JLH", Sym::Home, at(454_662_798, -756_436_661), 2040, "", None, Some(78), 5, ""),
-    ("VE3XK-9", Sym::Car, None, 3120, "", None, None, 1, "Status only"),
-    ("VA3MAR", Sym::Boat, at(453_671_612, -756_049_365), 3600, "VE3RSB-1*,WIDE2-1", Some((245, 13)), Some(58), 4, "Rideau canal"),
-    ("VE3TOS-5", Sym::Truck, at(452_277_209, -764_557_333), 4500, "VE3RSB-1,WIDE2*", Some((70, 96)), Some(120), 2, "Hwy 417 east"),
-    ("VA3TCJ", Sym::Home, at(453_969_925, -756_844_914), 6000, "", None, None, 8, "Tim, Glebe"),
+    ("N0CALL-11", Sym::Car, at(380_050_000, -1_230_020_000), 120, "", Some((92, 54)), Some(87), 6, "Mobile, on 146.520"),
+    ("N0CALL-1", Sym::Home, at(380_100_000, -1_229_950_000), 240, "N0CALL-2*", None, Some(102), 14, "North of the fix, QRV 2 m/70 cm"),
+    ("N0CALL-2", Sym::Digi, at(380_200_000, -1_229_900_000), 300, "", None, Some(212), 31, "South of the fix"),
+    ("N0CALL-3", Sym::Wx, at(379_900_000, -1_230_050_000), 540, "N0CALL-2*", None, Some(95), 9, "270/007g012t072r004h65b10123 Open water WX"),
+    ("N0CALL-4", Sym::Ht, at(380_020_000, -1_230_010_000), 720, "", Some((10, 4)), Some(71), 3, "On foot"),
+    ("N0CALL-5", Sym::IGate, at(380_150_000, -1_229_850_000), 1260, "WIDE2*", None, None, 22, "RX-only iGate"),
+    ("N0CALL-6", Sym::Home, at(380_080_000, -1_229_980_000), 2040, "", None, Some(78), 5, ""),
+    ("N0CALL-7", Sym::Car, None, 3120, "", None, None, 1, "Status only"),
+    ("N0CALL-8", Sym::Boat, at(379_950_000, -1_229_950_000), 3600, "N0CALL-2*,WIDE2-1", Some((245, 13)), Some(58), 4, "Channel marker"),
+    ("N0CALL-9", Sym::Truck, at(379_850_000, -1_230_150_000), 4500, "N0CALL-2,WIDE2*", Some((70, 96)), Some(120), 2, "Eastbound"),
+    ("N0CALL-10", Sym::Home, at(380_030_000, -1_230_030_000), 6000, "", None, None, 8, "West of the fix"),
 ];
 
 // source, age s, frequency, slot, unread, id, x, y, position, name, text
 type EventRow = (Src, u32, Freq10, u8, bool, u32, u16, u16, Option<Pos>, &'static str, &'static str);
 const EVENTS: [EventRow; 6] = [
-    (Src::Aprs, 120, mhz(144) + 39_000, 2, true, 0, 0, 0, None, "VE3KPW-9", "On my way"),
-    (Src::Pocsag, 380, mhz(439) + 98_750, 2, true, 1_234_567, 1200, 3, None, "", "STN 4 RESPOND MVC HWY 417 EB AT KM 120"),
-    (Src::Same, 840, mhz(162) + 55_000, 2, true, 0, 0, 0, None, "", "ZCZC-WXR-SVR-035001-035003+0045-2761410-KOTT/NWS-"),
+    (Src::Aprs, 120, mhz(144) + 39_000, 2, true, 0, 0, 0, None, "N0CALL-11", "On my way"),
+    (Src::Pocsag, 380, mhz(439) + 98_750, 2, true, 1_234_567, 1200, 3, None, "", "STN 4 RESPOND MVC AT KM 120"),
+    (Src::Same, 840, mhz(162) + 55_000, 2, true, 0, 0, 0, None, "", "ZCZC-WXR-SVR-035001-035003+0045-2761410-SIM1/NWS-"),
     (Src::Pocsag, 2820, mhz(439) + 98_750, 2, false, 1_234_571, 1200, 0, None, "", "MEETING MOVED TO 1930"),
-    (Src::Aprs, 4800, mhz(144) + 39_000, 2, false, 0, 0, 0, None, "VA3RTX", "Net at 8 tonight?"),
+    (Src::Aprs, 4800, mhz(144) + 39_000, 2, false, 0, 0, 0, None, "N0CALL-1", "Net at 8 tonight?"),
     (Src::Pocsag, 9000, mhz(439) + 98_750, 2, false, 1_234_570, 512, 0, None, "", "TEST PAGE 0900"),
 ];
 
 // inbound, peer, text, age s, state
 type MsgRow = (bool, &'static str, &'static str, u32, MsgState);
 const MESSAGES: [MsgRow; 5] = [
-    (true, "VE3KPW-9", "On my way", 120, MsgState::Unread),
-    (false, "VE3KPW-9", "Where are you?", 260, MsgState::Acked),
-    (false, "VA3RTX", "Yes, 146.940 at 20:00", 4200, MsgState::Retrying(2)),
-    (true, "VA3RTX", "Net at 8 tonight?", 4800, MsgState::Read),
-    (false, "VE3JLH", "73, thanks for the QSO", 10_800, MsgState::Failed),
+    (true, "N0CALL-11", "On my way", 120, MsgState::Unread),
+    (false, "N0CALL-11", "Where are you?", 260, MsgState::Acked),
+    (false, "N0CALL-1", "Yes, 146.940 at 20:00", 4200, MsgState::Retrying(2)),
+    (true, "N0CALL-1", "Net at 8 tonight?", 4800, MsgState::Read),
+    (false, "N0CALL-6", "73, thanks for the QSO", 10_800, MsgState::Failed),
 ];
 
 /// The sample contacts, in callsign order.
-const CONTACTS: [(&str, &str); 4] = [("VA3RTX", "Ron"), ("VA3ZZB-7", "Club net"), ("VE2GPA", "Gilles"), ("VE3KPW-9", "Mike")];
+const CONTACTS: [(&str, &str); 4] = [("N0CALL-1", "Ron"), ("N0CALL-4", "Club net"), ("N0CALL-11", "Mike"), ("N0CALL-17", "Gilles")];
 
 const WAYPOINTS: [(&str, Pos, WpSrc); 5] = [
-    ("Home", Pos { lat: 454_164_295, lon: -756_998_294 }, WpSrc::Marked),
-    ("Club shack", Pos { lat: 454_089_577, lon: -756_588_789 }, WpSrc::Link),
-    ("Trailhead P2", Pos { lat: 455_076_150, lon: -758_001_499 }, WpSrc::Marked),
-    ("VE3RSB-1", Pos { lat: 456_158_696, lon: -755_964_076 }, WpSrc::Aprs),
-    ("Pink Lake", Pos { lat: 455_015_396, lon: -758_947_145 }, WpSrc::Marked),
+    ("Home", Pos { lat: 380_010_000, lon: -1_230_010_000 }, WpSrc::Marked),
+    ("Club shack", Pos { lat: 379_990_000, lon: -1_229_990_000 }, WpSrc::Link),
+    ("Trailhead P2", Pos { lat: 380_040_000, lon: -1_230_040_000 }, WpSrc::Marked),
+    ("N0CALL-2", Pos { lat: 380_200_000, lon: -1_229_900_000 }, WpSrc::Aprs),
+    ("Marker 1", Pos { lat: 380_060_000, lon: -1_229_960_000 }, WpSrc::Marked),
 ];
 
 // prn, snr, used, BeiDou
@@ -358,7 +358,7 @@ impl Sample {
         self.bump();
     }
 
-    /// The sample's fix (Parliament Hill), as it starts.
+    /// The sample's fix (the invented open-water spot), as it starts.
     pub fn sample_fix() -> Option<Fix> {
         Sample::new().fix.get()
     }

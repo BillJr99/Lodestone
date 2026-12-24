@@ -87,15 +87,15 @@ const HF_STATIONS: [Freq10; 9] = [19_800, 90_900, 108_900, 502_500, 607_000, 733
 pub type Station = (u16, &'static str, [&'static str; 2], u8, u8, bool, u8);
 
 pub const STATIONS: [Station; 6] = [
-    (8_890, "CBC R2", ["Tempo with Julie Nesrallah", "Tempo with Julie Nesrallah"], 38, 16, true, 15),
-    (9_150, "CBC R1", ["Ottawa Morning: traffic and weather on the hour", "Ottawa Morning: traffic and weather on the hour"], 41, 18, true, 2),
-    (9_810, "JAZZ FM", ["Now playing: Take Five, Dave Brubeck Quartet", "Up next: So What, Miles Davis"], 36, 15, true, 14),
-    (9_910, "CHEZ 99", ["", ""], 31, 11, false, 6),
+    (8_890, "SIM R2", ["Afternoon with Sam Lee", "Afternoon with Sam Lee"], 38, 16, true, 15),
+    (9_150, "SIM R1", ["Morning: open water weather on the hour", "Morning: open water weather on the hour"], 41, 18, true, 2),
+    (9_810, "BAY JAZZ", ["Now playing: Harbor Lights, Alex Rivers Quartet", "Up next: Open Water, Sam Lee Trio"], 36, 15, true, 14),
+    (9_910, "OPEN 99", ["", ""], 31, 11, false, 6),
     (10_050, "RDS TEST", [
-        "Now playing: Harvest Moon by Neil Young, live at Massey Hall 71",
-        "Up next: the 9 o'clock news, then Ottawa traffic and weather now",
+        "Now playing: Night Tide by Alex Rivers, live at the Harbour 71",
+        "Up next: the 9 o'clock news, then open water weather now",
     ], 48, 24, true, 0),
-    (10_650, "KISS", ["The Morning Show", "The Morning Show"], 44, 20, true, 9),
+    (10_650, "WAVE", ["The Bay Show", "The Bay Show"], 44, 20, true, 9),
 ];
 
 /// Three slots: A has a signal 3 s in every 10, B one for 2 s in every 25 (a watched slot opening), C scans.
@@ -840,10 +840,13 @@ const XB_PAST: [i8; XB_COLS] = [
     14, 20, 0, 0, 0, 0, 18, 22, 25, 24, 20, 16, 0, 0, 0, -12, -22, -16, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0,
 ];
 
-/// GPS fix with 9 satellites, 7.7 V (what the radio reads, Alex Oct 27), the MCU at 24 C; the clock from the PC's UTC time.
+/// GPS fix with 9 satellites, 7.7 V (what the radio reads, Alex Oct 27), the MCU at 24 C; a fixed
+/// clock so every screenshot run draws the same pixels.
+const SAMPLE_CLOCK: u64 = 1_700_000_000;
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn device() -> Device {
-    device_at(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()))
+    device_at(SAMPLE_CLOCK)
 }
 
 /// [`device`] with the clock at `secs` UTC (seconds since 1970).
@@ -951,7 +954,7 @@ impl FakeRadio {
             }
             // TERM-30: the sentence suspected on the black radio (field 9 about 17 m low, field 11 empty), 1 s old.
             DebugReq::Gga => {
-                let s = b"$GNGGA,143210.000,4525.2950,N,07541.8600,W,1,09,0.9,-12.3,M,,M,,*57";
+                let s = b"$GNGGA,221320.000,3800.0000,N,12300.0000,W,1,09,0.9,-12.3,M,,M,,*58";
                 let mut data = [0u8; ferrite_core::msg::GGA_MAX];
                 data[..s.len()].copy_from_slice(s);
                 DebugAns::Gga { data, n: s.len() as u8, age_s: 1 }

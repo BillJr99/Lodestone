@@ -949,7 +949,7 @@ fn body<S: ChannelStore>(app: &App, cx: &Cx<S>, d: &mut Desc) {
                 }
             });
         }
-        // APRS-53: the Sent page's rows on the page: `row 0 "4 min ago" "by VE3RSB-1"`, `grey` when not heard back
+        // APRS-53: the Sent page's rows on the page: `row 0 "4 min ago" "by N0CALL-2"`, `grey` when not heard back
         Screen::AprsSent(st) => {
             let data = cx.store.data();
             st.cur.rows(data.beacons_sent(), screens::lists::ROWS2, &|_| true, |_, i| {

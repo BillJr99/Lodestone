@@ -275,7 +275,7 @@ fn aprs_card_header_priority() {
 
 /// APRS-17.2, APRS-17.2.2 – APRS-17.2.5 (decision 313; M3): the large card: "N heard · H /hr" right of the frequency,
 /// the two newest stations heard since power-on (call, age, distance and bearing or "via digi"), unread messages in
-/// the second row ("2 new from VE3KPW-9", C's colour) until read, our last beacon's fate, and without our own fix
+/// the second row ("2 new from N0CALL-11", C's colour) until read, our last beacon's fate, and without our own fix
 /// ages only and "no fix" in amber on the beacon row. The readback's `aprs_card` line.
 #[test]
 fn aprs_card_large_rows() {
@@ -283,7 +283,7 @@ fn aprs_card_large_rows() {
     a.app.set_aprs_mode(true);
     a.tick();
     a.c_active();
-    // 70 s of the simulated APRS task: four stations heard (VE3OTW-10 newest, with a position; VE3BTV without, via
+    // 70 s of the simulated APRS task: four stations heard (N0CALL-12 newest, with a position; N0CALL-14 without, via
     // a digipeater) and a message for us
     for s in 1..=70 {
         a.s.aprs_tick(s, true, true);
@@ -292,18 +292,18 @@ fn aprs_card_large_rows() {
     let k = a.app.aprs_card(&a.s).unwrap();
     assert_eq!(k.counts.unwrap().0, 4);
     assert_eq!(k.rows_n, 3);
-    assert_eq!(k.rows[0].call.as_bytes(), b"VE3OTW-10");
+    assert_eq!(k.rows[0].call.as_bytes(), b"N0CALL-12");
     assert!(k.rows[0].right.as_bytes().ends_with(b"km N") || k.rows[0].right.as_bytes().contains(&b' '), "{:?}", core::str::from_utf8(k.rows[0].right.as_bytes()));
-    assert_eq!((k.rows[1].call.as_bytes(), k.rows[1].right.as_bytes()), (b"VE3BTV".as_slice(), b"via digi".as_slice()));
+    assert_eq!((k.rows[1].call.as_bytes(), k.rows[1].right.as_bytes()), (b"N0CALL-14".as_slice(), b"via digi".as_slice()));
     assert!(k.rows[0].age.as_bytes().ends_with(b" s"));
-    // the sample's unread message and the new one, both from VE3KPW-9
-    assert_eq!((k.unread, k.unread_from.as_bytes()), (2, b"VE3KPW-9".as_slice()));
-    // the sample's last beacon was repeated by VE3RSB-1
-    assert_eq!(k.fate.as_bytes(), b"Last beacon digi'd by VE3RSB-1");
+    // the sample's unread message and the new one, both from N0CALL-11
+    assert_eq!((k.unread, k.unread_from.as_bytes()), (2, b"N0CALL-11".as_slice()));
+    // the sample's last beacon was repeated by N0CALL-2
+    assert_eq!(k.fate.as_bytes(), b"Last beacon digi'd by N0CALL-2");
     assert!(!k.fate_warn && !k.nofix);
     assert_eq!(k.bottom.as_bytes(), b"Beacon off");
     let l = aprs_line(&a);
-    assert!(l.contains("r1=\"VE3OTW-10|") && l.contains("r2=\"VE3BTV|") && l.contains("|via digi\"") && l.contains("unread=2 from=\"VE3KPW-9\"") && l.contains("fate=\"Last beacon digi'd by VE3RSB-1\"") && l.contains("bottom=\"Beacon off\""), "{l}");
+    assert!(l.contains("r1=\"N0CALL-12|") && l.contains("r2=\"N0CALL-14|") && l.contains("|via digi\"") && l.contains("unread=2 from=\"N0CALL-11\"") && l.contains("fate=\"Last beacon digi'd by N0CALL-2\"") && l.contains("bottom=\"Beacon off\""), "{l}");
     let (y, _) = crate::screens::home::card(APRS_SLOT, a.app.active());
     let fb = a.fb();
     assert!(count(&fb, 15, y + 69, 211, 17, VIOLET) > 40, "the unread row in C's colour");
@@ -348,7 +348,7 @@ fn aprs_card_beacon_fate_and_countdown() {
     assert!(k.bottom.as_bytes().starts_with(b"Beacon in ") && k.bottom.as_bytes().ends_with(b"m"), "{:?}", core::str::from_utf8(k.bottom.as_bytes()));
     assert!(k.fate.as_bytes().starts_with(b"Last beacon ") && k.fate.as_bytes().ends_with(b" ago") && !k.fate_warn, "{:?}", core::str::from_utf8(k.fate.as_bytes()));
     a.s.aprs_tick(3, true, true);
-    assert_eq!(a.app.aprs_card(&a.s).unwrap().fate.as_bytes(), b"Beacon digi'd by VE3OTW-10", "a long call drops Last");
+    assert_eq!(a.app.aprs_card(&a.s).unwrap().fate.as_bytes(), b"Beacon digi'd by N0CALL-12", "a long call drops Last");
     // not heard back within 30 s: amber
     let mut f = Buf::<40>::new();
     let b = crate::data::SentBeacon { ago_s: 40, ..Default::default() };
@@ -533,9 +533,9 @@ fn sent_page_lists_our_beacons() {
     };
     let r = rows(&a);
     assert_eq!(r.len(), 3, "{r:?}");
-    assert!(r[0].starts_with("row 0 \"11 min ago\" \"by VE3RSB-1\" sel"), "newest first: {r:?}");
+    assert!(r[0].starts_with("row 0 \"11 min ago\" \"by N0CALL-2\" sel"), "newest first: {r:?}");
     assert!(r[1].starts_with("row 0 \"21 min ago\" \"not heard back\"") && r[1].ends_with("grey"), "{r:?}");
-    assert!(r[2].starts_with("row 0 \"31 min ago\" \"by VE3RSB-1, VE3OTW-10\""), "{r:?}");
+    assert!(r[2].starts_with("row 0 \"31 min ago\" \"by N0CALL-2, N0CALL-12\""), "{r:?}");
     // APRS-53.2: the second row's line in amber
     let fb = a.fb();
     let y = crate::screens::lists::LIST_Y + crate::screens::lists::ROW2_H;
@@ -547,7 +547,7 @@ fn sent_page_lists_our_beacons() {
     assert_eq!(a.s.beacons_sent(), 4);
     assert!(a.s.beacon_sent(0).unwrap().by.iter().all(|b| b.is_empty()));
     a.s.aprs_tick(102, true, true);
-    assert_eq!(a.s.beacon_sent(0).unwrap().by[0].as_bytes(), b"VE3OTW-10");
+    assert_eq!(a.s.beacon_sent(0).unwrap().by[0].as_bytes(), b"N0CALL-12");
     a.press(Key::Exit, 100);
     assert!(!matches!(a.app.screen(), Screen::AprsSent(_)), "BACK leaves it");
 }
@@ -572,12 +572,12 @@ fn traffic_page_lists_every_packet() {
     };
     let r = rows(&a);
     assert_eq!(r.len(), 10, "a page of compact rows: {r:?}");
-    assert_eq!(r[0], r#"traffic "VE3KPW-9 > VA7FER-9" "\"On my way\"" "2 min" sel"#);
-    assert!(r[1].starts_with(r#"traffic "VA3RTX" "position · "#) && r[1].contains(" km "), "with the distance: {r:?}");
-    assert_eq!(r[2], r#"traffic "VE3KPW-9 > VA7FER-9" "ack 12" "4 min""#);
-    assert!(r[3].starts_with(r#"traffic "VE3RSB-1" "telemetry""#), "{r:?}");
-    assert_eq!(r[4], r#"traffic "VE3OBW" "weather · x3" "9 min""#);
-    assert!(r.iter().any(|l| l.starts_with(r#"traffic "VA3ZZB-7 > VE3JLH" "\"QSY 446.100\"""#)), "to another station: {r:?}");
+    assert_eq!(r[0], r#"traffic "N0CALL-11 > VA7FER-9" "\"On my way\"" "2 min" sel"#);
+    assert!(r[1].starts_with(r#"traffic "N0CALL-1" "position · "#) && r[1].contains(" km "), "with the distance: {r:?}");
+    assert_eq!(r[2], r#"traffic "N0CALL-11 > VA7FER-9" "ack 12" "4 min""#);
+    assert!(r[3].starts_with(r#"traffic "N0CALL-2" "telemetry""#), "{r:?}");
+    assert_eq!(r[4], r#"traffic "N0CALL-3" "weather · x3" "9 min""#);
+    assert!(r.iter().any(|l| l.starts_with(r#"traffic "N0CALL-4 > N0CALL-6" "\"QSY 446.100\"""#)), "to another station: {r:?}");
     a.press(Key::Down, 100);
     let r = rows(&a);
     assert!(r[1].ends_with(" sel"), "{r:?}");
@@ -586,12 +586,12 @@ fn traffic_page_lists_every_packet() {
         a.press(Key::Down, 100);
     }
     let r = rows(&a);
-    assert!(r.iter().any(|l| l.starts_with(r#"traffic "VE2GPA-10" "3rd party VE3ABC-9""#)), "{r:?}");
-    assert!(r.iter().any(|l| l.starts_with(r#"traffic "VE3RSB-1" "object CLUBNET""#)), "{r:?}");
+    assert!(r.iter().any(|l| l.starts_with(r#"traffic "N0CALL-5" "3rd party N0CALL-13""#)), "{r:?}");
+    assert!(r.iter().any(|l| l.starts_with(r#"traffic "N0CALL-2" "object CLUBNET""#)), "{r:?}");
     for _ in 0..8 {
         a.press(Key::Up, 100);
     }
-    // OK on the newest: VE3KPW-9's station page; BACK twice: Traffic again
+    // OK on the newest: N0CALL-11's station page; BACK twice: Traffic again
     a.press(Key::Menu, 100);
     assert!(matches!(a.app.screen(), Screen::Aprs(s) if s.station && s.cur.sel == 0), "{}", a.app.screen().name());
     a.press(Key::Exit, 100);

@@ -11,8 +11,9 @@
 # docs/lodestone/screenshots/companion/. Both run in the build container: no Rust or Gradle
 # build happens on the host.
 #
-# Then every PNG is optimised (oxipng when it is on PATH, else pngcrush, else left as drawn) and
-# docs/lodestone/SCREENSHOTS.md is regenerated from the folder. Run
+# Then every PNG is optimised with oxipng 9.1.0 when that exact version is on PATH; otherwise it is left
+# as drawn, so no optimiser version can change the checked-in pixels. docs/lodestone/SCREENSHOTS.md is
+# regenerated from the folder. Run
 # tools/lodestone/checks/screenshots.py to confirm every picture is linked and under the size cap.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -21,6 +22,8 @@ which="${1:-all}"
 sim_dir="docs/lodestone/screenshots/sim"
 comp_dir="docs/lodestone/screenshots/companion"
 build_image="tools/lodestone/Dockerfile.build"
+# The newest bill-dockrun result folder for this checkout.
+last_run() { find .dockrun-out -mindepth 1 -maxdepth 1 -type d -print 2>/dev/null | sort | tail -1; }
 
 need() { command -v "$1" >/dev/null || { echo "screenshots: $1 is needed" >&2; exit 1; }; }
 
@@ -30,10 +33,13 @@ draw_sim() {
   if command -v bill-dockrun >/dev/null 2>&1; then
     bill-dockrun --copy "$repo" --dockerfile "$build_image" -- \
       bash -c 'cd /work && cargo sim --scale 1'
+    run=$(last_run)
+    [ -n "$run" ] || { echo "screenshots: no .dockrun-out run directory" >&2; exit 1; }
+    cp -f "$run"/target/sim/*.png "$sim_dir/"
   else
     cargo sim --scale 1
+    cp -f target/sim/*.png "$sim_dir/"
   fi
-  cp -f target/sim/*.png "$sim_dir/"
 }
 
 draw_companion() {
@@ -42,6 +48,11 @@ draw_companion() {
   if command -v bill-dockrun >/dev/null 2>&1; then
     bill-dockrun --copy "$repo" --dockerfile "$build_image" -- \
       bash -c 'cd /work && LODESTONE_SCREENSHOT_DIR="$PWD/docs/lodestone/screenshots/companion" tools/lodestone/companion-inner.sh test'
+    run=$(last_run)
+    [ -n "$run" ] || { echo "screenshots: no .dockrun-out run directory" >&2; exit 1; }
+    if [ -d "$run/docs/lodestone/screenshots/companion" ]; then
+      cp -f "$run"/docs/lodestone/screenshots/companion/*.png "$comp_dir/"
+    fi
   else
     LODESTONE_SCREENSHOT_DIR="$repo/$comp_dir" tools/lodestone/companion-inner.sh test
   fi
@@ -49,14 +60,11 @@ draw_companion() {
 
 optimise() {
   echo "== optimise"
-  if command -v oxipng >/dev/null 2>&1; then
+  # Only oxipng 9.1.0: a newer release could change the pixels. Without it the pictures stay as drawn.
+  if command -v oxipng >/dev/null 2>&1 && [ "$(oxipng --version 2>/dev/null | awk '{print $2}')" = "${OXIPNG_VERSION:-9.1.0}" ]; then
     find docs/lodestone/screenshots -name '*.png' -print0 | xargs -0 -r oxipng -o 4 --strip safe -q
-  elif command -v pngcrush >/dev/null 2>&1; then
-    find docs/lodestone/screenshots -name '*.png' -print0 | while IFS= read -r -d '' f; do
-      pngcrush -ow -q "$f" 2>/dev/null || true
-    done
   else
-    echo "no oxipng or pngcrush; leaving the PNGs as drawn"
+    echo "oxipng ${OXIPNG_VERSION:-9.1.0} not found; leaving the PNGs as drawn" >&2
   fi
 }
 
@@ -68,5 +76,6 @@ case "$which" in
 esac
 
 optimise
+python3 -I tools/lodestone/shot_gallery.py
 python3 -I tools/lodestone/checks/screenshots.py
-echo "done: docs/lodestone/screenshots (regenerate docs/lodestone/SCREENSHOTS.md if it is generated)"
+echo "done: docs/lodestone/screenshots"

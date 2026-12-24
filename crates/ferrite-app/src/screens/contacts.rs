@@ -321,7 +321,7 @@ pub(crate) fn typed(app: &mut App, to: TextFor, t: &[u8], store: &impl ChannelSt
     if to == TextFor::ContactCall {
         let ok = t.len() >= 3 && t.iter().all(|&c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'-');
         if !ok {
-            return app.toast_t(b"Callsign", txt!("like VE3KPW-9"));
+            return app.toast_t(b"Callsign", txt!("like N0CALL-11"));
         }
         app.contact_call.set(t);
         app.back();

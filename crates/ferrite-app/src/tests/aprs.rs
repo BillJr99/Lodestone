@@ -251,7 +251,7 @@ fn ptt_on_aprs_slot_composes_and_ptt_sends() {
     a.press(Key::Ptt(0), 100);
     assert!(matches!(a.app.screen(), Screen::Compose(_)), "{}", a.app.screen().name());
     assert!(!a.cmds().iter().any(|c| matches!(c, RadioCmd::Transmit { on: true, .. })), "no voice");
-    a.s.request(Op::Draft(Draft { to: Buf::from(b"VE3KPW-9".as_slice()), text: Buf::from(b"On my way".as_slice()) }));
+    a.s.request(Op::Draft(Draft { to: Buf::from(b"N0CALL-11".as_slice()), text: Buf::from(b"On my way".as_slice()) }));
     let n = a.s.messages();
     a.press(Key::Ptt(0), 100);
     assert_eq!(a.s.messages(), n + 1, "sent");
@@ -383,7 +383,7 @@ fn smart_beacons() {
 fn engine_timeline() {
     let s = Sample::new();
     let draft = |to: &[u8]| Draft { to: Buf::from(to), text: Buf::from(b"Test".as_slice()) };
-    s.request(Op::Draft(draft(b"VE3KPW-9")));
+    s.request(Op::Draft(draft(b"N0CALL-11")));
     assert!(s.request(Op::Send));
     let n = s.aprs_tick(0, true, true);
     assert_eq!(n.tx, Some("Message"));
@@ -459,7 +459,7 @@ fn card_text() {
     assert!(b.as_bytes().starts_with(b"Beacon in "), "{:?}", core::str::from_utf8(b.as_bytes()));
     let mut l = Buf::<80>::new();
     crate::aprs::last_text(&a.s, &mut l);
-    assert!(l.as_bytes().starts_with(b"VE3KPW-9"), "{:?}", core::str::from_utf8(l.as_bytes()));
+    assert!(l.as_bytes().starts_with(b"N0CALL-11"), "{:?}", core::str::from_utf8(l.as_bytes()));
     let mut fb = FrameBuffer::new();
     let dev = Device::default();
     a.app.render(&mut fb, &a.live, &dev, &a.s);
@@ -578,19 +578,19 @@ fn aprs_flag_decodes_on_its_slot() {
 #[test]
 fn station_shows_its_last_message() {
     let a = A::new();
-    // The sample's VE3KPW-9 sent "On my way" to us 2 minutes ago (and acked ours after it).
+    // The sample's N0CALL-11 sent "On my way" to us 2 minutes ago (and acked ours after it).
     let mut s = a.s.station(0).unwrap();
-    assert_eq!(s.call.as_bytes(), b"VE3KPW-9");
+    assert_eq!(s.call.as_bytes(), b"N0CALL-11");
     crate::screens::aprs::last_message(&mut s, &a.s, Some(10 * 60));
     assert_eq!((s.msg.as_bytes(), s.msg_to.as_bytes(), s.msg_min), (&b"On my way"[..], &b"VA7FER-9"[..], Some(10 * 60 - 2)));
     // a notice (APRS-6.4) isn't Traffic: one meaning only
-    a.s.add_notice(crate::data::Notice { from: Buf::from(b"VE3KPW-9"), to: Buf::from(b"CQ"), text: Buf::from(b"Net at 8"), ago_s: 30, unread: true });
+    a.s.add_notice(crate::data::Notice { from: Buf::from(b"N0CALL-11"), to: Buf::from(b"CQ"), text: Buf::from(b"Net at 8"), ago_s: 30, unread: true });
     crate::screens::aprs::last_message(&mut s, &a.s, Some(10 * 60));
     assert_eq!(s.msg.as_bytes(), b"On my way");
     // to another station
-    let mut s = (0..a.s.stations()).map(|i| a.s.station(i).unwrap()).find(|s| s.call.as_bytes() == b"VA3ZZB-7").unwrap();
+    let mut s = (0..a.s.stations()).map(|i| a.s.station(i).unwrap()).find(|s| s.call.as_bytes() == b"N0CALL-4").unwrap();
     crate::screens::aprs::last_message(&mut s, &a.s, None);
-    assert_eq!((s.msg.as_bytes(), s.msg_to.as_bytes(), s.msg_min), (&b"QSY 446.100"[..], &b"VE3JLH"[..], None));
+    assert_eq!((s.msg.as_bytes(), s.msg_to.as_bytes(), s.msg_min), (&b"QSY 446.100"[..], &b"N0CALL-6"[..], None));
     // A station that sent nothing has none, whatever was there before.
     let mut s = a.s.station(2).unwrap();
     s.msg = Buf::from(b"stale");
@@ -598,7 +598,7 @@ fn station_shows_its_last_message() {
     assert!(s.msg.is_empty() && s.msg_to.is_empty());
     // the heard list cleared: Traffic with it
     a.s.request(crate::data::Op::ClearHeard);
-    s.call = Buf::from(b"VE3KPW-9");
+    s.call = Buf::from(b"N0CALL-11");
     crate::screens::aprs::last_message(&mut s, &a.s, Some(600));
     assert!(s.msg.is_empty());
 }

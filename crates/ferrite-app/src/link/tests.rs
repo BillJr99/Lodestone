@@ -2084,7 +2084,7 @@ fn contacts_over_the_link() {
     let n = pc.st.data().contacts();
     let (got, _) = pc.read_all(what::CONTACT, n);
     assert_eq!(got.len(), n as usize);
-    assert_eq!(&got[0].1[..6], b"VA3RTX");
+    assert_eq!(&got[0].1[..6], b"N0CALL");
     assert_eq!(got[0].1.len(), 23);
     let rec = |call: &[u8], name: &[u8], flags: u8| {
         let mut r = std::vec![0u8; 23];
@@ -2093,10 +2093,10 @@ fn contacts_over_the_link() {
         r[22] = flags;
         r
     };
-    let (s, _) = pc.write_many(what::CONTACT, &[(0xFFFF, rec(b"VE3NEW", b"New one", 0)), (0xFFFF, rec(b"VA3RTX", b"Ronald", 0))]);
+    let (s, _) = pc.write_many(what::CONTACT, &[(0xFFFF, rec(b"VE3NEW", b"New one", 0)), (0xFFFF, rec(b"N0CALL-1", b"Ronald", 0))]);
     assert_eq!(s, 0);
     assert_eq!(pc.st.data().contact_of(b"VE3NEW").unwrap().name.as_bytes(), b"New one");
-    assert_eq!(pc.st.data().contact_of(b"VA3RTX").unwrap().name.as_bytes(), b"Ronald");
+    assert_eq!(pc.st.data().contact_of(b"N0CALL-1").unwrap().name.as_bytes(), b"Ronald");
     assert_eq!(pc.st.data().contacts(), n + 1);
     assert_eq!(pc.write_many(what::CONTACT, &[(0, rec(b"VE3NEW", b"", 1))]).0, 0);
     assert!(pc.st.data().contact_of(b"VE3NEW").is_none());

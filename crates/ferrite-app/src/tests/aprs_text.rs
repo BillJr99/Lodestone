@@ -67,8 +67,8 @@ fn last_heard_line() {
     let mut b = Buf::<40>::new();
     crate::aprs::last_text(&D::default(), &mut b);
     assert_eq!(b.as_bytes(), b"Nothing heard yet");
-    let d = D { station: Some(station(b"VE3KPW-9", 300)), ..D::default() };
+    let d = D { station: Some(station(b"N0CALL-11", 300)), ..D::default() };
     crate::aprs::last_text(&d, &mut b);
     let s = String::from_utf8_lossy(b.as_bytes()).into_owned();
-    assert!(s.starts_with("VE3KPW-9 \u{b7} ") && s.ends_with(" ago"), "{s}");
+    assert!(s.starts_with("N0CALL-11 \u{b7} ") && s.ends_with(" ago"), "{s}");
 }

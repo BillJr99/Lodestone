@@ -1979,7 +1979,7 @@ mod tests {
     #[test]
     fn fx25_heard_and_sent() {
         let a = AprsLive::new();
-        let (f, n) = frame(b"VE3KPW-9", b"APRS", &[], b"!4525.51N/07554.20W>Mobile");
+        let (f, n) = frame(b"N0CALL-11", b"APRS", &[], b"!4525.51N/07554.20W>Mobile");
         a.receive(&f[..n], 1, b"VE3XYZ", &AprsCfg::DEFAULT);
         assert_eq!(a.station(0).unwrap().fx25, None);
         a.note_fx25(&f[..n], 3);
@@ -1999,7 +1999,7 @@ mod tests {
         let mut out = [0u8; FRAME_MAX];
         let cfg = AprsCfg::DEFAULT;
         let long = [b'x'; 200];
-        assert!(a.send(b"VE3KPW-9", &long));
+        assert!(a.send(b"N0CALL-11", &long));
         let t = a.tick(0, Sending::All, true, b"VE3XYZ-7", None, &cfg, &mut out);
         assert_eq!(t.what, "Message");
         let g = Frame::parse(&out[..t.len]).unwrap();
@@ -2007,7 +2007,7 @@ mod tests {
         assert!(g.dest.call().starts_with(b"AP"), "an APRS tocall");
         assert_eq!(g.digis().len(), 2, "the default path, WIDE1-1,WIDE2-1");
         assert!(g.info.len() <= INFO_MAX);
-        // ":VE3KPW-9 :" + text + "{n": the text is APRS's 67 characters at most
+        // ":N0CALL-11 :" + text + "{n": the text is APRS's 67 characters at most
         let text = &g.info[11..g.info.iter().rposition(|&c| c == b'{').unwrap()];
         assert!(!text.is_empty() && text.len() <= 67, "message text {} long", text.len());
         let a = AprsLive::new(); // a beacon alone (the message above would still be retrying)
@@ -2026,15 +2026,15 @@ mod tests {
         let a = AprsLive::new();
         let mut out = [0u8; FRAME_MAX];
         let me = b"VE3XYZ-7";
-        let (f, n) = frame(me, b"APFRT1", &[b"VE3RSB-1*", b"WIDE1*", b"WIDE2-1"], b"!4525.00N/07541.00W[");
+        let (f, n) = frame(me, b"APFRT1", &[b"N0CALL-2*", b"WIDE1*", b"WIDE2-1"], b"!4525.00N/07541.00W[");
         assert!(a.receive(&f[..n], 10, me, &AprsCfg::DEFAULT).echo.is_none(), "nothing sent yet");
         a.beacon_now();
         assert_eq!(a.tick(20, Sending::All, true, me, Some(fix()), &AprsCfg::DEFAULT, &mut out).what, "Beacon");
         let rx = a.receive(&f[..n], 21, me, &AprsCfg::DEFAULT);
-        assert_eq!(rx.echo.unwrap().as_bytes(), b"VE3RSB-1", "the last used entry that names a station");
+        assert_eq!(rx.echo.unwrap().as_bytes(), b"N0CALL-2", "the last used entry that names a station");
         assert!(a.receive(&f[..n], 22, me, &AprsCfg::DEFAULT).echo.is_none(), "once per transmission");
         assert_eq!(a.stations(), 0, "not a station heard");
-        assert_eq!(a.beacon(&AprsCfg::DEFAULT).digi.as_bytes(), b"VE3RSB-1");
+        assert_eq!(a.beacon(&AprsCfg::DEFAULT).digi.as_bytes(), b"N0CALL-2");
     }
 
     /// APRS-53, APRS-53.1: a beacon that goes out is a Sent entry, newest first, its age from the APRS clock; every
@@ -2053,20 +2053,20 @@ mod tests {
         a.beacon_sent(21);
         let info = Frame::parse(&out[..t.len]).unwrap().info.to_vec();
         let copy = |via: &[&[u8]]| frame(me, b"APZLDS", via, &info);
-        let (f, n) = copy(&[b"VE3RSB-1*", b"WIDE2-1"]);
+        let (f, n) = copy(&[b"N0CALL-2*", b"WIDE2-1"]);
         let rx = a.receive(&f[..n], 22, me, &AprsCfg::DEFAULT);
         assert!(rx.echo.is_some() && rx.changed);
-        let (f, n) = copy(&[b"VE3RSB-1*", b"VE3OTW-10*"]);
+        let (f, n) = copy(&[b"N0CALL-2*", b"N0CALL-12*"]);
         let rx = a.receive(&f[..n], 23, me, &AprsCfg::DEFAULT);
         assert!(rx.echo.is_none() && rx.changed, "a second digipeater: no toast, but kept");
-        let (f, n) = copy(&[b"VE3RSB-1*", b"WIDE2*"]);
-        assert!(!a.receive(&f[..n], 24, me, &AprsCfg::DEFAULT).changed, "VE3RSB-1 again: once");
+        let (f, n) = copy(&[b"N0CALL-2*", b"WIDE2*"]);
+        assert!(!a.receive(&f[..n], 24, me, &AprsCfg::DEFAULT).changed, "N0CALL-2 again: once");
         let (f, n) = copy(&[b"VA3ABC-2*"]);
         assert!(!a.receive(&f[..n], 25, me, &AprsCfg::DEFAULT).changed, "two kept at most");
-        let (f, n) = frame(me, b"APZFER", &[b"VA3MSG*"], b":VE3RSB-1 :hello{1");
+        let (f, n) = frame(me, b"APZFER", &[b"VA3MSG*"], b":N0CALL-2 :hello{1");
         assert!(!a.receive(&f[..n], 26, me, &AprsCfg::DEFAULT).changed, "a message heard back isn't the beacon's");
         let e = a.sent_beacon(0).unwrap();
-        assert_eq!((e.ago_s, e.by[0].as_bytes(), e.by[1].as_bytes()), (5, &b"VE3RSB-1"[..], &b"VE3OTW-10"[..]));
+        assert_eq!((e.ago_s, e.by[0].as_bytes(), e.by[1].as_bytes()), (5, &b"N0CALL-2"[..], &b"N0CALL-12"[..]));
         for s in 0..SENT_MAX as u32 + 3 {
             a.beacon_sent(100 + s);
         }
@@ -2097,9 +2097,9 @@ mod tests {
     fn beacons_alone_send_only_beacons() {
         let a = AprsLive::new();
         let cfg = AprsCfg { beacon: 4, ..AprsCfg::DEFAULT }; // every 5 min
-        let (f, n) = frame(b"VE3KPW-9", b"APRS", &[], b":VE3XYZ   :On my way{12");
+        let (f, n) = frame(b"N0CALL-11", b"APRS", &[], b":VE3XYZ   :On my way{12");
         a.receive(&f[..n], 100, b"VE3XYZ", &cfg);
-        assert!(a.send(b"VE3KPW-9", b"QSL"));
+        assert!(a.send(b"N0CALL-11", b"QSL"));
         let mut out = [0u8; FRAME_MAX];
         let t = a.tick(100, Sending::Beacons, true, b"VE3XYZ", Some(fix()), &cfg, &mut out);
         assert_eq!(t.what, "Beacon", "the beacon, not the ack or the message");
@@ -2153,15 +2153,15 @@ mod tests {
     fn auto_reply_after_its_delay_once_per_station() {
         let a = AprsLive::new();
         let cfg = reply_cfg(b"*");
-        let (f, n) = frame(b"VE3KPW-9", b"APRS", &[], b":VE3XYZ-7 :On my way{12");
+        let (f, n) = frame(b"N0CALL-11", b"APRS", &[], b":VE3XYZ-7 :On my way{12");
         assert!(a.receive(&f[..n], 100, b"VE3XYZ-7", &cfg).inbound.is_some());
         assert_eq!(a.reply_now(109), None, "not before its delay");
-        assert_eq!(a.reply_now(110).unwrap().as_bytes(), b"VE3KPW-9");
+        assert_eq!(a.reply_now(110).unwrap().as_bytes(), b"N0CALL-11");
         assert_eq!(a.reply_now(111), None, "once");
-        let (g, m) = frame(b"VE3KPW-9", b"APRS", &[], b":VE3XYZ-7 :Thanks{13");
+        let (g, m) = frame(b"N0CALL-11", b"APRS", &[], b":VE3XYZ-7 :Thanks{13");
         assert!(a.receive(&g[..m], 200, b"VE3XYZ-7", &cfg).inbound.is_some());
         assert_eq!(a.reply_now(300), None, "the same station within 30 minutes: none");
-        let (h, k) = frame(b"VE3KPW-9", b"APRS", &[], b":VE3XYZ-7 :Hello again{14");
+        let (h, k) = frame(b"N0CALL-11", b"APRS", &[], b":VE3XYZ-7 :Hello again{14");
         assert!(a.receive(&h[..k], 110 + REPLY_HOLD_S, b"VE3XYZ-7", &cfg).inbound.is_some());
         assert!(a.reply_now(120 + REPLY_HOLD_S).is_some(), "after 30 minutes, again");
     }
@@ -2175,16 +2175,16 @@ mod tests {
             a.receive(&f[..n], at, b"VE3XYZ-7", cfg);
         };
         let a = AprsLive::new();
-        to_us(&a, b"VE3KPW-9", 100, &AprsCfg::DEFAULT);
+        to_us(&a, b"N0CALL-11", 100, &AprsCfg::DEFAULT);
         assert_eq!(a.reply_now(1000), None, "off");
         let mut empty = reply_cfg(b"*");
         empty.reply_text = [0; crate::aprs::REPLY_TEXT_LEN];
-        to_us(&a, b"VE3KPW-9", 100, &empty);
+        to_us(&a, b"N0CALL-11", 100, &empty);
         assert_eq!(a.reply_now(1000), None, "no text");
         let a = AprsLive::new();
         let ve7 = reply_cfg(b"VE7*");
-        to_us(&a, b"VE3KPW-9", 100, &ve7);
-        assert_eq!(a.reply_now(1000), None, "VE7* doesn't take VE3KPW-9");
+        to_us(&a, b"N0CALL-11", 100, &ve7);
+        assert_eq!(a.reply_now(1000), None, "VE7* doesn't take N0CALL-11");
         to_us(&a, b"VE7ABC-9", 2000, &ve7);
         assert!(a.reply_now(2010).is_some(), "VE7* takes VE7ABC-9");
         let a = AprsLive::new();
@@ -2193,13 +2193,13 @@ mod tests {
         to_us(&a, b"WXBOT", 100, &reply_cfg(b"*"));
         assert_eq!(a.reply_now(1000), None, "a service");
         let a = AprsLive::new();
-        let (f, n) = frame(b"VE3KPW-9", b"APRS", &[], b":VE3XYZ-7 :ack77");
+        let (f, n) = frame(b"N0CALL-11", b"APRS", &[], b":VE3XYZ-7 :ack77");
         a.receive(&f[..n], 100, b"VE3XYZ-7", &reply_cfg(b"*"));
         assert_eq!(a.reply_now(1000), None, "an ack");
         let a = AprsLive::new();
         let slow = AprsCfg { reply: 0x31, ..reply_cfg(b"*") };
-        to_us(&a, b"VE3KPW-9", 100, &slow);
-        assert_eq!((a.reply_now(219), a.reply_now(220).map(|c| c.len())), (None, Some(8)), "2 min");
+        to_us(&a, b"N0CALL-11", 100, &slow);
+        assert_eq!((a.reply_now(219), a.reply_now(220).map(|c| c.len())), (None, Some(9)), "2 min");
     }
 
     /// APRS-57.1: the pattern: `*` (or nothing) everyone, `X*` every callsign starting X, else one exactly (SSID 0
@@ -2207,10 +2207,10 @@ mod tests {
     #[test]
     fn auto_reply_patterns() {
         use crate::aprs::reply_pattern as m;
-        assert!(m(b"*", b"VE3KPW-9") && m(b"", b"VE3KPW-9"));
-        assert!(m(b"VE3*", b"VE3KPW-9") && !m(b"VE3*", b"VA3KPW"));
+        assert!(m(b"*", b"N0CALL-11") && m(b"", b"N0CALL-11"));
+        assert!(m(b"N0*", b"N0CALL-11") && !m(b"N0*", b"VA3KPW"));
         assert!(m(b"VE3KPW*", b"VE3KPW") && m(b"VE3KPW*", b"VE3KPW-15"));
-        assert!(m(b"VE3KPW-9", b"VE3KPW-9") && !m(b"VE3KPW-9", b"VE3KPW-7") && !m(b"VE3KPW", b"VE3KPW-9"));
+        assert!(m(b"N0CALL-11", b"N0CALL-11") && !m(b"N0CALL-11", b"VE3KPW-7") && !m(b"VE3KPW", b"N0CALL-11"));
         assert!(m(b"VE3KPW", b"VE3KPW-0") && m(b"VE3KPW-0", b"VE3KPW") && m(b"ve3kpw", b"VE3KPW"));
     }
 
@@ -2219,7 +2219,7 @@ mod tests {
     #[test]
     fn paused_drops_acks_and_keeps_the_beacon() {
         let a = AprsLive::new();
-        let (f, n) = frame(b"VE3KPW-9", b"APRS", &[], b":VE3XYZ   :On my way{12");
+        let (f, n) = frame(b"N0CALL-11", b"APRS", &[], b":VE3XYZ   :On my way{12");
         assert!(a.receive(&f[..n], 100, b"VE3XYZ", &AprsCfg::DEFAULT).inbound.is_some());
         a.beacon_now();
         a.paused();
@@ -2230,21 +2230,21 @@ mod tests {
     #[test]
     fn message_to_us_is_acked_once() {
         let a = AprsLive::new();
-        let (f, n) = frame(b"VE3KPW-9", b"APRS", &[], b":VE3XYZ   :On my way{12");
+        let (f, n) = frame(b"N0CALL-11", b"APRS", &[], b":VE3XYZ   :On my way{12");
         let rx = a.receive(&f[..n], 100, b"VE3XYZ", &AprsCfg::DEFAULT);
         assert_eq!(rx.inbound.unwrap().1.as_bytes(), b"On my way");
         let mut out = [0u8; FRAME_MAX];
         let t = a.tick(100, Sending::All, true, b"VE3XYZ", None, &AprsCfg::DEFAULT, &mut out);
         assert_eq!(t.what, "Ack");
         let g = Frame::parse(&out[..t.len]).unwrap();
-        assert_eq!(g.info, b":VE3KPW-9 :ack12");
+        assert_eq!(g.info, b":N0CALL-11:ack12");
         assert_eq!(g.digis().len(), 2);
         // The same message again (its sender didn't hear our ack): acked again, no second inbox entry.
         let rx = a.receive(&f[..n], 130, b"VE3XYZ", &AprsCfg::DEFAULT);
         assert!(rx.inbound.is_none());
         assert_eq!(a.tick(131, Sending::All, true, b"VE3XYZ", None, &AprsCfg::DEFAULT, &mut out).what, "Ack");
         // Not to us: nothing.
-        let (f, n) = frame(b"VE3KPW-9", b"APRS", &[], b":VA3ABC   :Hi{3");
+        let (f, n) = frame(b"N0CALL-11", b"APRS", &[], b":VA3ABC   :Hi{3");
         assert!(a.receive(&f[..n], 140, b"VE3XYZ", &AprsCfg::DEFAULT).inbound.is_none());
     }
 
@@ -2583,15 +2583,15 @@ mod tests {
         let a = AprsLive::new();
         let mut out = [0u8; FRAME_MAX];
         let cfg = AprsCfg::DEFAULT;
-        assert!(a.send(b"VE3KPW-9", b"QSL"));
+        assert!(a.send(b"N0CALL-11", b"QSL"));
         let t = a.tick(0, Sending::All, true, b"VE3XYZ", None, &cfg, &mut out);
         assert_eq!(t.what, "Message");
-        assert_eq!(Frame::parse(&out[..t.len]).unwrap().info, b":VE3KPW-9 :QSL{1");
+        assert_eq!(Frame::parse(&out[..t.len]).unwrap().info, b":N0CALL-11:QSL{1");
         assert_eq!(a.tick(10, Sending::All, true, b"VE3XYZ", None, &cfg, &mut out).len, 0, "next try 30 s on");
         let t = a.tick(30, Sending::All, true, b"VE3XYZ", None, &cfg, &mut out);
         assert_eq!(t.what, "Message");
         assert!(matches!(t.states[0], Some((_, _, MsgState::Retrying(2)))));
-        let (f, n) = frame(b"VE3KPW-9", b"APRS", &[], b":VE3XYZ   :ack1");
+        let (f, n) = frame(b"N0CALL-11", b"APRS", &[], b":VE3XYZ   :ack1");
         let rx = a.receive(&f[..n], 40, b"VE3XYZ", &AprsCfg::DEFAULT);
         assert!(matches!(rx.state, Some((_, _, MsgState::Acked))));
         assert_eq!(a.tick(200, Sending::All, true, b"VE3XYZ", None, &cfg, &mut out).len, 0, "acked: no more tries");
@@ -2726,7 +2726,7 @@ mod tests {
         let a = AprsLive::new();
         let mut out = [0u8; FRAME_MAX];
         a.tick(9, Sending::All, true, b"VE3XYZ", None, &DIGI, &mut out); // APRS mode on (APRS-10.1)
-        let (f, n) = frame(b"VE3OCB-7", b"APRS", &[b"WIDE1-1", b"WIDE2-1"], b">Walking");
+        let (f, n) = frame(b"N0CALL-15", b"APRS", &[b"WIDE1-1", b"WIDE2-1"], b">Walking");
         a.receive(&f[..n], 10, b"VE3XYZ", &DIGI);
         let t = a.tick(10, Sending::All, true, b"VE3XYZ", None, &DIGI, &mut out);
         assert_eq!(t.what, "Digipeat");
@@ -2736,11 +2736,11 @@ mod tests {
         // The same frame again within 30 s, or one already past WIDE1: not repeated.
         a.receive(&f[..n], 20, b"VE3XYZ", &DIGI);
         assert_eq!(a.tick(20, Sending::All, true, b"VE3XYZ", None, &DIGI, &mut out).len, 0);
-        let (f, n) = frame(b"VE3OCB-7", b"APRS", &[b"WIDE1-1*", b"WIDE2-1"], b">Later");
+        let (f, n) = frame(b"N0CALL-15", b"APRS", &[b"WIDE1-1*", b"WIDE2-1"], b">Later");
         a.receive(&f[..n], 50, b"VE3XYZ", &DIGI);
         assert_eq!(a.tick(50, Sending::All, true, b"VE3XYZ", None, &DIGI, &mut out).len, 0);
         // Off by default (APRS-12).
-        let (f, n) = frame(b"VE3OCB-7", b"APRS", &[b"WIDE1-1", b"WIDE2-1"], b">Again");
+        let (f, n) = frame(b"N0CALL-15", b"APRS", &[b"WIDE1-1", b"WIDE2-1"], b">Again");
         a.receive(&f[..n], 90, b"VE3XYZ", &AprsCfg::DEFAULT);
         assert_eq!(a.tick(90, Sending::All, true, b"VE3XYZ", None, &AprsCfg::DEFAULT, &mut out).len, 0);
     }
@@ -2752,7 +2752,7 @@ mod tests {
         let full = AprsCfg { digi: DIGI.digi | crate::aprs::DIGI_FULL, ..DIGI };
         let me = b"VE3XYZ";
         a.tick(9, Sending::All, true, me, None, &full, &mut out);
-        let (f, n) = frame(b"VE3OCB-7", b"APRS", &[b"WIDE1-1"], b">Direct");
+        let (f, n) = frame(b"N0CALL-15", b"APRS", &[b"WIDE1-1"], b">Direct");
         a.receive(&f[..n], 10, me, &full);
         assert_eq!(a.tick(10, Sending::All, true, me, None, &full, &mut out).len, 0);
     }
@@ -2763,7 +2763,7 @@ mod tests {
         let mut out = [0u8; FRAME_MAX];
         let me = b"VE3XYZ-1";
         a.tick(9, Sending::All, true, me, None, &DIGI, &mut out);
-        let (mut f, n) = frame(b"VE3OCB-7", b"APRS", &[b"WIDE1-1", b"WIDE2-1"], b">Walking");
+        let (mut f, n) = frame(b"N0CALL-15", b"APRS", &[b"WIDE1-1", b"WIDE2-1"], b">Walking");
         f[6] |= 0x80;
         f[13] &= !0x20;
         f[27] &= !0x40;
@@ -2773,7 +2773,7 @@ mod tests {
         assert_eq!(&out[..14], &f[..14]);
         assert_eq!(&out[21..n], &f[21..n]);
 
-        let (f, n) = frame(b"VE3OCB-7", b"APRS", &[b"VE3XYZ-1*", b"WIDE1-1"], b">Echo");
+        let (f, n) = frame(b"N0CALL-15", b"APRS", &[b"VE3XYZ-1*", b"WIDE1-1"], b">Echo");
         a.receive(&f[..n], 50, me, &DIGI);
         assert_eq!(a.tick(50, Sending::All, true, me, None, &DIGI, &mut out).len, 0);
         let (f, n) = frame(b"VE3XYZ-2", b"APRS", &[b"WIDE1-1"], b">Local source");
@@ -2791,7 +2791,7 @@ mod tests {
         let mut out = [0u8; FRAME_MAX];
         let me = b"VE3XYZ";
         a.tick(9, Sending::All, true, me, None, &DIGI, &mut out);
-        let (f, n) = frame(b"VE3OCB-7", b"APRS", &[b"WIDE1-1", b"WIDE2-1"], b">Walking");
+        let (f, n) = frame(b"N0CALL-15", b"APRS", &[b"WIDE1-1", b"WIDE2-1"], b">Walking");
         let cfg = AprsCfg { digi: crate::aprs::DIGI_ON | 5 << 4, ..AprsCfg::DEFAULT }; // a 5 s wait
         a.receive(&f[..n], 10, me, &cfg);
         a.beacon_now();
@@ -2799,7 +2799,7 @@ mod tests {
         assert!(a.send(b"VE3KPW", b"QSL"));
         assert_eq!(a.tick(11, Sending::Nothing, true, me, Some(fix()), &cfg, &mut out).len, 0);
         // Heard while nothing may go: not queued.
-        let (g, m) = frame(b"VE3OCB-7", b"APRS", &[b"WIDE1-1", b"WIDE2-1"], b">Later");
+        let (g, m) = frame(b"N0CALL-15", b"APRS", &[b"WIDE1-1", b"WIDE2-1"], b">Later");
         a.receive(&g[..m], 12, me, &cfg);
         // APRS mode on again: our message goes, nothing else.
         let mut sent = std::vec::Vec::new();
@@ -2821,7 +2821,7 @@ mod tests {
         let mut out = [0u8; FRAME_MAX];
         let cfg = AprsCfg { digi: crate::aprs::DIGI_ON | 3 << 4, ..AprsCfg::DEFAULT };
         a.tick(9, Sending::All, true, b"VE3XYZ", None, &cfg, &mut out);
-        let (f, n) = frame(b"VE3OCB-7", b"APRS", &[b"WIDE1-1"], b">Walking");
+        let (f, n) = frame(b"N0CALL-15", b"APRS", &[b"WIDE1-1"], b">Walking");
         a.receive(&f[..n], 10, b"VE3XYZ", &cfg);
         assert_eq!(a.tick(11, Sending::All, true, b"VE3XYZ", None, &AprsCfg::DEFAULT, &mut out).len, 0);
         assert_eq!(a.tick(14, Sending::All, true, b"VE3XYZ", None, &cfg, &mut out).len, 0, "dropped, not delayed");
@@ -2887,11 +2887,11 @@ mod tests {
         let a = AprsLive::new();
         let mut out = [0u8; FRAME_MAX];
         a.tick(9, Sending::All, true, b"VE3XYZ", None, &DIGI, &mut out);
-        let (f, n) = frame(b"VE3OCB-7", b"APRS", &[b"VE3XYZ", b"WIDE2-1"], b">To me");
+        let (f, n) = frame(b"N0CALL-15", b"APRS", &[b"VE3XYZ", b"WIDE2-1"], b">To me");
         a.receive(&f[..n], 10, b"VE3XYZ", &DIGI);
         assert_eq!(a.tick(10, Sending::All, true, b"VE3XYZ", None, &DIGI, &mut out).len, 0, "my call isn't an alias by default");
         let cfg = AprsCfg { digi: crate::aprs::DIGI_ON | crate::aprs::DIGI_MYCALL | 3 << 4, ..AprsCfg::DEFAULT };
-        let (f, n) = frame(b"VE3OCB-7", b"APRS", &[b"VE3XYZ", b"WIDE2-1"], b">To me again");
+        let (f, n) = frame(b"N0CALL-15", b"APRS", &[b"VE3XYZ", b"WIDE2-1"], b">To me again");
         a.receive(&f[..n], 40, b"VE3XYZ", &cfg);
         assert_eq!(a.tick(41, Sending::All, true, b"VE3XYZ", None, &cfg, &mut out).len, 0, "waits 3 s");
         let t = a.tick(43, Sending::All, true, b"VE3XYZ", None, &cfg, &mut out);
@@ -3096,29 +3096,29 @@ mod tests {
         let copies: [(&[&[u8]], u32); 4] = [(&[b"WIDE1-1", b"WIDE2-1"], 100), (&[b"WIDE1-1", b"WIDE2-1"], 130), (&[b"VE3RPT*", b"WIDE2-1"], 131), (&[b"VE3RPT", b"VE3DIG*"], 133)];
         let mut stored = 0;
         for (path, s) in copies {
-            let (f, n) = frame(b"VE3KPW-9", b"APDR16", path, b":VE3XYZ-7 :Running late{AB12}");
+            let (f, n) = frame(b"N0CALL-11", b"APDR16", path, b":VE3XYZ-7 :Running late{AB12}");
             let rx = a.receive(&f[..n], s, me, &cfg);
             if let Some((from, text)) = rx.inbound {
-                assert_eq!((from.as_bytes(), text.as_bytes(), rx.inbound_id.as_bytes()), (&b"VE3KPW-9"[..], &b"Running late"[..], &b"AB12"[..]));
+                assert_eq!((from.as_bytes(), text.as_bytes(), rx.inbound_id.as_bytes()), (&b"N0CALL-11"[..], &b"Running late"[..], &b"AB12"[..]));
                 stored += 1;
             }
             let t = a.tick(s, Sending::All, true, me, None, &cfg, &mut out);
-            assert_eq!((t.what, sent(&out, &t)), ("Ack", b":VE3KPW-9 :ackAB12".to_vec()), "{s}: acked again");
+            assert_eq!((t.what, sent(&out, &t)), ("Ack", b":N0CALL-11:ackAB12".to_vec()), "{s}: acked again");
         }
         assert_eq!(stored, 1, "one inbox entry, one ring");
         // A reply-ack retry keys on its own number (MM of {MM}AA).
         for s in [200, 230] {
-            let (f, n) = frame(b"VE3KPW-9", b"APDR16", &[], b":VE3XYZ-7 :Here now{7}3");
+            let (f, n) = frame(b"N0CALL-11", b"APDR16", &[], b":VE3XYZ-7 :Here now{7}3");
             assert_eq!(a.receive(&f[..n], s, me, &cfg).inbound.is_some(), s == 200);
         }
         // The same number with other text (a sender that started counting again), another sender's same number.
-        let (f, n) = frame(b"VE3KPW-9", b"APDR16", &[], b":VE3XYZ-7 :Something else{AB12}");
+        let (f, n) = frame(b"N0CALL-11", b"APDR16", &[], b":VE3XYZ-7 :Something else{AB12}");
         assert!(a.receive(&f[..n], 300, me, &cfg).inbound.is_some());
-        let (f, n) = frame(b"VA3RTX", b"APK004", &[], b":VE3XYZ-7 :Running late{AB12}");
+        let (f, n) = frame(b"N0CALL-1", b"APK004", &[], b":VE3XYZ-7 :Running late{AB12}");
         assert!(a.receive(&f[..n], 301, me, &cfg).inbound.is_some());
         // Without a number: the same text within 30 s is the same message, later a new one.
-        let (f, n) = frame(b"VA3RTX", b"APK004", &[b"WIDE1-1"], b":VE3XYZ-7 :QRV?");
-        let (g, m) = frame(b"VA3RTX", b"APK004", &[b"VE3RPT*"], b":VE3XYZ-7 :QRV?");
+        let (f, n) = frame(b"N0CALL-1", b"APK004", &[b"WIDE1-1"], b":VE3XYZ-7 :QRV?");
+        let (g, m) = frame(b"N0CALL-1", b"APK004", &[b"VE3RPT*"], b":VE3XYZ-7 :QRV?");
         assert!(a.receive(&f[..n], 400, me, &cfg).inbound.is_some_and(|i| i.1.as_bytes() == b"QRV?"));
         assert!(a.receive(&g[..m], 410, me, &cfg).inbound.is_none(), "a digipeater's copy");
         assert!(a.receive(&f[..n], 431, me, &cfg).inbound.is_some(), "30 s on: new");
@@ -3127,11 +3127,11 @@ mod tests {
 
     const QUERIES: AprsCfg = AprsCfg { beacon: 9, ..AprsCfg::DEFAULT }; // timed beacons, hourly
 
-    /// A directed query from VE3KPW-9 at `s` (by `path`), and the frame that answers it in the next minute.
+    /// A directed query from N0CALL-11 at `s` (by `path`), and the frame that answers it in the next minute.
     fn ask(a: &AprsLive, text: &[u8], path: &[&[u8]], s: u32) -> Option<(&'static str, std::vec::Vec<u8>)> {
         let mut info = b":VE3XYZ-7 :".to_vec();
         info.extend_from_slice(text);
-        let (f, n) = frame(b"VE3KPW-9", b"APDR16", path, &info);
+        let (f, n) = frame(b"N0CALL-11", b"APDR16", path, &info);
         let rx = a.receive(&f[..n], s, b"VE3XYZ-7", &QUERIES);
         assert!(rx.inbound.is_none(), "a query isn't kept as a message");
         let mut out = [0u8; FRAME_MAX];
@@ -3191,7 +3191,7 @@ mod tests {
         for (q, mic_e) in [(&b"?APRSP"[..], true), (b"?APRSS", false)] {
             let mut info = b":VE3XYZ-7 :".to_vec();
             info.extend_from_slice(q);
-            let (f, n) = frame(b"VE3KPW-9", b"APDR16", &[b"WIDE1-1"], &info);
+            let (f, n) = frame(b"N0CALL-11", b"APDR16", &[b"WIDE1-1"], &info);
             a.receive(&f[..n], 1000, b"VE3XYZ-7", &cfg);
             let t = (1000..1100).map(|s| a.tick(s, Sending::All, true, b"VE3XYZ-7", Some(fix()), &cfg, &mut out)).find(|t| t.len > 0).unwrap();
             assert_eq!(t.what, "Query reply");
@@ -3201,7 +3201,7 @@ mod tests {
                 assert_eq!(Frame::parse(&out[..t.len]).unwrap().dest.call(), TOCALL);
             }
         }
-        assert!(a.send(b"VE3KPW-9", b"hi"));
+        assert!(a.send(b"N0CALL-11", b"hi"));
         let t = a.tick(2000, Sending::All, true, b"VE3XYZ-7", Some(fix()), &cfg, &mut out);
         assert_eq!((t.what, Frame::parse(&out[..t.len]).unwrap().dest.call()), ("Message", &TOCALL[..]));
     }
@@ -3275,7 +3275,7 @@ mod tests {
         let a = AprsLive::new();
         a.beacon_last.set(Some(LastBeacon::new(0, Some(fix())))); // the hourly beacon not due
         let cfg = QUERIES;
-        let (f, n) = frame(b"VE3OCB-7", b"APRS", &[], b"!4525.51N/07554.20W>Mobile");
+        let (f, n) = frame(b"N0CALL-15", b"APRS", &[], b"!4525.51N/07554.20W>Mobile");
         a.receive(&f[..n], 0, b"VE3XYZ-7", &cfg);
         let (f, n) = frame(b"VA3ABC", b"APRS", &[b"VE3RPT*"], b">Via a digi");
         a.receive(&f[..n], 10, b"VE3XYZ-7", &cfg);
@@ -3285,24 +3285,24 @@ mod tests {
         assert_eq!(ask(&a, b"?APRS?", &[], 200), reply(pos));
         let ver = std::format!("Lodestone {}", ferrite_core::LODESTONE_VERSION);
         assert_eq!(ask(&a, b"?APRSS", &[], 300), reply(std::format!(">{ver}").as_bytes()));
-        assert_eq!(ask(&a, b"?APRSD", &[], 400), reply(b":VE3KPW-9 :Directs= VE3KPW-9 VE3OCB-7"));
-        assert_eq!(ask(&a, b"?APRSH VE3OCB-7", &[], 500), reply(b":VE3KPW-9 :VE3OCB-7 heard 1x, last 8 min ago"));
-        assert_eq!(ask(&a, b"?APRSH N0CALL", &[], 600), reply(b":VE3KPW-9 :N0CALL not heard"));
-        assert_eq!(ask(&a, b"?APRST", &[b"VE3RPT*", b"WIDE2-1"], 700), reply(b":VE3KPW-9 :VE3KPW-9>APDR16,VE3RPT*,WIDE2-1"));
-        assert_eq!(ask(&a, b"?PING?", &[b"WIDE1-1*"], 800), reply(b":VE3KPW-9 :VE3KPW-9>APDR16,WIDE1-1*"));
-        assert_eq!(ask(&a, b"?VER", &[], 900), reply(std::format!(":VE3KPW-9 :{ver}").as_bytes()));
+        assert_eq!(ask(&a, b"?APRSD", &[], 400), reply(b":N0CALL-11:Directs= N0CALL-11 N0CALL-15"));
+        assert_eq!(ask(&a, b"?APRSH N0CALL-15", &[], 500), reply(b":N0CALL-11:N0CALL-15 heard 1x, last 8 min ago"));
+        assert_eq!(ask(&a, b"?APRSH N0CALL", &[], 600), reply(b":N0CALL-11:N0CALL not heard"));
+        assert_eq!(ask(&a, b"?APRST", &[b"VE3RPT*", b"WIDE2-1"], 700), reply(b":N0CALL-11:N0CALL-11>APDR16,VE3RPT*,WIDE2-1"));
+        assert_eq!(ask(&a, b"?PING?", &[b"WIDE1-1*"], 800), reply(b":N0CALL-11:N0CALL-11>APDR16,WIDE1-1*"));
+        assert_eq!(ask(&a, b"?VER", &[], 900), reply(std::format!(":N0CALL-11:{ver}").as_bytes()));
         assert_eq!(ask(&a, b"?APRSM", &[], 1000), None, "messages waiting: not answered");
         assert_eq!(ask(&a, b"?APRSO", &[], 1100), None);
         // Numbered: acked first, then answered.
-        let (f, n) = frame(b"VE3KPW-9", b"APDR16", &[], b":VE3XYZ-7 :?APRSP{5");
+        let (f, n) = frame(b"N0CALL-11", b"APDR16", &[], b":VE3XYZ-7 :?APRSP{5");
         a.receive(&f[..n], 1200, b"VE3XYZ-7", &cfg);
         let mut out = [0u8; FRAME_MAX];
         let t = a.tick(1200, Sending::All, true, b"VE3XYZ-7", Some(fix()), &cfg, &mut out);
-        assert_eq!(sent(&out, &t), b":VE3KPW-9 :ack5");
+        assert_eq!(sent(&out, &t), b":N0CALL-11:ack5");
         let t = a.tick(1201, Sending::All, true, b"VE3XYZ-7", Some(fix()), &cfg, &mut out);
         assert_eq!((t.what, sent(&out, &t)), ("Query reply", pos.to_vec()));
         // Plain text starting with ? is a message.
-        let (f, n) = frame(b"VE3KPW-9", b"APDR16", &[], b":VE3XYZ-7 :?? where are you");
+        let (f, n) = frame(b"N0CALL-11", b"APDR16", &[], b":VE3XYZ-7 :?? where are you");
         assert!(a.receive(&f[..n], 1300, b"VE3XYZ-7", &cfg).inbound.is_some());
     }
 
@@ -3351,7 +3351,7 @@ mod tests {
         assert_eq!(t.what, "Beacon", "unpowered: sent");
         // A directed query's answer (?APRSP).
         let mut ask = |a: &AprsLive, fix: Option<crate::data::Fix>| {
-            let (f, n) = frame(b"VE3KPW-9", b"APDR16", &[], b":VE3XYZ-7 :?APRSP");
+            let (f, n) = frame(b"N0CALL-11", b"APDR16", &[], b":VE3XYZ-7 :?APRSP");
             a.receive(&f[..n], 100, me, &cfg);
             a.tick(101, Sending::All, true, me, fix, &cfg, &mut out)
         };
@@ -3384,7 +3384,7 @@ mod tests {
         let q = |path: &[&[u8]], text: &[u8]| {
             let mut info = b":VE3XYZ-7 :".to_vec();
             info.extend_from_slice(text);
-            frame(b"VE3KPW-9", b"APDR16", path, &info)
+            frame(b"N0CALL-11", b"APDR16", path, &info)
         };
         let a = AprsLive::new();
         a.beacon_last.set(Some(LastBeacon::new(0, Some(fix())))); // the hourly beacon not due
@@ -3465,15 +3465,15 @@ mod tests {
         let cfg = AprsCfg::DEFAULT;
         for rej in [&b":VE3XYZ   :rej1"[..], b":VE3XYZ   :rej1}", b":VE3XYZ   :rej1}45"] {
             let a = AprsLive::new();
-            assert!(a.send(b"VE3KPW-9", b"QSL"));
+            assert!(a.send(b"N0CALL-11", b"QSL"));
             assert_eq!(a.tick(0, Sending::All, true, b"VE3XYZ", None, &cfg, &mut out).what, "Message");
-            let (f, n) = frame(b"VA3RTX", b"APRS", &[], rej);
+            let (f, n) = frame(b"N0CALL-1", b"APRS", &[], rej);
             assert!(a.receive(&f[..n], 5, b"VE3XYZ", &cfg).state.is_none(), "not from the recipient");
-            let (f, n) = frame(b"VE3KPW-9", b"APRS", &[], b":VE3XYZ   :rej9");
+            let (f, n) = frame(b"N0CALL-11", b"APRS", &[], b":VE3XYZ   :rej9");
             assert!(a.receive(&f[..n], 6, b"VE3XYZ", &cfg).state.is_none(), "not our number");
-            let (f, n) = frame(b"VE3KPW-9", b"APRS", &[], rej);
+            let (f, n) = frame(b"N0CALL-11", b"APRS", &[], rej);
             let rx = a.receive(&f[..n], 10, b"VE3XYZ", &cfg);
-            assert!(matches!(rx.state, Some((p, t, MsgState::Rejected)) if p.as_bytes() == b"VE3KPW-9" && t.as_bytes() == b"QSL"), "{:?}", core::str::from_utf8(rej));
+            assert!(matches!(rx.state, Some((p, t, MsgState::Rejected)) if p.as_bytes() == b"N0CALL-11" && t.as_bytes() == b"QSL"), "{:?}", core::str::from_utf8(rej));
             assert!(rx.inbound.is_none());
             for s in 11..600 {
                 assert_eq!(a.tick(s, Sending::All, true, b"VE3XYZ", None, &cfg, &mut out).len, 0, "no more tries");
@@ -3486,7 +3486,7 @@ mod tests {
     fn unsendable_text_fails_at_once() {
         let a = AprsLive::new();
         let mut out = [0u8; FRAME_MAX];
-        assert!(a.send(b"VE3KPW-9", b"a{b"));
+        assert!(a.send(b"N0CALL-11", b"a{b"));
         let t = a.tick(0, Sending::All, true, b"VE3XYZ", None, &AprsCfg::DEFAULT, &mut out);
         assert_eq!(t.len, 0);
         assert!(matches!(t.states[0], Some((_, _, MsgState::Failed))));
@@ -3503,7 +3503,7 @@ mod tests {
         assert!(row_due(Some(100), false, 100 + ROW_REFRESH_S));
         let a = AprsLive::new();
         let hear = |at: u32, info: &[u8]| {
-            let (f, n) = frame(b"VE3KPW-9", b"APRS", &[b"WIDE1-1*"], info);
+            let (f, n) = frame(b"N0CALL-11", b"APRS", &[b"WIDE1-1*"], info);
             a.receive(&f[..n], at, b"VE3XYZ", &AprsCfg::DEFAULT).row
         };
         let here = b"!4525.51N/07554.20W>Mobile";
@@ -3521,14 +3521,14 @@ mod tests {
     #[test]
     fn restored_stations() {
         let a = AprsLive::new();
-        let (f, n) = frame(b"VA3RTX", b"APRS", &[], b">Net at 8");
+        let (f, n) = frame(b"N0CALL-1", b"APRS", &[], b">Net at 8");
         assert!(a.receive(&f[..n], 50, b"VE3XYZ", &AprsCfg::DEFAULT).row);
         let old = |call: &[u8], ago_s: u32| Station {
             call: Buf::from(call),
             sym: Sym::Home,
             pos: Some(Pos { lat: 454_000_000, lon: -757_000_000 }),
             ago_s,
-            via: Buf::from(b"VE3RSB-1*".as_slice()),
+            via: Buf::from(b"N0CALL-2*".as_slice()),
             course: None,
             alt_m: Some(70),
             times: 7,
@@ -3539,17 +3539,17 @@ mod tests {
             fx25: None,
             device: None,
         };
-        a.restore(&old(b"VE3JLH", AGO_UNKNOWN), 17, 50);
-        a.restore(&old(b"VA3RTX", AGO_UNKNOWN), 18, 50); // heard since: left as it is
+        a.restore(&old(b"N0CALL-6", AGO_UNKNOWN), 17, 50);
+        a.restore(&old(b"N0CALL-1", AGO_UNKNOWN), 18, 50); // heard since: left as it is
         let s = a.station(1).unwrap();
         // APRS-4.5: RAM keeps the list's fields; the path, altitude and comment come from row 17 (the store reads it)
-        assert_eq!((s.call.as_bytes(), s.ago_s, s.times, s.via.as_bytes(), s.alt_m), (&b"VE3JLH"[..], AGO_UNKNOWN, 7, &b""[..], None));
+        assert_eq!((s.call.as_bytes(), s.ago_s, s.times, s.via.as_bytes(), s.alt_m), (&b"N0CALL-6"[..], AGO_UNKNOWN, 7, &b""[..], None));
         assert_eq!(a.row_of(1), Some((17, DET_ALL)));
         assert_eq!(a.row_of(0), None, "heard this power-on: its details in RAM");
         assert_eq!((a.stations(), a.station(0).unwrap().times), (2, 1));
-        a.restore(&old(b"VE3JLH", 4000), 17, 50); // GPS time: its age is known now
+        a.restore(&old(b"N0CALL-6", 4000), 17, 50); // GPS time: its age is known now
         assert_eq!(a.station(1).unwrap().ago_s, 4000);
-        let (f, n) = frame(b"VE3JLH", b"APRS", &[], b">Back");
+        let (f, n) = frame(b"N0CALL-6", b"APRS", &[], b">Back");
         assert!(a.receive(&f[..n], 70, b"VE3XYZ", &AprsCfg::DEFAULT).row, "its first row this power-on");
         assert_eq!((a.station(0).unwrap().times, a.station(0).unwrap().ago_s), (8, 0));
     }
@@ -3692,11 +3692,11 @@ mod tests {
         let mut out = [0u8; FRAME_MAX];
         a.tick(0, Sending::Ariss, true, b"VE3XYZ-7", Some(fix()), &cfg, &mut out);
         // A message to us (would owe an ack), a position query, and a WIDE1-1 frame (a fill-in digi candidate).
-        let (f, n) = frame(b"VE3KPW-9", b"APDR16", &[b"WIDE1-1"], b":VE3XYZ-7 :hello{12");
+        let (f, n) = frame(b"N0CALL-11", b"APDR16", &[b"WIDE1-1"], b":VE3XYZ-7 :hello{12");
         a.receive(&f[..n], 10, b"VE3XYZ-7", &cfg);
-        let (f, n) = frame(b"VE3KPW-9", b"APDR16", &[b"WIDE1-1"], b":VE3XYZ-7 :?APRSP");
+        let (f, n) = frame(b"N0CALL-11", b"APDR16", &[b"WIDE1-1"], b":VE3XYZ-7 :?APRSP");
         a.receive(&f[..n], 11, b"VE3XYZ-7", &cfg);
-        let (f, n) = frame(b"VE3KPW-9", b"APDR16", &[b"WIDE1-1"], b"!4525.36N/07541.46W>");
+        let (f, n) = frame(b"N0CALL-11", b"APDR16", &[b"WIDE1-1"], b"!4525.36N/07541.46W>");
         a.receive(&f[..n], 12, b"VE3XYZ-7", &cfg);
         a.beacon_now();
         for s in 13..40 {
@@ -3715,7 +3715,7 @@ mod tests {
             let mut out = [0; FRAME_MAX];
             let me = b"VE3XYZ-7";
             a.tick(0, Sending::Ariss, true, me, Some(fix()), &cfg, &mut out);
-            let (f, n) = frame(b"VE3KPW-9", b"APDR16", &[], info);
+            let (f, n) = frame(b"N0CALL-11", b"APDR16", &[], info);
             a.receive(&f[..n], 10, me, &cfg);
             assert!(a.station(0).is_some());
             assert!(a.reply_due.get().is_none());
