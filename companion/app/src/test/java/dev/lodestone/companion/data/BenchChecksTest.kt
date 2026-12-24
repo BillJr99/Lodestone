@@ -88,11 +88,11 @@ class BenchChecksTest {
         val fm = pendingChecks.single { it.id == "B31" }
         assertEquals("FM broadcast settings from the phone", fm.title)
         assertFalse(fm.needsTx)
-        assertEquals(((19..27) + 29 + 31).map { "B%02d".format(it) }, pendingChecks.map { it.id })
+        assertEquals(((19..27) + 29 + 31 + 32).map { "B%02d".format(it) }, pendingChecks.map { it.id })
         assertTrue(pendingChecks.all { it.steps.isNotBlank() && it.pass.isNotBlank() })
         assertEquals(listOf("B20", "B21"), pendingChecks.filter { it.needsTx }.map { it.id })
         val titles = pendingChecks.joinToString("\n") { it.title.lowercase() }
-        for (topic in listOf("stored message", "register changes", "dac control", "chirp", "contact log", "rad950", "live view", "bluetooth", "sstv receive", "fm broadcast")) {
+        for (topic in listOf("stored message", "register changes", "dac control", "chirp", "contact log", "rad950", "live view", "bluetooth", "sstv receive", "fm broadcast", "si4732")) {
             assertTrue("pending checks miss $topic", titles.contains(topic))
         }
     }
