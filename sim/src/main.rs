@@ -243,7 +243,7 @@ fn main() {
             *t += 150;
         }
     };
-    use Key::{Digit as D, Down, Exit, Menu, Right, Slot, Star, VfoMem};
+    use Key::{Digit as D, Down, Exit, Menu, Right, Slot, Star};
     press(&mut app, Exit, 800, &mut t);
     tap(&mut app, &mut t, &[D(1), D(4), D(6), D(9), D(4)]); // NAV-4: frequency entry
     run(&mut app, &mut fb, t, &mut t);
