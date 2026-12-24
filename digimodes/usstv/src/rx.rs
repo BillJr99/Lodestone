@@ -18,11 +18,13 @@ pub trait Sink {
 }
 
 const BOX: usize = 16;
-/// The end of a scan that runs straight into a tone (a sync, a porch, Robot 36's separator) is left out, this long
-/// (µs): the filters smear the tone back into its last pixels, a green edge on every line where the sync's 1200 Hz
-/// follows Robot 36's colour (Nov 22, 2026: the right edge 53 levels off on a clean Robot 36 loop; 63 to 24 with
-/// this, and Martin M1 7.2 to 3.3, Scottie S1 9.3 to 3.5, PD90 11.9 to 9.0). Those pixels repeat the last one before
-/// (`Acc::levels` fills gaps from the left).
+/// The end of every scan is left out, this long (µs): the discriminator's filters still ring from the porch tone
+/// when a scan ends, and their tail lands in its last pixels. A scan that runs into a tone (Robot 36's separator,
+/// a sync, a porch) smears that tone back, a green edge on every line (Nov 22, 2026: the right edge 53 levels off
+/// on a clean Robot 36 loop; 63 to 24 with this guard, and Martin M1 7.2 to 3.3, Scottie S1 9.3 to 3.5, PD90 11.9
+/// to 9.0). A PD frame ends on a scan with no tone after it, and only when the guard covers every scan does its
+/// last column settle too (PD50 45 off with the tone-only guard, 4.0 with this; PD120 32, then 7.2). Those pixels
+/// repeat the last one before (`Acc::levels` fills gaps from the left).
 const SYNC_GUARD_US: f32 = 600.0;
 
 /// A second-order section (RBJ's cookbook, transposed direct form II).
@@ -292,7 +294,7 @@ pub struct Decoder {
     bin_len: u32,
     bin_acc: f32,
     bin_cnt: u32,
-    bins: [i16; BINS],
+    bins: [u8; BINS],
     nb: u32,
     low_run: u32,
     vis_at: Option<u32>,
@@ -387,9 +389,10 @@ impl Decoder {
 
     fn bin(&mut self, m: f32, sink: &mut impl Sink) {
         let b = self.nb;
-        self.bins[b as usize % BINS] = m as i16;
+        // Each bin keeps its tone in 10 Hz steps; `as u8` saturates at 255 (2550 Hz), far above the VIS tones.
+        self.bins[b as usize % BINS] = (m / 10.0) as u8;
         self.nb = b.wrapping_add(1);
-        let at = |k: u32| self.bins[k as usize % BINS] as f32;
+        let at = |k: u32| self.bins[k as usize % BINS] as f32 * 10.0;
         if near(m, SYNC_HZ, 120.0) {
             self.low_run += 1;
         } else {
@@ -527,9 +530,7 @@ impl Decoder {
         }
         if let Seg::Scan(ch, _) = segs[i.seg] {
             let x = ((rel - i.seg_start) / (i.seg_end - i.seg_start) * WIDTH as f32) as usize;
-            let next = segs.get(i.seg + 1).or_else(|| i.mode.frame(i.frame.wrapping_add(1)).first());
-            let into_tone = matches!(next, Some(Seg::Tone(..)));
-            let guarded = into_tone && rel >= i.seg_end - SYNC_GUARD_US * i.per_us;
+            let guarded = rel >= i.seg_end - SYNC_GUARD_US * i.per_us;
             if x < WIDTH && !guarded {
                 let s = slot(ch);
                 self.acc.sum[s][x] = self.acc.sum[s][x].saturating_add(level(f) as u16);
