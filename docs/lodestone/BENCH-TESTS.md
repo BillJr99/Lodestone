@@ -174,6 +174,17 @@ Verifies `lodestone/lode-ferrite-0916-s4` (upstream `704547fb`, APRS-31 decision
 4. With a fixed position set and GPS in Auto: while the receiver is off, beacons carry the fixed position; open the GPS screen so the module powers up with still no fix, and the next slot sends nothing.
 5. Pass: step 2 sends nothing position-like, steps 3 and 4 send the fixed position only while the receiver is off.
 
+## GPS-25: Auto keeps the last fix while the module sleeps
+
+Verifies `lodestone/lode-gps-auto-fix` (upstream `64d15820`, GPS-25, ferrite#749). It keys the transmitter: dummy load, power set low.
+
+1. Set the position source to GPS, GPS to Auto, and a fixed position in Position Entry (`0 6 9`); leave "beacons send the fixed position" (`0 5 5 4`) off, so the beacon uses the receiver's fix. Take a real fix.
+2. Fresh fix: while the module is powered and the fix is seconds old, open the APRS card: the Beacon holder says "GPS fix". Wait for a beacon slot: the beacon carries that position.
+3. Sleeping module: leave the radio alone until Auto powers the module down (nothing needs a position, and the status bar's GPS mark goes out, GPS-6), with the fix still under three minutes old. The Beacon holder still says "GPS fix", and the next beacon slot carries the last position, a few minutes old. The module does not power up to get a new one.
+4. Fix past three minutes: keep the module asleep and take no new fix for more than three minutes. The Beacon holder now says "fixed pos", and the next beacon slot carries the fixed position, as if the receiver were off.
+5. GPS Off: with a fix under three minutes old, set GPS Off. The Beacon holder says "fixed pos" at once, and the next beacon slot carries the fixed position; the last GPS position is gone.
+6. Pass: step 3 sends the position from the fix (a few minutes old, not the fixed one) without waking the module, and steps 4 and 5 send the fixed position.
+
 ## PIN-11: nothing sent while the power-on PIN is up
 
 Verifies `lodestone/lode-ferrite-0916-s4` (upstream `8753a568`, ferrite#604). It keys the transmitter: dummy load, power set low.

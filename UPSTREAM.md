@@ -65,4 +65,6 @@ Required Notice: Copyright 2026 Alex Harvey (https://ferritefw.dev)
 
 - Ferrite v0.9.17 (Alex Harvey): [681a0e4f57699fe4f65f3c125991062c88a31d58](https://github.com/FerriteFW/ferrite/commit/681a0e4f57699fe4f65f3c125991062c88a31d58) (WATCH-8.1, #615: a chip whose slots Battery Save turned off parks the slot it was on and resumes it first when they return, so two watched slots sharing one chip take the short on-phases in turn instead of every wake returning the chip to the active slot). Ported here; host tests only, nothing transmitted.
 
+- Ferrite v0.9.18 [64d15820](https://github.com/FerriteFW/ferrite/commit/64d15820a31bcd426968bf4873f9f3ded7a2bd6f) by Alex Harvey (GPS-25, ferrite#749). GPS Auto keeps the last fix while the module sleeps: `crates/ferrite-app/src/gpsdata.rs` gains an `enabled` cell, set by the UI loop from the settings (`firmware/src/tasks/gps.rs`), so a fix is dropped only when GPS goes Off or Low Power Mode comes on, not when Auto powers the module down; the three-minute age limit is unchanged, and a beacon now sends a fix a few minutes old instead of waking the module for a new one. Lodestone keeps its own beacon rule, so the fixed position still stands in while the module is off.
+
 These changes retain Ferrite's Required Notice and [PolyForm Noncommercial License 1.0.0](LICENSE.md).
