@@ -370,7 +370,7 @@ pub async fn task() {
         Check { label: "Calibration", value: "", state: State::Pending },
     ];
     // The store: mounted before the boot screen, as the settings (callsign, owner card: BOOT-9, MENU 0 7 3 3)
-    // are in it. A first boot formats the chip here (about a second, once). Its writes go to the Storage task.
+    // are in it. A first boot formats the chip here (about a second, once). Its writes go to the store writer.
     // The bring-up build never mounts it: nothing on the chip is taken as ours or written, and the settings
     // are the defaults, in RAM for this power-on.
     let (flash, store) = store::boot();
@@ -386,7 +386,7 @@ pub async fn task() {
         );
     });
     if !cfg!(feature = "bringup") {
-        own_frame(store.mount_async()).await;
+        store::mount().await;
         // APRS-4: the heard list from its stored rows (their times unknown until GPS time: the GPS task gives
         // them again then).
         store.heard_rows(ferrite_app::aprs::HEARD_MAX as usize, &mut |s, seq| store.extra.aprs.restore(&s, seq, now_ms() / 1000));
@@ -409,7 +409,7 @@ pub async fn task() {
         && cal.iter().any(|&b| b != 0);
     check(Source::Storage, CHECK_CAL, cal_ok);
     // CAL-7: the sector's CRC against the one the layout header recorded (recorded on the first boot that checks).
-    let cal_crc = if cal_ok && !cfg!(feature = "bringup") { own_frame(store.check_cal()).await } else { ferrite_core::txcal::CalCrc::Unknown };
+    let cal_crc = if cal_ok && !cfg!(feature = "bringup") { store::check_cal().await } else { ferrite_core::txcal::CalCrc::Unknown };
     bringup::line(match cal_crc {
         ferrite_core::txcal::CalCrc::Same => b"calibration crc: same as recorded",
         ferrite_core::txcal::CalCrc::Recorded => b"calibration crc: recorded now",
@@ -552,7 +552,7 @@ pub async fn task() {
         (Some((p, patch)), false) => {
             // BOOT-9 (decision 215): an install that takes a while is named on the boot screen, still up; one that
             // finds the patch already there is over in a moment and shows nothing.
-            let mut install = core::pin::pin!(own_frame(store.ssb_install(p, patch, ferrite_core::ssb::SOURCE_FLASHER)));
+            let mut install = core::pin::pin!(store::ssb_install(p, patch));
             let r = match select(&mut install, Timer::after_millis(300)).await {
                 Either::First(r) => r,
                 Either::Second(()) => {
@@ -734,7 +734,7 @@ pub async fn task() {
         // CAL-20: the owner accepted the calibration as it is now: checked again, the Radio task given it, the System page told.
         match store.take_cal_accepted() {
             Some(true) => {
-                let crc = own_frame(store.check_cal()).await;
+                let crc = store::check_cal().await;
                 read_calibration(store, flash.is_some(), cal_ok, mcu_ok, crc);
                 dev.selftest.cal = cal_state();
                 (dev.selftest.cal_fault, dev.selftest.cal_at) = cal_fault();
@@ -790,6 +790,8 @@ pub async fn task() {
             BT_IN.clear();
             BT_CAT_ERRS_ACK.store(bt_errs, Release);
         }
+        // Retry before either port can produce a different write in the app's single slot.
+        store.drain_write(&mut app);
         for (port, ring) in [(Port::Cable, &TERM_IN), (Port::Bt, &BT_IN)] {
             ports.sync_cat(&mut app, now_ms());
             let mut want_cable_cat = app.cat_port() == ferrite_app::cat::CatPort::Cable;
@@ -802,7 +804,7 @@ pub async fn task() {
             // While CAT mode is switching on a port, gate RX until Link flushes and acknowledges.
             let held = port == Port::Cable && (bringup::ON.load(Relaxed) || cable_cat_switching)
                 || port == Port::Bt && (bt_busy || !app.bt_on() || bt_cat_switching);
-            while !digi_hold && !held && ports.ready_for(port) {
+            while !digi_hold && !held && !app.write_pending() && ports.ready_for(port) {
                 if (port == Port::Cable && CABLE_CAT_ERRS.load(Acquire) != last_cable_cat_errs)
                     || (port == Port::Bt && BT_CAT_ERRS.load(Acquire) != last_bt_cat_errs)
                 {
@@ -814,9 +816,7 @@ pub async fn task() {
                     ferrite_app::ports::To::Kiss => aprs.kiss_in(b), // KISS has this port (chapter 26)
                     to => ports.feed(&mut app, store, &dev, &live, to, b, now_ms()),
                 }
-                while let Some(w) = app.pop_write() {
-                    store.apply(w);
-                }
+                store.drain_write(&mut app);
                 // Stop draining immediately if CAT ownership changes mid-drain (e.g. inactivity expiry)
                 // so subsequent bytes wait for Link to flush UART RX + UI ring and acknowledge.
                 let cur_cable_cat = app.cat_port() == ferrite_app::cat::CatPort::Cable;
@@ -957,7 +957,7 @@ pub async fn task() {
             // Decisions 290, 331: the DSP task, which preempts this one, puts its audio frames into TERM_OUT only while
             // no frame of the session's is half written: `Out` holds the flag for each frame's copy, not the poll.
             // PWR-26.15: an idle link (no bytes, no session, nothing waiting) once a second
-            if !digi_hold && (fed || house || ports.busy() || ports.live(&app, poll_now)) {
+            if !digi_hold && !app.write_pending() && (fed || house || ports.busy() || ports.live(&app, poll_now)) {
                 dev.nearby_lease = crate::chan::NEARBY_LEASE.load(core::sync::atomic::Ordering::Acquire);
                 ports.poll(&mut app, store, &dev, &live, poll_now, &mut Out(&TERM_OUT, cable_free), &mut Out(&BT_OUT, bt_free));
             }
@@ -1004,6 +1004,10 @@ pub async fn task() {
             // BACKUP-7 (decision 261): the way back to stock has the cable from here until it resets.
             if let Some(seq) = ports.take_restore() {
                 send_shutdown(&mut app, &mut held).await;
+                while app.write_pending() {
+                    store.drain_write(&mut app);
+                    Timer::after_millis(10).await;
+                }
                 own_frame(super::restore::run(store, &mut lcd, seq, app.settings().leds != 0)).await; // DISP-30: LEDs per 0 7 6
             }
             if ports.take_reboot() {
@@ -1011,14 +1015,15 @@ pub async fn task() {
                 // can hold 8 erases and the stamp: LINK-62, decision 339), the answer out, then a system reset: the
                 // stock bootloader listens for the updater first, as after hwtest's `reboot`.
                 send_shutdown(&mut app, &mut held).await;
+                store.drain_write(&mut app);
                 store.flush(&app);
-                store::wake(store);
                 let t = Instant::now();
                 let most = Duration::from_secs(if store.raw() { 15 } else { 3 });
                 // PWR-17.1: a save already under way made the flush wait: flushed again once it is done
-                while (!store.idle() || store.unsaved(&app)) && t.elapsed() < most {
-                    if store.unsaved(&app) && store.flush(&app) {
-                        store::wake(store);
+                while !store.shutdown_ready(&app) && t.elapsed() < most {
+                    store.drain_write(&mut app);
+                    if store.unsaved(&app) {
+                        store.flush(&app);
                     }
                     Timer::after_millis(10).await;
                 }
@@ -1175,14 +1180,11 @@ pub async fn task() {
         // `held`), in order, and goes on the next turn (every 10 ms meanwhile).
         to_radio(&mut app, &mut held);
         // Channel writes (save as channel, the channel editor, the browser) and the settings and slots (2 s after
-        // their last change) queue for the Storage task.
-        while let Some(w) = app.pop_write() {
-            store.apply(w);
-        }
+        // their last change) queue for the store writer.
+        store.drain_write(&mut app);
         if house {
             store.autosave(now_ms(), &app); // PWR-26.15: its 2 s delay doesn't need more
         }
-        store::wake(store);
         // PWR-17: the power switch off (PE0 high, twice 50 ms apart): "Saving...", the radio off, the pending
         // writes, then the power hold released; if the switch is back on by then, a reset, as stock does.
         // Auto power off (0 7 8) runs out like the switch going off.
@@ -1210,18 +1212,18 @@ pub async fn task() {
                 }
                 // Everything queued, then the settings, written before the power goes (at most 3 s).
                 store.flush(&app);
-                store::wake(store);
                 power_log("saving");
                 let t = Instant::now();
                 // PWR-17.1: a save already under way refused the flush (the settings changed since, in the last
                 // seconds before the switch went off): flushed again once it is done, within the same 3 s
-                while (!store.idle() || store.unsaved(&app)) && t.elapsed() < Duration::from_secs(3) {
-                    if store.unsaved(&app) && store.flush(&app) {
-                        store::wake(store);
+                while !store.shutdown_ready(&app) && t.elapsed() < Duration::from_secs(3) {
+                    store.drain_write(&mut app);
+                    if store.unsaved(&app) {
+                        store.flush(&app);
                     }
                     Timer::after_millis(10).await;
                 }
-                power_log(if store.idle() && !store.unsaved(&app) { "saved" } else { "save cut at 3 s" });
+                power_log(if store.shutdown_ready(&app) { "saved" } else { "save cut at 3 s" });
                 power_log("off");
                 if bringup::ON.load(Relaxed) {
                     Timer::after_millis(20).await; // the last lines out on the cable before the power goes
@@ -1483,6 +1485,12 @@ pub async fn task() {
         #[cfg(feature = "bench-core")]
         UI_CYCLES.fetch_add(crate::hal::time::cycles().wrapping_sub(pass_c0), Relaxed);
         embassy_futures::yield_now().await;
+        // Leave the next key or knob event in INPUT until its write slot is free. Revisit
+        // power and radio work even if no more input arrives while the flash is busy.
+        if app.write_pending() {
+            Timer::after_millis(10).await;
+            continue;
+        }
         // SBAR-23: the alerts' arm waits for one to be there, and the alert (~3 KB) is taken in its handler: carried
         // in this select's result it sized a temporary in the UI task's frame for every pass.
         // KEY-25: input first. The select returns the first ready arm, and the Radio task republishes the snapshot
@@ -1553,7 +1561,11 @@ pub async fn task() {
         let tc = crate::hal::time::cycles();
         let rx_route = 0;
         crate::chan::observe_scan(&mut app, now_ms());
-        app.tick_with_route(now_ms(), &live, store, rx_route);
+        // A held key can produce another edit on the tick immediately after a knob event.
+        store.drain_write(&mut app);
+        if !app.write_pending() {
+            app.tick_with_route(now_ms(), &live, store, rx_route);
+        }
         #[cfg(feature = "bench-core")]
         PASS[7].fetch_add(crate::hal::time::cycles().wrapping_sub(tc), Relaxed);
         // SAT-6: satellite passes predicted in time slices of SAT_SLICE_US between keys and redraws (CPU-bound, not
