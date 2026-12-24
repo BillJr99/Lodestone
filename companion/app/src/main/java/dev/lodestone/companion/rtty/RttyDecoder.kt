@@ -84,6 +84,9 @@ class RttyDecoder(
     private var lastEdgeSample = -1
     private val average = config.average.coerceIn(1, 4096)
 
+    /** Samples the residual energy is averaged over, about four bits. */
+    private val residualAverage = (average * 4).coerceIn(8, 16_384)
+
     private var markPhase = 0L
     private var spacePhase = 0L
     private var markI = 0.0
@@ -188,10 +191,11 @@ class RttyDecoder(
         spaceQ += sample * sine(spacePhase) - spaceQ / average
         markPower = markI * markI + markQ * markQ
         spacePower = spaceI * spaceI + spaceQ * spaceQ
-        // Mean square of the window, for the framing gate's residual energy.
+        // Mean square of the window and the residual outside the two tones, both averaged over about
+        // four bits: a shorter average lets one loud burst look like signal and open a frame.
         windowPower += (sample.toDouble() * sample - windowPower) / average
         val residual = (windowPower * average - markPower - spacePower).coerceAtLeast(0.0)
-        noiseEnergy += (residual - noiseEnergy) / average
+        noiseEnergy += (residual - noiseEnergy) / residualAverage
     }
 
     private fun takeBit(value: Double, found: (RttyChar) -> Unit) {
