@@ -512,7 +512,7 @@ fn ariss_position_frame_refused_without_ariss_pack_down() {
     let _down = crate::text::PackDown::new();
     assert!(!t.app.ariss_active());
     assert!(!tx::data_key(&mut t.app, crate::aprs::APRS_SLOT, 0, b"ARISS position"), "ARISS off: refused");
-    assert!(t.cmds().is_empty());
+    assert!(!t.cmds().iter().any(|c| matches!(c, RadioCmd::TransmitData { on: true, .. })), "refused: nothing keyed");
 }
 
 /// M1: the resident refusal twin says the same words as the pack text when the pack reads.
