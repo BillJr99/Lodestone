@@ -214,14 +214,14 @@ impl Aprs {
     }
 
     /// The packet terminal's screen is up and no KISS session owns C (M5 slice 3): the terminal's session holds C.
-    fn packet_active(&self, app: &App) -> bool {
+    pub fn packet_active(&self, app: &App) -> bool {
         app.screen_packet() && !app.kiss_on() && !app.low_power()
     }
 
     /// The packet session's frame, handed to the APRS task by the App: it waits for a clear channel and keys the
     /// same data path an APRS frame does (PLAN 3.1), so the region, dry-TX and auto-TX rules apply. The frame is
     /// plain AX.25: a connected session has no FX.25.
-    fn packet_frame(&mut self, app: &mut App, store: &Store, live: &LiveAll, now_ms: u32, frame: &[u8]) {
+    pub fn packet_frame(&mut self, app: &mut App, store: &Store, live: &LiveAll, now_ms: u32, frame: &[u8]) {
         let len = frame.len().min(FRAME_MAX);
         self.frame = Frame { digi_id: 0, len: len as u16, txdelay_10ms: store.extra.cfg().txdelay_10ms(), txtail_10ms: 0, fx25: 0, level: 1, b: [0; FRAME_MAX] };
         self.frame.b[..len].copy_from_slice(&frame[..len]);
