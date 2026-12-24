@@ -927,7 +927,7 @@ pub(crate) fn heard_text(t: u16, own: u16, b: &mut Buf<24>) {
     let mine = own & crate::slot::DCS_FLAG != 0 && other & 0x1FF == own & 0x1FF;
     let (first, second) = if mine { (ob.as_bytes(), tb) } else { (tb, ob.as_bytes()) };
     b.push(first);
-    b.push(crate::text::load(txt!("/")).as_bytes());
+    b.push(b"/");
     b.push(second);
 }
 

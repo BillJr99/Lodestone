@@ -722,7 +722,7 @@ fn body<S: ChannelStore>(app: &App, cx: &Cx<S>, d: &mut Desc) {
             if let Some(l) = d.ln() {
                 push_text(l, txtr!("refused"));
                 slot_word(l, t.slot);
-                kq(l, txtr!("why"), crate::text::load(transmit::short(t.why)).as_bytes());
+                kq(l, txtr!("why"), transmit::short_resident(t.why).as_bytes());
                 kn(l, txtr!("beeps"), app.refusal_beeps as u32); // SND-4: refusal beeps sent since power-on
                 if let Some((path, name, _)) = transmit::fix(app, t.why) {
                     let path = path.read();
