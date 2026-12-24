@@ -1,10 +1,13 @@
 name: gate
-# The Lodestone landing gate (tools/lodestone/gate.sh full) on GitHub Actions, as its two parts in parallel jobs:
-#   fw   : the image builds, the size limit (check.py size --min-free 2048), slowcheck, the TX stack gate, the bring-up
-#          build, just lint and the companion app unit tests
-#   host : the host tests (just test) and the bench terminal golden
-# Together the two parts check exactly the steps of gate.sh full, the same gate that runs on the build host or in a
-# codespace. Every job is skipped while the repository is private: Actions minutes are free only for public repositories.
+# The Lodestone landing gate (tools/lodestone/gate.sh full) on GitHub Actions.
+#   gate-host : the host tests (just test) and the bench terminal golden
+#   gate-fw   : summary of the three fw slices below. The name stays gate-fw so a required check
+#               and the tools that read job names still see one pass or fail for that part.
+#   Images, extras and companion run at once. Together they are exactly gate.sh full --part fw.
+#   The summary fails when a slice is missing, a step other than prep ran in two slices, a required
+#   step did not pass, companion reports 0 runs, bench reports 0 passed, or the doc-test count is
+#   missing. A recorded doc-test count of 0 is a pass: the doc fences in this tree are text.
+# Every job is skipped while the repository is private: Actions minutes are free only for public repositories.
 on:
   push:
     branches: ["lodestone/**", "train/**"]
@@ -14,25 +17,45 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+  actions: write
 jobs:
-  gate:
+  gate-host:
+    name: gate-host
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [fw, host]
-    name: gate-${{ matrix.part }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Build the build image
-        run: docker build -q -f tools/lodestone/Dockerfile.build -t lodestone-build .
-      - name: gate.sh full --part ${{ matrix.part }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: tools/lodestone/Dockerfile.build
+          tags: lodestone-build
+          load: true
+          push: false
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=lodestone-build
+          cache-to: type=gha,scope=lodestone-build,mode=max
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: gate-cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            gate-cargo-${{ runner.os }}-
+      - name: gate.sh full --part host
         run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.cargo/registry" "$HOME/.cargo/git"
           echo "$GITHUB_SHA" > merge-revision.txt
-          docker run --rm -v "$PWD:/work" lodestone-build bash tools/lodestone/gate.sh full --part ${{ matrix.part }}
-          docker run --rm -v "$PWD:/work" lodestone-build bash tools/lodestone/gate.sh --verdict full --part ${{ matrix.part }}
+          docker run --rm -v "$PWD:/work" \
+            -v "$HOME/.cargo/registry:/root/.cargo/registry" \
+            -v "$HOME/.cargo/git:/root/.cargo/git" \
+            lodestone-build bash tools/lodestone/gate.sh full --part host
+          docker run --rm -v "$PWD:/work" lodestone-build bash tools/lodestone/gate.sh --verdict full --part host
       - name: Gate evidence
         if: always()
         run: cat gate-evidence/status.txt 2>/dev/null >> "$GITHUB_STEP_SUMMARY" || true
@@ -43,9 +66,112 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: gate-evidence-${{ matrix.part }}
+          name: gate-evidence-host
           path: |
             gate-evidence/
             target/just/test.log
           retention-days: 7
           if-no-files-found: ignore
+          overwrite: true
+
+  gate-fw-slice:
+    name: gate-fw ${{ matrix.slice }}
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: [images, extras, companion]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: tools/lodestone/Dockerfile.build
+          tags: lodestone-build
+          load: true
+          push: false
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=lodestone-build
+      - uses: actions/cache@v4
+        if: matrix.slice != 'companion'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: gate-cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ matrix.slice }}
+          restore-keys: |
+            gate-cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+            gate-cargo-${{ runner.os }}-
+      - uses: actions/cache@v4
+        if: matrix.slice == 'companion'
+        with:
+          path: ~/.cache/lodestone-companion
+          key: gate-companion-${{ runner.os }}-${{ hashFiles('companion/**/*.gradle.kts', 'companion/gradle/**') }}
+          restore-keys: |
+            gate-companion-${{ runner.os }}-
+      - name: gate.sh full --part fw --slice ${{ matrix.slice }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.cargo/registry" "$HOME/.cargo/git" "$HOME/.cache/lodestone-companion"
+          echo "$GITHUB_SHA" > merge-revision.txt
+          args=(-v "$PWD:/work")
+          if [ "${{ matrix.slice }}" != companion ]; then
+            args+=(-v "$HOME/.cargo/registry:/root/.cargo/registry" -v "$HOME/.cargo/git:/root/.cargo/git")
+          else
+            args+=(-e COMPANION_CACHE=/companion-cache -v "$HOME/.cache/lodestone-companion:/companion-cache")
+          fi
+          docker run --rm "${args[@]}" lodestone-build \
+            bash tools/lodestone/gate.sh full --part fw --slice ${{ matrix.slice }}
+          docker run --rm -v "$PWD:/work" lodestone-build \
+            bash tools/lodestone/gate.sh --verdict full --part fw --slice ${{ matrix.slice }}
+      - name: Gate evidence
+        if: always()
+        run: cat gate-evidence/status.txt 2>/dev/null >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Failure lines from the gate logs
+        if: failure()
+        run: grep -h -E "FAIL|panicked|^error|Error:|Traceback" gate-evidence/*.log 2>/dev/null | tail -n 80 || true
+      - name: Upload slice status
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-evidence-fw-${{ matrix.slice }}
+          path: gate-evidence/status.txt
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
+
+  gate-fw:
+    name: gate-fw
+    needs: gate-fw-slice
+    if: ${{ !cancelled() && !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          pattern: gate-evidence-fw-*
+          path: slice-results
+      - name: Add up the fw slices
+        env:
+          SLICE_RESULT: ${{ needs.gate-fw-slice.result }}
+        run: |
+          python3 -I tools/lodestone/gate_summary.py slice-results
+          rc=$?
+          if [ "$SLICE_RESULT" != success ]; then echo "FAILED slice jobs: $SLICE_RESULT"; rc=1; fi
+          exit $rc
+      - name: Merged slice status
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-evidence-fw
+          path: slice-results/
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true

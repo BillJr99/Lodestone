@@ -266,7 +266,20 @@ fun RadioSettingsScreen(c: ConnectionUi, a: AppActions) {
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("settings-callsign"),
             )
             callError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = small()) }
-            Text("Timeout, VOX, mic gain and tones stay on the radio (MENU 0 8). Nothing here keys the radio.", style = small(), modifier = Modifier.padding(top = 4.dp))
+            if (!g8.txTimeoutPresent) {
+                Text("Timeout needs the newer general settings; it stays on the radio (MENU 0 8 1).", style = small(), modifier = Modifier.padding(top = 4.dp))
+            } else {
+                var timeout by remember(session, g8) { mutableStateOf(g8.txTimeout) }
+                ChoiceRow("Timeout", GeneralSettings.TX_TIMEOUTS, timeout - 1) { timeout = it + 1 }
+                if (timeout !in 1..GeneralSettings.TX_TIMEOUTS.size) {
+                    Text("The radio's timeout is not one this app knows; it is kept as it is.", style = small(), modifier = Modifier.padding(top = 4.dp))
+                }
+                Button(enabled = !saving, onClick = {
+                    val next = g8.withTxTimeout(timeout)
+                    save(SettingWhat.SETTINGS, g8.record, next.record, next.validate()) { general = next }
+                }) { Text("Save timeout") }
+            }
+            Text("VOX, mic gain and tones stay on the radio (MENU 0 8). Nothing here keys the radio.", style = small(), modifier = Modifier.padding(top = 4.dp))
             Button(enabled = !saving, onClick = {
                 val next = try {
                     g8.withCallsign(call.trim())

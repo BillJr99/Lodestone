@@ -134,7 +134,6 @@ class RttyDecoder(
 
     private fun step(sample: Int, found: (RttyChar) -> Unit) {
         correlate(sample)
-<longcat_arg_value>
         val now = discriminator()
         // Framing needs usable signal. The tone bins are a sum over `average` samples while the
         // window is a mean square, so they must be put on one footing before comparing: one tone's
