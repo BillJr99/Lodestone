@@ -167,7 +167,7 @@ impl View for DtmfPad {
                 let mut v = Buf::<16>::new();
                 match data.dtmf(i) {
                     Some(m) => m.text(&mut v),
-                    None => v.set(crate::text::load(txt!("-")).as_bytes()),
+                    None => v.set(b"-"),
                 }
                 app.row1(lcd, k as usize, name.as_bytes(), v.as_bytes(), false, i == self.cur, false);
             }

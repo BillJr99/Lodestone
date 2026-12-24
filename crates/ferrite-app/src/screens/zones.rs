@@ -257,7 +257,7 @@ impl ZoneRow {
     pub(crate) fn chip_words(&self, b: &mut Buf<16>) {
         for c in self.chips.iter().flatten() {
             if !b.is_empty() {
-                b.push(crate::text::load(txt!(" ")).as_bytes());
+                b.push(b" ");
             }
             b.push(c.text().as_bytes());
         }

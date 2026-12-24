@@ -111,7 +111,7 @@ impl View for Edit {
                 Some(t) => {
                     let mut b = Buf::<40>::new();
                     b.push(GRID[cell as usize].label().as_bytes());
-                    b.push(crate::text::load(txt!(": ")).as_bytes());
+                    b.push(b": ");
                     b.push(t.as_bytes());
                     w::field(lcd, 7, 226, 190, 207, 202, b.as_bytes(), const { &w::st(&UI_12, AMBER, BG, Align::Left) });
                 }

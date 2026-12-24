@@ -247,12 +247,12 @@ pub fn card_tone(c: &SlotCfg, b: &mut Buf<16>) {
     let mut t = Buf::<16>::new();
     let v = b.as_bytes().strip_prefix(b"T ").unwrap_or(b.as_bytes());
     if sent == 0 {
-        t.set(crate::text::load(txt!("R ")).as_bytes());
+        t.set(b"R ");
         t.push(v);
     } else {
         t.set(if sent & DCS_FLAG == 0 { b"T".as_slice() } else { b"" });
         t.push(v);
-        t.push(crate::text::load(txt!("*")).as_bytes());
+        t.push(b"*");
     }
     *b = t;
 }
@@ -614,7 +614,7 @@ impl Item {
                     match s.strip_suffix(" kHz") {
                         Some(k) => {
                             b.set(k.as_bytes());
-                            b.push(crate::text::load(txt!("k")).as_bytes());
+                            b.push(b"k");
                         }
                         None => b.set(s.as_bytes()),
                     }

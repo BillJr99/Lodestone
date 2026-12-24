@@ -377,7 +377,7 @@ impl View for Scan {
                 Some(i) => {
                     let _ = uwrite!(pos, "{} of {}", i + 1, n);
                 }
-                None => pos.set(crate::text::load(txt!("-")).as_bytes()),
+                None => pos.set(b"-"),
             }
         } else {
             let b = &BANDS[band_near(lv.freq)];
@@ -479,7 +479,7 @@ fn hit_list(s: Scan, app: &mut App, lcd: &mut impl Panel, store: &impl ChannelSt
             span(h.len_s(), &mut l);
             let _ = uwrite!(v, "{}x  ", h.n);
             v.push(l.as_bytes());
-            v.push(crate::text::load(txt!("  ")).as_bytes());
+            v.push(b"  ");
             v.push(a.as_bytes());
         } else if i == 0 {
             name.set(crate::text::load(txt!("None yet")).as_bytes());

@@ -103,7 +103,7 @@ impl Refusal {
         out.clear();
         if let Some(f) = self.field() {
             out.push(f.label(false).as_bytes());
-            out.push(crate::text::load(txt!(": ")).as_bytes());
+            out.push(b": ");
         }
         out.push(self.why().read().as_bytes());
     }

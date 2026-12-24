@@ -696,7 +696,7 @@ impl Entry {
                 rows[0].0 = txt!("Now");
                 match fs.current(app, store) {
                     Some(f) => rows[0].1.set(w::freq3(f).as_bytes()),
-                    None => rows[0].1.set(crate::text::load(txt!("-")).as_bytes()),
+                    None => rows[0].1.set(b"-"),
                 }
                 rows[1].0 = txt!("Takes");
                 rows[1].1.set(crate::text::load(fs.takes()).as_bytes());
@@ -714,7 +714,7 @@ impl Entry {
                     rows[2].0 = txt!("Transmit");
                     match refuse(f) {
                         Some(why) => {
-                            rows[2].1.set(crate::text::load(txt!("-")).as_bytes());
+                            rows[2].1.set(b"-");
                             (rows[2].2, note) = (AMBER, why.read());
                         }
                         None => match tx_text(app, f, dev.tx_built) {
@@ -734,7 +734,7 @@ impl Entry {
                         let t = if c.name().is_empty() { crate::text::load(txt!("(no name)")) } else { crate::text::Text::from_bytes(c.name()) };
                         rows[1].1.set(t.as_bytes());
                         rows[2].0 = txt!("Zone");
-                        rows[2].1.set(store.zone_label(c.zone, crate::text::load(txt!("None")).as_bytes(), crate::text::load(txt!("?")).as_bytes()).as_bytes());
+                        rows[2].1.set(store.zone_label(c.zone, crate::text::load(txt!("None")).as_bytes(), b"?").as_bytes());
                         rows[3].0 = txt!("Frequency");
                         rows[3].1.set(w::freq3(c.rx).as_bytes());
                     }

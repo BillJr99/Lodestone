@@ -327,9 +327,9 @@ impl Job {
                 }
                 put!(out, "  bk{} ", chip);
                 hex(self.done as u32 - 8, 2, out);
-                out.push(crate::text::load(txt!(":")).as_bytes());
+                out.push(b":");
                 for v in self.acc {
-                    out.push(crate::text::load(txt!(" ")).as_bytes());
+                    out.push(b" ");
                     hex(v as u32, 4, out);
                 }
                 Step::Line
@@ -564,11 +564,11 @@ impl Job {
                     // right-aligned: Hz in 6, the level in 6 ("-123.4", " -12.3", "  --.-")
                     fn pad(out: &mut Line, used: usize, width: usize) {
                         for _ in used..width {
-                            out.push(crate::text::load(txt!(" ")).as_bytes());
+                            out.push(b" ");
                         }
                     }
                     let digits = |v: u32| if v >= 10_000 { 5 } else if v >= 1000 { 4 } else if v >= 100 { 3 } else if v >= 10 { 2 } else { 1 };
-                    out.push(crate::text::load(txt!(" ")).as_bytes());
+                    out.push(b" ");
                     for k in at..(at + PER).min(N) {
                         let f = FREQS[k] as u32;
                         pad(out, digits(f), 6);
@@ -665,7 +665,7 @@ impl Job {
                         let g = a.eq.gain_1k_cdb();
                         put!(out, "{}: flat 100 Hz-{} kHz, {} taps, {}{}.{} dB at 1 kHz; REG_7D 0x3F, REG_40 0x", a.eq.name(), a.eq.top_hz() / 1000, a.eq.taps().len(), if g < 0 { "-" } else { "+" }, g.unsigned_abs() / 100, g.unsigned_abs() / 10 % 10);
                         hex(a.eq.deviation() as u32, 3, out);
-                        out.push(crate::text::load(txt!(";")).as_bytes());
+                        out.push(b";");
                     }
                     out.push(crate::text::load(txt!(" put back at unkey")).as_bytes());
                     self.st = St::Over;
@@ -756,12 +756,12 @@ impl Job {
             (Kind::Si { cmd, n: cn, .. }, DebugAns::Si { data, n }) => {
                 out.push(crate::text::load(txt!("  si")).as_bytes());
                 for b in &cmd[..cn as usize] {
-                    out.push(crate::text::load(txt!(" ")).as_bytes());
+                    out.push(b" ");
                     hex(*b as u32, 2, out);
                 }
                 out.push(crate::text::load(txt!(" ->")).as_bytes());
                 for b in &data[..n as usize] {
-                    out.push(crate::text::load(txt!(" ")).as_bytes());
+                    out.push(b" ");
                     hex(*b as u32, 2, out);
                 }
                 self.st = St::Over;
@@ -801,7 +801,7 @@ fn fsk_line(r: &ferrite_core::fskbench::Report, k: u8, out: &mut Line) {
             speed_word(c.speed, out);
             put!(out, " (chip CRC {}){}", crc, odd);
             opts_words(&c.opt, out);
-            out.push(crate::text::load(txt!(": ")).as_bytes());
+            out.push(b": ");
             match r.chip {
                 Some(n) => put!(out, "chip {} listening", n),
                 None => out.push(crate::text::load(txt!("no chip has the active slot now (asleep, or another slot's turn)")).as_bytes()),
@@ -818,7 +818,7 @@ fn fsk_line(r: &ferrite_core::fskbench::Report, k: u8, out: &mut Line) {
                 out.push(crate::text::load(txt!("                      ")).as_bytes());
             }
             for b in &s.last[(half * 16).min(n)..((half + 1) * 16).min(n)] {
-                out.push(crate::text::load(txt!(" ")).as_bytes());
+                out.push(b" ");
                 hex(*b as u32, 2, out);
             }
         }
@@ -927,7 +927,7 @@ fn bits16(v: u16, out: &mut Line) {
     for i in (0..16).rev() {
         out.push(if v >> i & 1 != 0 { b"1" } else { b"0" });
         if i % 4 == 0 && i != 0 {
-            out.push(crate::text::load(txt!(" ")).as_bytes());
+            out.push(b" ");
         }
     }
 }
@@ -935,20 +935,20 @@ fn bits16(v: u16, out: &mut Line) {
 #[cfg(feature = "dev-cmds")]
 /// One dump line: the address, then 16 bytes and their characters, or 4 words.
 fn mem_line(addr: u32, d: &[u8], words: bool, out: &mut Line) {
-    out.push(crate::text::load(txt!("  ")).as_bytes());
+    out.push(b"  ");
     hex(addr, 8, out);
-    out.push(crate::text::load(txt!(" ")).as_bytes());
+    out.push(b" ");
     if words {
         for w in d.chunks(4) {
             let mut b = [0u8; 4];
             b[..w.len()].copy_from_slice(w);
-            out.push(crate::text::load(txt!(" ")).as_bytes());
+            out.push(b" ");
             hex(u32::from_le_bytes(b), 8, out);
         }
         return;
     }
     for b in d {
-        out.push(crate::text::load(txt!(" ")).as_bytes());
+        out.push(b" ");
         hex(*b as u32, 2, out);
     }
     for _ in d.len()..16 {
@@ -958,7 +958,7 @@ fn mem_line(addr: u32, d: &[u8], words: bool, out: &mut Line) {
     for &b in d {
         out.push(&[if (0x20..0x7F).contains(&b) { b } else { b'.' }]);
     }
-    out.push(crate::text::load(txt!("|")).as_bytes());
+    out.push(b"|");
 }
 
 #[cfg(feature = "dev-cmds")]

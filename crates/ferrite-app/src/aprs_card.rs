@@ -129,10 +129,10 @@ fn place(m: u32, deg: u16, units: u8, b: &mut Buf<16>) {
     let n = db.iter().position(|c| c.is_ascii_alphabetic()).unwrap_or(db.len());
     b.push(&db[..n]);
     if n > 0 {
-        b.push(crate::text::load(txt!(" ")).as_bytes());
+        b.push(b" ");
     }
     b.push(&db[n..]);
-    b.push(crate::text::load(txt!(" ")).as_bytes());
+    b.push(b" ");
     b.push(compass_name(deg).as_bytes());
 }
 

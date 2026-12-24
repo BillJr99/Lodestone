@@ -652,7 +652,7 @@ impl View for ExtendTx {
             (Key::Menu, Press::Short) => {
                 (app.set.extend_tx, app.set.extend_warned) = (true, true);
                 app.back();
-                app.show_toast(crate::text::load(txt!("Extend TX")).as_bytes(), crate::text::load(txt!("on")).as_bytes(),  false);
+                app.show_toast(crate::text::load(txt!("Extend TX")).as_bytes(), b"on",  false);
             }
             (Key::Exit, Press::Short) => app.back(),
             _ => {}

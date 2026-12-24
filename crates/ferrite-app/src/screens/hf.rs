@@ -414,7 +414,7 @@ pub fn recall(app: &mut App, c: &crate::chan::Channel) {
     }
     let mut l = Buf::<32>::new();
     crate::slot::chan_label(c.num, &mut l);
-    l.push(crate::text::load(txt!(" ")).as_bytes());
+    l.push(b" ");
     l.push(c.name());
     app.show_toast(crate::text::load(txt!("HF mode")).as_bytes(),  l.as_bytes(),  false);
 }
@@ -675,7 +675,7 @@ impl Hf {
             ent.push(crate::text::load(txt!("Go to ")).as_bytes());
             ent.push(&digits[..int]);
             if self.point > 0 {
-                ent.push(crate::text::load(txt!(".")).as_bytes());
+                ent.push(b".");
                 ent.push(&digits[int..n]);
             }
             ent.push(if self.point > 0 { b" MHz" } else { b" kHz" });
@@ -1056,7 +1056,7 @@ impl View for Hf {
                 rec.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
             }
             rec.push(crate::slot::mhz3(f).as_bytes());
-            rec.push(crate::text::load(txt!(" ")).as_bytes());
+            rec.push(b" ");
             rec.push(mode_name(m).as_bytes());
         }
         let failed = status == HF_SSB_FAILED; // HF-19: in the recent list's place; a tune tries the load again

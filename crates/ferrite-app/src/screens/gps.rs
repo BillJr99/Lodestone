@@ -318,7 +318,7 @@ fn position_lines(f: Fix, fmt: u8) -> (Buf<48>, Buf<48>) {
         coord(f.pos.lat, "N", "S", 1, &mut la);
         coord(f.pos.lon, "E", "W", 1, &mut lo);
         let mut both = Buf::<48>::from(la.as_bytes());
-        both.push(crate::text::load(txt!("  ")).as_bytes());
+        both.push(b"  ");
         both.push(lo.as_bytes());
         (Buf::from(&grid(f.pos)), both)
     } else {
@@ -349,7 +349,7 @@ fn tile_value(app: &App, f: Fix, dev: &Device, what: u8) -> Buf<40> {
         },
         _ => {
             hhmm(f.utc_s, false, &mut v);
-            v.push(crate::text::load(txt!(" Z")).as_bytes());
+            v.push(b" Z");
         }
     }
     v
@@ -561,7 +561,7 @@ fn go(app: &mut App, lcd: &mut impl Panel, data: &dyn Data, fix: Option<Fix>, i:
             coord(wp.pos.lon, "E", "W", fmt, &mut lo);
             let mut b = Buf::<48>::new();
             b.push(la.as_bytes());
-            b.push(crate::text::load(txt!("  ")).as_bytes());
+            b.push(b"  ");
             b.push(lo.as_bytes());
             lcd.text4(8, 60, w::fit(b.as_bytes(), &UI_12, 224), &UI_12, SUB, BG);
         });
