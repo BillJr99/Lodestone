@@ -144,8 +144,9 @@ class EibiRepositoryTest {
         assertTrue(msg.contains("500"))
         assertEquals(file, cache.read(EibiRepository.F_SEASON))
     }
+
     @Test fun theSeasonNameComesFromTheFileName() {
-        assertEquals("Winter 2026/27", Eibi.seasonName("sked-B26.csv"))
+        assertEquals("Winter 2026/2027", Eibi.seasonName("sked-B26.csv"))
         assertEquals("Summer 2027", Eibi.seasonName("sked-A27.csv"))
         assertEquals("other.csv", Eibi.seasonName("other.csv"), "not a season file: the name itself")
     }
