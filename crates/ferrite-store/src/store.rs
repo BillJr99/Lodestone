@@ -3249,7 +3249,7 @@ mod tests {
         // (after mic_upgrade and the migration), then compute min(mic_gain+1, MIC_MAX).
         // Never index the raw record: the byte at 2+439 is the state's first byte, not mic_gain.
         let mic = app.settings().mic_gain;
-        assert_eq!(mic, 8, "the loaded mic_gain, so the test cannot follow a wrong loader");
+        assert_eq!(mic, 11, "the gain that radio was saved with, kept by the loader");
         want.insert(2 + 439, mic.saturating_add(1).min(ferrite_core::vox::MIC_MAX));
         let b = 2 + 440 + 5 + 54; // the settings' length and bytes, the state's head, slot A (shifted by one)
         assert_eq!((want[b], &want[b + 52..b + 54]), (0, &11u16.to_le_bytes()[..]));
