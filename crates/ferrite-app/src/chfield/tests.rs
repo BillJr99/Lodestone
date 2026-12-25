@@ -195,6 +195,19 @@ fn name_typed() {
     assert_eq!(step(ChField::Name, c, 1).unwrap(), c, "the knob leaves a name");
 }
 
+/// CHAN-5, CHAN-31: a whole channel written at once (`ch`, `load`, the link) takes the same name rules the
+/// typed path enforces, so a byte outside printable ASCII is refused rather than mapped to '-'.
+#[test]
+fn a_whole_channel_checks_its_name() {
+    let mut c = ch(mhz(146));
+    c.name = [0; 16];
+    c.name[0] = b'\t';
+    assert_eq!(check_edit(&c), Err(Refusal::NameChars));
+    let mut ok = ch(mhz(146));
+    ok.set_name(b"Club repeater");
+    assert_eq!(check_edit(&ok), Ok(()));
+}
+
 /// CHAN-32, CHAN-26, CHAN-23: an HF channel is HF mode's mode and simplex; USB, LSB and CW only below 64 MHz.
 #[test]
 fn hf_rules() {

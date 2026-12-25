@@ -127,8 +127,13 @@ impl Cursor {
     /// over the records each time (sim/tests/limits.rs, Nov 17, 2026).
     pub fn step(self, d: i32, n: u16, vis: u16, keep: &dyn Fn(u16) -> bool) -> Cursor {
         let mut sel = self.sel;
-        let mut left = d.unsigned_abs().min(n as u32);
+        // One lap is the only pass over the records, so a turn longer than the list costs one lap plus the steps
+        // left over, never a read per step (sim/tests/limits.rs, Nov 17, 2026). The remainder is `d % taken`: the
+        // turn lands where the delta says, not `d - taken`, which stopped a row short.
+        let want = d.unsigned_abs();
+        let mut left = want.min(n as u32);
         let mut taken = 0u32;
+        let mut lapped = false;
         while left > 0 {
             left -= 1;
             taken += 1;
@@ -143,8 +148,9 @@ impl Cursor {
                     None => return self,
                 },
             };
-            if sel == self.sel {
-                left %= taken; // round once: `taken` shown items
+            if sel == self.sel && !lapped {
+                lapped = true;
+                left = want % taken;
             }
         }
         Cursor { sel, top: self.top }.shown(n, vis, keep)
@@ -824,17 +830,17 @@ mod tests {
 
     #[test]
     fn geo() {
-        // The sample's VE3KPW-9: 4.2 km at 48 degrees.
-        let (m, b) = dist_bearing(HERE, Pos { lat: 454_467_741, lon: -756_572_082 });
-        assert!((4150..4250).contains(&m), "{m}");
-        assert!((47..=49).contains(&b), "{b}");
-        let (m, b) = dist_bearing(HERE, Pos { lat: 452_277_209, lon: -764_557_333 });
-        assert!((62_500..63_500).contains(&m), "{m}");
-        assert!((249..=251).contains(&b), "{b}");
+        // The sample's N0CALL-11: 582 m at 343 degrees; an invented point 14 km north-east.
+        let (m, b) = dist_bearing(HERE, Pos { lat: 380_050_000, lon: -1_230_020_000 });
+        assert!((575..590).contains(&m), "{m}");
+        assert_eq!(b, 343);
+        let (m, b) = dist_bearing(HERE, Pos { lat: 381_000_000, lon: -1_229_000_000 });
+        assert!((14_100..14_200).contains(&m), "{m}");
+        assert_eq!(b, 38);
         assert_eq!(dist_bearing(HERE, HERE), (0, 0));
         assert_eq!(compass_name(48), "NE");
         assert_eq!(compass_name(350), "N");
-        assert_eq!(&grid(HERE), b"FN25dk");
+        assert_eq!(&grid(HERE), b"CM88ma");
         for d in (0..3600).step_by(37) {
             let s = sin10(d) as f64 / 4096.0;
             assert!((s - (d as f64 / 10.0).to_radians().sin()).abs() < 0.003, "{d}");
@@ -861,13 +867,13 @@ mod tests {
         assert_eq!(s(&b), "14:10");
         let mut p = Buf::<32>::new();
         pos_text(HERE, 1, &mut p);
-        assert_eq!(p.as_bytes(), "45\u{b0}25.290'N 75\u{b0}41.832'W".as_bytes(), "GPS-15.5: DDM, with its symbols");
+        assert_eq!(p.as_bytes(), "38\u{b0}00.000'N 123\u{b0}00.000'W".as_bytes(), "GPS-15.5: DDM, with its symbols");
         pos_text(HERE, 0, &mut p);
-        assert_eq!(p.as_bytes(), "45.42150\u{b0}N 75.69720\u{b0}W".as_bytes());
+        assert_eq!(p.as_bytes(), "38.00000\u{b0}N 123.00000\u{b0}W".as_bytes());
         pos_text(HERE, 2, &mut p);
-        assert_eq!(p.as_bytes(), "45\u{b0}25'17\"N 75\u{b0}41'49\"W".as_bytes(), "DMS to the whole second (49.9 s reads 49)");
+        assert_eq!(p.as_bytes(), "38\u{b0}00'00\"N 123\u{b0}00'00\"W".as_bytes(), "DMS to the whole second (49.9 s reads 49)");
         pos_text(HERE, 3, &mut p);
-        assert_eq!(p.as_bytes(), b"FN25dk", "the grid square, six characters");
+        assert_eq!(p.as_bytes(), b"CM88ma", "the grid square, six characters");
         let mut f = Buf::<16>::new();
         mhz_text(14_439_000, &mut f);
         assert_eq!(f.as_bytes(), b"144.390");
@@ -890,6 +896,21 @@ mod tests {
         let mut seen = std::vec::Vec::new();
         c.rows(20, 3, &keep, |_, i| seen.push(i));
         assert_eq!(seen, [12, 15, 18]);
+    }
+
+    /// A knob turn past the end still lands where the delta says: the walk rounds the list and takes the remainder
+    /// modulo the items it found, so `d` is not clamped to `n` (a fast turn used to stop one row short, and a
+    /// sparse view's turn count is not the list's length).
+    #[test]
+    fn cursor_walks_a_turn_past_the_end() {
+        let all = |_: u16| true;
+        assert_eq!(Cursor { sel: 0, top: 0 }.step(4, 3, 3, &all).sel, 1, "4 over 3 rows is one step on");
+        assert_eq!(Cursor { sel: 2, top: 0 }.step(-4, 3, 3, &all).sel, 1, "back four from the last row");
+        assert_eq!(Cursor { sel: 0, top: 0 }.step(3, 3, 3, &all).sel, 0, "three rows of three steps is back at the start");
+        // Two shown rows: a lap is two steps, so a turn lands on the start row unless the delta is odd.
+        let sparse = |i: u16| i == 2 || i == 5;
+        assert_eq!(Cursor { sel: 2, top: 0 }.step(3, 10, 3, &sparse).sel, 5, "three steps over two shown rows is one lap and one: row 5");
+        assert_eq!(Cursor { sel: 2, top: 0 }.step(11, 10, 3, &sparse).sel, 5, "eleven steps over two shown rows is five laps and one: row 5");
     }
 }
 
