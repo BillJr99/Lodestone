@@ -142,39 +142,29 @@ class EibiRepository(
         state
     }
 
-<longcat_arg_value>
-
     /** Downloads the season file. A short summary for the screen; a bad file leaves the last good one in place. */
     fun download(): String = synchronized(lock) {
         val file = Eibi.seasonFile(clock())
-        // The site publishes a new season a few days after it starts, so a 404 (or a missing file) falls back
-        // to the season before, which is still a real schedule, and the screen says which one it got.
-        val tried = ArrayList<String>()
-        var text: String? = null
-        var plain = false
-        var used = file
+        // The site publishes a new season a few days after it starts, so a 404 (or a file that holds no listing)
+        // falls back to the season before, which is still a real schedule, and the screen says which one it got.
+        var failure: Exception? = null
         for (candidate in listOf(file, Eibi.previousSeasonFile(file)!!)) {
-            tried.add(candidate)
             try {
-                val (body, overPlain) = http.getText(SEASON_DIR + candidate, userAgent, MAX_BYTES)
-                val parsed = Eibi.parse(body)
+                val (text, plain) = http.getText(SEASON_DIR + candidate, userAgent, MAX_BYTES)
+                val parsed = Eibi.parse(text)
                 if (parsed.stations.isEmpty()) throw IOException("The season file holds no listing that could be read.")
-                text = body; plain = overPlain; used = candidate
-                break
+                overHttp = plain
+                cache.write(F_SEASON, text)
+                cache.write(F_META, "{\"http\":$plain,\"file\":\"$candidate\"}")
+                val stale = if (candidate == file) "" else " (the season before: $candidate is not on the site yet)"
+                state = EibiState(parsed = parsed, loaded = true, overHttp = plain, seasonFile = candidate, error = null, downloadedAt = clock())
+                return "${parsed.stations.size} listings downloaded$stale."
             } catch (e: Exception) {
-                if (candidate == tried.last()) {
-                    state = state.copy(error = "Download failed: ${e.message ?: e.javaClass.simpleName}")
-                    return state.error!!
-                }
+                failure = e
             }
         }
-        val parsed = Eibi.parse(text!!)
-        overHttp = plain
-        cache.write(F_SEASON, text)
-        cache.write(F_META, "{\"http\":$plain,\"file\":\"$used\"}")
-        state = EibiState(parsed = parsed, loaded = true, overHttp = plain, seasonFile = used, error = null, downloadedAt = clock())
-        val stale = if (used == file) "" else " (the season before: $used is not on the site yet)"
-        return "${parsed.stations.size} listings downloaded$stale."
+        state = state.copy(error = "Download failed: ${failure?.message ?: failure?.javaClass?.simpleName}")
+        return state.error!!
     }
 
     /** Imports a file the owner chose. A bad file leaves the last good one in place. */
