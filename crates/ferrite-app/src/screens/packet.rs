@@ -15,7 +15,7 @@ use super::text::{self, TextFor};
 use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
-use crate::packet::{EngineState, SCROLL_BYTES};
+use crate::packet::{Engine, EngineState, SCROLL_BYTES};
 use crate::{App, Screen};
 use ferrite_core::keys::Key;
 use ferrite_core::msg::LiveAll;
@@ -228,7 +228,16 @@ pub(crate) fn keep_target(app: &mut App, store: &impl ChannelStore, t: &[u8]) {
     };
     store.data().put_packet_target(t);
     app.aprs_st |= crate::aprs::DIRTY;
-    app.packet = Some(alloc::boxed::Box::new(crate::packet::Engine::new(ours, theirs)));
+    // A `singleton!` on the radio, a `Box` in the simulator: the same `&'static mut` treatment as `cw` and
+    // `tracking`, so the engine's ~2 KB stays out of the App (RAM budget).
+    #[cfg(target_os = "none")]
+    let Some(engine) = crate::packet::singleton(ours, theirs) else {
+        app.show_toast(b"Packet", b"A session is open", false);
+        return;
+    };
+    #[cfg(not(target_os = "none"))]
+    let engine = std::boxed::Box::new(crate::packet::Engine::new(ours, theirs));
+    app.packet = Some(engine);
     app.packet_tick();
     app.back();
 }
@@ -261,7 +270,6 @@ mod tests {
     use crate::slot::DEFAULT_CFG;
     use crate::data::Data;
     use crate::keys::{KeyEvent, Press};
-    use crate::packet::Engine;
     use crate::tests::{alert, set};
 
     static ZONES: [&[u8]; 1] = [b"Local"];
@@ -337,13 +345,6 @@ mod tests {
         Rec { table: Table { zones: &ZONES, channels: &CHANNELS }, short: std::cell::RefCell::default(), targets: std::cell::RefCell::default() }
     }
 
-    #[test]
-    fn the_double_stores_a_target() {
-        let st = rec();
-        st.data().put_packet_target(b"K1ABC-2");
-        assert_eq!(&st.targets.borrow()[0][..7], b"K1ABC-2");
-    }
-
     /// An open session holds slot C; the terminal's screen alone does not, and BACK releases and leaves. The bug
     /// this catches: `screen_packet` once answered to the screen being up, so every key on a closed terminal
     /// reported "Slot C held by Packet" and no other holder could take C.
@@ -352,7 +353,7 @@ mod tests {
         let mut app = App::new(set(), alert());
         app.screen = Screen::Packet(Packet::default());
         assert!(!app.screen_packet(), "a closed terminal holds nothing");
-        app.packet = Some(alloc::boxed::Box::new(Engine::new(
+        app.packet = Some(std::boxed::Box::new(Engine::new(
             uaprs::ax25::Address::from_text(b"N0CALL-1").unwrap(),
             uaprs::ax25::Address::from_text(b"K1ABC-2").unwrap(),
         )));

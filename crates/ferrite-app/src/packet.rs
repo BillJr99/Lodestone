@@ -95,6 +95,14 @@ fn drain(
     }
 }
 
+/// The radio's one engine, as a `&'static mut` out of the App's RAM (the ceiling is 2.3 KB and the engine is about
+/// 2 KB), like `cw` and `tracking`. `None` when one is already open, so a second dial is refused rather than
+/// replaced under the screen.
+#[cfg(target_os = "none")]
+pub fn singleton(ours: Address, theirs: Address) -> Option<&'static mut Engine> {
+    cortex_m::singleton!(Engine: Engine = Engine::new(ours, theirs))
+}
+
 impl Engine {
     pub fn new(ours: Address, theirs: Address) -> Self {
         Self {
