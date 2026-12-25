@@ -99,6 +99,8 @@ def main() -> int:
         parts.append("")
         parts.append(f"`docs/lodestone/screenshots/{folder}/`, {len(pictures)} pictures.")
         parts.append("")
+        # One table per section: the separator comes once, right under the first row. Later
+        # picture and caption rows join the same table, and every row is padded to three cells.
         for start in range(0, len(pictures), 3):
             row = pictures[start:start + 3]
             cells = []
@@ -106,11 +108,12 @@ def main() -> int:
                 rel = picture.relative_to(SHOTS.parent).as_posix()
                 cap = caption(picture.stem)
                 cells.append(f"![{cap}]({rel})")
+            cells += [""] * (3 - len(cells))
             parts.append("| " + " | ".join(cells) + " |")
-            parts.append("| " + " | ".join("---" for _ in row) + " |")
-            parts.append("| " + " | ".join(f"*{caption(p.stem)}*" for p in row) + " |")
-            if len(row) == 3:
-                parts.append("| | | |")
+            if start == 0:
+                parts.append("| " + " | ".join("---" for _ in range(3)) + " |")
+            caps = [f"*{caption(p.stem)}*" for p in row] + [""] * (3 - len(row))
+            parts.append("| " + " | ".join(caps) + " |")
         parts.append("")
     parts.append(f"{total} pictures in total.")
     parts.append("")

@@ -157,13 +157,17 @@ On a radio slot, tap **MENU (OK)** to open Quick settings, then hold **MENU (OK)
 
 Open **Decoders > CW practice** (`MENU 0 4 5`) to practice Morse. Hold the **star key** for a straight key. Press **0** to cycle through Straight, Iambic A and Iambic B. In either iambic mode, **SIDE1** or **Left** plays a dit and **SIDE2** or **Right** plays a dah. **A/B/C** swaps the paddles. **Up**, **Down** and the knob set speed from 5 to 45 WPM. Use **1** for CQ, **2** for the configured callsign, and **3** for 73. **#** opens a custom draft, **OK** previews it, and **OK** again plays it locally. All three stored messages and the draft use the same timing. The radio scans the whole keypad twice before accepting a change, at 10 ms per scan when lit or 25 ms when dark. Physical paddle fidelity at the upper speeds still requires measurement.
 
-The simulator draws every palette for every screen; the full set is in the [screenshot gallery](docs/lodestone/SCREENSHOTS.md). Home receiving, in three palettes:
+The simulator draws every palette for every screen; the full set is in the [screenshot gallery](docs/lodestone/SCREENSHOTS.md). Home receiving, in every palette:
 
 | Theme | Home receiving |
 | --- | --- |
 | Dark | ![Home receiving, Dark](docs/lodestone/screenshots/m1b/m1b-receive-dark.png) |
 | Daylight | ![Home receiving, Daylight](docs/lodestone/screenshots/m1b/m1b-receive-day.png) |
 | Night red | ![Home receiving, Night red](docs/lodestone/screenshots/m1b/m1b-receive-night.png) |
+| Cyberpunk | ![Home receiving, Cyberpunk](docs/lodestone/screenshots/m1b/m1b-receive-cyber.png) |
+| Green phosphor | ![Home receiving, Green phosphor](docs/lodestone/screenshots/m1b/m1b-receive-phosphor.png) |
+| Amber | ![Home receiving, Amber](docs/lodestone/screenshots/m1b/m1b-receive-amber.png) |
+| Old timer | ![Home receiving, Old timer](docs/lodestone/screenshots/m1b/m1b-receive-oldtimer.png) |
 
 ## Menus and the quick menu
 

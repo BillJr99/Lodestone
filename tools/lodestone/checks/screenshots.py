@@ -102,8 +102,44 @@ def picture_links(root: Path) -> tuple[list[str], str]:
     return issues[:10], f"{len(pictures)} pictures, {len(changed)} added or changed, {total} bytes added, all linked and present"
 
 
+SEPARATOR = re.compile(r"^\|(?:\s*:?-{2,}:?\s*\|)+$")
+
+
+def separators(root: Path) -> tuple[list[str], str]:
+    """Every table in the gallery has exactly one separator line, right under its first row.
+
+    A separator under any other row leaves GitHub rendering the '---' as text in a cell, and a
+    separator per row splits one table into many. 2.2.34 (claude, 59112318): one per table.
+    """
+    issues: list[str] = []
+    tables = 0
+    path = root / "docs/lodestone/SCREENSHOTS.md"
+    if not path.is_file():
+        return ["docs/lodestone/SCREENSHOTS.md: the gallery page is missing"], ""
+    in_table = False
+    count = at = 0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.startswith("|"):
+            if in_table and count != 1:
+                issues.append(f"a table has {count} separator lines, exactly 1 required")
+            in_table = False
+            continue
+        if not in_table:
+            in_table, tables, count, at = True, tables + 1, 0, 0
+        if SEPARATOR.match(line):
+            count += 1
+            if at != 1:
+                issues.append("a separator line sits below a table's first row")
+        at += 1
+    if in_table and count != 1:
+        issues.append(f"a table has {count} separator lines, exactly 1 required")
+    return issues[:10], f"{tables} tables in the gallery, one separator each"
+
+
 def check(root: Path) -> tuple[list[str], str]:
-    return picture_links(root)
+    issues, evidence = picture_links(root)
+    sep_issues, sep_evidence = separators(root)
+    return issues + sep_issues, f"{evidence}; {sep_evidence}"
 
 
 if __name__ == "__main__":
