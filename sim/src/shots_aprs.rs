@@ -50,6 +50,7 @@ impl Shot {
             }
             self.app.tick(self.t, &self.radio.live, &self.store);
             self.app.render(&mut self.fb, &self.radio.live, &self.dev, &self.store);
+            crate::note_screen(&self.app);
             self.t += 20;
         }
     }
@@ -86,6 +87,7 @@ impl Shot {
         for _ in 0..3 {
             self.app.tick(self.t, &self.radio.live, &self.store);
             self.app.render(&mut self.fb, &self.radio.live, &self.dev, &self.store);
+            crate::note_screen(&self.app);
             self.t += 20;
         }
         crate::save(&self.fb, name, self.scale);
@@ -165,12 +167,12 @@ pub fn run(scale: u32) {
 
     // PTT A with C (the APRS slot) active: compose; PTT sends. One to a station heard (acked on its second
     // try), one to nobody (retrying).
-    for (to, text) in [("VE3KPW-9", "On my way, 10 min"), ("VE3ZZZ", "Are you QRV?")] {
+    for (to, text) in [("N0CALL-11", "On my way, 10 min"), ("N0CALL-18", "Are you QRV?")] {
         s.press(Key::Ptt(0), 80);
         let d = Draft { to: Buf::from(to.as_bytes()), text: Buf::from(text.as_bytes()) };
         s.store.request(Op::Draft(d));
         s.run(200);
-        if to == "VE3KPW-9" {
+        if to == "N0CALL-11" {
             s.save("aprsmode-compose");
         }
         s.press(Key::Ptt(0), 80);

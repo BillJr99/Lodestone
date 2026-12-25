@@ -8,6 +8,9 @@ publish.workspace = true
 description = "Ferrite's logic, apart from any hardware: messages between tasks, frequencies, keys, the SPI flash map, the decoder slot"
 
 [features]
+# FT8 transmit planning (M16 slice 2a): the sums and refusal rules. Only the transmit image and the host
+# tests compile it; the receive image's flash and RAM delta stays 0.
+tx = []
 # The bench builds' debug commands (decision 151): the transmit test generators (`txtest`, `txsuite`), the readable
 # memory map, the raw chip, GPS and Bluetooth requests between the terminal and the tasks. Off in user builds.
 bench = []
