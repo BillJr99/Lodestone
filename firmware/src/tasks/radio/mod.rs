@@ -122,12 +122,6 @@ const TICK_MS: u64 = 10;
 const FAST_MARGIN_DB: i16 = 10;
 /// The HF mode's internal slot index (the chips' `tuned` entry for it).
 const HF_SLOT: u8 = 3;
-/// The sequencer's settings in the `tx` build: the timeout a little after the UI's own (0 8 1, sent as
-/// [`RadioCmd::TxTimeout`]: the UI unkeys first; this is the backstop), no pre-alert (the UI shows it). End tone,
-/// CW ID and tail elimination follow what the UI sends ([`RadioCmd::TxTones`], [`Param::EndTone`],
-/// [`Param::Tail`]): see `Radio::tx_cfg`.
-#[cfg(feature = "tx")]
-const TX_CFG: txseq::Cfg = txseq::Cfg { timeout_s: 125, prealert_s: 0, end_tone: false, cw_id: false, cw_each: false, tail: false };
 /// TX-30: the Radio task's backstop runs this long after the UI's timeout.
 #[cfg(feature = "tx")]
 const TX_BACKSTOP_S: u16 = 5;

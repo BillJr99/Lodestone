@@ -965,6 +965,25 @@ fn keyed_tones_switch_the_source() {
     assert!(powers.all(|w| w.1 == chip::REG30_TX_MIC), "back to the mic in that write: no 0x0200 and no 0");
 }
 
+/// TX-30.6 (decision 582, ferrite#537): for the warning beep while keyed the microphone goes off by one REG_30 write
+/// to tone transmit, the generator silent and no sidetone (never stock's 0x0200-or-0 step, TX-46); after it the
+/// microphone comes back as after a tone burst.
+#[cfg(feature = "tx")]
+#[test]
+fn tx_30_6_keyed_quiet_and_back() {
+    let mut b = bk();
+    chip::keyed_quiet(&mut b);
+    let bus = b.release();
+    let p: Vec<u16> = bus.writes.iter().filter(|w| w.0 == reg::POWER).map(|w| w.1).collect();
+    assert_eq!(p.len(), 1, "one REG_30 write");
+    assert_ne!(p[0], chip::REG30_TX_MIC, "tone transmit: the microphone off");
+    assert_ne!(p[0], 0);
+    assert_eq!(bus.last(reg::TONE), Some(0), "the generator silent");
+    let mut b = Bk4829::new(bus);
+    assert_eq!(chip::keyed_tone(&mut b, None, None, false, false), (false, true));
+    assert_eq!(b.release().last(reg::POWER), Some(chip::REG30_TX_MIC));
+}
+
 /// TONE-6, TONE-8 (tail elimination at the unkey): no tone sends the 55 Hz tail, DCS the 134.4 Hz turn-off code
 /// (REG_52 phase 0), CTCSS the chosen phase shift; on the chip, REG_52 bit 15 with the phase in bits 14:13.
 #[test]

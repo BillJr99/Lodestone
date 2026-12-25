@@ -154,7 +154,8 @@ class UitestMenuNumbersTest(unittest.TestCase):
 
     def test_packed_tables_include_the_optional_rows(self):
         self.assertEqual(len(self.groups), 9)
-        self.assertEqual(len(self.subs), 22)
+        # lode-ferrite-s6 adds 0 8 3's Radio mic and Speaker mic (VOX-15.4): 23 sub-lists
+        self.assertEqual(len(self.subs), 23)
         self.assertEqual(self.groups["4"][0], "SSTV capture")
         self.assertEqual(self.subs["9", "8"][-1], "Cable log")
 

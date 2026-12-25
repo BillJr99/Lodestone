@@ -47,6 +47,7 @@ ALLOWED = {
     ("tune.rs", "tune_chip"): (1, 0, "PWR-21's settle after waking a chip, a few ms (Settle::wake_ms)"),
     ("tx.rs", "tail_elim"): (1, 0, "keyed: the tail tone before the unkey (the decoders don't receive while keyed)"),
     ("tx.rs", "play_keyed"): (2, 0, "keyed: tones while transmitting (the decoders don't receive while keyed)"),
+    ("tx.rs", "tx_warn"): (2, 0, "keyed: TX-30.6's warning beep, about 0.2 s (the decoders don't receive while keyed)"),
     ("tx.rs", "digi_unkey"): (1, 1, "just unkeyed: 1 ms polls for the modem's end, which stop at 20 ms"),
 }
 

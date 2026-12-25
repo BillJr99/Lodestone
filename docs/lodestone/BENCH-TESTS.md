@@ -406,3 +406,14 @@ Verifies the speaker mic bias and cable hold (SND-14, VOX-15.4). It does not key
 5. Unplug the speaker mic and confirm the cable answers Console again.
 
 Pass: the cable is quiet while a speaker mic is in (no UART noise on the mic), Console still answers through the mic (ferrite#421), and Speaker mic gain (0 8 3 2) moves its own level without touching Radio mic's.
+
+## Transmit timeout warning beep
+
+Verifies TX-30.6 (ferrite#537): a short beep 30 s before 0 8 1's timeout. It keys the transmitter.
+
+1. Open `MENU 0 8 1` and set the timeout to 60 s.
+2. Key up on an unused frequency into a dummy load and leave it keyed.
+3. At 30 s (half the timeout) a short beep sounds on the radio's speaker while still keyed. On a monitor receiver, the carrier goes quiet for about 0.2 s (the microphone off for the beep).
+4. At 60 s the radio unkeys with the usual timeout behaviour.
+
+Pass: the beep comes 30 s before the timeout on the speaker, the microphone drops out for it (about 0.2 s of quiet carrier on a second receiver), and the timeout itself still works. Not for data key-ups: APRS and SSTV send with no beep.

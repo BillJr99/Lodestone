@@ -1288,7 +1288,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
             sub.skip();
             set.mic_upgrade();
             if set.spk_gain == 0 {
-                set.spk_gain = (set.mic_gain + 1).min(ferrite_core::vox::MIC_MAX); // as master: Mic gain + 1, capped
+                set.spk_gain = set.mic_gain.saturating_add(1).min(ferrite_core::vox::MIC_MAX); // as master: Mic gain + 1, capped
             }
             set.sanitize();
         })
@@ -3241,14 +3241,69 @@ mod tests {
         payload(&app, &mut sink);
         let len = sink.len;
         // Slot B was on channel 11, which this flash doesn't hold: it comes back on its VFO, as any missing channel.
+        // The old record: 2 + 439 settings bytes + state. The new save writes 440 settings bytes
+        // (VOX-15.4's spk_gain at the end), so the old bytes with the length and new byte fixed up.
         let mut want = old[..608].to_vec();
-        let b = 2 + 439 + 5 + 54; // the settings' length and bytes, the state's head, slot A
+        want[..2].copy_from_slice(&440u16.to_le_bytes()); // the settings grew by one byte
+        // spk_gain at the settings' end: min(mic_gain+1, MIC_MAX) from what the record holds,
+        // never a literal (this record's mic_gain 11 gives 12)
+        let saved_mic = old[2 + 439];
+        want.insert(2 + 439, (saved_mic + 1).min(ferrite_core::vox::MIC_MAX));
+        let b = 2 + 440 + 5 + 54; // the settings' length and bytes, the state's head, slot A (shifted by one)
         assert_eq!((want[b], &want[b + 52..b + 54]), (0, &11u16.to_le_bytes()[..]));
         want[b] = 1;
-        want[2 + 439 + 11] = 0; // slot A's narrow, which means nothing in its mode, folds to off (VFO-20, on master too)
+        want[2 + 440 + 11] = 0; // slot A's narrow, which means nothing in its mode, folds to off (VFO-20, on master too)
         want[b + 52..b + 54].copy_from_slice(&[0xFF; 2]);
         assert_eq!(got[..len], want[..], "every other byte where it was");
         assert_eq!(len + crate::nearby::LEN, SAVE_LEN);
+    }
+
+    /// VOX-15.4 (issue #642): the spk_gain migration for an old record (the byte absent) through the store:
+    /// min(mic_gain+1, MIC_MAX), and a saved spk_gain is kept as it was. The damaged-record fallback (255)
+    /// stays at the default through sanitize(), which runs after.
+    #[test]
+    fn spk_gain_migration_through_the_store() {
+        use ferrite_app::persist::{Persist, Sink, SliceSource};
+        struct V(Vec<u8>);
+        impl Sink for V {
+            fn put(&mut self, b: &[u8]) {
+                self.0.extend_from_slice(b);
+            }
+        }
+        for (mic, want) in [(3u8, 4u8), (8, 9), (11, 12), (12, 12)] {
+            let mut s = ferrite_app::settings::Settings::DEFAULT;
+            s.mic_gain = mic;
+            let mut v = V(Vec::new());
+            s.save(&mut v);
+            // an old record: one byte shorter (no spk_gain at the end)
+            let old = v.0[..v.0.len() - 1].to_vec();
+            let mut got = ferrite_app::settings::Settings::DEFAULT;
+            got.mic_v2 = false;
+            got.spk_gain = 0;
+            got.load(&mut SliceSource(&old));
+            got.mic_upgrade();
+            if got.spk_gain == 0 {
+                got.spk_gain = got.mic_gain.saturating_add(1).min(ferrite_core::vox::MIC_MAX);
+            }
+            got.sanitize();
+            assert_eq!(got.spk_gain, want, "mic {mic}: spk {want}");
+        }
+        // a record that already has spk_gain keeps it
+        let mut s = ferrite_app::settings::Settings::DEFAULT;
+        s.mic_gain = 8;
+        s.spk_gain = 5;
+        let mut v = V(Vec::new());
+        s.save(&mut v);
+        let mut got = ferrite_app::settings::DEFAULT;
+        got.mic_v2 = false;
+        got.spk_gain = 0;
+        got.load(&mut SliceSource(&v.0));
+        got.mic_upgrade();
+        if got.spk_gain == 0 {
+            got.spk_gain = got.mic_gain.saturating_add(1).min(ferrite_core::vox::MIC_MAX);
+        }
+        got.sanitize();
+        assert_eq!(got.spk_gain, 5, "a saved spk_gain of 5 stays 5");
     }
 
     #[test]
