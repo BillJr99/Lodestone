@@ -71,4 +71,40 @@ class AprsMailTest {
         assertTrue(m.failure!!.contains("take off"))
         assertEquals(0, g.sent.size)
     }
+
+    @Test
+    fun aRadioRefusalStopsTheExchange() = runTest {
+        val g = FakeGateway()
+        val m = mail(g)
+        m.begin("sam@example.test", "Hi")
+        g.next = SendResult.Failed("too long")
+        assertFalse(m.sendLine("anything"))
+        assertTrue(m.failure!!.contains("refused"))
+        assertEquals(1, g.sent.size)              // the SP only
+    }
+
+    // ---- inbox ---------------------------------------------------------------------------
+
+    @Test
+    fun listIsNewestFirstWithUnnumberedTextLast() = runTest {
+        val g = FakeGateway()
+        val m = mail(g)
+        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "??? something else"))
+        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "2 second"))
+        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "1 first"))
+
+        val list = m.list()
+        assertEquals(listOf("??? something else", "2 second", "1 first"), list.map { it.raw })
+    }
+
+    @Test
+    fun onlyTheRepliesOfTheLastListAreRead() = runTest {
+        val g = FakeGateway()
+        val m = mail(g)
+        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "9 old batch"))
+        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "2 this batch"))
+        g.markListed(listOf(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "2 this batch")))
+
+        assertEquals(listOf("2 this batch"), m.list().map { it.raw })
+    }
 }
