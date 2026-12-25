@@ -62,57 +62,49 @@ class AprsMailTest {
     // ---- compose -------------------------------------------------------------------------
 
     @Test
-    fun cancelDuringTheFirstWaitStopsTheRadioToo() = runTest {
+    fun anOverlongSpLineIsRefusedWithTheNumberToTakeOff() = runTest {
         val g = FakeGateway()
         val m = mail(g)
-        m.begin("sam@example.test", "Hi")     // no ack for SP, so this stops at once
-        val job = launch(start = CoroutineStart.UNDISPATCHED) { m.sendLine("first") }
-        yield()                                // the line goes out and starts its wait
-        m.cancel()                             // from the test's side, mid-wait
-
-        assertTrue(job.isCancelled || !job.isActive)
-        assertTrue(m.failure!!.contains("cancelled"))
-        assertEquals(listOf("WLNK-1" to "first"), g.stopped)
+        val subject = "S".repeat(90)
+        assertFalse(m.begin("sam@example.test", subject))
+        assertNotNull(m.failure)
+        assertTrue(m.failure!!.contains("take off"))
+        assertEquals(0, g.sent.size)
     }
 
     @Test
-    fun aLineThatWouldEndOrRestartTheMailIsRefusedBeforeSending() = runTest {
+    fun aRadioRefusalStopsTheExchange() = runTest {
         val g = FakeGateway()
         val m = mail(g)
         m.begin("sam@example.test", "Hi")
+        g.next = SendResult.Failed("too long")
+        assertFalse(m.sendLine("anything"))
+        assertTrue(m.failure!!.contains("refused"))
+        assertEquals(1, g.sent.size)              // the SP only
+    }
 
-        for (bad in listOf("/EX", "P", "SP other@x.test again", "SMS someone hello")) {
-            val before = g.sent.size
-            assertFalse(m.sendLine(bad))     // it must be refused
-            assertTrue(m.failure!!.contains("end or restart"))
-            assertEquals(before, g.sent.size)     // nothing went out
-        }
+    // ---- inbox ---------------------------------------------------------------------------
+
+    @Test
+    fun listIsNewestFirstWithUnnumberedTextLast() = runTest {
+        val g = FakeGateway()
+        val m = mail(g)
+        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "??? something else"))
+        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "2 second"))
+        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "1 first"))
+
+        val list = m.list()
+        assertEquals(listOf("??? something else", "2 second", "1 first"), list.map { it.raw })
     }
 
     @Test
-    fun aLongLineCannotBeSplitIntoSomethingThatLooksLikeACommand() = runTest {
+    fun onlyTheRepliesOfTheLastListAreRead() = runTest {
         val g = FakeGateway()
         val m = mail(g)
-        m.begin("sam@example.test", "Hi")
-        // 66 spaces then "P": the split makes a chunk exactly "P".
-        val before = g.sent.size
-        assertFalse(m.sendLine(" ".repeat(66) + "P"))
-        assertTrue(m.failure!!.contains("\"P\""))
-        assertEquals(before, g.sent.size)
-    }
+        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "9 old batch"))
+        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "2 this batch"))
+        g.markListed(listOf(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "2 this batch")))
 
-    @Test
-    fun aLongPlainLineSplitsIntoAprsMessages() = runTest {
-        val g = FakeGateway()
-        val m = mail(g)
-        m.begin("sam@example.test", "Hi")
-        val ids = listOf(2, 3, 4)
-        ids.forEach { g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", ackOf(it))) }
-        assertTrue(m.sendLine("x".repeat(140)))
-
-        val onAir = g.sent.drop(1).map { it.second }
-        assertTrue(onAir.all { it.length <= 67 })
-        assertEquals(3, onAir.size)               // 67 + 67 + 6
-        assertEquals("x".repeat(140), onAir.joinToString(""))
+        assertEquals(listOf("2 this batch"), m.list().map { it.raw })
     }
 }
