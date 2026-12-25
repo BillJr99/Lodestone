@@ -67,7 +67,7 @@ optimise() {
   if command -v oxipng >/dev/null 2>&1 && [ "$(oxipng --version 2>/dev/null | awk '{print $2}')" = "${OXIPNG_VERSION:-9.1.0}" ]; then
     find docs/lodestone/screenshots -name '*.png' -print0 | xargs -0 -r oxipng -o 4 --strip safe -q
   elif command -v bill-dockrun >/dev/null 2>&1; then
-    # The host has no oxipng: run the pinned release in a throwaway container on minipc.
+    # The build machine has no oxipng: run the pinned release in a throwaway container.
     bill-dockrun --copy "$repo" --image rust:1.82 -- bash -c '
       set -e; cd /tmp
       curl -fsSL -o o.tgz https://github.com/oxipng/oxipng/releases/download/v9.1.0/oxipng-9.1.0-x86_64-unknown-linux-musl.tar.gz

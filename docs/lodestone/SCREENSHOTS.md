@@ -217,7 +217,7 @@ callsigns and coordinates are invented. To redraw them, run
 
 ## Lodestone Companion, phone, light and dark
 
-`docs/lodestone/screenshots/companion/`, 166 pictures.
+`docs/lodestone/screenshots/companion/`, 174 pictures.
 
 | ![APRS 1 Stations Dark](screenshots/companion/aprs-1-stations-dark.png) | ![APRS 1 Stations Light](screenshots/companion/aprs-1-stations-light.png) | ![APRS 10 Map 320 Dark](screenshots/companion/aprs-10-map-320-dark.png) |
 | --- | --- | --- |
@@ -252,86 +252,90 @@ callsigns and coordinates are invented. To redraw them, run
 | *Connect 5 Pin Dark* | *Connect 5 Pin Light* | *Connect 6 Error Dark* |
 | ![Connect 6 Error Light](screenshots/companion/connect-6-error-light.png) | ![Connect 7 Fast Link Dark](screenshots/companion/connect-7-fast-link-dark.png) | ![Connect 7 Fast Link Light](screenshots/companion/connect-7-fast-link-light.png) |
 | *Connect 6 Error Light* | *Connect 7 Fast Link Dark* | *Connect 7 Fast Link Light* |
-| ![Firmware 1 Dark](screenshots/companion/firmware-1-dark.png) | ![Firmware 1 Light](screenshots/companion/firmware-1-light.png) | ![Home Status 1 Dark](screenshots/companion/home-status-1-dark.png) |
-| *Firmware 1 Dark* | *Firmware 1 Light* | *Home Status 1 Dark* |
-| ![Home Status 1 Light](screenshots/companion/home-status-1-light.png) | ![Import 1 Idle Dark](screenshots/companion/import-1-idle-dark.png) | ![Import 1 Idle Light](screenshots/companion/import-1-idle-light.png) |
-| *Home Status 1 Light* | *Import 1 Idle Dark* | *Import 1 Idle Light* |
-| ![Import 2 Result Dark](screenshots/companion/import-2-result-dark.png) | ![Import 2 Result Light](screenshots/companion/import-2-result-light.png) | ![Import 3 No Positions Dark](screenshots/companion/import-3-no-positions-dark.png) |
-| *Import 2 Result Dark* | *Import 2 Result Light* | *Import 3 No Positions Dark* |
-| ![Import 3 No Positions Light](screenshots/companion/import-3-no-positions-light.png) | ![Import 4 Error Dark](screenshots/companion/import-4-error-dark.png) | ![Import 4 Error Light](screenshots/companion/import-4-error-light.png) |
-| *Import 3 No Positions Light* | *Import 4 Error Dark* | *Import 4 Error Light* |
-| ![KISS 1 Not Started Dark](screenshots/companion/kiss-1-not-started-dark.png) | ![KISS 1 Not Started Light](screenshots/companion/kiss-1-not-started-light.png) | ![KISS 2 Idle Dark](screenshots/companion/kiss-2-idle-dark.png) |
-| *KISS 1 Not Started Dark* | *KISS 1 Not Started Light* | *KISS 2 Idle Dark* |
-| ![KISS 2 Idle Light](screenshots/companion/kiss-2-idle-light.png) | ![KISS 3 Active Dark](screenshots/companion/kiss-3-active-dark.png) | ![KISS 3 Active Light](screenshots/companion/kiss-3-active-light.png) |
-| *KISS 2 Idle Light* | *KISS 3 Active Dark* | *KISS 3 Active Light* |
-| ![Liveview 1 Screen Dark](screenshots/companion/liveview-1-screen-dark.png) | ![Liveview 1 Screen Light](screenshots/companion/liveview-1-screen-light.png) | ![Liveview 2 Waiting Dark](screenshots/companion/liveview-2-waiting-dark.png) |
-| *Liveview 1 Screen Dark* | *Liveview 1 Screen Light* | *Liveview 2 Waiting Dark* |
-| ![Liveview 2 Waiting Light](screenshots/companion/liveview-2-waiting-light.png) | ![Liveview 3 Pages Dark](screenshots/companion/liveview-3-pages-dark.png) | ![Liveview 3 Pages Light](screenshots/companion/liveview-3-pages-light.png) |
-| *Liveview 2 Waiting Light* | *Liveview 3 Pages Dark* | *Liveview 3 Pages Light* |
-| ![Liveview 3 Pages Shared 1](screenshots/companion/liveview-3-pages-shared-1.png) | ![Liveview 3 Pages Shared 2](screenshots/companion/liveview-3-pages-shared-2.png) | ![Liveview 4 Shared Dark](screenshots/companion/liveview-4-shared-dark.png) |
-| *Liveview 3 Pages Shared 1* | *Liveview 3 Pages Shared 2* | *Liveview 4 Shared Dark* |
-| ![Liveview 4 Shared Light](screenshots/companion/liveview-4-shared-light.png) | ![Liveview 5 Expired Age Dark](screenshots/companion/liveview-5-expired-age-dark.png) | ![Liveview 5 Expired Age Light](screenshots/companion/liveview-5-expired-age-light.png) |
-| *Liveview 4 Shared Light* | *Liveview 5 Expired Age Dark* | *Liveview 5 Expired Age Light* |
-| ![More 1 Menu Dark](screenshots/companion/more-1-menu-dark.png) | ![More 1 Menu Light](screenshots/companion/more-1-menu-light.png) | ![Net Control Active Dark](screenshots/companion/net-control-active-dark.png) |
-| *More 1 Menu Dark* | *More 1 Menu Light* | *Net Control Active Dark* |
-| ![Net Control Active Light](screenshots/companion/net-control-active-light.png) | ![Net Control History Dark](screenshots/companion/net-control-history-dark.png) | ![Net Control History Light](screenshots/companion/net-control-history-light.png) |
-| *Net Control Active Light* | *Net Control History Dark* | *Net Control History Light* |
-| ![Radio 1 Receiving Dark](screenshots/companion/radio-1-receiving-dark.png) | ![Radio 1 Receiving Light](screenshots/companion/radio-1-receiving-light.png) | ![Radio 2 Transmitting Dark](screenshots/companion/radio-2-transmitting-dark.png) |
-| *Radio 1 Receiving Dark* | *Radio 1 Receiving Light* | *Radio 2 Transmitting Dark* |
-| ![Radio 2 Transmitting Light](screenshots/companion/radio-2-transmitting-light.png) | ![Radio 3 Keypad Dark](screenshots/companion/radio-3-keypad-dark.png) | ![Radio 3 Keypad Light](screenshots/companion/radio-3-keypad-light.png) |
-| *Radio 2 Transmitting Light* | *Radio 3 Keypad Dark* | *Radio 3 Keypad Light* |
-| ![Radio 4 Slot B Active Dark](screenshots/companion/radio-4-slot-b-active-dark.png) | ![Radio 4 Slot B Active Light](screenshots/companion/radio-4-slot-b-active-light.png) | ![Radio 5 VFO Slot C Dark](screenshots/companion/radio-5-vfo-slot-c-dark.png) |
-| *Radio 4 Slot B Active Dark* | *Radio 4 Slot B Active Light* | *Radio 5 VFO Slot C Dark* |
-| ![Radio 5 VFO Slot C Light](screenshots/companion/radio-5-vfo-slot-c-light.png) | ![Radio 6 Low Battery Dark](screenshots/companion/radio-6-low-battery-dark.png) | ![Radio 6 Low Battery Light](screenshots/companion/radio-6-low-battery-light.png) |
-| *Radio 5 VFO Slot C Light* | *Radio 6 Low Battery Dark* | *Radio 6 Low Battery Light* |
-| ![Radio 7 Not Connected Dark](screenshots/companion/radio-7-not-connected-dark.png) | ![Radio 7 Not Connected Light](screenshots/companion/radio-7-not-connected-light.png) | ![Radio Settings 1 Dark](screenshots/companion/radio-settings-1-dark.png) |
-| *Radio 7 Not Connected Dark* | *Radio 7 Not Connected Light* | *Radio Settings 1 Dark* |
-| ![Radio Settings 1 Light](screenshots/companion/radio-settings-1-light.png) | ![Repeaters 1 Empty Dark](screenshots/companion/repeaters-1-empty-dark.png) | ![Repeaters 1 Empty Light](screenshots/companion/repeaters-1-empty-light.png) |
-| *Radio Settings 1 Light* | *Repeaters 1 Empty Dark* | *Repeaters 1 Empty Light* |
-| ![Repeaters 2 List And Subset Dark](screenshots/companion/repeaters-2-list-and-subset-dark.png) | ![Repeaters 2 List And Subset Light](screenshots/companion/repeaters-2-list-and-subset-light.png) | ![Repeaters 3 No Position Dark](screenshots/companion/repeaters-3-no-position-dark.png) |
-| *Repeaters 2 List And Subset Dark* | *Repeaters 2 List And Subset Light* | *Repeaters 3 No Position Dark* |
-| ![Repeaters 3 No Position Light](screenshots/companion/repeaters-3-no-position-light.png) | ![Repeaters 4 Sent Demo Dark](screenshots/companion/repeaters-4-sent-demo-dark.png) | ![Repeaters 4 Sent Demo Light](screenshots/companion/repeaters-4-sent-demo-light.png) |
-| *Repeaters 3 No Position Light* | *Repeaters 4 Sent Demo Dark* | *Repeaters 4 Sent Demo Light* |
-| ![Repeaters 5 Byte Limit Dark](screenshots/companion/repeaters-5-byte-limit-dark.png) | ![Repeaters 5 Byte Limit Light](screenshots/companion/repeaters-5-byte-limit-light.png) | ![Report 1 Default 320 Dark](screenshots/companion/report-1-default-320-dark.png) |
-| *Repeaters 5 Byte Limit Dark* | *Repeaters 5 Byte Limit Light* | *Report 1 Default 320 Dark* |
-| ![Report 1 Default 320 Light](screenshots/companion/report-1-default-320-light.png) | ![Report 1 Default Dark](screenshots/companion/report-1-default-dark.png) | ![Report 1 Default Light](screenshots/companion/report-1-default-light.png) |
-| *Report 1 Default 320 Light* | *Report 1 Default Dark* | *Report 1 Default Light* |
-| ![Report 2 All 320 Dark](screenshots/companion/report-2-all-320-dark.png) | ![Report 2 All 320 Light](screenshots/companion/report-2-all-320-light.png) | ![Report 2 All Dark](screenshots/companion/report-2-all-dark.png) |
-| *Report 2 All 320 Dark* | *Report 2 All 320 Light* | *Report 2 All Dark* |
-| ![Report 2 All Light](screenshots/companion/report-2-all-light.png) | ![Settings 1 Dark](screenshots/companion/settings-1-dark.png) | ![Settings 1 Light](screenshots/companion/settings-1-light.png) |
-| *Report 2 All Light* | *Settings 1 Dark* | *Settings 1 Light* |
-| ![Settings 2 Token Saved Dark](screenshots/companion/settings-2-token-saved-dark.png) | ![Settings 2 Token Saved Light](screenshots/companion/settings-2-token-saved-light.png) | ![Setup Wizard 1 Dark](screenshots/companion/setup-wizard-1-dark.png) |
-| *Settings 2 Token Saved Dark* | *Settings 2 Token Saved Light* | *Setup Wizard 1 Dark* |
-| ![Setup Wizard 1 Light](screenshots/companion/setup-wizard-1-light.png) | ![Snapshot 1 Saved Dark](screenshots/companion/snapshot-1-saved-dark.png) | ![Snapshot 1 Saved Light](screenshots/companion/snapshot-1-saved-light.png) |
-| *Setup Wizard 1 Light* | *Snapshot 1 Saved Dark* | *Snapshot 1 Saved Light* |
-| ![Snapshot 2 Changes Dark](screenshots/companion/snapshot-2-changes-dark.png) | ![Snapshot 2 Changes Light](screenshots/companion/snapshot-2-changes-light.png) | ![Snapshot 3 Confirm Dark](screenshots/companion/snapshot-3-confirm-dark.png) |
-| *Snapshot 2 Changes Dark* | *Snapshot 2 Changes Light* | *Snapshot 3 Confirm Dark* |
-| ![Snapshot 3 Confirm Light](screenshots/companion/snapshot-3-confirm-light.png) | ![Snapshot 4 Unknown Radio Dark](screenshots/companion/snapshot-4-unknown-radio-dark.png) | ![Snapshot 4 Unknown Radio Light](screenshots/companion/snapshot-4-unknown-radio-light.png) |
-| *Snapshot 3 Confirm Light* | *Snapshot 4 Unknown Radio Dark* | *Snapshot 4 Unknown Radio Light* |
-| ![Snapshot 5 Stopped Dark](screenshots/companion/snapshot-5-stopped-dark.png) | ![Snapshot 5 Stopped Light](screenshots/companion/snapshot-5-stopped-light.png) | ![SSTV 1 Gallery Dark](screenshots/companion/sstv-1-gallery-dark.png) |
-| *Snapshot 5 Stopped Dark* | *Snapshot 5 Stopped Light* | *SSTV 1 Gallery Dark* |
-| ![SSTV 1 Gallery Light](screenshots/companion/sstv-1-gallery-light.png) | ![SSTV 2 Empty Dark](screenshots/companion/sstv-2-empty-dark.png) | ![SSTV 2 Empty Light](screenshots/companion/sstv-2-empty-light.png) |
-| *SSTV 1 Gallery Light* | *SSTV 2 Empty Dark* | *SSTV 2 Empty Light* |
-| ![SSTV 3 Real Radio Dark](screenshots/companion/sstv-3-real-radio-dark.png) | ![SSTV 3 Real Radio Light](screenshots/companion/sstv-3-real-radio-light.png) | ![SSTV 4 Prepare Dark](screenshots/companion/sstv-4-prepare-dark.png) |
-| *SSTV 3 Real Radio Dark* | *SSTV 3 Real Radio Light* | *SSTV 4 Prepare Dark* |
-| ![SSTV 4 Prepare Light](screenshots/companion/sstv-4-prepare-light.png) | ![SSTV 5 Prepared Dark](screenshots/companion/sstv-5-prepared-dark.png) | ![SSTV 5 Prepared Light](screenshots/companion/sstv-5-prepared-light.png) |
-| *SSTV 4 Prepare Light* | *SSTV 5 Prepared Dark* | *SSTV 5 Prepared Light* |
-| ![Update 1 Idle Dark](screenshots/companion/update-1-idle-dark.png) | ![Update 1 Idle Light](screenshots/companion/update-1-idle-light.png) | ![Update 10 Failed Checksum Dark](screenshots/companion/update-10-failed-checksum-dark.png) |
-| *Update 1 Idle Dark* | *Update 1 Idle Light* | *Update 10 Failed Checksum Dark* |
-| ![Update 10 Failed Checksum Light](screenshots/companion/update-10-failed-checksum-light.png) | ![Update 11 Failed Signature Dark](screenshots/companion/update-11-failed-signature-dark.png) | ![Update 11 Failed Signature Light](screenshots/companion/update-11-failed-signature-light.png) |
-| *Update 10 Failed Checksum Light* | *Update 11 Failed Signature Dark* | *Update 11 Failed Signature Light* |
-| ![Update 2 Checking Dark](screenshots/companion/update-2-checking-dark.png) | ![Update 2 Checking Light](screenshots/companion/update-2-checking-light.png) | ![Update 3 Up To Date Dark](screenshots/companion/update-3-up-to-date-dark.png) |
-| *Update 2 Checking Dark* | *Update 2 Checking Light* | *Update 3 Up To Date Dark* |
-| ![Update 3 Up To Date Light](screenshots/companion/update-3-up-to-date-light.png) | ![Update 4 Available Dark](screenshots/companion/update-4-available-dark.png) | ![Update 4 Available Light](screenshots/companion/update-4-available-light.png) |
-| *Update 3 Up To Date Light* | *Update 4 Available Dark* | *Update 4 Available Light* |
-| ![Update 5 Downloading Dark](screenshots/companion/update-5-downloading-dark.png) | ![Update 5 Downloading Light](screenshots/companion/update-5-downloading-light.png) | ![Update 6 Verifying Dark](screenshots/companion/update-6-verifying-dark.png) |
-| *Update 5 Downloading Dark* | *Update 5 Downloading Light* | *Update 6 Verifying Dark* |
-| ![Update 6 Verifying Light](screenshots/companion/update-6-verifying-light.png) | ![Update 7 Needs Permission Dark](screenshots/companion/update-7-needs-permission-dark.png) | ![Update 7 Needs Permission Light](screenshots/companion/update-7-needs-permission-light.png) |
-| *Update 6 Verifying Light* | *Update 7 Needs Permission Dark* | *Update 7 Needs Permission Light* |
-| ![Update 8 Installing Dark](screenshots/companion/update-8-installing-dark.png) | ![Update 8 Installing Light](screenshots/companion/update-8-installing-light.png) | ![Update 9 Needs Token Dark](screenshots/companion/update-9-needs-token-dark.png) |
-| *Update 8 Installing Dark* | *Update 8 Installing Light* | *Update 9 Needs Token Dark* |
-| ![Update 9 Needs Token Light](screenshots/companion/update-9-needs-token-light.png) |  |  |
-| *Update 9 Needs Token Light* |  |  |
+| ![Eibi 1 Empty Dark](screenshots/companion/eibi-1-empty-dark.png) | ![Eibi 1 Empty Light](screenshots/companion/eibi-1-empty-light.png) | ![Eibi 2 List Dark](screenshots/companion/eibi-2-list-dark.png) |
+| *Eibi 1 Empty Dark* | *Eibi 1 Empty Light* | *Eibi 2 List Dark* |
+| ![Eibi 2 List Light](screenshots/companion/eibi-2-list-light.png) | ![Eibi 3 Search Dark](screenshots/companion/eibi-3-search-dark.png) | ![Eibi 3 Search Light](screenshots/companion/eibi-3-search-light.png) |
+| *Eibi 2 List Light* | *Eibi 3 Search Dark* | *Eibi 3 Search Light* |
+| ![Eibi 4 Manual Dark](screenshots/companion/eibi-4-manual-dark.png) | ![Eibi 4 Manual Light](screenshots/companion/eibi-4-manual-light.png) | ![Firmware 1 Dark](screenshots/companion/firmware-1-dark.png) |
+| *Eibi 4 Manual Dark* | *Eibi 4 Manual Light* | *Firmware 1 Dark* |
+| ![Firmware 1 Light](screenshots/companion/firmware-1-light.png) | ![Home Status 1 Dark](screenshots/companion/home-status-1-dark.png) | ![Home Status 1 Light](screenshots/companion/home-status-1-light.png) |
+| *Firmware 1 Light* | *Home Status 1 Dark* | *Home Status 1 Light* |
+| ![Import 1 Idle Dark](screenshots/companion/import-1-idle-dark.png) | ![Import 1 Idle Light](screenshots/companion/import-1-idle-light.png) | ![Import 2 Result Dark](screenshots/companion/import-2-result-dark.png) |
+| *Import 1 Idle Dark* | *Import 1 Idle Light* | *Import 2 Result Dark* |
+| ![Import 2 Result Light](screenshots/companion/import-2-result-light.png) | ![Import 3 No Positions Dark](screenshots/companion/import-3-no-positions-dark.png) | ![Import 3 No Positions Light](screenshots/companion/import-3-no-positions-light.png) |
+| *Import 2 Result Light* | *Import 3 No Positions Dark* | *Import 3 No Positions Light* |
+| ![Import 4 Error Dark](screenshots/companion/import-4-error-dark.png) | ![Import 4 Error Light](screenshots/companion/import-4-error-light.png) | ![KISS 1 Not Started Dark](screenshots/companion/kiss-1-not-started-dark.png) |
+| *Import 4 Error Dark* | *Import 4 Error Light* | *KISS 1 Not Started Dark* |
+| ![KISS 1 Not Started Light](screenshots/companion/kiss-1-not-started-light.png) | ![KISS 2 Idle Dark](screenshots/companion/kiss-2-idle-dark.png) | ![KISS 2 Idle Light](screenshots/companion/kiss-2-idle-light.png) |
+| *KISS 1 Not Started Light* | *KISS 2 Idle Dark* | *KISS 2 Idle Light* |
+| ![KISS 3 Active Dark](screenshots/companion/kiss-3-active-dark.png) | ![KISS 3 Active Light](screenshots/companion/kiss-3-active-light.png) | ![Liveview 1 Screen Dark](screenshots/companion/liveview-1-screen-dark.png) |
+| *KISS 3 Active Dark* | *KISS 3 Active Light* | *Liveview 1 Screen Dark* |
+| ![Liveview 1 Screen Light](screenshots/companion/liveview-1-screen-light.png) | ![Liveview 2 Waiting Dark](screenshots/companion/liveview-2-waiting-dark.png) | ![Liveview 2 Waiting Light](screenshots/companion/liveview-2-waiting-light.png) |
+| *Liveview 1 Screen Light* | *Liveview 2 Waiting Dark* | *Liveview 2 Waiting Light* |
+| ![Liveview 3 Pages Dark](screenshots/companion/liveview-3-pages-dark.png) | ![Liveview 3 Pages Light](screenshots/companion/liveview-3-pages-light.png) | ![Liveview 3 Pages Shared 1](screenshots/companion/liveview-3-pages-shared-1.png) |
+| *Liveview 3 Pages Dark* | *Liveview 3 Pages Light* | *Liveview 3 Pages Shared 1* |
+| ![Liveview 3 Pages Shared 2](screenshots/companion/liveview-3-pages-shared-2.png) | ![Liveview 4 Shared Dark](screenshots/companion/liveview-4-shared-dark.png) | ![Liveview 4 Shared Light](screenshots/companion/liveview-4-shared-light.png) |
+| *Liveview 3 Pages Shared 2* | *Liveview 4 Shared Dark* | *Liveview 4 Shared Light* |
+| ![Liveview 5 Expired Age Dark](screenshots/companion/liveview-5-expired-age-dark.png) | ![Liveview 5 Expired Age Light](screenshots/companion/liveview-5-expired-age-light.png) | ![More 1 Menu Dark](screenshots/companion/more-1-menu-dark.png) |
+| *Liveview 5 Expired Age Dark* | *Liveview 5 Expired Age Light* | *More 1 Menu Dark* |
+| ![More 1 Menu Light](screenshots/companion/more-1-menu-light.png) | ![Net Control Active Dark](screenshots/companion/net-control-active-dark.png) | ![Net Control Active Light](screenshots/companion/net-control-active-light.png) |
+| *More 1 Menu Light* | *Net Control Active Dark* | *Net Control Active Light* |
+| ![Net Control History Dark](screenshots/companion/net-control-history-dark.png) | ![Net Control History Light](screenshots/companion/net-control-history-light.png) | ![Radio 1 Receiving Dark](screenshots/companion/radio-1-receiving-dark.png) |
+| *Net Control History Dark* | *Net Control History Light* | *Radio 1 Receiving Dark* |
+| ![Radio 1 Receiving Light](screenshots/companion/radio-1-receiving-light.png) | ![Radio 2 Transmitting Dark](screenshots/companion/radio-2-transmitting-dark.png) | ![Radio 2 Transmitting Light](screenshots/companion/radio-2-transmitting-light.png) |
+| *Radio 1 Receiving Light* | *Radio 2 Transmitting Dark* | *Radio 2 Transmitting Light* |
+| ![Radio 3 Keypad Dark](screenshots/companion/radio-3-keypad-dark.png) | ![Radio 3 Keypad Light](screenshots/companion/radio-3-keypad-light.png) | ![Radio 4 Slot B Active Dark](screenshots/companion/radio-4-slot-b-active-dark.png) |
+| *Radio 3 Keypad Dark* | *Radio 3 Keypad Light* | *Radio 4 Slot B Active Dark* |
+| ![Radio 4 Slot B Active Light](screenshots/companion/radio-4-slot-b-active-light.png) | ![Radio 5 VFO Slot C Dark](screenshots/companion/radio-5-vfo-slot-c-dark.png) | ![Radio 5 VFO Slot C Light](screenshots/companion/radio-5-vfo-slot-c-light.png) |
+| *Radio 4 Slot B Active Light* | *Radio 5 VFO Slot C Dark* | *Radio 5 VFO Slot C Light* |
+| ![Radio 6 Low Battery Dark](screenshots/companion/radio-6-low-battery-dark.png) | ![Radio 6 Low Battery Light](screenshots/companion/radio-6-low-battery-light.png) | ![Radio 7 Not Connected Dark](screenshots/companion/radio-7-not-connected-dark.png) |
+| *Radio 6 Low Battery Dark* | *Radio 6 Low Battery Light* | *Radio 7 Not Connected Dark* |
+| ![Radio 7 Not Connected Light](screenshots/companion/radio-7-not-connected-light.png) | ![Radio Settings 1 Dark](screenshots/companion/radio-settings-1-dark.png) | ![Radio Settings 1 Light](screenshots/companion/radio-settings-1-light.png) |
+| *Radio 7 Not Connected Light* | *Radio Settings 1 Dark* | *Radio Settings 1 Light* |
+| ![Repeaters 1 Empty Dark](screenshots/companion/repeaters-1-empty-dark.png) | ![Repeaters 1 Empty Light](screenshots/companion/repeaters-1-empty-light.png) | ![Repeaters 2 List And Subset Dark](screenshots/companion/repeaters-2-list-and-subset-dark.png) |
+| *Repeaters 1 Empty Dark* | *Repeaters 1 Empty Light* | *Repeaters 2 List And Subset Dark* |
+| ![Repeaters 2 List And Subset Light](screenshots/companion/repeaters-2-list-and-subset-light.png) | ![Repeaters 3 No Position Dark](screenshots/companion/repeaters-3-no-position-dark.png) | ![Repeaters 3 No Position Light](screenshots/companion/repeaters-3-no-position-light.png) |
+| *Repeaters 2 List And Subset Light* | *Repeaters 3 No Position Dark* | *Repeaters 3 No Position Light* |
+| ![Repeaters 4 Sent Demo Dark](screenshots/companion/repeaters-4-sent-demo-dark.png) | ![Repeaters 4 Sent Demo Light](screenshots/companion/repeaters-4-sent-demo-light.png) | ![Repeaters 5 Byte Limit Dark](screenshots/companion/repeaters-5-byte-limit-dark.png) |
+| *Repeaters 4 Sent Demo Dark* | *Repeaters 4 Sent Demo Light* | *Repeaters 5 Byte Limit Dark* |
+| ![Repeaters 5 Byte Limit Light](screenshots/companion/repeaters-5-byte-limit-light.png) | ![Report 1 Default 320 Dark](screenshots/companion/report-1-default-320-dark.png) | ![Report 1 Default 320 Light](screenshots/companion/report-1-default-320-light.png) |
+| *Repeaters 5 Byte Limit Light* | *Report 1 Default 320 Dark* | *Report 1 Default 320 Light* |
+| ![Report 1 Default Dark](screenshots/companion/report-1-default-dark.png) | ![Report 1 Default Light](screenshots/companion/report-1-default-light.png) | ![Report 2 All 320 Dark](screenshots/companion/report-2-all-320-dark.png) |
+| *Report 1 Default Dark* | *Report 1 Default Light* | *Report 2 All 320 Dark* |
+| ![Report 2 All 320 Light](screenshots/companion/report-2-all-320-light.png) | ![Report 2 All Dark](screenshots/companion/report-2-all-dark.png) | ![Report 2 All Light](screenshots/companion/report-2-all-light.png) |
+| *Report 2 All 320 Light* | *Report 2 All Dark* | *Report 2 All Light* |
+| ![Settings 1 Dark](screenshots/companion/settings-1-dark.png) | ![Settings 1 Light](screenshots/companion/settings-1-light.png) | ![Settings 2 Token Saved Dark](screenshots/companion/settings-2-token-saved-dark.png) |
+| *Settings 1 Dark* | *Settings 1 Light* | *Settings 2 Token Saved Dark* |
+| ![Settings 2 Token Saved Light](screenshots/companion/settings-2-token-saved-light.png) | ![Setup Wizard 1 Dark](screenshots/companion/setup-wizard-1-dark.png) | ![Setup Wizard 1 Light](screenshots/companion/setup-wizard-1-light.png) |
+| *Settings 2 Token Saved Light* | *Setup Wizard 1 Dark* | *Setup Wizard 1 Light* |
+| ![Snapshot 1 Saved Dark](screenshots/companion/snapshot-1-saved-dark.png) | ![Snapshot 1 Saved Light](screenshots/companion/snapshot-1-saved-light.png) | ![Snapshot 2 Changes Dark](screenshots/companion/snapshot-2-changes-dark.png) |
+| *Snapshot 1 Saved Dark* | *Snapshot 1 Saved Light* | *Snapshot 2 Changes Dark* |
+| ![Snapshot 2 Changes Light](screenshots/companion/snapshot-2-changes-light.png) | ![Snapshot 3 Confirm Dark](screenshots/companion/snapshot-3-confirm-dark.png) | ![Snapshot 3 Confirm Light](screenshots/companion/snapshot-3-confirm-light.png) |
+| *Snapshot 2 Changes Light* | *Snapshot 3 Confirm Dark* | *Snapshot 3 Confirm Light* |
+| ![Snapshot 4 Unknown Radio Dark](screenshots/companion/snapshot-4-unknown-radio-dark.png) | ![Snapshot 4 Unknown Radio Light](screenshots/companion/snapshot-4-unknown-radio-light.png) | ![Snapshot 5 Stopped Dark](screenshots/companion/snapshot-5-stopped-dark.png) |
+| *Snapshot 4 Unknown Radio Dark* | *Snapshot 4 Unknown Radio Light* | *Snapshot 5 Stopped Dark* |
+| ![Snapshot 5 Stopped Light](screenshots/companion/snapshot-5-stopped-light.png) | ![SSTV 1 Gallery Dark](screenshots/companion/sstv-1-gallery-dark.png) | ![SSTV 1 Gallery Light](screenshots/companion/sstv-1-gallery-light.png) |
+| *Snapshot 5 Stopped Light* | *SSTV 1 Gallery Dark* | *SSTV 1 Gallery Light* |
+| ![SSTV 2 Empty Dark](screenshots/companion/sstv-2-empty-dark.png) | ![SSTV 2 Empty Light](screenshots/companion/sstv-2-empty-light.png) | ![SSTV 3 Real Radio Dark](screenshots/companion/sstv-3-real-radio-dark.png) |
+| *SSTV 2 Empty Dark* | *SSTV 2 Empty Light* | *SSTV 3 Real Radio Dark* |
+| ![SSTV 3 Real Radio Light](screenshots/companion/sstv-3-real-radio-light.png) | ![SSTV 4 Prepare Dark](screenshots/companion/sstv-4-prepare-dark.png) | ![SSTV 4 Prepare Light](screenshots/companion/sstv-4-prepare-light.png) |
+| *SSTV 3 Real Radio Light* | *SSTV 4 Prepare Dark* | *SSTV 4 Prepare Light* |
+| ![SSTV 5 Prepared Dark](screenshots/companion/sstv-5-prepared-dark.png) | ![SSTV 5 Prepared Light](screenshots/companion/sstv-5-prepared-light.png) | ![Update 1 Idle Dark](screenshots/companion/update-1-idle-dark.png) |
+| *SSTV 5 Prepared Dark* | *SSTV 5 Prepared Light* | *Update 1 Idle Dark* |
+| ![Update 1 Idle Light](screenshots/companion/update-1-idle-light.png) | ![Update 10 Failed Checksum Dark](screenshots/companion/update-10-failed-checksum-dark.png) | ![Update 10 Failed Checksum Light](screenshots/companion/update-10-failed-checksum-light.png) |
+| *Update 1 Idle Light* | *Update 10 Failed Checksum Dark* | *Update 10 Failed Checksum Light* |
+| ![Update 11 Failed Signature Dark](screenshots/companion/update-11-failed-signature-dark.png) | ![Update 11 Failed Signature Light](screenshots/companion/update-11-failed-signature-light.png) | ![Update 2 Checking Dark](screenshots/companion/update-2-checking-dark.png) |
+| *Update 11 Failed Signature Dark* | *Update 11 Failed Signature Light* | *Update 2 Checking Dark* |
+| ![Update 2 Checking Light](screenshots/companion/update-2-checking-light.png) | ![Update 3 Up To Date Dark](screenshots/companion/update-3-up-to-date-dark.png) | ![Update 3 Up To Date Light](screenshots/companion/update-3-up-to-date-light.png) |
+| *Update 2 Checking Light* | *Update 3 Up To Date Dark* | *Update 3 Up To Date Light* |
+| ![Update 4 Available Dark](screenshots/companion/update-4-available-dark.png) | ![Update 4 Available Light](screenshots/companion/update-4-available-light.png) | ![Update 5 Downloading Dark](screenshots/companion/update-5-downloading-dark.png) |
+| *Update 4 Available Dark* | *Update 4 Available Light* | *Update 5 Downloading Dark* |
+| ![Update 5 Downloading Light](screenshots/companion/update-5-downloading-light.png) | ![Update 6 Verifying Dark](screenshots/companion/update-6-verifying-dark.png) | ![Update 6 Verifying Light](screenshots/companion/update-6-verifying-light.png) |
+| *Update 5 Downloading Light* | *Update 6 Verifying Dark* | *Update 6 Verifying Light* |
+| ![Update 7 Needs Permission Dark](screenshots/companion/update-7-needs-permission-dark.png) | ![Update 7 Needs Permission Light](screenshots/companion/update-7-needs-permission-light.png) | ![Update 8 Installing Dark](screenshots/companion/update-8-installing-dark.png) |
+| *Update 7 Needs Permission Dark* | *Update 7 Needs Permission Light* | *Update 8 Installing Dark* |
+| ![Update 8 Installing Light](screenshots/companion/update-8-installing-light.png) | ![Update 9 Needs Token Dark](screenshots/companion/update-9-needs-token-dark.png) | ![Update 9 Needs Token Light](screenshots/companion/update-9-needs-token-light.png) |
+| *Update 8 Installing Light* | *Update 9 Needs Token Dark* | *Update 9 Needs Token Light* |
 
 ## Milestone M1, slot roles and the power dial
 
@@ -543,4 +547,4 @@ callsigns and coordinates are invented. To redraw them, run
 | ![Xb Ready](screenshots/baseline/xb-ready.png) | ![Zone Edit](screenshots/baseline/zone-edit.png) | ![Zones](screenshots/baseline/zones.png) |
 | *Xb Ready* | *Zone Edit* | *Zones* |
 
-736 pictures in total.
+744 pictures in total.
