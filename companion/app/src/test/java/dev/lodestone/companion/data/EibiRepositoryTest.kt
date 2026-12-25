@@ -110,12 +110,10 @@ class EibiRepositoryTest {
         assertEquals(listOf(EibiRepository.F_SEASON), dir.list()!!.toList().sorted())
     }
 
-    @Test fun theSeasonSampleLiesInTheWinterItNames() {
-        assertEquals("sked-B26.csv", Eibi.seasonFile(EibiRepository.SEASON_SAMPLE_SEC))
-    }
-
-    @Test fun theSeasonUrlIsTheWinterFile() {
-        assertEquals(EibiRepository.SEASON_DIR + "sked-B26.csv", EibiRepository.SEASON_URL)
+    @Test fun theSeasonUrlNamesTheSeasonOfTheDefaultClock() {
+        // 1_767_000_000 is 2025-12-29: the winter half of 2025, before the last Sunday of March 2026.
+        assertEquals("sked-B25.csv", Eibi.seasonFile(1_767_000_000L))
+        assertEquals(EibiRepository.SEASON_DIR + "sked-B25.csv", EibiRepository.SEASON_URL)
         assertTrue(EibiRepository.SEASON_URL.startsWith("https://www.eibispace.de/dx/"))
     }
 
@@ -152,7 +150,7 @@ class EibiRepositoryTest {
     @Test fun theSeasonNameComesFromTheFileName() {
         assertEquals("Winter 2026/2027", Eibi.seasonName("sked-B26.csv"))
         assertEquals("Summer 2027", Eibi.seasonName("sked-A27.csv"))
-        assertEquals("other.csv", Eibi.seasonName("other.csv"), "not a season file: the name itself")
+        assertEquals("other.csv", Eibi.seasonName("other.csv"))
     }
 
     @Test fun theSeasonBeforeEachFileIsTheOneThatRunsBeforeIt() {
