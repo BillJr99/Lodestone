@@ -641,7 +641,8 @@ impl App {
         if self.low_power() {
             None // PWR-24: Low Power Mode holds nothing on C
         } else if self.screen_packet() {
-            // M5 slice 3: the terminal's session owns C, and APRS, KISS, Tracker and ARISS all stand aside.
+            // M5 slice 3: an open packet session owns C, and APRS, KISS, Tracker and ARISS all stand aside. The
+            // terminal's screen alone holds nothing, so a session closed on BACK puts C back at once.
             Some(Holder::Packet)
         } else if self.set.kiss_on() {
             Some(Holder::Kiss) // KISS-10: first, APRS mode and beacons wait while it is on

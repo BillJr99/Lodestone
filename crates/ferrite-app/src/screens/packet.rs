@@ -229,3 +229,33 @@ pub(crate) fn keep_line(app: &mut App, store: &impl ChannelStore, d: u8, t: &[u8
     app.aprs_st |= crate::aprs::DIRTY;
     app.back();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keys::{KeyEvent, Press};
+    use crate::packet::Engine;
+    use crate::tests::{alert, set, store};
+
+    /// An open session holds slot C; the terminal's screen alone does not, and BACK releases and leaves. The bug
+    /// this catches: `screen_packet` once answered to the screen being up, so every key on a closed terminal
+    /// reported "Slot C held by Packet" and no other holder could take C.
+    #[test]
+    fn only_an_open_session_holds_slot_c_and_back_releases_it() {
+        let mut app = App::new(set(), alert());
+        app.screen = Screen::Packet(Packet::default());
+        assert!(!app.screen_packet(), "a closed terminal holds nothing");
+        app.packet = Some(alloc::boxed::Box::new(Engine::new(
+            uaprs::ax25::Address::from_text(b"N0CALL-1").unwrap(),
+            uaprs::ax25::Address::from_text(b"K1ABC-2").unwrap(),
+        )));
+        assert!(app.screen_packet(), "an open session owns C");
+        assert_eq!(app.aprs_holder(), Some(crate::aprs::Holder::Packet));
+        // BACK releases and goes back to the previous screen.
+        let st = store();
+        Packet::default().key(&mut app, KeyEvent { key: Key::Exit, press: Press::Short }, &st);
+        assert!(app.packet.is_none(), "BACK closes the session");
+        assert!(!matches!(app.screen, Screen::Packet(_)), "BACK leaves the terminal");
+        assert_eq!(app.aprs_holder(), None, "C is free again");
+    }
+}

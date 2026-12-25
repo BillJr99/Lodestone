@@ -49,9 +49,10 @@ impl App {
         self.packet = None;
     }
 
-    /// The screen is the packet terminal: the session holds C.
+    /// A packet session is open: it alone holds slot C. The terminal's screen with no session holds nothing,
+    /// so its keys never block another holder and BACK leaves cleanly.
     pub fn screen_packet(&self) -> bool {
-        matches!(self.screen, Screen::Packet(_))
+        self.packet.is_some()
     }
 
     /// Whether the terminal has a session open (the radio's tasks, which are outside this crate, poll the
@@ -59,6 +60,8 @@ impl App {
     pub fn packet_open(&self) -> bool {
         self.packet.is_some()
     }
+
+
 
     /// The session's state, for the store the screen and the APRS task read.
     pub(crate) fn packet_state(&mut self) -> crate::data::PacketState {
