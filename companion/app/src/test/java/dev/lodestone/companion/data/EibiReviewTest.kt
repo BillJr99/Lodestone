@@ -145,9 +145,11 @@ class EibiReviewTest {
             "9610;1000-1100;Mo;G;Summer;D;Eu;b;5;;",
         ))
         val monday = at("2026-03-30T10:30:00")
-        // On the tuned frequency itself only the 9600 row counts; nearby() takes the 5 kHz window.
+        // active() is exactly on the dial: one row. The second is 10 kHz away, outside the 5 kHz
+        // window, so nearby() still holds one; tuning between them brings both into the window.
         assertEquals(1, Eibi.active(r, Khz.parse("9600")!!, monday).size)
-        assertEquals(2, Eibi.nearby(r, Khz.parse("9600")!!, monday).size)
+        assertEquals(1, Eibi.nearby(r, Khz.parse("9600")!!, monday).size)
+        assertEquals(2, Eibi.nearby(r, Khz.parse("9605")!!, monday).size)
     }
 
     /** An HTTPS attempt that fails on the certificate, then a plain HTTP read. */
