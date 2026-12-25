@@ -854,6 +854,7 @@ class RadioSessionTest {
     /** An empty store still answers every index, so the walk ends at MAX_CHANNELS, and a channel at the very end is listed. */
     @Test fun refreshChannelsEndsAtMaxChannelsAndListsTheLastChannel() = runTest(UnconfinedTestDispatcher()) {
         val radio = MockRadio()
+        radio.channelStore.clear() // the demo channels fill whole frames, and each full frame costs one ask more
         radio.channelStore[3_999] = Channel(3_999, 0, 444_000_000, "LAST")
         val t = RecordingTransport(MockTransport(radio))
         val s = session(t)
