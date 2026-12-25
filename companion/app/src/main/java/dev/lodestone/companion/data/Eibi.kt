@@ -490,7 +490,7 @@ object Eibi {
         val m = Regex("^sked-([AB])(\\d{2})\\.csv$").find(file) ?: return file
         val (half, yy) = m.destructured
         val year = 2000 + yy.toInt()
-        return if (half == "B") "Winter $year/${(year + 1).toString().takeLast(2)}" else "Summer $year"
+        return if (half == "B") "Winter $year/${(year + 1)}" else "Summer $year"
     }
     /**
      * The season file before [file], for the days just after a change when the site has not published the new one

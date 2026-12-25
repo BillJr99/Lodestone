@@ -114,9 +114,9 @@ class EibiScreenTest {
 
     // M1: the screen names the season and when it was downloaded.
     @Test fun theScreenNamesTheSeasonAndWhenItWasDownloaded() {
-        val u = ui().copy(seasonName = "Winter 2026/27", downloadedAt = 1_767_000_000L)
+        val u = ui().copy(seasonName = "Winter 2026/2027", downloadedAt = 1_767_000_000L)
         rule.setContent { LodestoneTheme(false) { AppContent(AppUiState(eibi = u), Nav(Tab.More, Route.Eibi), {}, AppActions()) } }
-        assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("Winter 2026/27", substring = true)).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("Winter 2026/2027", substring = true)).fetchSemanticsNodes().isNotEmpty())
         assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("Downloaded", substring = true)).fetchSemanticsNodes().isNotEmpty())
     }
 
