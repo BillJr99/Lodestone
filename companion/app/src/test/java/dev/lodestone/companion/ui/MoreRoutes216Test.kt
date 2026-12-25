@@ -110,6 +110,24 @@ class MoreRoutes216Test {
         assertTrue("RadioSettings missing from Route after the slim-30 merge (lane side): $names", "RadioSettings" in names)
     }
 
+    @Test fun the_master_merge_keeps_both_the_guide_and_the_schedule() {
+        val names = Route.values().map { it.name }
+        for (route in listOf("ShortwaveGuide", "Eibi")) {
+            assertTrue("$route missing from Route after the master merge: $names", route in names)
+        }
+    }
+
+    @Test fun bothMergedRoutesOpenTheirOwnScreens() {
+        rule.setContent {
+            var nav by remember { mutableStateOf(Nav(tab = Tab.More)) }
+            LodestoneTheme(false) { AppContent(AppUiState(), nav, { nav = it }, object : AppActions() {}) }
+        }
+        rule.onNodeWithTag("more-ShortwaveGuide").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(Route.ShortwaveGuide, nav.route) }
+        rule.onNodeWithTag("more-Eibi").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(Route.Eibi, nav.route) }
+    }
+
     @Test fun moreOpensPocsagAlongsideTerminal() {
         rule.setContent {
             var nav by remember { mutableStateOf(Nav(tab = Tab.More)) }
