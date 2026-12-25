@@ -3245,10 +3245,12 @@ mod tests {
         // (VOX-15.4's spk_gain at the end), so the old bytes with the length and new byte fixed up.
         let mut want = old[..608].to_vec();
         want[..2].copy_from_slice(&440u16.to_le_bytes()); // the settings grew by one byte
-        // spk_gain at the settings' end: min(mic_gain+1, MIC_MAX) from what the record holds,
-        // never a literal (this record's mic_gain 11 gives 12)
-        let saved_mic = old[2 + 439];
-        want.insert(2 + 439, (saved_mic + 1).min(ferrite_core::vox::MIC_MAX));
+        // spk_gain at the settings' end: read the mic_gain the real loader put in the app
+        // (after mic_upgrade and the migration), then compute min(mic_gain+1, MIC_MAX).
+        // Never index the raw record: the byte at 2+439 is the state's first byte, not mic_gain.
+        let mic = app.settings().mic_gain;
+        assert_eq!(mic, 8, "the loaded mic_gain, so the test cannot follow a wrong loader");
+        want.insert(2 + 439, mic.saturating_add(1).min(ferrite_core::vox::MIC_MAX));
         let b = 2 + 440 + 5 + 54; // the settings' length and bytes, the state's head, slot A (shifted by one)
         assert_eq!((want[b], &want[b + 52..b + 54]), (0, &11u16.to_le_bytes()[..]));
         want[b] = 1;
