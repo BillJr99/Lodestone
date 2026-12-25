@@ -52,9 +52,11 @@ pub enum TextFor {
     CwDraft,
     /// M5 slice 3: one of the packet terminal's ten shortcut lines, by digit (PLAN 2.1.4).
     Packet(u8),
+    /// M5 slice 3: the packet terminal's peer callsign (PLAN 2.1.2): OK opens the session.
+    PacketTarget,
 }
 
-crate::screens::shared::mix_variants!(TextFor { ChannelName, Channel(n), SaveName, Zone(z), Preset(n), Callsign, PowerOn, DtmfName(n), GridFixed, GridWaypoint, Clock, AprsPath, ContactCall, ContactName, ReplyTo, CwDraft, Packet(d) });
+crate::screens::shared::mix_variants!(TextFor { ChannelName, Channel(n), SaveName, Zone(z), Preset(n), Callsign, PowerOn, DtmfName(n), GridFixed, GridWaypoint, Clock, AprsPath, ContactCall, ContactName, ReplyTo, CwDraft, Packet(d), PacketTarget });
 
 /// What a text takes: any text, a channel name (the name set, CHAN-31), capitals and digits (a callsign, a grid
 /// square), digits only, or a path (capitals and digits with # typing the comma between entries).
@@ -86,6 +88,7 @@ impl TextFor {
             TextFor::ReplyTo => "Reply to",
             TextFor::CwDraft => "Morse text",
             TextFor::Packet(_) => "Packet line",
+            TextFor::PacketTarget => "Packet target",
         }
     }
 
@@ -98,6 +101,7 @@ impl TextFor {
             TextFor::GridFixed | TextFor::GridWaypoint => 6,
             TextFor::Clock => 12,
             TextFor::Packet(d) => super::packet::shortcut_max(d),
+            TextFor::PacketTarget => 10,
             _ => 16,
         }
     }
@@ -123,6 +127,8 @@ impl TextFor {
                 let mut slot = [0u8; super::packet::SHORTCUT_MAX];
                 Buf::from(super::packet::shortcut(&mut slot, store, d))
             }
+            // The last target the terminal dialled, so the editor starts where the user left off.
+            TextFor::PacketTarget => Buf::from(&store.data().packet_targets()[0]),
             TextFor::ContactCall => Buf::from(app.contact_call.as_bytes()),
             TextFor::ContactName => store.data().contact_of(app.contact_call.as_bytes()).map_or(Buf::new(), |c| Buf::from(c.name.as_bytes())),
         }
@@ -130,7 +136,7 @@ impl TextFor {
 
     fn kind(self) -> Kind {
         match self {
-            TextFor::Packet(_) => Kind::Caps,
+            TextFor::Packet(_) | TextFor::PacketTarget => Kind::Caps,
             TextFor::Callsign | TextFor::GridFixed | TextFor::GridWaypoint | TextFor::ContactCall => Kind::Caps,
             TextFor::Clock => Kind::Digits,
             TextFor::AprsPath => Kind::Path,
@@ -398,6 +404,7 @@ fn keep(to: TextFor, app: &mut App, store: &impl ChannelStore) {
     match to {
         TextFor::CwDraft => return super::cw::keep_draft(app),
         TextFor::Packet(d) => return super::packet::keep_line(app, store, d, t.as_bytes()),
+        TextFor::PacketTarget => return super::packet::keep_target(app, store, t.as_bytes()),
         TextFor::ContactCall | TextFor::ContactName => return super::contacts::typed(app, to, t.as_bytes(), store),
         TextFor::ChannelName => super::chedit::edit(app, |c| c.set_name(t.as_bytes())),
         TextFor::Channel(n) => {

@@ -194,16 +194,6 @@ pub const HEARD_CHECK: u16 = 16;
 /// (Sep 2026), so a GPS fix later moves it by a plausible amount rather than decades.
 const TIME0: u32 = 1_790_000_000;
 
-/// Splits a stored table into fixed rows, each zero-padded (an older or shorter record reads empty rows).
-/// `ROWS` rows of `ROW` bytes, from `all` of exactly that length.
-fn split_rows<const ROW: usize, const ROWS: usize>(all: &[u8]) -> [[u8; ROW]; ROWS] {
-    let mut out = [[0u8; ROW]; ROWS];
-    for (i, row) in out.iter_mut().enumerate() {
-        row.copy_from_slice(&all[i * ROW..(i + 1) * ROW]);
-    }
-    out
-}
-
 /// APRS-46.1: words of [`FlashStore::msgs_gone`]: a bit per message slot (the ring holds 16 sectors of 31).
 const MSGS_GONE_WORDS: usize = ((MESSAGES.end - MESSAGES.start) / SECTOR * logs::PER).div_ceil(32) as usize;
 
@@ -523,10 +513,10 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
             if c.len as usize >= APRS_PACKET {
                 let mut sh = [0u8; ferrite_app::packet::SHORTCUT_LEN * 10];
                 self.f.raw_read(c.at + APRS_SHORT0 as u32, &mut sh)?;
-                self.packet_short.set(split_rows(&sh));
+                self.packet_short.set(rows_short(&sh));
                 let mut tg = [0u8; ferrite_app::packet::TARGET_LEN * 5];
                 self.f.raw_read(c.at + APRS_TARGET0 as u32, &mut tg)?;
-                self.packet_targets.set(split_rows(&tg));
+                self.packet_targets.set(rows_targets(&tg));
             }
             if c.len as usize >= APRS_PAYLOAD {
                 // 0 5 5 7: position format (uncompressed/compressed/Mic-E)
@@ -2773,15 +2763,6 @@ impl<N: Nor, D: Data> Data for FlashStore<N, D> {
     fn version(&self) -> u32 {
         self.ver.get().wrapping_add(self.extra.version())
     }
-
-    fn packet_short(&self) -> [[u8; ferrite_app::packet::SHORTCUT_LEN]; 10] {
-        self.packet_short.get()
-    }
-
-    fn packet_targets(&self) -> [[u8; ferrite_app::packet::TARGET_LEN]; 5] {
-        self.packet_targets.get()
-    }
-
     fn put_packet_short(&self, d: u8, line: &[u8]) {
         let mut rows = self.packet_short.get();
         let at = d as usize % 10;
@@ -2808,6 +2789,15 @@ impl<N: Nor, D: Data> Data for FlashStore<N, D> {
         }
         self.packet_targets.set(next);
     }
+
+    fn packet_short(&self) -> [[u8; ferrite_app::packet::SHORTCUT_LEN]; 10] {
+        self.packet_short.get()
+    }
+
+    fn packet_targets(&self) -> [[u8; ferrite_app::packet::TARGET_LEN]; 5] {
+        self.packet_targets.get()
+    }
+
     fn events(&self) -> u16 {
         self.events.len()
     }
@@ -3548,4 +3538,22 @@ mod tests {
         assert!(st.load_settings(&mut b));
         assert_eq!(b.callsign.0, *b"VA7TST\0\0\0\0");
     }
+}
+
+/// Splits the stored shortcut table into its ten rows, each zero-padded (an older or shorter record reads empty).
+fn rows_short(all: &[u8; ferrite_app::packet::SHORTCUT_LEN * 10]) -> [[u8; ferrite_app::packet::SHORTCUT_LEN]; 10] {
+    let mut out = [[0u8; ferrite_app::packet::SHORTCUT_LEN]; 10];
+    for (i, r) in out.iter_mut().enumerate() {
+        r.copy_from_slice(&all[i * ferrite_app::packet::SHORTCUT_LEN..(i + 1) * ferrite_app::packet::SHORTCUT_LEN]);
+    }
+    out
+}
+
+/// Splits the stored targets table into its five rows, each zero-padded.
+fn rows_targets(all: &[u8; ferrite_app::packet::TARGET_LEN * 5]) -> [[u8; ferrite_app::packet::TARGET_LEN]; 5] {
+    let mut out = [[0u8; ferrite_app::packet::TARGET_LEN]; 5];
+    for (i, r) in out.iter_mut().enumerate() {
+        r.copy_from_slice(&all[i * ferrite_app::packet::TARGET_LEN..(i + 1) * ferrite_app::packet::TARGET_LEN]);
+    }
+    out
 }
