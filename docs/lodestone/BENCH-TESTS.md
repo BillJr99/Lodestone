@@ -394,3 +394,15 @@ Check that the GPS, cable and Bluetooth ports still work after the change to bou
 A polled write counts bytes handed to the UART. An asynchronous send counts the buffer when accepted. A busy port that times out rejects the new buffer without adding its length. The counter alone cannot prove delivery.
 
 Pass if GPS gets a fix, both data transfers finish, and the radio responds afterwards without a restart. A hang or a short response fails the check. Record the port and step and save the `ui radio` output.
+
+## Speaker mic: cable quiet and its own gain
+
+Verifies the speaker mic bias and cable hold (SND-14, VOX-15.4). It does not key the transmitter and sends no radio command.
+
+1. With no speaker mic in, connect a programming cable and confirm Console answers `HELLO` with the radio's version (the UART works as before).
+2. Plug a speaker mic into the side connector. The radio shows the speaker mic icon and the cable stays quiet: Console gets nothing while the mic is in (no noise on the mic bias).
+3. With the speaker mic still in, send `HELLO` from Console: the radio answers (the pin goes back to the UART for that session), then goes quiet again after the session ends.
+4. Open `MENU 0 8 3` and confirm two items: Radio mic (1-12) and Speaker mic (1-12, default 9). Set Speaker mic to a different value, release, and key up on a dummy load: the speaker mic's gain follows its own setting, not Radio mic's.
+5. Unplug the speaker mic and confirm the cable answers Console again.
+
+Pass: the cable is quiet while a speaker mic is in (no UART noise on the mic), Console still answers through the mic (ferrite#421), and Speaker mic gain (0 8 3 2) moves its own level without touching Radio mic's.

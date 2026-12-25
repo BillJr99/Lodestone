@@ -1283,9 +1283,13 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
             n.load(r);
             let mut sub = Limit { inner: r, left: n as u32 };
             set.mic_v2 = false; // VOX-15.1: a record from before 0.9.6 doesn't carry it
+            set.spk_gain = 0; // VOX-15.4: a record from before the byte reads min(mic_gain+1, MIC_MAX)
             set.load(&mut sub);
             sub.skip();
             set.mic_upgrade();
+            if set.spk_gain == 0 {
+                set.spk_gain = (set.mic_gain + 1).min(ferrite_core::vox::MIC_MAX); // as master: Mic gain + 1, capped
+            }
             set.sanitize();
         })
     }

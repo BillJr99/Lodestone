@@ -215,7 +215,7 @@ fn squelch_setting_from_a_0_9_4_record_is_chip() {
         assert!(full.sq_soft, "this build's record keeps Software");
         let mut b = crate::settings::Settings::DEFAULT;
         b.load(&mut SliceSource(
-            &v.0[..v.0.len() - 9 - a.favourites.len() - 4],
+            &v.0[..v.0.len() - 9 - a.favourites.len() - 5],
         )); // 0.9.4's ended before 0 9 5's byte, 0.9.6's Tracker and KISS port, its mark, 0 4 2 5, ACARS's frequency, the tool, Lodestone's slot roles, favourites, theme_hue, the satellite Doppler mode, Remote keys, the peak hold and the SSTV capture profile
 
         assert!(!b.sq_soft, "0.9.4 with {}: Chip", if old_chip { "Chip" } else { "Software" });

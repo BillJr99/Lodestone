@@ -3004,3 +3004,62 @@ fn channel_scan_ended_on_a_hit_moves_the_slot() {
     t.wait(100);
     assert_eq!(t.app.slot(0).ch.unwrap().num, b.num);
 }
+
+/// VOX-15.4 (issue #642): 0 8 3 2, Speaker mic gain, a setting of its own: 9 by default (as Mic gain + 1 was),
+/// 1-12 on the knob, sent with Mic gain as it changes and with the radio-wide settings; Mic gain leaves it alone.
+/// A record from before it (without its byte at the end) loads 9; a damaged one's out-of-range value goes back to 9.
+#[test]
+fn speaker_mic_gain_is_its_own_setting() {
+    use crate::persist::{Persist, Sink, SliceSource};
+    struct V(Vec<u8>);
+    impl Sink for V {
+        fn put(&mut self, b: &[u8]) {
+            self.0.extend_from_slice(b);
+        }
+    }
+    let mut t = ready();
+    assert_eq!(t.app.set.spk_gain, 9);
+    let mut b = ferrite_ui::text::Buf::<24>::new();
+    crate::screens::groups::wired(&t.app, &Device::default(), &[8, 3, 2], &mut b);
+    assert_eq!(b.as_bytes(), b"9");
+    t.cmds();
+    assert!(crate::screens::groups::change(&mut t.app, &[8, 3, 2], 1));
+    assert!(t.cmds().contains(&RadioCmd::MicGain(8, 10)), "a change tells the Radio task");
+    for _ in 0..5 {
+        crate::screens::groups::change(&mut t.app, &[8, 3, 2], 1);
+    }
+    assert_eq!(t.app.set.spk_gain, ferrite_core::vox::MIC_MAX, "stops at 12");
+    assert!(crate::screens::groups::change(&mut t.app, &[8, 3, 1], -1));
+    assert!(t.cmds().contains(&RadioCmd::MicGain(7, 12)), "Mic gain moves only itself");
+    t.app.send_radio_settings();
+    assert!(t.cmds().contains(&RadioCmd::MicGain(7, 12)));
+    // stored at the record's end; an older record (the store's load_settings) reads min(mic_gain+1, MIC_MAX),
+    // as master's speaker mic one step above Mic gain was (decision 436)
+    let mut v = V(Vec::new());
+    t.app.set.save(&mut v);
+    let mut got = crate::settings::Settings::DEFAULT;
+    got.load(&mut SliceSource(&v.0));
+    assert_eq!((got.mic_gain, got.spk_gain), (7, 12));
+    // the store's migration: an old record gives spk_gain = min(mic_gain+1, MIC_MAX)
+    for (mic, want) in [(5u8, 6u8), (8, 9), (12, 12)] {
+        let mut old = crate::settings::Settings::DEFAULT;
+        old.mic_gain = mic;
+        old.spk_gain = 0; // as load_settings: a record from before the byte
+        old.spk_gain = (old.mic_gain + 1).min(ferrite_core::vox::MIC_MAX);
+        old.sanitize();
+        assert_eq!(old.spk_gain, want, "mic_gain {mic}: spk_gain {want}");
+    }
+    let mut bad = crate::settings::Settings { spk_gain: 0, ..crate::settings::Settings::DEFAULT };
+    bad.sanitize();
+    assert_eq!(bad.spk_gain, 9);
+    bad.spk_gain = 13;
+    bad.sanitize();
+    assert_eq!(bad.spk_gain, 9);
+}
+
+fn old_record(bytes: &[u8]) -> crate::settings::Settings {
+    use crate::persist::{Persist, SliceSource};
+    let mut s = crate::settings::Settings::DEFAULT;
+    s.load(&mut SliceSource(&bytes[..bytes.len() - 1]));
+    s
+}

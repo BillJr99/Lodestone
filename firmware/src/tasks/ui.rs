@@ -1043,6 +1043,7 @@ pub async fn task() {
                 cat_rem_s: ports.cat_remaining_s(&app, now_ms()),
             };
             app.set_cable_link(dev.link.cable);
+            crate::chan::LINK_SESSION.store(dev.link.cable, Relaxed); // SND-14: with this session's answers
             // TERM-27: the `bt` query: send once the module has power (20 ms after PB9, then the UART), collect for
             // 500 ms, answer.
             #[cfg(feature = "bench-core")]

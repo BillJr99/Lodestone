@@ -8,7 +8,7 @@
 
 use crate::board::BT_PWR;
 use ferrite_radio::bt::BtPower;
-use ferrite_radio::cable::Flow;
+use ferrite_radio::cable::{Bias, Flow};
 use ferrite_core::link::{bt_other_rate, BtPace, BtPacer, BT_BAUD, BT_FAST};
 use crate::chan::{BT_CAT, BT_CAT_ACK, BT_CAT_ERRS, BT_CAT_ERRS_ACK, BT_HELLOS, BT_IN, BT_LINK_BAUD, BT_LINK_ON, BT_ON, BT_OUT, BT_PACE, BT_PACE_FAST, BT_RATE, CABLE_BAUD, CABLE_CAT, CABLE_CAT_ACK, CABLE_CAT_ERRS, CABLE_CAT_ERRS_ACK, DRY_TX, LINK_BAUD, LINK_HELLOS, LINK_ON, RF_BUSY_KEYED, RF_STATE, TERM_IN, TERM_OUT, TERM_WAKE};
 use crate::hal::uart;
@@ -52,12 +52,42 @@ struct Port {
     pacer: BtPacer,
     /// The cable's ring had bytes at the last turn (its interrupt sends them): the terminal is told when it empties.
     waiting: bool,
+    /// SND-14: the cable's pin held high for a speaker mic (the cable only).
+    bias: Bias,
 }
 
 impl Port {
-    /// Whether a byte may go now (TX-43: the cable waits while keyed, except in Dry TX).
+    /// Whether a byte may go now (TX-43: never on the cable while keyed, but with Dry TX on; SND-14: never with a
+    /// speaker mic in, outside a link session).
     fn may_send(&self) -> bool {
-        !self.cable || ferrite_radio::cable::may_send(RF_STATE.load(Relaxed) & RF_BUSY_KEYED != 0, DRY_TX.load(Relaxed))
+        !self.cable || ferrite_radio::cable::may_send(RF_STATE.load(Relaxed) & RF_BUSY_KEYED != 0, DRY_TX.load(Relaxed), self.bias.quiet())
+    }
+
+    /// SND-14 (decision 578, ferrite#640): with a speaker mic in and no link session, PC10 held high as a GPIO, as
+    /// stock, and what is put for the cable dropped; the UART still receives, so Console's `HELLO` starts a session
+    /// and the pin goes back on the UART for it (ferrite#421). The UI task marks the session in the same pass that
+    /// puts its answer in the ring, so the answer is never what gets dropped.
+    fn bias(&mut self) {
+        let spk = ferrite_radio::cable::spkmic(crate::chan::ACCESSORY.load(Relaxed), !crate::board::ACC_DET.read());
+        match self.bias.step(spk, crate::chan::LINK_SESSION.load(Relaxed)) {
+            Some(true) => {
+                uart::tx_hold(self.uart, uart::HOLD_LINK, true);
+                let _ = uart::flush(self.uart);
+                uart::tx_pin_quiet(self.uart);
+            }
+            Some(false) => uart::tx_pin_live(self.uart),
+            None => {}
+        }
+        if self.bias.quiet() {
+            self.tx.clear();
+        }
+    }
+
+    /// The cable's UART started again (a rate change): SND-14's hold kept.
+    fn restarted(&self) {
+        if self.bias.quiet() {
+            uart::tx_pin_quiet(self.uart);
+        }
     }
 
     /// Received bytes into the UI's ring (only what it has room for: the rest waits in the UART's ring, never
@@ -173,8 +203,8 @@ fn bt_log_line(was: &UartStats, now: &UartStats) {
 #[embassy_executor::task]
 pub async fn task() {
     uart::init(UART_CPS, BAUD); // every boot starts at 115200 (LINK-10)
-    let mut cable = Port { uart: UART_CPS, rx: &TERM_IN, tx: &TERM_OUT, link: &LINK_ON, flow: Flow::default(), cable: true, pacer: BtPacer::default(), waiting: false };
-    let mut bt = Port { uart: UART_BT, rx: &BT_IN, tx: &BT_OUT, link: &BT_LINK_ON, flow: Flow::default(), cable: false, pacer: BtPacer::default(), waiting: false };
+    let mut cable = Port { uart: UART_CPS, rx: &TERM_IN, tx: &TERM_OUT, link: &LINK_ON, flow: Flow::default(), cable: true, pacer: BtPacer::default(), waiting: false, bias: Bias::default() };
+    let mut bt = Port { uart: UART_BT, rx: &BT_IN, tx: &BT_OUT, link: &BT_LINK_ON, flow: Flow::default(), cable: false, pacer: BtPacer::default(), waiting: false, bias: Bias::default() };
     // LINK-15.1: Bluetooth's new rate on probation (deadline, `HELLO`s then); LINK-25.2: its framing errors, and
     // when USART1 last swapped rates for them.
     let mut bt_probation: Option<(Instant, u16)> = None;
@@ -237,10 +267,12 @@ pub async fn task() {
             if want_cat {
                 uart::init(UART_CPS, ferrite_core::cat::CAT_BAUD);
                 uart::set_stop2(UART_CPS, true);
+                cable.restarted();
                 CABLE_BAUD.store(ferrite_core::cat::CAT_BAUD, Relaxed);
             } else {
                 uart::init(UART_CPS, BAUD);
                 uart::set_stop2(UART_CPS, false);
+                cable.restarted();
                 CABLE_BAUD.store(BAUD, Relaxed);
             }
             uart::tx_hold(UART_CPS, uart::HOLD_LINK, false);
@@ -292,6 +324,7 @@ pub async fn task() {
                 CABLE_BAUD.store(BAUD, Relaxed);
                 cable_dropped = uart::stats(UART_CPS).dropped;
                 probation = None;
+                cable.restarted();
             }
         }
         if bt_on {
@@ -360,6 +393,7 @@ pub async fn task() {
             BT_IN.clear();
         }
         let mut got = if cable_recovering { false } else { cable.receive() };
+        cable.bias(); // SND-14
         if bt_on && !bt_recovering {
             got |= bt.receive();
         }
@@ -416,6 +450,7 @@ pub async fn task() {
             if let Some(rate) = LINK_BAUD.try_take() {
                 uart::flush(UART_CPS);
                 uart::init(UART_CPS, rate);
+                cable.restarted();
                 CABLE_BAUD.store(rate, Relaxed);
                 cable_dropped = uart::stats(UART_CPS).dropped;
                 probation = Some((Instant::now() + BAUD_PROOF, LINK_HELLOS.load(Relaxed)));
@@ -427,6 +462,7 @@ pub async fn task() {
                     probation = None;
                 } else if Instant::now() >= until {
                     uart::init(UART_CPS, BAUD);
+                    cable.restarted();
                     CABLE_BAUD.store(BAUD, Relaxed);
                     cable_dropped = uart::stats(UART_CPS).dropped;
                     probation = None;

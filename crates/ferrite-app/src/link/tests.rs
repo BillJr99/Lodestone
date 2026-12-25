@@ -384,7 +384,7 @@ fn settings_record_offsets_the_companion_uses() {
     ];
     let want = [
         (71, 1), (72, 1), (73, 1), (80, 1), (81, 4), (85, 1), (86, 1), (87, 2), (93, 1), (94, 1), (95, 1), (96, 1), (251, 1),
-        (306, 1), (307, 1), (308, 30), (345, 1), (375, 1), (389, 1), (392, 1), (397, 1), (402, 1), (436, 1), (399, 1), (439, 0),
+        (306, 1), (307, 1), (308, 30), (345, 1), (375, 1), (389, 1), (392, 1), (397, 1), (402, 1), (436, 1), (399, 1), (440, 0), // spk_gain: one byte more
     ];
     assert_eq!(got, want, "(offset, bytes) in the order above, then the record's length");
     let (mut off, mut on) = (Settings::DEFAULT, Settings::DEFAULT);
@@ -2554,8 +2554,9 @@ fn remote_keys_setting_survives_a_record() {
     back.load(&mut Rd { b: &out[..n], n: 0 });
     assert!(back.remote_keys);
     let mut old = Settings::DEFAULT;
-    // remote_keys is saved third to last now: 0 7 3 5's peak hold and 0 4 2's SSTV capture profile follow it.
-    old.load(&mut Rd { b: &out[..n - 3], n: 0 });
+    // remote_keys is saved third to last now: 0 7 3 5 peak hold and 0 4 2 SSTV capture profile follow it.
+    // VOX-15.4: spk_gain adds one byte after them, so an older record is 4 bytes shorter.
+    old.load(&mut Rd { b: &out[..n - 4], n: 0 }); // spk_gain: one more trailing byte
     assert!(!old.remote_keys, "an older, shorter record loads the default");
 }
 

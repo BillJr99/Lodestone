@@ -225,7 +225,7 @@ fn settings_round_trip_and_downgrade() {
     assert_eq!((loaded.theme, loaded.theme_hue), (theme::CUSTOM, 9));
 
     // Truncated pre-hue record: reader leaves theme_hue at its default 0.
-    let short_len = io.0.len() - 5; // no hue, satellite Doppler, Remote keys, peak hold or SSTV capture profile tail
+    let short_len = io.0.len() - 6; // no hue, satellite Doppler, Remote keys, peak hold or SSTV capture profile tail
 
     let mut short_io = BufIo(io.0[..short_len].to_vec(), 0);
     let mut short_loaded = Settings::DEFAULT;

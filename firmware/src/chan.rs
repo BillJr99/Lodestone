@@ -189,6 +189,9 @@ pub static LINK_BAUD: Signal<M, u32> = Signal::new();
 pub static LINK_HELLOS: AtomicU16 = AtomicU16::new(0);
 pub static CABLE_BAUD: AtomicU32 = AtomicU32::new(115_200);
 pub static LINK_ON: AtomicBool = AtomicBool::new(false);
+/// SND-14 (decision 578): a link session on the cable (a valid frame within its time): with a speaker mic in, the
+/// Link task puts PC10 on the UART only while this holds.
+pub static LINK_SESSION: AtomicBool = AtomicBool::new(false);
 pub static CABLE_CAT: AtomicBool = AtomicBool::new(false);
 pub static CABLE_CAT_ACK: AtomicBool = AtomicBool::new(false);
 pub static CABLE_CAT_ERRS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
