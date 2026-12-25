@@ -487,7 +487,7 @@ object Eibi {
 
     /** The season a file name belongs to, for the screen ("Winter 2026/2027"). */
     fun seasonName(file: String): String {
-        val m = Regex("^sked-([AB])(\d{2})\.csv$").find(file) ?: return file
+        val m = Regex("^sked-([AB])(\\d{2})\\.csv$").find(file) ?: return file
         val (half, yy) = m.destructured
         val year = 2000 + yy.toInt()
         return if (half == "B") "Winter $year/${(year + 1).toString().takeLast(2)}" else "Summer $year"

@@ -123,9 +123,9 @@ class MoreRoutes216Test {
             LodestoneTheme(false) { AppContent(AppUiState(), nav, { nav = it }, object : AppActions() {}) }
         }
         rule.onNodeWithTag("more-ShortwaveGuide").performScrollTo().performClick()
-        rule.runOnIdle { assertEquals(Route.ShortwaveGuide, nav.route) }
+        rule.onNodeWithTag("screen-shortwave-guide").assertIsDisplayed()
         rule.onNodeWithTag("more-Eibi").performScrollTo().performClick()
-        rule.runOnIdle { assertEquals(Route.Eibi, nav.route) }
+        rule.onNodeWithTag("screen-eibi").assertIsDisplayed()
     }
 
     @Test fun moreOpensPocsagAlongsideTerminal() {
