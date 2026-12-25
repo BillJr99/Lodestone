@@ -229,14 +229,17 @@ pub(crate) fn keep_target(app: &mut App, store: &impl ChannelStore, t: &[u8]) {
     store.data().put_packet_target(t);
     app.aprs_st |= crate::aprs::DIRTY;
     // A `singleton!` on the radio, a `Box` in the simulator: the same `&'static mut` treatment as `cw` and
-    // `tracking`, so the engine's ~2 KB stays out of the App (RAM budget).
+    // `tracking`, so the engine's ~2 KB stays out of the App (RAM budget). The firmware build has no `alloc`,
+    // so only the simulator takes the `Box` arm.
     #[cfg(target_os = "none")]
     let Some(engine) = crate::packet::singleton(ours, theirs) else {
         app.show_toast(b"Packet", b"A session is open", false);
         return;
     };
-    #[cfg(not(target_os = "none"))]
+    #[cfg(all(not(target_os = "none"), not(test)))]
     let engine = alloc::boxed::Box::new(crate::packet::Engine::new(ours, theirs));
+    #[cfg(test)]
+    let engine = std::boxed::Box::new(crate::packet::Engine::new(ours, theirs));
     app.packet = Some(engine);
     app.packet_tick();
     app.back();
