@@ -128,19 +128,26 @@ class EibiReviewTest {
     }
 
     // L1: persistence 4 and 5 change on the last Sundays, like the season name.
+    /** The season file follows the last Sundays, so a download on either side asks for a different file. */
     @Test fun winterAndSummerChangeOnTheLastSundays() {
+        // 2026: the last Sunday of March is the 29th, of October the 25th.
+        assertEquals("sked-B25.csv", Eibi.seasonFile(at("2026-03-28T10:30:00").toInstant(java.time.ZoneOffset.UTC).epochSecond))
+        assertEquals("sked-A26.csv", Eibi.seasonFile(at("2026-03-29T10:30:00").toInstant(java.time.ZoneOffset.UTC).epochSecond))
+        // On the last Sunday of October itself the winter file already runs.
+        assertEquals("sked-B26.csv", Eibi.seasonFile(at("2026-10-25T10:30:00").toInstant(java.time.ZoneOffset.UTC).epochSecond))
+        assertEquals("sked-B26.csv", Eibi.seasonFile(at("2026-10-26T10:30:00").toInstant(java.time.ZoneOffset.UTC).epochSecond))
+    }
+
+    /** Two rows can both be on the air; active lists every listing near the tuned frequency. */
+    @Test fun bothListingsOnAFrequencyAreReported() {
         val r = Eibi.parse(csv(
             "9600;1000-1100;Mo;G;Winter;D;Eu;b;4;;",
             "9610;1000-1100;Mo;G;Summer;D;Eu;b;5;;",
         ))
-        val winter = at("2026-03-29T10:30:00")  // the last Sunday of March
-        val spring = at("2026-03-30T10:30:00")
-        val autumn = at("2026-10-25T10:30:00")  // the last Sunday of October
-        val early = at("2026-10-26T10:30:00")
-        assertEquals(1, Eibi.active(r, Khz.parse("9600")!!, winter).size)
-        assertEquals(0, Eibi.active(r, Khz.parse("9600")!!, spring).size)
-        assertEquals(0, Eibi.active(r, Khz.parse("9610")!!, autumn).size)
-        assertEquals(1, Eibi.active(r, Khz.parse("9610")!!, early).size)
+        val monday = at("2026-03-30T10:30:00")
+        // On the tuned frequency itself only the 9600 row counts; nearby() takes the 5 kHz window.
+        assertEquals(1, Eibi.active(r, Khz.parse("9600")!!, monday).size)
+        assertEquals(2, Eibi.nearby(r, Khz.parse("9600")!!, monday).size)
     }
 
     /** An HTTPS attempt that fails on the certificate, then a plain HTTP read. */
