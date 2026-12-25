@@ -19,7 +19,7 @@ bench = false
 default = []
 sat-predict = ["ferrite-core/sat-predict", "ferrite-app/sat-predict"]
 # Transmit. Off until milestone 4: without it the build has no transmit code at all (the bk4829 crate's tx feature).
-tx = ["bk4829/tx", "ferrite-radio/tx"]
+tx = ["bk4829/tx", "ferrite-radio/tx", "ferrite-core/tx"]
 # Local resource measurement of the Full digipeater adapter. Default images keep Full inhibited.
 digi-eval = []
 # Full digipeater TX evaluation with the Link compression buffers omitted.

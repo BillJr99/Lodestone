@@ -729,7 +729,7 @@ fn dump_format() {
         "set 0 6 6 1 24 h, GPS             # Clock",
         "zone 2 \"Repeaters\" scan=on shown=on distance=off resume=radio dwell=radio pri1=12",
         "preset 3 \"Airband\" 118.00000 137.00000 step=25kHz mode=AM resume=carrier",
-        "ch 12 \"Club repeater\" 443.47500 offset=+5.00000 mode=NFM txtone=100.0 rxtone=off power=low zone=2 pos=45.4075605,-75.6628014",
+        "ch 12 \"Club repeater\" 443.47500 offset=+5.00000 mode=NFM txtone=100.0 rxtone=off power=low zone=2 pos=37.99,-122.99",
         "ch 63 \"FRS 1\" 462.56250 offset=simplex mode=NFM tone=off power=low",
     ] {
         assert!(d.iter().any(|x| x == l), "missing: {l}");

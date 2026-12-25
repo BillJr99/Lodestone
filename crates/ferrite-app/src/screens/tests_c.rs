@@ -303,7 +303,7 @@ fn compose_needs_a_callsign() {
     t.s.call.set(None);
     t.app.set.predictive = false; // multi-tap (TEXT-10: hold * switches)
     t.open(Dest::AprsMessages);
-    t.tap(Key::Menu); // the newest: from VE3KPW-9
+    t.tap(Key::Menu); // the newest: from N0CALL-11
     assert_eq!(t.name(), "APRS message");
     t.tap(Key::Menu); // reply
     assert_eq!(t.name(), "Compose message");
@@ -324,7 +324,7 @@ fn compose_needs_a_callsign() {
     t.tap(Key::Menu);
     assert_eq!(t.s.messages(), n + 1);
     let m = t.s.message(0).unwrap();
-    assert_eq!((m.peer.as_bytes(), m.text.as_bytes(), m.state), (&b"VE3KPW-9"[..], &b"i"[..], MsgState::Pending));
+    assert_eq!((m.peer.as_bytes(), m.text.as_bytes(), m.state), (&b"N0CALL-11"[..], &b"i"[..], MsgState::Pending));
     assert_eq!(t.name(), "APRS message", "back where it was written from");
 }
 
@@ -372,7 +372,7 @@ fn gps_pages_and_waypoints() {
     let n = t.s.waypoints();
     t.tap(Key::Hash);
     assert_eq!(t.s.waypoints(), n + 1);
-    assert_eq!(t.s.waypoint(0).unwrap().name.as_bytes(), b"VE3KPW-9");
+    assert_eq!(t.s.waypoint(0).unwrap().name.as_bytes(), b"N0CALL-11");
 }
 
 /// SCAN-17.1: on the Skip list OK lets one back in and # clears them all after the shared confirm; range presets.
@@ -656,11 +656,11 @@ fn hold_menu_is_options_everywhere() {
 
 // ---- predictive text (TEXT-1 to TEXT-11) ----
 
-/// Compose on a draft to VE3KPW-9: the cursor starts on the text.
+/// Compose on a draft to N0CALL-11: the cursor starts on the text.
 fn compose_to(t: &mut T) {
     use crate::data::{Draft, Op};
     let mut to = ferrite_ui::text::Buf::<9>::new();
-    to.set(b"VE3KPW-9");
+    to.set(b"N0CALL-11");
     t.s.request(Op::Draft(Draft { to, ..Draft::default() }));
     t.open(Dest::Compose);
     assert_eq!(t.name(), "Compose message");
@@ -1228,7 +1228,7 @@ fn waypoint_from_grid_square() {
 fn aprs_weather_station() {
     let mut t = T::new();
     let n = t.s.stations();
-    let i = (0..n).find(|&i| t.s.station(i).is_some_and(|s| s.call.as_bytes() == b"VE3OBW")).expect("the WX station");
+    let i = (0..n).find(|&i| t.s.station(i).is_some_and(|s| s.call.as_bytes() == b"N0CALL-3")).expect("the WX station");
     let s = t.s.station(i).unwrap();
     let w = crate::aprs::wx(s.comment.as_bytes()).expect("weather");
     assert_eq!((w.dir, w.temp_f, w.hum, w.baro), (Some(270), Some(72), Some(65), Some(10123)));
@@ -1307,9 +1307,9 @@ fn address_book_on_an_empty_recipient() {
         let (g, call, _) = b.row(t.s.data(), c.quick as u16).unwrap();
         (crate::screens::contacts::GROUPS[g], std::string::String::from_utf8(call.as_bytes().to_vec()).unwrap())
     };
-    assert_eq!(row(&t), ("Saved", "VA3RTX".into()), "contacts first, in callsign order");
+    assert_eq!(row(&t), ("Saved", "N0CALL-1".into()), "contacts first, in callsign order");
     t.tap(Key::Right);
-    assert_eq!(row(&t), ("Recent", "VE3JLH".into()), "saved ones aren't repeated as recent");
+    assert_eq!(row(&t), ("Recent", "N0CALL-6".into()), "saved ones aren't repeated as recent");
     t.tap(Key::Right);
     assert_eq!(row(&t).0, "Heard");
     t.tap(Key::Left);
@@ -1354,7 +1354,7 @@ fn contacts_added_renamed_deleted() {
     assert_eq!(t.name(), "Contacts");
     assert_eq!(t.s.contact_of(b"VE3ABC-5").unwrap().name.as_bytes(), b"Bob");
     let k = (0..t.s.contacts()).find(|&i| t.s.contact(i).unwrap().call.as_bytes() == b"VE3ABC-5").unwrap();
-    assert_eq!(k, 3, "in callsign order");
+    assert_eq!(k, 4, "in callsign order");
     for _ in 0..k {
         t.tap(Key::Down);
     }
@@ -1372,6 +1372,7 @@ fn contacts_added_renamed_deleted() {
     t.tap(Key::Menu);
     assert!(t.s.contact_of(b"VE3ABC-5").is_none());
     // OK writes the selected one a message.
+    t.tap(Key::Up); // the deleted row is gone: move onto a live one
     t.tap(Key::Menu);
     assert_eq!(t.name(), "Compose message");
 }
@@ -1446,9 +1447,9 @@ fn waypoint_delete() {
 fn contact_names_in_rows() {
     let t = T::new();
     let d = t.s.data();
-    assert_eq!(d.contact_of(b"VE3KPW-9").unwrap().name.as_bytes(), b"Mike");
-    assert!(d.station(0).is_some_and(|s| s.call.as_bytes() == b"VE3KPW-9"), "the first heard station is a contact");
-    assert!(d.contact_of(b"VE3JLH").is_none());
+    assert_eq!(d.contact_of(b"N0CALL-11").unwrap().name.as_bytes(), b"Mike");
+    assert!(d.station(0).is_some_and(|s| s.call.as_bytes() == b"N0CALL-11"), "the first heard station is a contact");
+    assert!(d.contact_of(b"N0CALL-6").is_none());
 }
 
 /// MENU-33, MENU-6.1 (decisions 256, 259): no row says only "setting comes next": Background job, Scan target and the
@@ -1562,6 +1563,68 @@ fn quick_page_beacon_text_is_typed_in_t9() {
     assert!(matches!(t.app.screen(), Screen::Compose(_)), "{}", t.name());
     assert!(t.app.set.predictive, "typed in T9");
     t.tap(Key::Exit);
+}
+
+/// # on the presets list creates one and opens it: the new preset is the last row, so the cursor goes there. The
+/// count the screen holds is the one before the queued request, so `sel = n - 1` opened the preset above and, with
+/// none, underflowed.
+#[test]
+fn hash_creates_a_preset_and_opens_it() {
+    use crate::data::Op;
+    let mut t = T::new();
+    t.open(Dest::RangePresets);
+    assert!(matches!(t.app.screen(), Screen::ScanLists(_)), "{}", t.name());
+    let n = t.s.data().presets();
+    t.tap(Key::Hash);
+    assert_eq!(t.s.data().presets(), n + 1, "one more preset");
+    match t.app.screen() {
+        Screen::ScanLists(s) => {
+            assert_eq!(s.cur.sel, n as u16, "the new preset's row");
+            assert!(t.s.data().preset(s.cur.sel as u8).is_some(), "and it is the new one");
+        }
+        other => panic!("{:?}", other),
+    }
+    // from an empty list: no underflow, and the one preset is opened
+    while t.s.data().presets() > 0 {
+        assert!(t.s.request(Op::DeletePreset(0)));
+    }
+    t.open(Dest::RangePresets);
+    t.tap(Key::Hash);
+    assert_eq!(t.s.data().presets(), 1);
+    assert!(matches!(t.app.screen(), Screen::ScanLists(s) if s.cur.sel == 0), "{}", t.name());
+}
+
+/// TEXT-12: ▲▼ and OK leave the cursor, so the text after it must survive. `s.tail` was set to 0 and the write
+/// dropped everything after the cursor.
+#[test]
+fn switching_fields_keeps_the_text_after_the_cursor() {
+    use crate::data::Op;
+    let mut t = T::new();
+    t.open(Dest::Compose);
+    let draft = |t: &T| t.s.data().draft();
+    let mut d = draft(&t);
+    d.to.set(b"N0CALL");
+    d.text.set(b"hello there");
+    assert!(t.s.request(Op::Draft(d)));
+    // put the cursor three characters from the end
+    let mut c = crate::screens::msgs::Compose::new();
+    c.field = 1;
+    c.tail = 3;
+    t.app.screen = Screen::Compose(c);
+    t.tap(Key::Down); // to the recipient
+    assert_eq!(draft(&t).text.as_bytes(), b"hello there", "the text after the cursor is kept");
+    assert_eq!(draft(&t).to.as_bytes(), b"N0CALL");
+    // and back to the text
+    t.tap(Key::Down);
+    assert_eq!(draft(&t).text.as_bytes(), b"hello there");
+    // OK on the recipient goes to the text with the cursor at the end, and loses nothing
+    t.tap(Key::Up);
+    t.tap(Key::Menu);
+    assert_eq!(draft(&t).text.as_bytes(), b"hello there");
+    match t.app.screen() {
+        Screen::Compose(c) => assert_eq!(c.field, 1),
+        other => panic!("{:?}", other),
+    }
 }
 
 /// SCAN-27 (ferrite#83): MENU 0 1's Range presets row says how many presets there are; it said "4 presets" always
