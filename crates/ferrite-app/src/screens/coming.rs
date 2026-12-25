@@ -23,7 +23,7 @@ pub struct Coming {
 }
 
 impl View for Coming {
-    fn name(self) -> &'static str {
+    fn name(self) -> crate::text::Txt {
         self.dest.name()
     }
 
@@ -51,11 +51,11 @@ impl View for Coming {
                         Some(to) => app.open(to),
                         None => {
                             let mut p = Buf::<20>::new();
-                            p.push(b"MENU 0");
+                            p.push(crate::text::load(txt!("MENU 0")).as_bytes());
                             for x in &path[..n + 1] {
                                 let _ = uwrite!(p, " {}", x);
                             }
-                            app.show_toast(p.as_bytes(), b"setting comes next", false);
+                            app.show_toast(p.as_bytes(), crate::text::load(txt!("setting comes next")).as_bytes(), false);
                         }
                     }
                 }
@@ -81,14 +81,14 @@ impl View for Coming {
             self.dest.heading(&mut h);
             let mut t = Buf::<40>::new();
             t.push(h.as_bytes());
-            t.push(b": coming");
+            t.push(crate::text::load(txt!(": coming")).as_bytes());
             w::field(lcd, 8, 224, 130, 147, 143, t.as_bytes(), const { &w::st(&UI_12B, TEXT, BG, Align::Center) });
             let (_, ch, id) = self.dest.info();
             let mut m = Buf::<40>::new();
             let _ = uwrite!(m, "Manual chapter {} \u{b7} {}", ch, id);
             w::field(lcd, 8, 224, 152, 169, 165, m.as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Center) });
             if self.dest.menu_path(&mut [0; 3]).is_some() {
-                w::field(lcd, 8, 224, 174, 191, 187, b"Digits follow the menu path", const { &w::st(&UI_12, DIM, BG, Align::Center) });
+                w::field(lcd, 8, 224, 174, 191, 187, crate::text::load(txt!("Digits follow the menu path")).as_bytes(), const { &w::st(&UI_12, DIM, BG, Align::Center) });
             }
         }
     }

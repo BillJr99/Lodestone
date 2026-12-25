@@ -241,8 +241,8 @@ impl View for Setup {
         true
     }
 
-    fn name(self) -> &'static str {
-        "Setup"
+    fn name(self) -> crate::text::Txt {
+        txt!("Setup")
     }
 
     fn mockup(self) -> Option<&'static str> {
@@ -361,14 +361,14 @@ impl View for Setup {
                 if app.dirty(R_ROW, Mix::new().h(&call).h(&mode).get()) {
                     text_box(lcd, 120, 46, b"Callsign", call.as_bytes(), true, true);
                     let long = call.as_bytes().len() > super::transmit::AX25_CALL;
-                    let tip: &[u8] = if long {
-                        b"over 6 characters: no APRS" // SETUP-13: CW ID sends it whole, AX.25 can't
+                    let tip = if long {
+                        txtr!("over 6 characters: no APRS") // SETUP-13: CW ID sends it whole, AX.25 can't
                     } else if mode != 0 {
-                        "digits \u{b7} # letters".as_bytes()
+                        txtr!("digits \u{b7} # letters")
                     } else {
-                        "digits type \u{b7} # letters/digits".as_bytes()
+                        txtr!("digits type \u{b7} # letters/digits")
                     };
-                    w::field(lcd, 10, 220, 170, 186, 182, tip, &w::st(&UI_12, if long { AMBER } else { SUB }, BG, Align::Left));
+                    w::field(lcd, 10, 220, 170, 186, 182, tip.read().as_bytes(), &w::st(&UI_12, if long { AMBER } else { SUB }, BG, Align::Left));
                     w::key_line(lcd, 10, 230, 200, "\x1b", "delete", BG);
                 }
             }
@@ -417,7 +417,7 @@ impl View for Setup {
                 let mut tz = Buf::<16>::new();
                 s.tz_text(&mut tz);
                 if cx.dev.gps == ferrite_core::msg::GpsState::Fix {
-                    tz.push(b", GPS");
+                    tz.push(crate::text::load(txt!(", GPS")).as_bytes());
                 }
                 let vals: [&[u8]; 3] = [tz.as_bytes(), CLOCKS[s.clock as usize % 2].as_bytes(), UNITS.at(s.units as usize % 3).as_bytes()];
                 for (i, (name, v)) in ["Time zone", "Clock", "Units"].iter().zip(vals).enumerate() {
@@ -494,14 +494,14 @@ fn summary(app: &App, n: u16) -> [Buf<32>; 7] {
     s.tz_text(&mut tz);
     v[3].set(tz.as_bytes());
     if s.clock_gps {
-        v[3].push(b", from GPS");
+        v[3].push(crate::text::load(txt!(", from GPS")).as_bytes());
     }
     let _ = uwrite!(v[4], "{} \u{b7} {}", LAYOUTS.at(s.layout as usize % 3), THEMES.at(s.theme as usize % THEMES.len()));
     let mut bs = Buf::<16>::new();
     app.item_text(Item::BatterySave, true, &mut bs);
     v[5].set(bs.as_bytes());
     if n == 0 {
-        v[6].set(b"none yet");
+        v[6].set(crate::text::load(txt!("none yet")).as_bytes());
     } else {
         let _ = uwrite!(v[6], "{}", n);
     }
@@ -634,16 +634,16 @@ fn preview(lcd: &mut impl Panel, x: i32, y: i32, which: u8, chosen: bool, focus:
 pub struct ExtendTx;
 
 /// The warning's lines: text and colour.
-const WARNING: [(&str, u16); 4] = [
-    ("Transmit wherever the radio can, not only on your region's amateur bands.", TEXT),
-    ("This may be illegal where you are, and it can interfere with services people rely on.", AMBER),
-    ("You are responsible for every transmission.", TEXT),
-    ("Emergency frequencies still ask for a second PTT.", SUB),
+const WARNING: [(crate::text::Resident, u16); 4] = [
+    (txtr!("Transmit wherever the radio can, not only on your region's amateur bands."), TEXT),
+    (txtr!("This may be illegal where you are, and it can interfere with services people rely on."), AMBER),
+    (txtr!("You are responsible for every transmission."), TEXT),
+    (txtr!("Emergency frequencies still ask for a second PTT."), SUB),
 ];
 
 impl View for ExtendTx {
-    fn name(self) -> &'static str {
-        "Extend TX"
+    fn name(self) -> crate::text::Txt {
+        txt!("Extend TX")
     }
 
     fn key(self, app: &mut App, e: KeyEvent, _: &impl ChannelStore) {
@@ -652,7 +652,7 @@ impl View for ExtendTx {
             (Key::Menu, Press::Short) => {
                 (app.set.extend_tx, app.set.extend_warned) = (true, true);
                 app.back();
-                app.show_toast(b"Extend TX", b"on", false);
+                app.show_toast(crate::text::load(txt!("Extend TX")).as_bytes(), b"on", false);
             }
             (Key::Exit, Press::Short) => app.back(),
             _ => {}
@@ -665,7 +665,7 @@ impl View for ExtendTx {
             w::field(lcd, 30, 200, 24, 48, 41, b"Extend TX", const { &w::st(&UI_15B, AMBER, BG, Align::Left) });
             let mut y = 60;
             for (t, c) in WARNING {
-                let n = w::wrap(lcd, 10, 220, y, y + 60, y + 14, 15, t.as_bytes(), &UI_12, c, BG);
+                let n = w::wrap(lcd, 10, 220, y, y + 60, y + 14, 15, t.read().as_bytes(), &UI_12, c, BG);
                 y += 15 * n + 10;
             }
         }

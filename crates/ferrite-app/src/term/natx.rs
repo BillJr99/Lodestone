@@ -68,7 +68,7 @@ impl Term {
                 }
                 return match app.slot_apply(s, &c, st) {
                     Ok(()) => 0,
-                    Err(why) => self.no(why.as_bytes()),
+                    Err(why) => self.no(why.read().as_bytes()),
                 };
             }
             // the active slot's quick setting a (MENU 1-9): 0 its name, 1 its value, 2 not the default, 3 greyed,

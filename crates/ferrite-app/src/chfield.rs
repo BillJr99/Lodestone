@@ -84,17 +84,17 @@ impl Refusal {
         })
     }
 
-    pub fn why(self) -> &'static str {
+    pub fn why(self) -> crate::text::Resident {
         match self {
-            Refusal::RxRange => "0.15-64 MHz (HF), 64-630 or 756-1300 MHz",
-            Refusal::HfMode => "an HF channel is AM, USB, LSB or CW (FM or NFM from 18 MHz)",
-            Refusal::HfSimplex => "an HF channel is simplex",
-            Refusal::NotHf => "USB, LSB and CW are for HF channels",
-            Refusal::Relay => "Split TX needs the HF relay: not allowed with this RX frequency",
-            Refusal::TxRange => "TX outside 64 to 1000 MHz",
-            Refusal::RxOnly => "this channel is RX only",
-            Refusal::NameChars => "letters, digits and punctuation only",
-            Refusal::NameLong => "16 characters at most",
+            Refusal::RxRange => txtr!("0.15-64 MHz (HF), 64-630 or 756-1300 MHz"),
+            Refusal::HfMode => txtr!("an HF channel is AM, USB, LSB or CW (FM or NFM from 18 MHz)"),
+            Refusal::HfSimplex => txtr!("an HF channel is simplex"),
+            Refusal::NotHf => txtr!("USB, LSB and CW are for HF channels"),
+            Refusal::Relay => txtr!("Split TX needs the HF relay: not allowed with this RX frequency"),
+            Refusal::TxRange => txtr!("TX outside 64 to 1000 MHz"),
+            Refusal::RxOnly => txtr!("this channel is RX only"),
+            Refusal::NameChars => txtr!("letters, digits and punctuation only"),
+            Refusal::NameLong => txtr!("16 characters at most"),
         }
     }
 
@@ -105,13 +105,18 @@ impl Refusal {
             out.push(f.label(false).as_bytes());
             out.push(b": ");
         }
-        out.push(self.why().as_bytes());
+        out.push(self.why().read().as_bytes());
     }
 }
 
 /// A channel the radio can hold, as any edit leaves it (CHAN-22, CHAN-23, CHAN-26, TX-37). A TX apart from RX
 /// (an offset or split) stays within 64-1000 MHz; a simplex channel above 1000 MHz is receive only (VFO-21).
 pub fn check_edit(c: &Channel) -> Result<(), Refusal> {
+    // CHAN-31, CHAN-5: the name rules the typed path enforces, so a whole-channel write (`ch`, `load`, the
+    // link) cannot carry a byte the editors would refuse. `set_name` maps the rest to '-', as it always did.
+    if c.name().iter().any(|&b| !(0x20..0x7F).contains(&b)) {
+        return Err(Refusal::NameChars);
+    }
     if !rx_ok(c.rx) {
         return Err(Refusal::RxRange);
     }

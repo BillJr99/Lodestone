@@ -3,7 +3,7 @@
 > [!CAUTION]
 > UNTESTED: Lodestone has never been tested on a real radio. Do not use it on a real radio. If you do, it is at your own risk: there is no warranty, and the author accepts no liability for damage, injury, license violations or legal trouble. Transmit only with a license for the band.
 
-Checks that host tests cannot make. The Companion app's More, Bench tests screen comes preloaded with every pending check and a **Run bench tests** button. The button evaluates only the safe local diagnostics (A01 to A10) from data already in the app: report redaction and shape, the link handshake, the build word, battery, GPS, radio info counts, slot state, no transmit in progress, and the app version. It sends no command and keys nothing; a fact it cannot see is marked UNKNOWN, distinct from FAIL. Manual marks are never overwritten. The 18 radio checks (B01 to B18) carry a Pass, Fail or Skip mark, the remaining repository items (B19 to B27, B29 and B31) preload the same way with an extra UNKNOWN on B24, and each manual card has a Start button that times the case. The summary counts Pass, Fail, Skip, Unknown and Unrun with total and elapsed time.
+Checks that host tests cannot make. The Companion app's More, Bench tests screen comes preloaded with every pending check and a **Run bench tests** button. The button evaluates only the safe local diagnostics (A01 to A10) from data already in the app: report redaction and shape, the link handshake, the build word, battery, GPS, radio info counts, slot state, no transmit in progress, and the app version. It sends no command and keys nothing; a fact it cannot see is marked UNKNOWN, distinct from FAIL. Manual marks are never overwritten. The 18 radio checks (B01 to B18) carry a Pass, Fail or Skip mark, the remaining repository items (B19 to B27, B29, B31, B32 and B33) preload the same way with an extra UNKNOWN on B24, and each manual card has a Start button that times the case. The summary counts Pass, Fail, Skip, Unknown and Unrun with total and elapsed time.
 **Share report** sends a plain-text report with the firmware, build, app version, test IDs, timings and safe measurements. The locally recorded telemetry rides along under switches you set: board revision and JEDEC ID stay out until you turn them on, every shared field is scrubbed like the evidence, and the radio UID is local-only so it never leaves the phone. The B26 Bluetooth throughput line carries only the whole byte count, the duration in milliseconds and the computed B/s; a missing or invalid field reads unknown, and the dump contents are never recorded. Marks, timings and the hand-typed telemetry belong to the connected radio: switching radios starts clean, while the same radio keeps them across rotation and leaving or reopening Bench in the same app session. Sharing consent is asked again on every visit, so a retained value still stays local until you turn its switch on after reopening. Evidence and every shared field are scrubbed of secrets, callsigns, absolute paths, URLs, e-mail addresses, MAC addresses, hyphenated UUIDs, bare host names and IPv4 addresses. No raw log leaves the phone.
 
 The radio itself only answers `bench` (the same lines as `ui radio`) so the report names the firmware that was tested. The radio has no Bench tests menu: the checks are in the app, which leaves the radio's flash for the radio.
@@ -12,7 +12,7 @@ Companion lists cable recovery checks R01 through R11. Record the result of each
 
 The radio itself shows no untested warning. The README, the Companion and the install script carry it, so a radio with Lodestone on it gives no sign beyond "unofficial build" on its boot screen.
 
-Checks B12 to B18, B20 and B21 key the transmitter. Do them by hand into a 50 ohm dummy load with power set low; no agent and no app keys the radio for you.
+Checks B12 to B18, B20, B21 and B32 key the transmitter. Do them by hand into a 50 ohm dummy load with power set low; no agent and no app keys the radio for you.
 
 | ID | Check | Keys TX |
 |---|---|---|
@@ -45,8 +45,11 @@ Checks B12 to B18, B20 and B21 key the transmitter. Do them by hand into a 50 oh
 | B27 | HF band outlook against WWV | no |
 | B29 | SSTV receive Martin M2, Scottie S2, Scottie DX and PD50 | no |
 | B31 | FM broadcast settings from the phone | no |
+| B32 | Transmit timeout at 300 s | yes |
+| B33 | SI4732 heard-frequency error against WWV | no |
+| B34 | Shortwave guide names WWV or WWVH on the counter | no |
 
-B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. B29 is the receive check for the four modes this slice added (Martin M2, Scottie S2, Scottie DX, PD50): a picture in each, from a bench encoder into a dummy load or a second receiver, saved whole on the radio. Follow [B31](#fm-broadcast-settings-from-the-phone) to compare the phone's FM broadcast settings with the radio menu. Record [HF-SI4732-01](#hf-mode-change-and-si4732-recovery) separately because it has no Companion checklist entry. Each stays open until it is run on a radio or a handset.
+B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. B29 is the receive check for the four modes this slice added (Martin M2, Scottie S2, Scottie DX, PD50): a picture in each, from a bench encoder into a dummy load or a second receiver, saved whole on the radio. Follow [B31](#fm-broadcast-settings-from-the-phone) to compare the phone's FM broadcast settings with the radio menu. Record [HF-SI4732-01](#hf-mode-change-and-si4732-recovery) separately because it has no Companion checklist entry. B32 is the 300 s transmit timeout: key up into a dummy load with the timeout at 300 s and confirm the radio unkeys at five minutes with the beep after, and watch the heat throughout. B33 is the receive-only check for the SI4732 heard-frequency error: zero-beat WWV or another known carrier, record the offset, and keep every correction inside the BFO's range. Each stays open until it is run on a radio or a handset. B34 checks that the shortwave guide names WWV or WWVH from the radio's counter.
 The steps and pass criteria for each are in `companion/app/src/main/java/dev/lodestone/companion/data/BenchChecks.kt`.
 
 ## HF band outlook against WWV
@@ -66,6 +69,14 @@ Verifies B26. It does not key the transmitter and it sends no radio command: it 
 2. Note the duration in milliseconds the readback took.
 3. In Companion, Bench tests, enter the whole byte count and the duration in milliseconds under Bluetooth throughput (B26).
 4. Pass: the report shows the byte count, the duration and the computed B/s; a missing or invalid field reads unknown, and no dump contents appear.
+
+## Shortwave guide
+
+Verifies B34. It does not key the transmitter and it sends no radio command: the radio's own frequency counter is read.
+
+1. On the radio, open Frequency counter (MENU 0 3 2) and set it on a WWV or WWVH frequency: 2.5, 5, 10, 15, 20 or 25 MHz for WWV, or 2.5, 5, 10 or 15 MHz for WWVH.
+2. In Companion, open More, Shortwave guide.
+3. Pass: the guide names the station on that frequency. The frequency is read from the radio's counter; the app never tunes.
 
 ## Transmit effect of the compiler size changes
 
@@ -90,6 +101,28 @@ this check from its checklist and report totals.
 3. Leave HF mode and re-enter it ten times, staying on the same frequency; each entry must tune and play.
 4. Pass: every switch and every re-entry takes effect, with no stuck mode and no silent receiver.
 
+## SI4732 heard-frequency error against WWV
+
+Verifies B33. It sends no radio command and keys nothing: no key-up and no dummy load. Record the tuned kHz,
+the displayed frequency at zero beat and the correction it implies in your bench notes.
+
+The SI4732 hears a little off the frequency shown, and the error repeats for each tuned kHz (up to about
+300 Hz on one radio measured by PocketFox). `correction_hz` in `crates/ferrite-core/src/ssb.rs` is 0 until
+this measurement fills it, so the numbers below are what the owner records to set it.
+
+1. On the radio, open HF mode in USB with the SSB patch loaded. Leave the transmitter off.
+2. Tune to a known carrier: WWV on 5, 10, 15 or 20 MHz, or another station whose frequency you know to 1 Hz.
+3. Zero-beat the carrier: nudge the frequency in 10 Hz steps until the carrier is a steady tone. Record the
+   frequency the radio shows (D) and the carrier's true frequency (T).
+4. The error is heard minus shown, so at zero beat it is T - D, and `correction_hz` is its opposite: D - T.
+   Record that number for the tuned kHz.
+5. Repeat at several tuned kHz across the band, including the lowest and the highest you use, and in more
+   than one band. The error repeats per tuned kHz, so a correction table may key on the tuned kHz.
+6. Check each correction stays inside the BFO's +/-16383 Hz range. With a correction in place the tune
+   command is unchanged, so the radio still tunes to the same grid point and only the heard frequency moves.
+7. Pass: the offsets repeat within a few Hz on a second run, every correction is inside the BFO range, and
+   the tuned frequency is the same before and after the correction.
+
 ## FM broadcast settings from the phone
 
 Verifies B31. It does not key the transmitter and sends no transmit path: it only reads and writes the settings record over Link.
@@ -100,6 +133,29 @@ Verifies B31. It does not key the transmitter and sends no transmit path: it onl
 4. Change one value on the radio, then save a different FM value from the phone. The value changed on the radio stays.
 
 Pass: the radio's `MENU 0 2 5` matches what the phone saved, and a value changed on the radio is not reverted by a phone save.
+
+## A muted or off broadcast slot cannot be heard, and off powers the receiver down
+
+Verifies BCR-6.1 (upstream `ebb3d1bd` #679 and `a580dc9f` HF-19). Receive only: it does not key the transmitter. Before this change the SI4732 powered up unmuted and stayed unmuted while its slot was muted from the start, so a broadcast slot muted from the start kept playing and leaked whenever another slot opened the shared speaker, and an off slot left the chip running.
+
+1. Switch the radio off and on. Tune slot A to a broadcast station in the band (87.5-108 MHz), so the broadcast plays and its card shows the station, and tune slot B to a strong FM channel.
+2. Press \* once on slot A (HOME-15: muted). The station stops. With slot B active, open the speaker with a signal on B (or press keys with key beeps on): only B is heard, never A's station underneath it.
+3. Press \* again within a second (HOME-15.1: \* \* turns the slot off). Slot A's card shows off. On the cable terminal run `ui radio` and read the receive lines: no FM broadcast receiver is on, where the release before this one left the SI4732 running for the off slot.
+4. Press \* a third time to put slot A on. The broadcast plays again from the same station.
+5. With slot B active and a known AM signal present, tune to 7.200 MHz (40 m) and enter HF mode in AM. Below 18 MHz the radio uses the SI4732 for AM. You should hear the signal immediately without pressing another key.
+
+Pass: every step as written. A muted broadcast slot heard under another slot's audio, an off slot still showing an FM receiver in `ui radio`, a broadcast that does not come back with \*, or silent HF AM is a fail; note the step and save the `ui radio` output.
+
+## Transmit timeout at 300 s
+
+Verifies B32. It keys the transmitter: use a dummy load, never an antenna, and watch the heat throughout.
+
+1. On the radio, open `MENU 0 8 1` and set the timeout to 300 s (5:00). On the phone, More, Radio settings, group 8 shows the same 300 s choice.
+2. Key up on an unused frequency into the dummy load and leave it keyed.
+3. At 4:50 the transmit bar turns amber (the 10 s pre-alert). At 5:00 the radio unkeys, shows "TX timeout", and beeps once after the unkey.
+4. Release PTT. Set the timeout back to its previous value.
+
+Pass: the radio unkeys at five minutes by its own timeout, the beep sounds after the unkey, and nothing is hot enough to worry about.
 
 ## Cable recovery checks
 
@@ -161,6 +217,17 @@ Verifies `lodestone/lode-ferrite-0916-s4` (upstream `704547fb`, APRS-31 decision
 3. Turn GPS off: the next beacon carries the fixed position.
 4. With a fixed position set and GPS in Auto: while the receiver is off, beacons carry the fixed position; open the GPS screen so the module powers up with still no fix, and the next slot sends nothing.
 5. Pass: step 2 sends nothing position-like, steps 3 and 4 send the fixed position only while the receiver is off.
+
+## GPS-25: Auto keeps the last fix while the module sleeps
+
+Verifies `lodestone/lode-gps-auto-fix` (upstream `64d15820`, GPS-25, ferrite#749). It keys the transmitter: dummy load, power set low.
+
+1. Set the position source to GPS, GPS to Auto, and a fixed position in Position Entry (`0 6 9`); leave "beacons send the fixed position" (`0 5 5 4`) off, so the beacon uses the receiver's fix. Take a real fix.
+2. Fresh fix: while the module is powered and the fix is seconds old, open the APRS card: the Beacon holder says "GPS fix". Wait for a beacon slot: the beacon carries that position.
+3. Sleeping module: leave the radio alone until Auto powers the module down (nothing needs a position, and the status bar's GPS mark goes out, GPS-6), with the fix still under three minutes old. The Beacon holder still says "GPS fix", and the next beacon slot carries the last position, a few minutes old. The module does not power up to get a new one.
+4. Fix past three minutes: keep the module asleep and take no new fix for more than three minutes. The Beacon holder now says "fixed pos", and the next beacon slot carries the fixed position, as if the receiver were off.
+5. GPS Off: with a fix under three minutes old, set GPS Off. The Beacon holder says "fixed pos" at once, and the next beacon slot carries the fixed position; the last GPS position is gone.
+6. Pass: step 3 sends the position from the fix (a few minutes old, not the fixed one) without waking the module, and steps 4 and 5 send the fixed position.
 
 ## PIN-11: nothing sent while the power-on PIN is up
 

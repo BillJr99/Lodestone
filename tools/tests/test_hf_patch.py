@@ -64,6 +64,15 @@ class HfPatch(unittest.TestCase):
         self.assertIn("reset line low", doc)
         self.assertIn("across 28 kHz twice", doc)
 
+    def test_broadcast_bench_checks_hf_am_on_the_si4732(self):
+        doc = (Path(__file__).parents[2] / "docs/lodestone/BENCH-TESTS.md").read_text()
+        section = doc.split("Verifies BCR-6.1", 1)[1].split("\n## ", 1)[0]
+        step = next(line for line in section.splitlines() if "HF" in line and "AM" in line)
+        tune = re.search(r"\btune (?:it )?to (\d+(?:\.\d+)?) MHz\b", step)
+        self.assertIsNotNone(tune, step)
+        cutoff = re.search(r"let si = freq < mhz\((\d+)\)", body("hf"))
+        self.assertLess(float(tune[1]), int(cutoff[1]), step)
+
     def test_si4732_recovery_has_a_separate_manual_check_id(self):
         doc = (Path(__file__).parents[2] / "docs/lodestone/BENCH-TESTS.md").read_text()
         section = doc.split("## HF mode change and SI4732 recovery", 1)[1].split("\n## ", 1)[0]

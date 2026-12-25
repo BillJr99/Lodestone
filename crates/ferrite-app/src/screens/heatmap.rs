@@ -59,12 +59,12 @@ pub fn bar_width(count: u16, max: u16, full: i32) -> i32 {
 }
 
 impl View for Heatmap {
-    fn name(self) -> &'static str {
-        "Band heatmap"
+    fn name(self) -> crate::text::Txt {
+        txt!("Band heatmap")
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(b"Heatmap");
+        b.set(crate::text::load(txt!("Heatmap")).as_bytes());
     }
 
     fn key(self, app: &mut App, e: KeyEvent, _: &impl ChannelStore) {
@@ -87,13 +87,13 @@ impl View for Heatmap {
         let max = counts.iter().copied().max().unwrap_or(0);
         let mut head = Buf::<24>::new();
         match (max, outside) {
-            (0, 0) => head.set(b"no hits"),
-            (_, 0) => head.set(b"hits"),
+            (0, 0) => head.set(crate::text::load(txt!("no hits")).as_bytes()),
+            (_, 0) => head.set(crate::text::load(txt!("hits")).as_bytes()),
             _ => {
                 let _ = uwrite!(head, "{} out of band", outside);
             }
         }
-        app.list_head(lcd, b"Band activity", head.as_bytes());
+        app.list_head(lcd, crate::text::load(txt!("Band activity")).as_bytes(), head.as_bytes());
         const BAR_X: i32 = 76;
         const BAR_W: i32 = 120;
         const ROW_H: i32 = 30;

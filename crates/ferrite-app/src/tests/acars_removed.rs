@@ -9,10 +9,10 @@ use std::vec::Vec;
 
 #[test]
 fn acars_menu_entry_is_gone() {
-    let labels: Vec<&str> = ALL.iter().map(|d| d.info().0).collect();
-    assert!(!labels.contains(&"ACARS"), "the ACARS entry is still in the menu: {labels:?}");
-    let menu0: Vec<&str> = MENU0.iter().map(|(_, d)| d.info().0).collect();
-    assert!(!menu0.contains(&"ACARS"), "a MENU 0 path still opens ACARS: {menu0:?}");
+    let labels: Vec<crate::text::Text> = ALL.iter().map(|d| crate::text::load(d.info().0)).collect();
+    assert!(!labels.iter().any(|t| t.as_str() == "ACARS"), "the ACARS entry is still in the menu");
+    let menu0: Vec<crate::text::Text> = MENU0.iter().map(|(_, d)| crate::text::load(d.info().0)).collect();
+    assert!(!menu0.iter().any(|t| t.as_str() == "ACARS"), "a MENU 0 path still opens ACARS");
     let core = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ferrite-core/src/lib.rs");
     let lib = std::fs::read_to_string(core).expect("ferrite-core's lib.rs");
     for m in ["pub mod acars;", "pub mod acarsrx;", "pub mod airlines;"] {

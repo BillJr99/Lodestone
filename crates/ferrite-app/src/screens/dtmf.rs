@@ -52,7 +52,7 @@ impl DtmfPad {
 /// Sends what the dialer holds on the active slot: the transmit checks first (DTMF-1).
 fn send(app: &mut App, d: &Dtmf) {
     if d.len == 0 {
-        return app.toast_t(b"DTMF", txt!("type digits first"));
+        return app.toast_r(txtr!("DTMF"), txt!("type digits first"));
     }
     let mut t = Buf::<16>::new();
     d.text(&mut t);
@@ -67,16 +67,16 @@ fn keep(app: &mut App, s: DtmfPad, store: &impl ChannelStore) {
         Some(i) if s.digits.len > 0 && data.request(Op::Dtmf(i, Some(s.digits))) => {
             let mut b = Buf::<16>::new();
             let _ = uwrite!(b, "memory {}", i + 1);
-            app.show_toast(b"DTMF saved", b.as_bytes(), false);
+            app.show_toast(crate::text::load(txt!("DTMF saved")).as_bytes(), b.as_bytes(), false);
         }
-        Some(_) if s.digits.len == 0 => app.toast_t(b"DTMF", txt!("type digits first")),
-        _ => app.toast_t(b"DTMF memories", txt!("all 16 are used")),
+        Some(_) if s.digits.len == 0 => app.toast_r(txtr!("DTMF"), txt!("type digits first")),
+        _ => app.toast_r(txtr!("DTMF memories"), txt!("all 16 are used")),
     }
 }
 
 impl View for DtmfPad {
-    fn name(self) -> &'static str {
-        if self.list { "DTMF memories" } else { "DTMF dialer" }
+    fn name(self) -> crate::text::Txt {
+        if self.list { txt!("DTMF memories") } else { txt!("DTMF dialer") }
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
@@ -115,12 +115,12 @@ impl View for DtmfPad {
                 }
                 (Key::Star, Short) if data.dtmf(s.cur).is_some() => {
                     data.request(Op::Dtmf(s.cur, None));
-                    app.toast_t(b"DTMF memory", txt!("cleared"));
+                    app.toast_r(txtr!("DTMF memory"), txt!("cleared"));
                 }
                 (Key::Hash, Short) if data.dtmf(s.cur).is_some() => {
                     return super::text::open(app, super::text::TextFor::DtmfName(s.cur), store);
                 }
-                (Key::Hash, Short) => return app.toast_t(b"Empty memory", txt!("type digits first")),
+                (Key::Hash, Short) => return app.toast_r(txtr!("Empty memory"), txt!("type digits first")),
                 (Key::Exit, Short) => return app.back(),
                 _ => return,
             }
@@ -156,7 +156,7 @@ impl View for DtmfPad {
             let used = (0..DTMF_MEMS).filter(|&i| data.dtmf(i).is_some()).count();
             let mut r = Buf::<16>::new();
             let _ = uwrite!(r, "{} of {}", used, DTMF_MEMS);
-            app.list_head(lcd, b"DTMF memories", r.as_bytes());
+            app.list_head(lcd, crate::text::load(txt!("DTMF memories")).as_bytes(), r.as_bytes());
             // 9 rows on the page, scrolled to keep the selection in view
             let top = self.cur.saturating_sub(8);
             for k in 0..9u8 {
@@ -182,7 +182,7 @@ impl View for DtmfPad {
             let _ = uwrite!(head, "Memory {} ", self.cur + 1);
             head.push(cx.store.data().dtmf_name(self.cur).as_bytes());
         } else {
-            head.set(b"Dialer");
+            head.set(crate::text::load(txt!("Dialer")).as_bytes());
         }
         let mut right = Buf::<16>::new();
         let _ = uwrite!(right, "{}/16", self.digits.len);

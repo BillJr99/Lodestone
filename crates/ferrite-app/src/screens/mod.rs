@@ -280,7 +280,7 @@ macro_rules! each {
 /// its cursor writes its new state back to `app.screen`.
 pub trait View: Copy {
     /// The screen's name: the simulator's title, and the status bar's unless [`View::title`] says otherwise.
-    fn name(self) -> &'static str;
+    fn name(self) -> crate::text::Txt;
 
     /// Its mock-up in `docs/img/screens`, for the simulator's overlay (F3).
     fn mockup(self) -> Option<&'static str> {
@@ -290,7 +290,7 @@ pub trait View: Copy {
     /// The status bar's screen name (SBAR-5): 8 characters or fewer; screens whose name is longer have a
     /// short one here or their own `title`.
     fn title(self, _app: &App, b: &mut Buf<10>) {
-        b.set(short_title(self.name()).as_bytes());
+        b.set(crate::text::load(short_title(self.name())).as_bytes());
     }
 
     /// Idle time after which it goes home: menus use the menu timeout (MENU-28); None stays.
@@ -366,7 +366,7 @@ impl Screen {
         matches!(self, Screen::CwPractice(_) | Screen::Text(text::Text { to: text::TextFor::CwDraft, .. }))
     }
 
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> crate::text::Txt {
         each!(self, s => s.name())
     }
 
@@ -590,25 +590,23 @@ impl App {
 }
 
 /// A screen name of more than 8 characters, shortened for the status bar (SBAR-5); others as they are.
-pub(crate) fn short_title(name: &str) -> &str {
-    match name {
-        "Extend TX" => "Extend",
-        "Shortcut map" => "Shortcut",
-        "HF recent" => "Recent",
-        "B Tracking" => "Tracking",
-        "B Spectrum" => "Spectrum",
-        "Calibrate" => "Trims",
-        "SSB patch" => "SSB",
-        "CW practice" => "CW keyer",
-        "Morse preview" => "Morse",
-        "Add device" => "Device",
-        "Self-test" => "Checks",
-        "Home keys" => "Keys", // HELP-3
-        "Side keys" => "Side+PTT",
-        "Menu numbers" => "Menu nos", // HELP-5
-        "Quick panel" => "Q panel",
-        "Receive meter" => "S-meter",
-        "Modulation" => "Mode",
-        n => n,
-    }
+pub(crate) fn short_title(name: crate::text::Txt) -> crate::text::Txt {
+    if name == txt!("Extend TX") { txt!("Extend") }
+    else if name == txt!("Shortcut map") { txt!("Shortcut") }
+    else if name == txt!("HF recent") { txt!("Recent") }
+    else if name == txt!("B Tracking") { txt!("Tracking") }
+    else if name == txt!("B Spectrum") { txt!("Spectrum") }
+    else if name == txt!("Calibrate") { txt!("Trims") }
+    else if name == txt!("SSB patch") { txt!("SSB") }
+    else if name == txt!("CW practice") { txt!("CW keyer") }
+    else if name == txt!("Morse preview") { txt!("Morse") }
+    else if name == txt!("Add device") { txt!("Device") }
+    else if name == txt!("Self-test") { txt!("Checks") }
+    else if name == txt!("Home keys") { txt!("Keys") } // HELP-3
+    else if name == txt!("Side keys") { txt!("Side+PTT") }
+    else if name == txt!("Menu numbers") { txt!("Menu nos") } // HELP-5
+    else if name == txt!("Quick panel") { txt!("Q panel") }
+    else if name == txt!("Receive meter") { txt!("S-meter") }
+    else if name == txt!("Modulation") { txt!("Mode") }
+    else { name }
 }

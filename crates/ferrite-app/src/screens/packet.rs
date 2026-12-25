@@ -102,8 +102,8 @@ pub(crate) fn shortcut<'a>(out: &'a mut [u8; SHORTCUT_MAX], store: &impl Channel
 
 /// The APRS list's Packet row, C3f (PLAN 2.1): a connected-mode terminal over slot C.
 impl View for Packet {
-    fn name(self) -> &'static str {
-        "Packet terminal"
+    fn name(self) -> crate::text::Txt {
+        txt!("Packet terminal")
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {

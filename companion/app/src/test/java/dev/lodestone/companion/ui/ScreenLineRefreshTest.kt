@@ -31,6 +31,11 @@ class ScreenLineRefreshTest {
         assertTrue(autoRefreshesScreenLines(Route.CounterTone, ConnectionUi(stage = Stage.Ready), Lifecycle.State.RESUMED))
     }
 
+    @Test fun theShortwaveGuideRefreshesWhileConnectedOverLink() {
+        assertTrue(autoRefreshesScreenLines(Route.ShortwaveGuide, ConnectionUi(stage = Stage.Ready, mode = LinkMode.Link), Lifecycle.State.RESUMED))
+        assertFalse(autoRefreshesScreenLines(Route.ShortwaveGuide, ConnectionUi(stage = Stage.Ready, mode = LinkMode.Kiss), Lifecycle.State.RESUMED))
+    }
+
     @Test fun backgroundingStopsPollingUntilVisibleAgain() {
         val link = ConnectionUi(stage = Stage.Ready)
         for (route in listOf(Route.CounterTone, Route.LiveView, Route.Terminal)) {
@@ -53,7 +58,7 @@ class ScreenLineRefreshTest {
 
     @Test fun navigatingAwayStopsTheRefresh() {
         for (route in Route.values()) {
-            if (route == Route.LiveView || route == Route.Terminal || route == Route.CounterTone) continue
+            if (route == Route.LiveView || route == Route.Terminal || route == Route.CounterTone || route == Route.ShortwaveGuide) continue
             assertFalse("$route should not refresh", autoRefreshesScreenLines(route, ConnectionUi(stage = Stage.Ready), Lifecycle.State.RESUMED))
         }
         assertFalse("no route should not refresh", autoRefreshesScreenLines(null, ConnectionUi(stage = Stage.Ready), Lifecycle.State.RESUMED))

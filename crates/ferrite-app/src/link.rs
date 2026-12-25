@@ -199,6 +199,7 @@ impl Session {
         self.by = if trusted { crate::remote::BY_CABLE } else { crate::remote::BY_BT };
         self.run = Run::Off;
         self.many = None;
+        self.stream = None; // LINK-50: a stream ends with the connection, not the next one's
         self.lz = false; // LINK-51: the shared block goes back
         self.audio = 0; // LINK-13.5: listening ends with the connection
         self.ssb = None; // LINK-73: a patch half sent is begun again
@@ -452,6 +453,10 @@ impl Session {
             || store.nearby_raw(index).as_ref() != Some(&expected)
         {
             return Status::Refused;
+        }
+        // the payload and its 9-byte pending header share `asm` (RECORD_MAX): a longer one overflows it
+        if p.len() + 9 > RECORD_MAX {
+            return Status::BadArg;
         }
         let token = nearby_token(now, self.by);
         self.asm[..p.len()].copy_from_slice(p);
@@ -846,7 +851,7 @@ impl Session {
             Ok(Done::Dump) => Run::Dump(DumpPos::default()),
             Ok(Done::Debug(j)) => Run::Debug(j),
             Ok(Done::Load | Done::SatPaste) => {
-                o.put(b"load: not over the link; write the records, or load in the terminal");
+                o.put(txtr!("load: not over the link; write the records, or load in the terminal").read().as_bytes());
                 return Status::Invalid;
             }
             Err(m) => {
@@ -932,11 +937,11 @@ impl Session {
                 }
                 let want = ferrite_core::ssb::Patch { len, sha: sha.try_into().unwrap() };
                 if want.sha != ferrite_core::ssb::KNOWN_SHA256 {
-                    o.put(b"ssb: not the stock patch Lodestone knows");
+                    o.put(txtr!("ssb: not the stock patch Lodestone knows").read().as_bytes());
                     return Status::Invalid;
                 }
                 if d.layout_found() != 0 {
-                    o.put(b"ssb: finish the update in the web app first");
+                    o.put(txtr!("ssb: finish the update in the web app first").read().as_bytes());
                     return Status::Invalid;
                 }
                 if d.ssb() == Some(want) {
@@ -1218,7 +1223,8 @@ impl Out<'_> {
     /// terminal's line saying it is missing.
     #[inline(never)]
     fn invalid(&mut self, why: crate::text::Txt) -> Status {
-        self.put(crate::text::load(why).or(crate::term::cmd::NO_PACK));
+        let fallback = crate::term::cmd::no_pack();
+        self.put(crate::text::load(why).or(fallback.as_bytes()));
         Status::Invalid
     }
 
@@ -1226,7 +1232,7 @@ impl Out<'_> {
     /// computed reason: LINK-5 keeps `zone: full`, the field ranges and the channel checks answerable without
     /// the pack, as upstream `a219e8e3` does).
     #[inline(never)]
-    fn invalid_or(&mut self, why: crate::text::Txt, or: &'static [u8]) -> Status {
+    fn invalid_or(&mut self, why: crate::text::Txt, or: &[u8]) -> Status {
         self.put(crate::text::load(why).or(or));
         Status::Invalid
     }
@@ -1299,7 +1305,7 @@ fn remote_ptt<S: ChannelStore>(app: &mut App, st: &S, by: u8, now: u32, p: &[u8]
     match res {
         Ok(()) => Status::Ok,
         Err(why) => {
-            o.put(why.as_bytes());
+            o.put(crate::text::load(why).as_bytes());
             Status::Invalid
         }
     }
@@ -1350,7 +1356,7 @@ fn slot<S: ChannelStore>(app: &mut App, st: &S, p: &[u8], o: &mut Out) -> Status
     }
     if !c.is_empty() {
         if let Err(why) = app.slot_apply(s, &c, st) {
-            o.put(why.as_bytes());
+            o.put(why.read().as_bytes());
             return Status::Invalid;
         }
     }
@@ -1398,7 +1404,7 @@ fn tune<S: ChannelStore>(app: &mut App, st: &S, p: &[u8], o: &mut Out) -> Status
     };
     let Some(what) = what else { return Status::BadArg };
     if let Err(why) = app.slot_tune(s, what, st) {
-        o.put(why.as_bytes());
+        o.put(why.read().as_bytes());
         return Status::Invalid;
     }
     slot(app, st, &[s], o)
@@ -1426,7 +1432,7 @@ fn phone_pos<S: ChannelStore>(st: &S, p: &[u8], o: &mut Out) -> Status {
     let alt = i16::from_le_bytes([i, j]);
     let (acc_m, age_s) = (u16::from_le_bytes([k, l]), u16::from_le_bytes([m, n]));
     if lat.unsigned_abs() > 900_000_000 || lon.unsigned_abs() > 1_800_000_000 {
-        o.put(b"position out of range");
+        o.put(txtr!("position out of range").read().as_bytes());
         return Status::Invalid;
     }
     let pos = crate::data::Pos { lat, lon };
@@ -1612,7 +1618,7 @@ fn data_write<S: ChannelStore>(st: &S, p: &[u8], o: &mut Out) -> (Status, bool) 
         }
         [STAMP, v0, v1] => {
             if u16::from_le_bytes([*v0, *v1]) != ferrite_core::layout::LAYOUT_VERSION {
-                o.put(b"layout: this firmware stores layout 3");
+                o.put(txtr!("layout: this firmware stores layout 3").read().as_bytes());
                 return (Status::Invalid, false);
             }
             DataWrite::Stamp
@@ -1628,12 +1634,12 @@ fn data_write<S: ChannelStore>(st: &S, p: &[u8], o: &mut Out) -> (Status, bool) 
     // A write the chip failed is said so, not `busy`. On the radio a write fails after its answer, so the next one
     // tells it (and isn't queued); Console sends that one again for a while, as for `busy` (it once helped).
     if st.data().write_failed() {
-        o.put(b"flash: a write failed");
+        o.put(txtr!("flash: a write failed").read().as_bytes());
         return (Status::Invalid, false);
     }
     if !if pic { st.data().picture_write(w) } else { st.data().data_write(w) } {
         if st.data().write_failed() {
-            o.put(b"flash: a write failed");
+            o.put(txtr!("flash: a write failed").read().as_bytes());
             return (Status::Invalid, false);
         }
         return (Status::Busy, false);
@@ -1678,7 +1684,11 @@ impl Source for Rd<'_> {
                 self.n += out.len();
                 true
             }
-            None => false,
+            // past the end for good: a record cut between two fields never reads as a whole one
+            None => {
+                self.n = self.b.len() + 1;
+                false
+            }
         }
     }
 }
@@ -2016,22 +2026,22 @@ fn log_record(o: &mut Out, seq: u32, e: &crate::data::Event) -> bool {
 /// LINK-41.4 (ferrite#147): what the radio's channel editor can't produce: power past High, busy lockout past On,
 /// squelch past 9 (10 is the slot's own level), a tone word that is neither CTCSS 60.0-260.0 Hz nor DCS D000-D777,
 /// a name ending in a space. Console showed these as other values or refused the row.
-fn out_of_range(c: &Channel, name: &[u8; 16]) -> Option<(&'static str, crate::text::Txt)> {
+fn out_of_range(c: &Channel, name: &[u8; 16]) -> Option<crate::text::Resident> {
     let g = &c.cfg;
     if g.power > 2 {
-        return Some(("power: 0 to 2", txt!("power: 0 to 2")));
+        return Some(txtr!("power: 0 to 2"));
     }
     if g.busy > 1 {
-        return Some(("busy: 0 or 1", txt!("busy: 0 or 1")));
+        return Some(txtr!("busy: 0 or 1"));
     }
     if g.squelch > crate::slot::SQ_GLOBAL {
-        return Some(("squelch: 0 to 9, or 10 for the slot's own", txt!("squelch: 0 to 9, or 10 for the slot's own")));
+        return Some(txtr!("squelch: 0 to 9, or 10 for the slot's own"));
     }
     if !tone_word_ok(g.rx_tone) || !tone_word_ok(g.tx_tone) {
-        return Some(("tone: CTCSS 60.0-260.0 Hz or DCS D000-D777", txt!("tone: CTCSS 60.0-260.0 Hz or DCS D000-D777")));
+        return Some(txtr!("tone: CTCSS 60.0-260.0 Hz or DCS D000-D777"));
     }
     if name.iter().rev().find(|&&b| b != 0) == Some(&b' ') {
-        return Some(("name: no trailing space", txt!("name: no trailing space")));
+        return Some(txtr!("name: no trailing space"));
     }
     None
 }
@@ -2058,6 +2068,11 @@ fn write_room<S: ChannelStore>(app: &App, st: &S, what: u8) -> bool {
 fn apply_settings(app: &mut App, rec: &[u8]) -> Status {
     let old = *app.set;
     let mut new = old;
+    // LINK-5: a record short of a field leaves that field at its old value, so a truncated record would be
+    // partly applied and answered Ok. The whole record is required, as `READ` gives it.
+    if rec.len() != settings_record(app, &mut Window { b: &mut [], from: 0, n: 0 }) {
+        return Status::BadArg;
+    }
     new.load(&mut Rd { b: rec, n: 0 });
     new.sanitize();
     // Remote keys off: a record that arms transmit is refused whole, before the protected fields are copied back.
@@ -2081,6 +2096,10 @@ fn apply_settings(app: &mut App, rec: &[u8]) -> Status {
 /// same way.
 #[inline(never)] // one copy, not one in `many_step` (flash)
 fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o: &mut Out) -> Status {
+    let invalid = |o: &mut Out, why: &[u8]| {
+        o.put(why);
+        Status::Invalid
+    };
     match w {
         what::CHANNEL if idx < MAX_CHANNELS && rec.is_empty() => {
             // LINK-41.2: a record of length 0 deletes the channel (none there: nothing to do)
@@ -2118,7 +2137,8 @@ fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o:
                 return o.invalid(txt!("zone: no such zone"));
             }
             if !st.zone_room(c.zone, idx) {
-                return o.invalid_or(crate::term::cmd::ZONE_FULL, crate::term::cmd::ZONE_FULL_OR); // CHAN-35
+                let or = crate::term::cmd::zone_full_or();
+                return o.invalid_or(crate::term::cmd::ZONE_FULL, or.as_bytes()); // CHAN-35
             }
             // LINK-41: the radio's editors' checks: an HF channel (below 64 MHz) takes the modes HF mode has there,
             // USB, LSB and CW included (CHAN-26; Console#50: a CHIRP CSV's SSB channels, even Console's own export,
@@ -2127,10 +2147,11 @@ fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o:
             if !mode_ok || c.cfg.step as usize >= STEPS.len() {
                 return o.invalid(txt!("mode or step out of range"));
             }
-            if let Some((or, m)) = out_of_range(&c, &name) {
-                return o.invalid_or(m, or.as_bytes());
+            if let Some(m) = out_of_range(&c, &name) {
+                return invalid(o, m.read().as_bytes());
             }
             if let Err((or, m)) = crate::term::cmd::check_txt(&c) {
+                let or = or.read();
                 return o.invalid_or(m, or.as_bytes());
             }
             if crate::term::radio_channel(app) == Some(idx) {
@@ -2175,6 +2196,10 @@ fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o:
             c.dwell.load(&mut r);
             0u8.load(&mut r); // reserved
             c.pri.load(&mut r);
+            // a load that runs off the record leaves its field at the default, so a short one is refused whole
+            if r.n != rec.len() {
+                return Status::BadArg;
+            }
             let Some(nm) = name_of::<16>(&name).filter(|n| !n.as_bytes().is_empty()) else { return o.invalid(txt!("name: 1 to 16 printable characters")) };
             if c.resume > 12 {
                 return o.invalid(txt!("resume out of range"));
@@ -2199,6 +2224,10 @@ fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o:
             p.mode.load(&mut r);
             p.narrow.load(&mut r);
             p.resume.load(&mut r);
+            // as the zone arm: a short record would leave a field at its default and be answered Ok
+            if r.n != rec.len() {
+                return Status::BadArg;
+            }
             if p.resume > 12 {
                 return o.invalid(txt!("resume out of range"));
             }

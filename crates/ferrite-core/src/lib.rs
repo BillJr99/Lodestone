@@ -77,6 +77,7 @@ pub use usstv;
 pub mod aprssq;
 pub mod sqcal;
 pub mod sweephold;
+pub mod threadloop;
 pub mod tonegen;
 pub mod tonehint;
 pub mod tonesearch;

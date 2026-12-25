@@ -34,7 +34,7 @@ fn beacon_mode(c: &AprsCfg, b: &mut Buf<24>) -> u16 {
     b.clear();
     match (c.mode(), c.every_min()) {
         (0, _) => {
-            b.set(b"Off");
+            b.set(crate::text::load(txt!("Off")).as_bytes());
             SUB
         }
         (_, Some(m)) => {
@@ -42,11 +42,11 @@ fn beacon_mode(c: &AprsCfg, b: &mut Buf<24>) -> u16 {
             GREEN
         }
         _ if c.smart() => {
-            b.set(b"Smart");
+            b.set(crate::text::load(txt!("Smart")).as_bytes());
             GREEN
         }
         _ => {
-            b.set(b"Manual");
+            b.set(crate::text::load(txt!("Manual")).as_bytes());
             AMBER
         }
     }
@@ -57,16 +57,16 @@ fn fix_age(gps: GpsState, fix: Option<Fix>, b: &mut Buf<24>) -> u16 {
     b.clear();
     match gps {
         GpsState::Off => {
-            b.set(b"GPS off");
+            b.set(crate::text::load(txt!("GPS off")).as_bytes());
             SUB
         }
         GpsState::Searching => {
-            b.set(b"Searching");
+            b.set(crate::text::load(txt!("Searching")).as_bytes());
             AMBER
         }
         GpsState::Fix => match fix {
             Some(f) if f.age_s < 2 => {
-                b.set(b"just now");
+                b.set(crate::text::load(txt!("just now")).as_bytes());
                 TEXT
             }
             Some(f) if f.age_s < 60 => {
@@ -78,7 +78,7 @@ fn fix_age(gps: GpsState, fix: Option<Fix>, b: &mut Buf<24>) -> u16 {
                 TEXT
             }
             None => {
-                b.set(b"no fix");
+                b.set(crate::text::load(txt!("no fix")).as_bytes());
                 SUB
             }
         },
@@ -99,30 +99,30 @@ fn countdown_bucket(s: Option<u32>) -> u32 {
 fn next_send(c: &AprsCfg, last: Option<LastBeacon>, now_s: u32, fix: Option<Fix>, waiting: bool, ariss: bool, b: &mut Buf<24>) -> u16 {
     b.clear();
     if c.mode() == 0 {
-        b.set(b"Off");
+        b.set(crate::text::load(txt!("Off")).as_bytes());
         return SUB;
     }
     if ariss {
         // The sender drops every automatic beacon while the ARISS profile holds slot C.
-        b.set(b"Held by ARISS");
+        b.set(crate::text::load(txt!("Held by ARISS")).as_bytes());
         return AMBER;
     }
     if waiting {
-        b.set(b"Waiting for relay");
+        b.set(crate::text::load(txt!("Waiting for relay")).as_bytes());
         return AMBER;
     }
     if c.mode() == 1 {
-        b.set(b"Manual only");
+        b.set(crate::text::load(txt!("Manual only")).as_bytes());
         return AMBER;
     }
     match crate::aprs::next_beacon_s(c, last, now_s, fix) {
         // Due, but the sender sends nothing without a fix it may call current (`fresh`): it waits for one.
         Some(0) if crate::aprs::fresh(fix, c).is_none() => {
-            b.set(b"Waiting for GPS fix");
+            b.set(crate::text::load(txt!("Waiting for GPS fix")).as_bytes());
             AMBER
         }
         Some(0) => {
-            b.set(b"Due now");
+            b.set(crate::text::load(txt!("Due now")).as_bytes());
             GREEN
         }
         Some(s) if s < 60 => {
@@ -134,23 +134,23 @@ fn next_send(c: &AprsCfg, last: Option<LastBeacon>, now_s: u32, fix: Option<Fix>
             TEXT
         }
         None if c.smart() => {
-            b.set(b"On movement");
+            b.set(crate::text::load(txt!("On movement")).as_bytes());
             TEXT
         }
         None => {
-            b.set(b"Off");
+            b.set(crate::text::load(txt!("Off")).as_bytes());
             SUB
         }
     }
 }
 
 impl View for AprsSchedule {
-    fn name(self) -> &'static str {
-        "APRS schedule"
+    fn name(self) -> crate::text::Txt {
+        txt!("APRS schedule")
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(b"Schedule");
+        b.set(crate::text::load(txt!("Schedule")).as_bytes());
     }
 
     fn timeout(self) -> Option<u32> {
@@ -182,19 +182,19 @@ impl View for AprsSchedule {
         let mut v = Buf::<24>::new();
         v.set(b.as_bytes());
         if beacon.waiting {
-            v.push(" \u{b7} waiting".as_bytes());
+            v.push(crate::text::load(txt!(" \u{b7} waiting")).as_bytes());
         }
-        app.kv(lcd, 0, row(0), 23, &KV_SCHEDULE, b"Beacon", v.as_bytes(), if beacon.waiting { AMBER } else { c0 }, false);
+        app.kv(lcd, 0, row(0), 23, &KV_SCHEDULE, crate::text::load(txt!("Beacon")).as_bytes(), v.as_bytes(), if beacon.waiting { AMBER } else { c0 }, false);
 
         let c1 = fix_age(dev.gps, fix, &mut b);
-        app.kv(lcd, 1, row(1), 23, &KV_SCHEDULE, b"Fix age", b.as_bytes(), c1, false);
+        app.kv(lcd, 1, row(1), 23, &KV_SCHEDULE, crate::text::load(txt!("Fix age")).as_bytes(), b.as_bytes(), c1, false);
 
         let c2 = next_send(&cfg, last, now_s, fix, beacon.waiting, beacon.ariss, &mut b);
-        app.kv(lcd, 2, row(2), 23, &KV_SCHEDULE, b"Next send", b.as_bytes(), c2, false);
+        app.kv(lcd, 2, row(2), 23, &KV_SCHEDULE, crate::text::load(txt!("Next send")).as_bytes(), b.as_bytes(), c2, false);
 
         // No separate `T#` telemetry schedule exists in this build: telemetry rides in the position comment.
-        b.set(b"Position only, no T#");
-        app.kv(lcd, 3, row(3), 23, &KV_SCHEDULE, b"Telemetry", b.as_bytes(), SUB, false);
+        b.set(crate::text::load(txt!("Position only, no T#")).as_bytes());
+        app.kv(lcd, 3, row(3), 23, &KV_SCHEDULE, crate::text::load(txt!("Telemetry")).as_bytes(), b.as_bytes(), SUB, false);
     }
 
     fn hints(self, _: &App) -> HintList {

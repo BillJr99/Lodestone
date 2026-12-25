@@ -75,8 +75,15 @@ impl HintList {
     }
 }
 
-/// A packed hint set's separator: never in a key or a label.
-pub(crate) const HINT_SEP: u8 = b'|';
+#[test]
+fn fixed_hints_share_keys_without_the_text_pack() {
+    let _down = crate::text::PackDown::new();
+    let hints = crate::hints!("OK" "Capture RX", "BACK" "Keep off", LR "Marker");
+    assert_eq!(hints.list().as_slice(), [("OK", "Capture RX"), ("BACK", "Keep off"), (ARROWS_LR, "Marker")]);
+    assert_eq!(hints.0.len(), 3 + "Capture RXKeep offMarker".len());
+    let mixed = crate::hints!("Other" "Next", UD "Move", "Hold MENU" "APRS");
+    assert_eq!(mixed.list().as_slice(), [("Other", "Next"), (ARROWS_UD, "Move"), ("Hold MENU", "APRS")]);
+}
 
 /// The key as [`hints!`] takes it: `LR`, `UD` and `ARROWS` for the arrow glyphs, else the literal.
 #[macro_export]
@@ -96,7 +103,27 @@ macro_rules! hint_key {
     };
 }
 
-/// One pair of a packed set: the commonest as one byte ([`HINT_COMMON`]'s index + 1), else "KEY|label|".
+#[test]
+fn every_shared_hint_key_decodes_to_its_original_text() {
+    macro_rules! check_keys {
+        ($($key:tt),+) => {
+            $(assert_eq!(crate::hints!($key "Label").list().as_slice(), [(crate::hint_key!($key), "Label")]);)+
+        };
+    }
+    check_keys!("OK", "BACK", "#", "*", "Knob", LR, UD, ARROWS, "PTT", "SIDE1", "SIDE2",
+                "Hold MENU", "Hold OK", "0-9", "0-9 * #", "0", "SIDE", "Hold 9");
+}
+
+/// Control bytes separate fixed hints. Codes 1 to 13 name whole pairs, 14 to 31
+/// name shared keys, and zero introduces a literal key followed by a vertical bar.
+/// These codes are individual characters in the encoding. Only the key and label strings need font glyphs.
+#[cfg_attr(target_os = "none", link_section = ".slow_rodata")]
+static HINT_KEYS: [&str; 18] = [
+    "OK", "BACK", "#", "*", "Knob", ARROWS_LR, ARROWS_UD, "\x1b\x18\x19\x1a",
+    "PTT", "SIDE1", "SIDE2", "Hold MENU", "Hold OK", "0-9", "0-9 * #", "0", "SIDE", "Hold 9",
+];
+
+/// One pair of a packed set: the commonest as one byte ([`HINT_COMMON`]'s index + 1), else a key code and label.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! hint_pair {
@@ -139,9 +166,25 @@ macro_rules! hint_pair {
     ("OK" "Save") => {
         '\x0d'
     };
-    ($k:tt $l:literal) => {
-        concat!($crate::hint_key!($k), "|", $l, "|")
-    };
+    ("OK" $l:literal) => { concat!('\x0e', $l) };
+    ("BACK" $l:literal) => { concat!('\x0f', $l) };
+    ("#" $l:literal) => { concat!('\x10', $l) };
+    ("*" $l:literal) => { concat!('\x11', $l) };
+    ("Knob" $l:literal) => { concat!('\x12', $l) };
+    (LR $l:literal) => { concat!('\x13', $l) };
+    (UD $l:literal) => { concat!('\x14', $l) };
+    (ARROWS $l:literal) => { concat!('\x15', $l) };
+    ("PTT" $l:literal) => { concat!('\x16', $l) };
+    ("SIDE1" $l:literal) => { concat!('\x17', $l) };
+    ("SIDE2" $l:literal) => { concat!('\x18', $l) };
+    ("Hold MENU" $l:literal) => { concat!('\x19', $l) };
+    ("Hold OK" $l:literal) => { concat!('\x1a', $l) };
+    ("0-9" $l:literal) => { concat!('\x1b', $l) };
+    ("0-9 * #" $l:literal) => { concat!('\x1c', $l) };
+    ("0" $l:literal) => { concat!('\x1d', $l) };
+    ("SIDE" $l:literal) => { concat!('\x1e', $l) };
+    ("Hold 9" $l:literal) => { concat!('\x1f', $l) };
+    ($k:literal $l:literal) => { concat!('\0', $k, "|", $l) };
 }
 
 /// The pairs most hint sets share, each packed as one byte (1 to 13): [`hint_pair!`]'s first rules, in order.
@@ -182,20 +225,23 @@ impl Hints {
     /// A [`hints!`] set, checked when the build makes it: whole pairs, at most three (KEY-9).
     pub const fn check(s: &'static str) -> &'static str {
         let b = s.as_bytes();
-        let (mut seps, mut pairs) = (0, 0);
+        let mut pairs = 0;
         let mut i = 0;
         while i < b.len() {
-            if b[i] == HINT_SEP {
-                seps += 1;
-                if seps % 2 == 0 {
-                    pairs += 1;
-                }
-            } else if seps % 2 == 0 && (b[i] as usize) >= 1 && (b[i] as usize) <= HINT_COMMON.len() {
-                pairs += 1; // a common pair, only where a key starts
-            }
+            let code = b[i];
+            assert!(code < 32, "expected a hint key");
+            pairs += 1;
             i += 1;
+            if code == 0 || code as usize > HINT_COMMON.len() {
+                let mut has_key = code != 0;
+                while i < b.len() && b[i] >= 32 {
+                    has_key |= b[i] == b'|';
+                    i += 1;
+                }
+                assert!(has_key, "missing hint key separator");
+            }
         }
-        assert!(seps % 2 == 0 && pairs <= w::HINT_MAX, "at most three hints (KEY-9)");
+        assert!(pairs <= w::HINT_MAX, "at most three hints (KEY-9)");
         s
     }
 
@@ -205,17 +251,21 @@ impl Hints {
         let mut l = HintList { items: [("", ""); w::HINT_MAX], n: 0 };
         let mut rest = self.0;
         while let Some(&c) = rest.as_bytes().first() {
+            if c >= 32 {
+                break; // An invalid key code cannot start a pair.
+            }
+            rest = &rest[1..];
             let pair = if let Some(&p) = HINT_COMMON.get((c as usize).wrapping_sub(1)) {
-                rest = &rest[1..];
                 p
             } else {
-                let mut part = || {
-                    let i = rest.bytes().position(|c| c == HINT_SEP).unwrap_or(rest.len());
-                    let p = &rest[..i];
-                    rest = rest.get(i + 1..).unwrap_or("");
-                    p
-                };
-                (part(), part())
+                let end = rest.bytes().position(|b| b < 32).unwrap_or(rest.len());
+                let (label, next) = rest.split_at(end);
+                rest = next;
+                if c == 0 {
+                    label.split_once('|').unwrap_or((label, ""))
+                } else {
+                    (HINT_KEYS[c as usize - 1 - HINT_COMMON.len()], label)
+                }
             };
             if let Some(slot) = l.items.get_mut(l.n as usize) {
                 *slot = pair;
@@ -457,7 +507,9 @@ impl App {
     }
 
     pub(crate) fn knob_busy(&self) -> bool {
-        self.knob_at.is_some_and(|t| (self.now.wrapping_sub(t) as i32) < KNOB_REST_MS as i32)
+        // unsigned, and both ways: a step can carry a time just ahead of the last tick's, and a delta of half
+        // the u32 range in the past must not read as a few milliseconds (the old `as i32` made it stick on)
+        self.knob_at.is_some_and(|t| self.now.wrapping_sub(t) < KNOB_REST_MS || t.wrapping_sub(self.now) < KNOB_REST_MS)
     }
 
     /// HOME-13: region r is on the screen and waits while the knob turns; it redraws once the knob rests (its
@@ -691,13 +743,13 @@ impl App {
                 crate::aprs::Holder::Packet => b"Packet",
             });
         } else if lv.scanning {
-            b.push(b"SCAN");
+            b.push(crate::text::load(txt!("SCAN")).as_bytes());
         } else if sl.on_channel() {
             crate::slot::chan_num(sl.ch.map_or(0, |c| c.num), b);
         } else {
-            b.push(b"VFO");
+            b.push(crate::text::load(txt!("VFO")).as_bytes());
         }
-        b.push(" \u{b7} ".as_bytes());
+        b.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
         let zone = sl.ch.filter(|_| sl.on_channel() && !lv.scanning && !self.aprs_slot(s)).and_then(|c| store.zone_name(c.zone));
         if self.in_bcast_band(s) && !lv.scanning {
             // BCR-21: a slot in the broadcast band says so where the band goes; BCR-26.8: the programme type there
@@ -854,7 +906,7 @@ pub(crate) fn wide_state(state: &str, lv: &ferrite_core::msg::SlotLive, own: u16
     match state {
         "heard" => heard_text(lv.heard_tone, own, b),
         "DTMF" => {
-            b.set(b"DTMF ");
+            b.set(crate::text::load(txt!("DTMF ")).as_bytes());
             for i in 0..lv.dtmf.len() {
                 b.push(&[lv.dtmf.char(i)]);
             }
@@ -868,7 +920,7 @@ pub(crate) fn heard_text(t: u16, own: u16, b: &mut Buf<24>) {
     let mut tone = Buf::<16>::new();
     crate::slot::tone_text(t, &mut tone);
     let tb = tone.as_bytes();
-    b.set(b"Heard ");
+    b.set(crate::text::load(txt!("Heard ")).as_bytes());
     let Some(other) = ferrite_core::dcs::twin(t, &crate::slot::DCS) else {
         b.push(tb.strip_prefix(b"T ").unwrap_or(tb));
         return;

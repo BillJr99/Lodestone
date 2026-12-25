@@ -119,6 +119,124 @@ class GateTest(unittest.TestCase):
             self.assertEqual(self.gate(*args).returncode, 2, args)
             self.assertEqual(self.gate("--verdict", *args).returncode, 2, args)
 
+    def test_slices_cover_fw_exactly(self):
+        fw = self.steps("full", "--part", "fw")
+        images = self.steps("full", "--part", "fw", "--slice", "images")
+        extras = self.steps("full", "--part", "fw", "--slice", "extras")
+        companion = self.steps("full", "--part", "fw", "--slice", "companion")
+        self.assertEqual(set(images) | set(extras) | set(companion), set(fw))
+        self.assertEqual(set(images) & set(extras), {"nextest", "venv"})
+        self.assertFalse(set(images) & set(companion))
+        self.assertFalse(set(extras) & set(companion))
+        self.assertEqual(self.steps("full", "--part", "fw", "--slice", "all"), fw)
+        self.assertIn("companion-tests", companion)
+        self.assertIn("ci-bench-tests", extras)
+        self.assertIn("ci-fw-link", images)
+
+    def test_slice_verdict_checks_only_its_steps(self):
+        images = self.steps("full", "--part", "fw", "--slice", "images")
+        self.seed(images)
+        self.assertEqual(self.gate("--verdict", "full", "--part", "fw", "--slice", "images").returncode, 0)
+        self.assertEqual(self.gate("--verdict", "full", "--part", "fw").returncode, 1)
+
+    def test_slice_needs_full_fw(self):
+        for args in (("full", "--slice", "images"), ("full", "--part", "host", "--slice", "extras"),
+                     ("full", "--part", "fw", "--slice", "lint"), ("size", "--part", "fw", "--slice", "images")):
+            self.assertEqual(self.gate("--steps", *args).returncode, 2, args)
+
+    def _summary(self, root, rows):
+        for slice_, lines in rows.items():
+            d = os.path.join(root, "gate-evidence-fw-" + slice_)
+            os.makedirs(d)
+            with open(os.path.join(d, "status.txt"), "w") as f:
+                f.write("\n".join(lines) + "\n")
+        return subprocess.run([sys.executable, os.path.join(ROOT, "tools/lodestone/gate_summary.py"), root],
+                              capture_output=True, text=True)
+
+    def test_summary_accepts_the_three_slices(self):
+        images = self.steps("full", "--part", "fw", "--slice", "images")
+        extras = self.steps("full", "--part", "fw", "--slice", "extras")
+        companion = self.steps("full", "--part", "fw", "--slice", "companion")
+        def line(step):
+            if step == "companion-tests":
+                return "companion-tests rc=0 (== unit tests: 12 run, 0 failed, 0 errors, 0 skipped)"
+            if step == "ci-bench-tests":
+                return "ci-bench-tests rc=0 (40 passed)"
+            if step == "ci-doctests":
+                return "ci-doctests rc=0 (7 passed)"
+            return step + " rc=0"
+        with tempfile.TemporaryDirectory() as td:
+            result = self._summary(td, {
+                "images": [line(s) for s in images],
+                "extras": [line(s) for s in extras],
+                "companion": [line(s) for s in companion],
+            })
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("TESTS companion=12 bench=40 doctests=7", result.stdout)
+        self.assertIn("CHECKS ", result.stdout)
+
+    def test_summary_allows_zero_rust_doctests(self):
+        # Doc fences in this tree are ```text. cargo test --doc exits 0 with 0 passed.
+        images = self.steps("full", "--part", "fw", "--slice", "images")
+        extras = self.steps("full", "--part", "fw", "--slice", "extras")
+        companion = self.steps("full", "--part", "fw", "--slice", "companion")
+
+        def line(step):
+            if step == "companion-tests":
+                return "companion-tests rc=0 (== unit tests: 12 run, 0 failed, 0 errors, 0 skipped)"
+            if step == "ci-bench-tests":
+                return "ci-bench-tests rc=0 (40 passed)"
+            if step == "ci-doctests":
+                return "ci-doctests rc=0 (0 passed)"
+            return step + " rc=0"
+
+        with tempfile.TemporaryDirectory() as td:
+            result = self._summary(td, {
+                "images": [line(s) for s in images],
+                "extras": [line(s) for s in extras],
+                "companion": [line(s) for s in companion],
+            })
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("TESTS companion=12 bench=40 doctests=0", result.stdout)
+        bare = [line(s) for s in extras]
+        bare[bare.index("ci-doctests rc=0 (0 passed)")] = "ci-doctests rc=0"
+        with tempfile.TemporaryDirectory() as td:
+            missing = self._summary(td, {
+                "images": [line(s) for s in images],
+                "extras": bare,
+                "companion": [line(s) for s in companion],
+            })
+        self.assertEqual(missing.returncode, 1, missing.stdout)
+        self.assertIn("ci-doctests: missing count", missing.stdout)
+
+    def test_summary_fails_on_a_missing_slice_a_shared_step_or_zero_tests(self):
+        images = self.steps("full", "--part", "fw", "--slice", "images")
+        extras = self.steps("full", "--part", "fw", "--slice", "extras")
+        companion = [s + " rc=0" for s in self.steps("full", "--part", "fw", "--slice", "companion")]
+        companion[0] = "companion-tests rc=0 (== unit tests: 0 run, 0 failed, 0 errors, 0 skipped)"
+        with tempfile.TemporaryDirectory() as td:
+            missing = self._summary(td, {"images": [s + " rc=0" for s in images],
+                                          "extras": [s + " rc=0" for s in extras]})
+        self.assertEqual(missing.returncode, 1, missing.stdout)
+        self.assertIn("slice companion uploaded no status.txt", missing.stdout)
+        shared = [s + " rc=0" for s in extras] + ["build-rx rc=0"]
+        with tempfile.TemporaryDirectory() as td:
+            twice = self._summary(td, {
+                "images": [s + " rc=0" for s in images],
+                "extras": shared,
+                "companion": ["companion-tests rc=0 (== unit tests: 3 run, 0 failed, 0 errors, 0 skipped)"],
+            })
+        self.assertEqual(twice.returncode, 1, twice.stdout)
+        self.assertIn("build-rx passed in images and extras", twice.stdout)
+        with tempfile.TemporaryDirectory() as td:
+            zero = self._summary(td, {
+                "images": [s + " rc=0" for s in images],
+                "extras": [s + " rc=0" for s in extras],
+                "companion": companion,
+            })
+        self.assertEqual(zero.returncode, 1, zero.stdout)
+        self.assertIn("0 run", zero.stdout)
+
     def test_commit_must_be_known(self):  # M1
         for text in (None, "", "unknown\n", "0123456\n", SHA40.upper() + "\n"):
             p = os.path.join(self.work, "merge-revision.txt")
@@ -183,11 +301,51 @@ class GateTest(unittest.TestCase):
             self.assertFalse(os.path.exists(failures))
             self.assertFalse(os.path.exists(os.path.join(td, "companion-test-results")))  # no stale XMLs
 
+    def test_store_wait_keeps_the_outer_frames(self):
+        analyzer = load(Path(ROOT) / "tools/lodestone/analyze_tx_stack.py", "analyzer")
+        # The longer flash path reaches the same pause. A separate leaf never polls.
+        calls = {"work": {"pause", "flash", "leaf"}, "flash": {"pause"},
+                 "pause": {"poll"}, "poll": {"executor"}}
+        frames = dict(work=8, flash=32, pause=16, poll=24, executor=16, leaf=128)
+
+        def bound(store):
+            return analyzer.thread_bound(calls, frames, "work", "pause", "poll",
+                                         "executor", 40 + 24 + 16 + 200, store)
+
+        # Ordinary task 280, store alone 176, nested task 336.
+        self.assertEqual(bound(176), 336)
+        self.assertEqual(bound(400), 400)
+        for caller in ("work", "pause", "poll"):
+            with self.subTest(caller=caller), self.assertRaises(RuntimeError):
+                original = calls.pop(caller)
+                try:
+                    bound(176)
+                finally:
+                    calls[caller] = original
+
+    def test_store_halfword_table_after_literal(self):
+        analyzer = load(Path(ROOT) / "tools/lodestone/analyze_tx_stack.py", "analyzer")
+        # PC for the branch is 12. ADDW puts the table at 16, after a literal.
+        code = [(0, "cmp", "r2, #1"), (2, "bhi", "16"), (4, "addw", "r1, pc, #8"),
+                (8, "tbh", "[r1, r2, lsl #1]"), (20, "bx", "lr"), (22, "bx", "lr")]
+
+        def unsupported(table):
+            result = analyzer.propagate_thumb_targets(0, 24, code, {}, lambda pc: pc,
+                                                     bytes(16) + bytes(table))
+            return result["unsupported_sites"]
+
+        self.assertFalse(unsupported([4, 0, 5, 0]))
+        self.assertTrue(unsupported([4, 0, 6, 0]))  # outside the function
+        self.assertTrue(unsupported([4, 0]))  # truncated
+        code[2] = (4, "addw", "r3, pc, #8")
+        self.assertTrue(unsupported([4, 0, 5, 0]))  # wrong base register
+
     def test_analyzer_is_in_the_repo(self):  # M2
         import hashlib
-        h = hashlib.sha256(open(os.path.join(ROOT, "tools/lodestone/analyze_tx_stack.py"), "rb").read()).hexdigest()
-        self.assertTrue(h.startswith("cf448fbb"))
-        self.assertIn(h, open(os.path.join(ROOT, "tools/lodestone/gate.sh")).read())
+        tools = Path(ROOT) / "tools/lodestone"
+        h = hashlib.sha256((tools / "analyze_tx_stack.py").read_bytes()).hexdigest()
+        self.assertTrue(h.startswith("addbd0b8"))
+        self.assertIn(h, (tools / "gate.sh").read_text())
 
     def test_public_bound_files_have_no_internal_tool_or_personal_names(self):  # H1
         files = (
@@ -404,9 +562,35 @@ class DocumentationCoverageTest(unittest.TestCase):
         check = load(os.path.join(ROOT, "tools/ci/check_workflow_triggers.py"), "triggers")
         gate = check.yaml.safe_load((check.WORKFLOWS / "gate.yml").read_text(encoding="utf-8"))
         self.assertTrue(check.public_only(gate), "guard every job in gate.yml")
+        self.assertEqual(gate["jobs"]["gate-fw"]["name"], "gate-fw")
+        self.assertEqual(gate["jobs"]["gate-host"]["name"], "gate-host")
+        self.assertIn("!cancelled()", str(gate["jobs"]["gate-fw"]["if"]))
         triggers = gate.get("on", gate.get(True))
         self.assertEqual(set(triggers), {"push", "workflow_dispatch"})
         self.assertCountEqual(triggers["push"]["branches"], ["lodestone/**", "train/**"])
+
+    def test_gate_cache_is_readable_by_the_runner_before_save(self):
+        """Docker writes the mounted caches as root. tar then exits 2
+        (Permission denied) and the next run stays cold."""
+        gate = load(os.path.join(ROOT, "tools/ci/check_workflow_triggers.py"), "triggers")
+        doc = gate.yaml.safe_load((gate.WORKFLOWS / "gate.yml").read_text(encoding="utf-8"))
+        cargo = 'sudo chown -R "$USER:$USER" "$HOME/.cargo/registry" "$HOME/.cargo/git"'
+        companion = 'sudo chown -R "$USER:$USER" "$HOME/.cache/lodestone-companion"'
+
+        def runs(job):
+            return [s for s in job["steps"] if isinstance(s.get("run"), str)]
+
+        host = runs(doc["jobs"]["gate-host"])
+        docker_at = next(i for i, s in enumerate(host) if "docker run" in s["run"])
+        chown_at = next(i for i, s in enumerate(host) if cargo in s["run"])
+        self.assertGreater(chown_at, docker_at)
+        self.assertEqual(host[chown_at].get("if"), "always()")
+
+        fw = runs(doc["jobs"]["gate-fw-slice"])
+        docker_at = next(i for i, s in enumerate(fw) if "docker run" in s["run"])
+        chown_at = next(i for i, s in enumerate(fw) if cargo in s["run"] and companion in s["run"])
+        self.assertGreater(chown_at, docker_at)
+        self.assertEqual(fw[chown_at].get("if"), "always()")
 
 
 if __name__ == "__main__":

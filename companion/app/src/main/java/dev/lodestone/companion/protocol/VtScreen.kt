@@ -118,7 +118,7 @@ class VtScreen(val cols: Int, val rows: Int) {
                                     }
                                     1 -> {
                                         for (r in 0 until curRow) { cells[r].fill(' '); rev[r].fill(false) }
-                                        for (cc in 0..curCol) { cells[curRow][cc] = ' '; rev[curRow][cc] = false }
+                                        for (cc in 0..curCol.coerceAtMost(cols - 1)) { cells[curRow][cc] = ' '; rev[curRow][cc] = false }
                                     }
                                     else -> {
                                         for (r in 0 until rows) { cells[r].fill(' '); rev[r].fill(false) }
@@ -127,7 +127,7 @@ class VtScreen(val cols: Int, val rows: Int) {
                             }
                             'K' -> {
                                 val range = when (nums.firstOrNull() ?: 0) {
-                                    1 -> 0..curCol
+                                    1 -> 0..curCol.coerceAtMost(cols - 1)
                                     2 -> 0 until cols
                                     else -> curCol until cols
                                 }

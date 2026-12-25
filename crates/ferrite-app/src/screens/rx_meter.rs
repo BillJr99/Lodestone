@@ -88,7 +88,7 @@ pub(crate) fn gauge(lcd: &mut impl Panel, centre: (i32, i32), size: (i32, i32), 
 }
 
 impl View for ReceiveMeter {
-    fn name(self) -> &'static str { "Receive meter" }
+    fn name(self) -> crate::text::Txt { txt!("Receive meter") }
 
     fn key(self, app: &mut App, e: KeyEvent, _: &impl ChannelStore) {
         if (e.key, e.press) == (Key::Exit, Press::Short) {
@@ -106,9 +106,9 @@ impl View for ReceiveMeter {
         let (peak, at) = hold_peak(app.meter_peak, app.meter_peak_at, app.now, dbm, app.set.peak_hold);
         (app.meter_peak, app.meter_peak_at) = (peak, at);
         let mut name = Buf::<24>::new();
-        name.set(b"Slot ");
+        name.set(crate::text::load(txt!("Slot ")).as_bytes());
         name.push(&[b'A' + slot]);
-        name.push(b"  S-meter");
+        name.push(crate::text::load(txt!("  S-meter")).as_bytes());
         if app.dirty(R_HEAD, Mix::new().h(&slot).get() | 1) {
             lcd.fill_r(6, 32, 228, 224, 3, SURFACE);
             lcd.text4_aligned(120, 59, Align::Center, name.as_bytes(), &UI_12B, TEXT, SURFACE);
