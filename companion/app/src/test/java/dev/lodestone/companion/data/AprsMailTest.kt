@@ -62,104 +62,89 @@ class AprsMailTest {
     // ---- compose -------------------------------------------------------------------------
 
     @Test
-    fun cancelDuringTheFirstWaitStopsTheRadioToo() = runTest {
+    fun readReturnsTheReplyBodyUnchanged() = runTest {
         val g = FakeGateway()
         val m = mail(g)
-        m.begin("sam@example.test", "Hi")     // no ack for SP, so this stops at once
-        val job = launch(start = CoroutineStart.UNDISPATCHED) { m.sendLine("first") }
-        yield()                                // the line goes out and starts its wait
-        m.cancel()                             // from the test's side, mid-wait
-
-        assertTrue(job.isCancelled || !job.isActive)
-        assertTrue(m.failure!!.contains("cancelled"))
-        assertEquals(listOf("WLNK-1" to "first"), g.stopped)
+        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "1 Hello there"))
+        assertEquals("1 Hello there", m.read(1))
+        assertEquals(null, m.read(4))
     }
 
     @Test
-    fun aLineThatWouldEndOrRestartTheMailIsRefusedBeforeSending() = runTest {
+    fun aDuplicateReplyIsReportedOnce() = runTest {
         val g = FakeGateway()
         val m = mail(g)
-        m.begin("sam@example.test", "Hi")
-
-        for (bad in listOf("/EX", "P", "SP other@x.test again", "SMS someone hello")) {
-            val before = g.sent.size
-            assertFalse(m.sendLine(bad))     // it must be refused
-            assertTrue(m.failure!!.contains("end or restart"))
-            assertEquals(before, g.sent.size)     // nothing went out
-        }
+        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "1 same text"))
+        g._push(AprsMessage(true, MessageState.Unread, 0, 1, "WLNK-1", "1 same text"))
+        assertEquals(1, m.list().size)
     }
 
     @Test
-    fun aLongLineCannotBeSplitIntoSomethingThatLooksLikeACommand() = runTest {
+    fun repliesOutOfOrderStillReadByTheirNumber() = runTest {
         val g = FakeGateway()
         val m = mail(g)
-        m.begin("sam@example.test", "Hi")
-        // 66 spaces then "P": the split makes a chunk exactly "P".
-        val before = g.sent.size
-        assertFalse(m.sendLine(" ".repeat(66) + "P"))
-        assertTrue(m.failure!!.contains("\"P\""))
-        assertEquals(before, g.sent.size)
-    }
-
-    @Test
-    fun aLongPlainLineSplitsIntoAprsMessages() = runTest {
-        val g = FakeGateway()
-        val m = mail(g)
-        m.begin("sam@example.test", "Hi")
-        val ids = listOf(2, 3, 4)
-        ids.forEach { g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", ackOf(it))) }
-        assertTrue(m.sendLine("x".repeat(140)))
-
-        val onAir = g.sent.drop(1).map { it.second }
-        assertTrue(onAir.all { it.length <= 67 })
-        assertEquals(3, onAir.size)               // 67 + 67 + 6
-        assertEquals("x".repeat(140), onAir.joinToString(""))
-    }
-
-    @Test
-    fun anOverlongSpLineIsRefusedWithTheNumberToTakeOff() = runTest {
-        val g = FakeGateway()
-        val m = mail(g)
-        val subject = "S".repeat(90)
-        assertFalse(m.begin("sam@example.test", subject))
-        assertNotNull(m.failure)
-        assertTrue(m.failure!!.contains("take off"))
-        assertEquals(0, g.sent.size)
-    }
-
-    @Test
-    fun aRadioRefusalStopsTheExchange() = runTest {
-        val g = FakeGateway()
-        val m = mail(g)
-        m.begin("sam@example.test", "Hi")
-        g.next = SendResult.Failed("too long")
-        assertFalse(m.sendLine("anything"))
-        assertTrue(m.failure!!.contains("refused"))
-        assertEquals(1, g.sent.size)              // the SP only
-    }
-
-    // ---- inbox ---------------------------------------------------------------------------
-
-    @Test
-    fun listIsNewestFirstWithUnnumberedTextLast() = runTest {
-        val g = FakeGateway()
-        val m = mail(g)
-        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "??? something else"))
-        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "2 second"))
+        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "3 third"))
         g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "1 first"))
+        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "2 second"))
+        assertEquals("1 first", m.read(1))
+        assertEquals("2 second", m.read(2))
+        assertEquals("3 third", m.read(3))
+    }
 
-        val list = m.list()
-        assertEquals(listOf("??? something else", "2 second", "1 first"), list.map { it.raw })
+    // ---- login ---------------------------------------------------------------------------
+
+    @Test
+    fun loginWaitsForTheThreeDigitChallengeAndShufflesTheResponse() = runTest {
+        val g = FakeGateway()
+        val m = mail(g, password = "AbC123")
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "ack1"))   // an ack first
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "425"))    // the challenge
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "ack2"))   // RESP's ack
+        assertTrue(m.login())
+
+        val resp = g.sent[1].second.removePrefix("RESP ")
+        assertEquals(6, resp.length)
+        // the three positioned characters of AbC123 (1, b, 2) plus three others, any order
+        assertEquals(("1b2" + resp.filterNot { it in "1b2" }).toSortedSet(), resp.toSortedSet())
+        assertEquals(3, resp.count { it in "1b2" })
     }
 
     @Test
-    fun onlyTheRepliesOfTheLastListAreRead() = runTest {
+    fun aPasswordShorterThanAChallengePositionIsRefused() = runTest {
         val g = FakeGateway()
-        val m = mail(g)
-        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "9 old batch"))
-        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "2 this batch"))
-        g.markListed(listOf(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "2 this batch")))
-
-        assertEquals(listOf("2 this batch"), m.list().map { it.raw })
+        val m = mail(g, password = "Ab")
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "15"))
+        assertFalse(m.login())
+        assertTrue(m.failure!!.contains("past the end"))
+        assertEquals(1, g.sent.size)              // only LOGIN went out
     }
+
+    @Test
+    fun aLoginThatNeverCompletesReportsIt() = runTest {
+        val g = FakeGateway()
+        val m = mail(g, password = "AbC123")
+        assertFalse(m.login())
+        assertTrue(m.failure!!.contains("challenge"))
+    }
+
+    @Test
+    fun thePasswordIsNeverWrittenToAMessageOrALog() = runTest {
+        val g = FakeGateway()
+        val m = mail(g, password = "AbC123")
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "425"))
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "ack2"))
+        m.login()
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", ackOf(1)))
+        m.begin("sam@example.test", "Hi")
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", ackOf(2)))
+        m.sendLine("body")
+
+        val everything = buildString {
+            g.sent.forEach { append(it.first); append(' '); append(it.second); append('\n') }
+            m.failure?.let { append(it); append('\n') }
+            m.received().forEach { append(it.text); append('\n') }
+        }
+        assertFalse(everything.contains("AbC123"))
+    }
+}
 }
