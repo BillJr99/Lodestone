@@ -1336,22 +1336,18 @@ impl View for Compose {
                     // at the start with text after the cursor: nothing before it to delete
                 } else if to || s.quick_edit_on() {
                     return app.back(); // the draft stays with the APRS task
-                } else if !to {
-                    // TEXT-12: BACK at the text's start goes back to the recipient. `cur` is empty here, so the
-                    // write below would store nothing; the text is left as the store holds it.
-                    s.field = 0;
-                    s.case = 1;
-                    app.screen = Screen::Compose(s);
-                    return;
                 } else {
+                    // TEXT-12: BACK at the text's start goes back to the recipient. `cur` is empty here, so
+                    // the write below stores nothing and the text stays as the store holds it; no explicit
+                    // Compose return is needed.
                     s.field = 0;
                     s.case = 1;
                 }
                 s.key = 0;
             }
             (Key::Down | Key::Up, Short) if !s.quick_edit_on() => {
-                // TEXT-12: ▲▼ move between the fields. The recipient has no cursor, so the text's `tail` is left
-                // as it is for the trip back; nothing is written, or the part before the cursor would replace the
+                // TEXT-12: ▲▼ move between the fields. The recipient has no cursor; `tail` is set to 0 for
+                // the trip back, and nothing is written, or the part before the cursor would replace the
                 // whole text.
                 s.field ^= 1;
                 (s.key, s.tail) = (0, 0);

@@ -851,6 +851,28 @@ class RadioSessionTest {
         assertEquals("The radio wants its PIN first.", err.message)
     }
 
+    /** An empty store still answers every index, so the walk ends at MAX_CHANNELS, and a channel at the very end is listed. */
+    @Test fun refreshChannelsEndsAtMaxChannelsAndListsTheLastChannel() = runTest(UnconfinedTestDispatcher()) {
+        val radio = MockRadio()
+        radio.channelStore[3_999] = Channel(3_999, 0, 444_000_000, "LAST")
+        val t = RecordingTransport(MockTransport(radio))
+        val s = session(t)
+        s.connect(dev)
+
+        s.refreshChannels()
+
+        org.junit.Assert.assertTrue(
+            "channel 3,999 is listed: ${s.channels.value.map { it.number }}",
+            s.channels.value.any { it.number == 3_999 },
+        )
+        // The radio answers where it stopped, past any gap, so an empty page is no end: the walk asks
+        // 4,000 / 64 = 62.5 -> 63 pages, never more.
+        org.junit.Assert.assertTrue(
+            "the walk ended in at most 63 asks: ${t.channelAsks.size}",
+            t.channelAsks.size <= 63,
+        )
+    }
+
     /** The walk reads past the old 1,000 bound (the mock holds a channel there). */
     @Test fun refreshChannelsReadsPastIndex1000() = runTest(UnconfinedTestDispatcher()) {
         val radio = MockRadio()

@@ -293,14 +293,12 @@ class RadioSession(
         val all = ArrayList<Channel>()
         var from = 0
         var pages = 0
-        // The store holds ChannelRecord.MAX_CHANNELS (4,000) records; a lower bound here silently dropped the rest. An
-        // empty store still answers 4,000 indexes, so the walk ends on the page that holds nothing (`readAllChannelFrequencies`).
+        // The store holds ChannelRecord.MAX_CHANNELS (4,000) records; a lower bound here silently dropped the rest. The
+        // radio answers where it stopped, past any gap, so an empty page is no end; the walk ends at MAX_CHANNELS or
+        // when the index does not move.
         while (from < ChannelRecord.MAX_CHANNELS) {
             val (next, page) = Channel.parseMany(ask(Msg.READ_MANY, Requests.readMany(Channel.WHAT, from, 64)).requireOk().data)
             all += page
-            // An empty page is not the end of the store: the radio answers the
-            // next index past the last record it holds in the window, so a gap
-            // after the last channel would otherwise stop the walk there.
             if (next <= from) break
             from = next
             pages++

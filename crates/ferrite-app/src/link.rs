@@ -200,11 +200,14 @@ impl Session {
         self.run = Run::Off;
         self.many = None;
         self.stream = None; // LINK-50: a stream ends with the connection, not the next one's
+        // LINK-28: a record half assembled, or a write session under way, goes with its connection. A
+        // Nearby record is the one exception: it is assembled on the radio's side and can outlive the
+        // cable or Bluetooth changing, so its bytes stay; the write-session counters below are not
+        // Nearby's, so they are cleared either way.
         if self.asm_key.0 != ASSEMBLING_NEARBY {
-            // LINK-28: a record half assembled, or a write session under way, goes with its connection.
             (self.asm_key, self.asm_len) = ((0, 0, 0), 0);
-            (self.session, self.total, self.done, self.cancelled) = (false, 0, 0, false);
         }
+        (self.session, self.total, self.done, self.cancelled) = (false, 0, 0, false);
         self.last = 0;
         self.lz = false; // LINK-51: the shared block goes back
         self.audio = 0; // LINK-13.5: listening ends with the connection

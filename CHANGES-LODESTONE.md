@@ -274,7 +274,7 @@ Changes made in Lodestone on top of Ferrite v0.9.8 (54a1c62). Newest last.
   the POCSAG discriminator's moving-average window is clamped to its 64-sample ring, so a sample rate that divides
   a bit into more than 64 samples no longer reads past the ring's start (`PocsagDecoder.kt`); Companion's
   `refreshChannels` walks all `ChannelRecord.MAX_CHANNELS` (4,000) store indexes instead of stopping at 1,000, so
-  channels 1,000-3,999 are listed, in pages of 64, and ends on the page that holds nothing (`RadioSession.kt`); and
+  channels 1,000-3,999 are listed, in pages of 64; the radio answers where it stopped, past any gap, so an empty page is no end and the walk ends at MAX_CHANNELS (`RadioSession.kt`); and
   `Cursor::step` takes a turn's remainder modulo the shown items it found rather than `d - n`, so a knob turn past
   the end of a list lands where the delta says (`crates/ferrite-app/src/screens/lists.rs`).
 - Records that do not decode whole (branch `lodestone/lode-sweep-3-2`): the link refuses a settings, zone or preset record that is cut short, at any byte; a `NEARBY` payload longer than its buffer; and a channel name with a character the editors refuse. A stream ends with its connection, a heard station too long for one frame is not sent, and the knob rest window no longer reads a very old step as recent. Companion: `writePlan` refuses a frame with no room for data.
