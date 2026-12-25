@@ -81,7 +81,8 @@ class EibiScreenTest {
         rule.onNodeWithTag("screen-eibi").assertIsDisplayed()
         // A listing may sit below the fold of the lazy list; it is in the tree either way.
         rule.onAllNodesWithText("Test Berlin").onFirst().assertExists()
-        rule.onAllNodesWithText("site b").onFirst().assertExists()
+        // The row's third line is the site, the start-in note and the days, in one text.
+        rule.onAllNodesWithText("site b", substring = true).onFirst().assertExists()
     }
 
     @Test fun withNoFileTheScreenOffersDownloadAndImport() {
