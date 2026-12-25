@@ -1258,9 +1258,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     snapshotUi.value = SnapshotUi(error = true, message = "The snapshot could not be read; nothing was saved.")
                     return@snapshotWork
                 }
-                if (radio.demo) demoSnapshot = snap else {
-                    savedSnapshot = snap
-                    runCatching {
+                if (radio.demo) {
+                    demoSnapshot = snap
+                } else {
+                    // Sweep item 4: a write that failed used to be reported as saved, because runCatching's result was dropped.
+                    val wrote = runCatching {
                         val tmp = java.io.File(snapshotFile.parentFile, "${snapshotFile.name}.tmp")
                         tmp.writeBytes(SettingsSnapshot.encode(snap))
                         if (!tmp.renameTo(snapshotFile)) {
@@ -1268,6 +1270,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             tmp.delete()
                         }
                     }
+                    if (wrote.isFailure) {
+                        snapshotUi.value = SnapshotUi(error = true, message = "The snapshot could not be saved: ${wrote.exceptionOrNull()?.message ?: "the write failed"}.")
+                        return@snapshotWork
+                    }
+                    savedSnapshot = snap
                 }
                 snapshotUi.value = SnapshotUi(message = "Saved the settings and ${channelCount(snap.channels.size)}.")
             }

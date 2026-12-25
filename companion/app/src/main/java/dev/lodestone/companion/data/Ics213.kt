@@ -175,6 +175,8 @@ fun reassemble(parts: List<String>): String? {
     val total = parsed.first().total
     if (parsed.any { it.total != total } || parsed.map { it.number }.distinct().size != parsed.size) return null
     if (parsed.minOf { it.number } != 1 || parsed.maxOf { it.number } != total) return null
+    // Every part must be there, not just the first and the last: 1/3 with 3/3 is a torn message.
+    if (parsed.size != total) return null
     return parsed.sortedBy { it.number }.joinToString("") { it.payload }
 }
 

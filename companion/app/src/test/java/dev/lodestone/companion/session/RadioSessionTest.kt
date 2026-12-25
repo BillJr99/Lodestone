@@ -565,6 +565,16 @@ class RadioSessionTest {
         assertEquals(2, t.radio.requests.count { it == Msg.MORE })
     }
 
+    /** Sweep item 10: a radio with no screen pages answers one final page, not an exception. */
+    @Test fun anEmptyPageListReadsOneFinalPage() = runTest(UnconfinedTestDispatcher()) {
+        val t = MockTransport(); val s = mirrorSession(t); s.connect(dev)
+        t.radio.screenPages = emptyList()
+        s.refreshScreen()
+        assertEquals("screen home", s.mirror.value!!.lines.first())
+        assertFalse(s.mirror.value!!.partial)
+        assertEquals(0, t.radio.requests.count { it == Msg.MORE })
+    }
+
     @Test fun moreCapMarksPartial() = runTest(UnconfinedTestDispatcher()) {
         val t = MockTransport(); val s = mirrorSession(t); s.connect(dev)
         t.radio.screenPages = (1..12).map { "line $it\n" }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import dev.lodestone.companion.protocol.Geo
+import java.util.Locale
 
 /**
  * The phone keeps the whole repeater list (thousands of entries from RepeaterBook or CHIRP files); the radio has
@@ -18,6 +19,7 @@ data class Repeater(
     val offsetMhz: Double = 0.0,
     /** "", "Tone", "TSQL" or "DTCS". */
     val toneMode: String = "",
+    /** The CTCSS tone in Hz, or the DCS code (CHIRP's DtcsCode) when [toneMode] is "DTCS". */
     val toneHz: Double? = null,
     val mode: String = "FM",
     val comment: String = "",
@@ -27,7 +29,7 @@ data class Repeater(
 ) {
     val txMhz: Double get() = when (duplex) { "+" -> rxMhz + offsetMhz; "-" -> rxMhz - offsetMhz; "split" -> offsetMhz; else -> rxMhz }
     val hasPosition get() = lat != null && lon != null
-    val key get() = "%s|%.5f".format(name.uppercase(), rxMhz)
+    val key get() = "%s|%.5f".format(Locale.US, name.uppercase(Locale.US), rxMhz)
 }
 
 // CHIRP CSV
@@ -49,6 +51,7 @@ object ChirpCsv {
         val cFreq = col("frequency", "freq", "output") ?: return ChirpResult(emptyList(), 0, listOf("No Frequency column: this is not a CHIRP CSV."), 0)
         val cName = col("name", "callsign"); val cDup = col("duplex"); val cOff = col("offset"); val cTone = col("tone")
         val cRTone = col("rtonefreq", "tone freq", "pl output tone"); val cMode = col("mode"); val cComment = col("comment")
+        val cDtcs = col("dtcscode", "dtcs code", "dcs code")
         val cLat = col("latitude", "lat"); val cLon = col("longitude", "lon", "long"); val cCity = col("nearest city", "city")
         val out = ArrayList<Repeater>(); val warn = ArrayList<String>(); var skipped = 0
         for ((i, row) in rows.drop(1).withIndex()) {
@@ -62,8 +65,10 @@ object ChirpCsv {
             val lat = f(cLat).toDoubleOrNull()?.takeIf { abs(it) <= 90 }; val lon = f(cLon).toDoubleOrNull()?.takeIf { abs(it) <= 180 }
             val hasPos = lat != null && lon != null && !(lat == 0.0 && lon == 0.0)
             out.add(Repeater(
-                name = f(cName).ifBlank { "%.4f".format(freq) }.take(16), rxMhz = freq, duplex = duplex, offsetMhz = off,
-                toneMode = f(cTone).let { if (it in listOf("Tone", "TSQL", "DTCS", "Cross")) it else "" }, toneHz = f(cRTone).toDoubleOrNull(),
+                name = f(cName).ifBlank { "%.4f".format(Locale.US, freq) }.take(16), rxMhz = freq, duplex = duplex, offsetMhz = off,
+                toneMode = f(cTone).let { if (it in listOf("Tone", "TSQL", "DTCS", "Cross")) it else "" },
+                // Sweep item 8: a DTCS row carries its code in DtcsCode, not a CTCSS frequency in rToneFreq.
+                toneHz = if (f(cTone) == "DTCS") f(cDtcs).toDoubleOrNull() else f(cRTone).toDoubleOrNull(),
                 mode = f(cMode).ifBlank { "FM" }, comment = f(cComment), city = f(cCity),
                 lat = if (hasPos) lat else null, lon = if (hasPos) lon else null,
             ))

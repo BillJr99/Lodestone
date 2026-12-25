@@ -245,10 +245,13 @@ class GeneralSettings(val record: ByteArray) {
     val fmStep: Int get() = if (fmFieldsPresent) record[FM_STEP_AT].toInt() and 0xFF else -1
     val fmAgc: Int get() = if (fmFieldsPresent) record[FM_AGC_AT].toInt() and 0xFF else -1
     val fmMonitor: Boolean get() = fmFieldsPresent && record[FM_MONITOR_AT].toInt() != 0
-    /** The FM broadcast block starts at byte 93; a short record from an older radio has none. */
-    val fmFieldsPresent: Boolean get() = record.size > FM_SLEEP_AT
+    /** The three FM fields end at byte 95; a record that stops there still carries them. */
+    val fmFieldsPresent: Boolean get() = record.size > FM_MONITOR_AT
 
-    val fmSleep: Int get() = if (fmFieldsPresent) record[FM_SLEEP_AT].toInt() and 0xFF else -1
+    /** The sleep setting is far later in the record, so it has its own bound. */
+    val fmSleepPresent: Boolean get() = record.size > FM_SLEEP_AT
+
+    val fmSleep: Int get() = if (fmSleepPresent) record[FM_SLEEP_AT].toInt() and 0xFF else -1
 
     /** The transmit timeout choice, stored 1-20 in 30 s steps, or -1 when the record predates it. */
     val txTimeout: Int get() = if (txTimeoutPresent) record[TX_TIMEOUT_AT].toInt() and 0xFF else -1

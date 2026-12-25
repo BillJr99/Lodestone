@@ -42,12 +42,14 @@ class NetControlTest {
         store.startNet("Practice", 146.52, "FM")
         store.checkIn(" n0abcd ", "First note", null, null)
         store.answerRollCall("N0ABCD", true)
+        // Sweep item 7: a second check-in updates the note and traffic but keeps the time of the first.
+        val checkedIn = store.active().entries.single().checkedInAtMs
         now += 1_000
         store.checkIn("N0ABCD", "New note", 0.0, 0.0, Traffic.Priority)
-        assertEquals(NetEntry("N0ABCD", "New note", now, traffic = Traffic.Priority,
+        assertEquals(NetEntry("N0ABCD", "New note", checkedIn, traffic = Traffic.Priority,
             rollCall = RollCall.Answered, gridSquare = "JJ00aa"), store.active().entries.single())
         store.checkIn(" n0abcd ", "   ", null, null, Traffic.Traffic)
-        assertEquals(NetEntry("N0ABCD", "New note", now, traffic = Traffic.Traffic,
+        assertEquals(NetEntry("N0ABCD", "New note", checkedIn, traffic = Traffic.Traffic,
             rollCall = RollCall.Answered, gridSquare = "JJ00aa"), store.active().entries.single())
         now += 1_000
         store.checkOut("n0abcd")

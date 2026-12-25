@@ -193,6 +193,41 @@ class SnapshotViewModelTest {
         assertFalse(wrote(model))
     }
 
+    /**
+     * Sweep item 4: the save used to report success whatever happened, because the write was wrapped in a runCatching
+     * whose result nobody read. Here the session is not the demo one and a directory sits where the snapshot file goes,
+     * so every write of it fails and the card must say the snapshot was not saved.
+     */
+    @Test fun aFailedSnapshotWriteIsNotReportedAsSaved() {
+        val model = createModel()
+        model.actions.setDemo(true)
+        connect(model)
+        demoOf(sessionOf(model), false)
+        val target = file()
+        target.delete()
+        assertTrue("the snapshot path must be a directory", target.mkdirs())
+        model.actions.snapshotSave()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(30))
+        val u = model.ui.value.snapshot
+        assertFalse("the card says it saved", u.message.orEmpty().startsWith("Saved the settings"))
+        assertTrue("the failure is not reported: ${u.message}", u.error)
+        assertTrue(u.message.orEmpty().contains("could not be saved"))
+        target.delete()
+    }
+
+    /** The session the model uses now (the demo one in these tests). */
+    private fun sessionOf(model: AppViewModel): dev.lodestone.companion.session.RadioSession {
+        val field = AppViewModel::class.java.getDeclaredField("session").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        return (field.get(model) as kotlinx.coroutines.flow.MutableStateFlow<dev.lodestone.companion.session.RadioSession?>).value!!
+    }
+
+    private fun demoOf(session: dev.lodestone.companion.session.RadioSession, on: Boolean) {
+        val field = dev.lodestone.companion.session.RadioSession::class.java.getDeclaredField("demo").apply { isAccessible = true }
+        field.setBoolean(session, on)
+    }
+
+
     /** L4: the card shows the snapshot of the radio in use, also after a switch while something was running. */
     @Test fun aSwitchDuringASaveShowsTheOtherSnapshotAfterIt() {
         file().writeBytes(SettingsSnapshot.encode(SettingsSnapshot(ByteArray(439), ByteArray(130), ByteArray(14), emptyMap(), uid = "00112233445566778899aabb")))

@@ -98,8 +98,24 @@ class SatWireTest {
         assertEquals(i, SatWire.decodeInfo(b).getOrThrow())
         assertNull(SatWire.decodeInfo(SatWire.encodeInfo(SatWire.Info(null, 0, 0))).getOrThrow().decl)
         assertEquals(0xFF.toByte(), SatWire.encodeInfo(SatWire.Info(null, 0, 0))[0]); assertEquals(0x7F.toByte(), SatWire.encodeInfo(SatWire.Info(null, 0, 0))[1])
-        assertTrue(SatWire.decodeInfo(SatWire.encodeInfo(SatWire.Info(2000, 0, 0))).isFailure)
+        // Sweep item 9 clamps a declination outside the radio's range instead of writing one it would refuse.
+        assertEquals(1_800, SatWire.decodeInfo(SatWire.encodeInfo(SatWire.Info(2000, 0, 0))).getOrThrow().decl)
         assertTrue(SatWire.decodeInfo(ByteArray(15)).isFailure)
+    }
+
+    /**
+     * Sweep item 9: encodeInfo used to write a declination outside -180.0..180.0, which decodeInfo and the radio both
+     * refuse, so the info record never reached the radio. It is clamped now.
+     */
+    @Test fun encodeInfoClampsADeclinationOutsideTheRadiosRange() {
+        for (decl in listOf(-2_000, 2_000, 99_999)) {
+            val b = SatWire.encodeInfo(SatWire.Info(decl, 1, 2))
+            val back = SatWire.decodeInfo(b).getOrThrow()
+            assertTrue("a declination of $decl survived", kotlin.math.abs(back.decl!!) <= 1_800)
+        }
+        assertEquals(-1_800, SatWire.decodeInfo(SatWire.encodeInfo(SatWire.Info(-2_000, 0, 0))).getOrThrow().decl)
+        assertEquals(1_800, SatWire.decodeInfo(SatWire.encodeInfo(SatWire.Info(2_000, 0, 0))).getOrThrow().decl)
+        assertNull(SatWire.decodeInfo(SatWire.encodeInfo(SatWire.Info(null, 0, 0))).getOrThrow().decl)
     }
 
     /** Every satellite the catalogue builds from the fixtures encodes to a record the radio accepts. */

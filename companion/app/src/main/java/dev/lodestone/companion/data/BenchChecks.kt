@@ -443,6 +443,8 @@ fun safeBenchText(text: String, max: Int = 120): String {
         .replace(Regex("""\b[0-9a-fA-F]{12,}\b"""), "[id redacted]")
         .replace(Regex("""\b[\w.+-]+@[\w.-]+\b"""), "[host redacted]")
         .replace(Regex("""https?://\S+"""), "[url redacted]")
+        // Sweep item 1: a file URL keeps its scheme and directory, so redact the whole thing before the host rule.
+        .replace(Regex("""(?i)\bfile:///[^\s]*"""), "[path redacted]")
         // A bare host name or an IPv4 literal; not an e-mail (that is above) and not a version (last label digits).
         .replace(Regex("""\b(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}\b"""), "[host redacted]")
         .replace(Regex("""\b(?:\d{1,3}\.){3}\d{1,3}\b"""), "[host redacted]")

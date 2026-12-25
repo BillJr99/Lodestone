@@ -125,7 +125,9 @@ object SatWire {
 
     fun encodeInfo(i: Info): ByteArray {
         val b = ByteArray(INFO_LEN)
-        put16(b, 0, (i.decl ?: NO_DECL) and 0xFFFF)
+        // Sweep item 9: the radio (and decodeInfo) refuse a declination outside -180.0..180.0, so never write one.
+        val decl = i.decl?.coerceIn(-1_800, 1_800) ?: NO_DECL
+        put16(b, 0, decl and 0xFFFF)
         put32(b, 4, i.stamp); put32(b, 8, i.written)
         return b
     }

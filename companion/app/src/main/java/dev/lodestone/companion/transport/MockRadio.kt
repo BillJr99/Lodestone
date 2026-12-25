@@ -802,6 +802,8 @@ class MockRadio(
 
     private fun screenPageBytes(): ByteArray {
         val pages = screenPages ?: return byteArrayOf(0) + screenText().toByteArray(Charsets.US_ASCII)
+        // Sweep item 10: coerceIn(0, -1) on an empty list threw, so a radio with no pages failed the read.
+        if (pages.isEmpty()) return byteArrayOf(0) + screenText().toByteArray(Charsets.US_ASCII)
         val i = screenPage.coerceIn(0, pages.size - 1)
         return byteArrayOf(if (i < pages.size - 1) 1 else 0) + pages[i].toByteArray(Charsets.US_ASCII)
     }

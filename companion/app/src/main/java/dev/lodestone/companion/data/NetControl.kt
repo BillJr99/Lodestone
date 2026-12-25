@@ -181,7 +181,8 @@ private class RosterStore(
             val prior = net.entries.firstOrNull { it.callsign == key }
             val active = prior?.takeIf { it.checkedOutAtMs == null }
             val entry = NetEntry(
-                key, nameNote.trim().ifEmpty { active?.nameNote.orEmpty() }, clock(),
+                // Sweep item 7: a re-check keeps the time the station first checked in, so the net log does not move it.
+                key, nameNote.trim().ifEmpty { active?.nameNote.orEmpty() }, active?.checkedInAtMs ?: clock(),
                 traffic = traffic ?: active?.traffic ?: Traffic.NoTraffic,
                 rollCall = active?.rollCall ?: RollCall.Pending,
                 gridSquare = locator.ifEmpty { active?.gridSquare.orEmpty() },

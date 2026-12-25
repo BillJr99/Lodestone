@@ -2,11 +2,17 @@ package dev.lodestone.companion.update
 
 import dev.lodestone.companion.data.MemoryTokenStore
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.security.MessageDigest
 
 /** The updater with a fake network, a fake phone and a temporary folder: no network is ever used. */
@@ -18,7 +24,8 @@ class UpdaterTest {
 
     private class Call(val url: String, val token: String?)
 
-    private inner class FakeHttp(var latest: Result<String>, var sums: String, var apk: ByteArray = apkBytes) : UpdateHttp {
+    private inner class FakeHttp(var latest: Result<String>, var sums: String, var apk: ByteArray = apkBytes,
+                                 var download: (File, () -> Boolean) -> Unit = { f, _ -> f.writeBytes(apk) }) : UpdateHttp {
         val calls = ArrayList<Call>()
         override fun getText(url: String, userAgent: String, token: String?, accept: String, maxBytes: Long): String {
             calls += Call(url, token)
@@ -26,7 +33,8 @@ class UpdaterTest {
         }
         override fun download(url: String, userAgent: String, token: String?, dest: File, expectedSize: Long, progress: (Long) -> Unit, cancelled: () -> Boolean) {
             calls += Call(url, token)
-            dest.writeBytes(apk); progress(apk.size.toLong())
+            download(dest, cancelled)
+            progress(apk.size.toLong())
         }
     }
 
@@ -167,5 +175,37 @@ class UpdaterTest {
         val http = FakeHttp(Result.success(releaseJson()), sums(sha = "1".repeat(64))); val p = FakePlatform(archive = ArchiveFacts("dev.lodestone.companion", 2, setOf("aa")))
         val u = updater(http, p, dir = dir); u.check(manual = true); u.update()
         assertTrue(File(dir, "updates").listFiles().orEmpty().isEmpty())
+    }
+
+    /**
+     * Sweep item 3: `job` was one field, so a second download ran beside the first and both deleted and wrote the
+     * same file. A second [Updater.update] now cancels the first, so only one download body runs at a time.
+     */
+    @Test fun aSecondDownloadReplacesTheFirst() = runTest {
+        val dir = createTempDir("upd")
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val http = FakeHttp(Result.success(releaseJson()), sums(), download = { _, _ -> entered.countDown(); release.await() })
+        val p = FakePlatform(archive = ArchiveFacts("dev.lodestone.companion", 2, setOf("aa")))
+        // A real thread for the download body: it parks inside the body, the way a slow download does.
+        val io = Executors.newSingleThreadExecutor { r -> Thread(r, "sweep1c-download") }
+        try {
+            val u = Updater(repo, FakePrefs(), MemoryTokenStore("ghp_secret_token_value_123"), http, p, backgroundScope, dir, io.asCoroutineDispatcher())
+            u.check(manual = true)
+            u.update()
+            // The job's body parks inside the download on its own thread, so advanceUntilIdle would wait for it.
+            // Give the scheduler the turns it needs, then wait off it for the download to enter.
+            repeat(200) { runCurrent() }
+            val started = CompletableFuture.supplyAsync { entered.await(20, TimeUnit.SECONDS) }
+            assertTrue("the first download never started", started.get())
+            val first = Updater::class.java.getDeclaredField("job").apply { isAccessible = true }.get(u) as Job
+            assertTrue("the first download is running", first.isActive)
+            u.update()
+            assertFalse("the first download was not cancelled by the second", first.isActive)
+            assertEquals("nothing was installed from the cancelled download", 0, p.installed)
+        } finally {
+            release.countDown()
+            io.shutdown()
+        }
     }
 }
