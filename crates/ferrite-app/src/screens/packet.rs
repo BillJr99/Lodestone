@@ -382,7 +382,7 @@ mod tests {
         assert!(matches!(app.screen, Screen::Text(_)), "OK with no session asks for a peer, not {}", app.screen.name());
         keep_target(&mut app, &st, b"K1ABC-2");
         assert!(app.packet.is_some(), "a peer opens the session");
-        assert_eq!(app.screen_packet(), true);
+        assert!(app.screen_packet(), "the session is open");
         assert_eq!(app.aprs_holder(), Some(crate::aprs::Holder::Packet), "the session holds C");
         // The peer is remembered, so the next visit to the editor starts there.
         assert_eq!(&st.targets.borrow()[0][..7], b"K1ABC-2");
