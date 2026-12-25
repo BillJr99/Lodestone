@@ -3142,6 +3142,24 @@ fn zone_name(b: &mut Buf<16>, z: ZoneId) {
     b.push(&[b'0' + (n % 10) as u8]);
 }
 
+/// Splits the stored shortcut table into its ten rows, each zero-padded (an older or shorter record reads empty).
+fn rows_short(all: &[u8; ferrite_app::packet::SHORTCUT_LEN * 10]) -> [[u8; ferrite_app::packet::SHORTCUT_LEN]; 10] {
+    let mut out = [[0u8; ferrite_app::packet::SHORTCUT_LEN]; 10];
+    for (i, r) in out.iter_mut().enumerate() {
+        r.copy_from_slice(&all[i * ferrite_app::packet::SHORTCUT_LEN..(i + 1) * ferrite_app::packet::SHORTCUT_LEN]);
+    }
+    out
+}
+
+/// Splits the stored targets table into its five rows, each zero-padded.
+fn rows_targets(all: &[u8; ferrite_app::packet::TARGET_LEN * 5]) -> [[u8; ferrite_app::packet::TARGET_LEN]; 5] {
+    let mut out = [[0u8; ferrite_app::packet::TARGET_LEN]; 5];
+    for (i, r) in out.iter_mut().enumerate() {
+        r.copy_from_slice(&all[i * ferrite_app::packet::TARGET_LEN..(i + 1) * ferrite_app::packet::TARGET_LEN]);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3538,22 +3556,4 @@ mod tests {
         assert!(st.load_settings(&mut b));
         assert_eq!(b.callsign.0, *b"VA7TST\0\0\0\0");
     }
-}
-
-/// Splits the stored shortcut table into its ten rows, each zero-padded (an older or shorter record reads empty).
-fn rows_short(all: &[u8; ferrite_app::packet::SHORTCUT_LEN * 10]) -> [[u8; ferrite_app::packet::SHORTCUT_LEN]; 10] {
-    let mut out = [[0u8; ferrite_app::packet::SHORTCUT_LEN]; 10];
-    for (i, r) in out.iter_mut().enumerate() {
-        r.copy_from_slice(&all[i * ferrite_app::packet::SHORTCUT_LEN..(i + 1) * ferrite_app::packet::SHORTCUT_LEN]);
-    }
-    out
-}
-
-/// Splits the stored targets table into its five rows, each zero-padded.
-fn rows_targets(all: &[u8; ferrite_app::packet::TARGET_LEN * 5]) -> [[u8; ferrite_app::packet::TARGET_LEN]; 5] {
-    let mut out = [[0u8; ferrite_app::packet::TARGET_LEN]; 5];
-    for (i, r) in out.iter_mut().enumerate() {
-        r.copy_from_slice(&all[i * ferrite_app::packet::TARGET_LEN..(i + 1) * ferrite_app::packet::TARGET_LEN]);
-    }
-    out
 }
