@@ -636,7 +636,7 @@ knob +1    -> =
 knob -1    -> =
 
 ## 73 C3f Packet
-MENU       -> = | toast "Packet" "No target"
+MENU       -> Text entry
 BACK       -> Home | VoxScreen(true)
 UP         -> =
 DOWN       -> =

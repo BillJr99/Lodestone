@@ -15,7 +15,7 @@ use super::text::{self, TextFor};
 use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
-use crate::packet::{Engine, EngineState, SCROLL_BYTES};
+use crate::packet::{EngineState, SCROLL_BYTES};
 use crate::{App, Screen};
 use ferrite_core::keys::Key;
 use ferrite_core::msg::LiveAll;
@@ -236,7 +236,7 @@ pub(crate) fn keep_target(app: &mut App, store: &impl ChannelStore, t: &[u8]) {
         return;
     };
     #[cfg(not(target_os = "none"))]
-    let engine = std::boxed::Box::new(crate::packet::Engine::new(ours, theirs));
+    let engine = alloc::boxed::Box::new(crate::packet::Engine::new(ours, theirs));
     app.packet = Some(engine);
     app.packet_tick();
     app.back();
@@ -353,7 +353,7 @@ mod tests {
         let mut app = App::new(set(), alert());
         app.screen = Screen::Packet(Packet::default());
         assert!(!app.screen_packet(), "a closed terminal holds nothing");
-        app.packet = Some(std::boxed::Box::new(Engine::new(
+        app.packet = Some(std::boxed::Box::new(crate::packet::Engine::new(
             uaprs::ax25::Address::from_text(b"N0CALL-1").unwrap(),
             uaprs::ax25::Address::from_text(b"K1ABC-2").unwrap(),
         )));

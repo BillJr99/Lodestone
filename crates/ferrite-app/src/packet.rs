@@ -100,7 +100,7 @@ fn drain(
 /// replaced under the screen.
 #[cfg(target_os = "none")]
 pub fn singleton(ours: Address, theirs: Address) -> Option<&'static mut Engine> {
-    cortex_m::singleton!(Engine: Engine = Engine::new(ours, theirs))
+    cortex_m::singleton!(PACKET_ENGINE: Engine = Engine::new(ours, theirs))
 }
 
 impl Engine {
