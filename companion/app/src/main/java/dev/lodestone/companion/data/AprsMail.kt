@@ -2,6 +2,7 @@ package dev.lodestone.companion.data
 
 import dev.lodestone.companion.protocol.AprsMessage
 import dev.lodestone.companion.session.SendResult
+import kotlinx.coroutines.withTimeoutOrNull
 import java.security.SecureRandom
 
 /**
@@ -22,6 +23,8 @@ class AprsMail(
     private val password: String = "",
     /** Tries after the first while no ack comes. Defaults to the radio's own schedule. */
     private val retries: Int = RETRIES,
+    /** How long one try waits for its ack. The radio's own schedule's first wait, 30 s. */
+    private val ackTimeoutMs: Long = ACK_TIMEOUT_MS,
 ) {
     /** The destination of the compose in progress, as the user typed it. */
     var to: String = ""
@@ -68,18 +71,17 @@ class AprsMail(
      */
     suspend fun sendLine(line: String): Boolean {
         if (stopped()) return false
-        line.trim().let { t ->
-            if (t == "/EX" || t == "P" || t.startsWith("SP") || t.startsWith("SMS")) {
-                return stop("That line would end or restart the mail rather than be part of it: \"$line\".")
-            }
+        val body = line.trim()
+        if (body == "/EX" || body == "P" || body.startsWith("SP") || body.startsWith("SMS")) {
+            return stop("That line would end or restart the mail rather than be part of it: \"$body\".")
         }
-        for (chunk in wrap(line)) {
+        for (chunk in wrap(body)) {
             if (chunk == "/EX" || chunk == "P" || chunk.startsWith("SP") || chunk.startsWith("SMS")) {
                 return stop("A piece of that line would be read as \"$chunk\", which ends or restarts the mail; shorten the line.")
             }
         }
-        lines += line
-        for (chunk in wrap(line)) {
+        lines += body
+        for (chunk in wrap(body)) {
             if (!deliver(chunk)) return false
         }
         return true
@@ -145,22 +147,21 @@ class AprsMail(
      */
     suspend fun login(): Boolean {
         if (password.isEmpty()) return stop("no password entered")
+        gateway.number()                     // the prompt is a numbered message too
         when (gateway.send(gateway.callsign, LOGIN_PROMPT)) {
             is SendResult.Failed -> return stop("login could not start")
             is SendResult.Queued -> Unit
         }
         // The challenge is the reply that is exactly three digits; an ack that comes first is
-        // not it, and the wait has a limit.
-        var reply: String? = null
-        repeat(CHALLENGE_TRIES) {
-            val next = awaitReply() ?: return@repeat
-            val text = next.trim()
-            if (text.length == 3 && text.all { it.isDigit() }) {
-                reply = text
-                return@repeat
-            }
+        // not it. The scan stops at the challenge, so it never eats the ack of the RESP that
+        // follows, and it gives up after [CHALLENGE_TRIES] replies.
+        var challenge: String? = null
+        for (tryNo in 1..CHALLENGE_TRIES) {
+            if (stopped()) return stop("cancelled")
+            val text = awaitReply()?.trim() ?: continue
+            if (text.length == 3 && text.all { it.isDigit() }) { challenge = text; break }
         }
-        val digits = reply ?: return stop("login: no three-digit challenge")
+        val digits = challenge ?: return stop("login: no three-digit challenge")
         if (digits.any { it - '0' !in 1..password.length }) {
             return stop("login: the challenge asks for a character past the end of the password")
         }
@@ -180,7 +181,7 @@ class AprsMail(
      * exchange is cancelled.
      */
     private suspend fun deliver(text: String): Boolean {
-        val target = "line ${lines.size}"
+        val target = "line ${lines.size + 1}"
         val id = gateway.number()
         pendingText = text
         for (attempt in 1..retries + 1) {
@@ -198,7 +199,7 @@ class AprsMail(
             if (attempt > retries) break
         }
         pendingText = null
-        return stop("$target got no acknowledgement after ${retries + 1} attempts")
+        return stop("$target got no acknowledgement after ${retries + 1} ${if (retries == 0) "try" else "tries"}")
     }
 
     /** Sends one command and waits for its own ack. */
@@ -225,17 +226,15 @@ class AprsMail(
     }
 
     /**
-     * Waits up to [ACK_TIMEOUT_MS] for a reply that acknowledges [id]: "ackNN" or "rejNN" carrying
+     * Waits up to [ackTimeoutMs] for a reply that acknowledges [id]: "ackNN" or "rejNN" carrying
      * that number, which is the grammar `uaprs::parse` accepts. Anything else is kept for the
      * inbox and the wait continues; the whole wait gives up at the timeout.
      */
     private suspend fun waitForAck(id: String, what: String): AckOutcome {
-        var waited = 0L
-        while (waited < ACK_TIMEOUT_MS) {
+        while (true) {
             if (stopped()) return AckOutcome.GiveUp("cancelled")
-            val left = ACK_TIMEOUT_MS - waited
-            val reply = gateway.nextInbound(left) ?: break
-            waited += left
+            // The wait belongs to this coroutine's clock, so a cancelled caller ends it at once.
+            val reply = withTimeoutOrNull(ackTimeoutMs) { gateway.nextInbound(ackTimeoutMs) } ?: break
             val tag = reply.trim().uppercase()
             when {
                 tag == "ACK$id" || tag.startsWith("ACK$id}") -> return AckOutcome.Acked
@@ -246,7 +245,7 @@ class AprsMail(
         return AckOutcome.Retry
     }
 
-    private suspend fun awaitReply(): String? = gateway.nextInbound(ACK_TIMEOUT_MS)
+    private suspend fun awaitReply(): String? = withTimeoutOrNull(ackTimeoutMs) { gateway.nextInbound(ackTimeoutMs) }
 
     private fun stop(why: String): Boolean {
         if (failure == null) failure = why
