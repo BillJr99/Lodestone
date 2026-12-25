@@ -345,8 +345,8 @@ pub const ALL: [Dest; 73] = {
         Browse, Zones, RangePresets, SkipList, Waypoints, WaypointGo, GpsPosition, HfRecent, Quick,
         Advanced, Group(5), Sub(9, 1), Calibration, AdvSquelch, SsbConfirm, SsbPatch,
         LinkStatus, WriteProgress, PowerOff, EmptyBattery, Mailbox,
-        Group(1), Sub(4, 4), Value(Item::Power), FinishUpdate, Satellites, AutoReply, Sstv, AprsTraffic, Ariss, Packet,
-        CwPractice, TrackB, AprsCar, AprsSchedule, Heatmap,
+        Group(1), Sub(4, 4), Value(Item::Power), FinishUpdate, Satellites, AutoReply, Sstv, AprsTraffic, Ariss,
+        CwPractice, TrackB, AprsCar, AprsSchedule, Heatmap, Packet,
     ]
 };
 
