@@ -242,7 +242,7 @@ class AprsMailTest {
         val m = mail(g)
         g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "9 old batch"))
         g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "2 this batch"))
-        g.markListed(listOf(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "2 this batch")))
+        m.markListed(listOf(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "2 this batch")))
 
         assertEquals(listOf("2 this batch"), m.list().map { it.raw })
     }
