@@ -3296,7 +3296,7 @@ mod tests {
         s.spk_gain = 5;
         let mut v = V(Vec::new());
         s.save(&mut v);
-        let mut got = ferrite_app::settings::DEFAULT;
+        let mut got = ferrite_app::settings::Settings::DEFAULT;
         got.mic_v2 = false;
         got.spk_gain = 0;
         got.load(&mut SliceSource(&v.0));
