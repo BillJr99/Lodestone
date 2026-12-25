@@ -858,6 +858,7 @@ class RadioSessionTest {
         val t = RecordingTransport(MockTransport(radio))
         val s = session(t)
         s.connect(dev)
+        val before = t.channelAsks.size // connect() already walked the store once
 
         s.refreshChannels()
 
@@ -865,12 +866,11 @@ class RadioSessionTest {
             "channel 3,999 is listed: ${s.channels.value.map { it.number }}",
             s.channels.value.any { it.number == 3_999 },
         )
-        // The radio answers where it stopped, past any gap, so an empty page is no end: the walk asks
+        // The radio answers where it stopped, past any gap, so an empty page is no end: one walk asks
         // 4,000 / 64 = 62.5 -> 63 pages, never more.
-        org.junit.Assert.assertTrue(
-            "the walk ended in at most 63 asks: ${t.channelAsks.size}",
-            t.channelAsks.size <= 63,
-        )
+        val asks = t.channelAsks.size - before
+        org.junit.Assert.assertTrue("the walk ended in at most 63 asks: $asks", asks <= 63)
+        org.junit.Assert.assertTrue("the walk actually asked: $asks", asks > 0)
     }
 
     /** The walk reads past the old 1,000 bound (the mock holds a channel there). */
