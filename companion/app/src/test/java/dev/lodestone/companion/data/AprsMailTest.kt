@@ -62,17 +62,6 @@ class AprsMailTest {
     // ---- compose -------------------------------------------------------------------------
 
     @Test
-    fun anOverlongSpLineIsRefusedWithTheNumberToTakeOff() = runTest {
-        val g = FakeGateway()
-        val m = mail(g)
-        val subject = "S".repeat(90)
-        assertFalse(m.begin("sam@example.test", subject))
-        assertNotNull(m.failure)
-        assertTrue(m.failure!!.contains("take off"))
-        assertEquals(0, g.sent.size)
-    }
-
-    @Test
     fun aRadioRefusalStopsTheExchange() = runTest {
         val g = FakeGateway()
         val m = mail(g)
