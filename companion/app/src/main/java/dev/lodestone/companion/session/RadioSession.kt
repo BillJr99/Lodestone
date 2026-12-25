@@ -1471,7 +1471,7 @@ class RadioSession(
                 off = end
             }
             val back = readSettingRecord(expectedSession, what)
-            if (!SettingsKeep.matches(what, record, back, region)) "The radio's read-back does not match what was sent; nothing else was changed." else null
+            if (!SettingsKeep.matches(what, record, back, region)) "The radio's settings read back differ from what was written. Check them on the radio." else null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) { describe(e) }
