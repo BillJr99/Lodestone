@@ -33,6 +33,10 @@ data class EibiUi(
     val overHttp: Boolean = false,
     /** Seconds since the epoch, bumped by the view model so the UTC readout and the listings stay current. */
     val clockTick: Long = System.currentTimeMillis() / 1000,
+    /** The season file on the phone, as a name for the screen ("Winter 2026/2027"). */
+    val seasonName: String? = null,
+    /** When the season file was downloaded, in seconds since the epoch. */
+    val downloadedAt: Long? = null,
 )
 
 /**
@@ -63,6 +67,8 @@ fun EibiScreen(ui: EibiUi, a: AppActions) {
         if (file.stations.isNotEmpty()) {
             KeyValue("Listings on the phone", "${file.stations.size}")
             if (file.skipped > 0) KeyValue("Lines skipped", "${file.skipped}")
+            ui.seasonName?.let { KeyValue("Season", it) }
+            ui.downloadedAt?.let { KeyValue("Downloaded", java.time.Instant.ofEpochSecond(it).atZone(java.time.ZoneOffset.UTC).toLocalDateTime().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")) + " UTC") }
         } else {
             Text("No season file on the phone.", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp).testTag("eibi-empty"))
             Text(
@@ -146,6 +152,17 @@ fun EibiScreen(ui: EibiUi, a: AppActions) {
             if (next.isNotEmpty()) {
                 item { SectionTitle("Next, within ${Eibi.NEXT_MINUTES} min") }
                 items(next) { hit -> StationRow(hit.station, null, startsInMin(date, hit.startsAtSec)) }
+            }
+            if (file.uncertain.isNotEmpty()) {
+                item { SectionTitle("Irregular (${file.uncertain.size})") }
+                items(file.uncertain) { s ->
+                    Text(
+                        "${s.station}: ${s.dayToken}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 2.dp),
+                    )
+                }
             }
         }
     }

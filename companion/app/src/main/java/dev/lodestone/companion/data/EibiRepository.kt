@@ -25,8 +25,9 @@ class SeasonHttp : EibiHttp {
         if (https) {
             try {
                 return open(url, userAgent, maxBytes) to false
-            } catch (_: IOException) {
-                // Fall back to HTTP below, and say so.
+            } catch (e: javax.net.ssl.SSLException) {
+                // Only the certificate failure is the reason to drop to plain HTTP (M2): a
+                // timeout, no network or a 404 is reported as the failure it is.
             }
         }
         val plain = if (https) "http://" + url.removePrefix("https://") else url
@@ -105,8 +106,8 @@ class EibiRepository(
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
     companion object {
-        /** The season CSV, whose name carries the season: sked-B26.csv is the Winter 2026/2027 season. */
-        const val SEASON_URL = "https://www.eibispace.de/dx/sked-B26.csv"
+        /** The season CSV's directory; the file name follows the date ([Eibi.seasonFile]). */
+        const val SEASON_DIR = "https://www.eibispace.de/dx/"
         const val MAX_BYTES = 4L * 1024 * 1024
         const val F_SEASON = "eibi-season.csv"
         const val F_META = "eibi-meta.json"
@@ -124,25 +125,32 @@ class EibiRepository(
     @Volatile var overHttp: Boolean = false
         private set
 
+    /** The season file that is on the phone, so the screen can name it. */
+    @Volatile var seasonFile: String? = null
+        private set
+
     /** Reads what the phone kept, so the screen works offline. */
     fun load(): EibiState = synchronized(lock) {
         val text = cache.read(F_SEASON)?.takeIf { it.isNotEmpty() }
         val parsed = text?.let { Eibi.parse(it) } ?: EibiResult()
-        overHttp = cache.read(F_META)?.contains("\"http\":true") == true
-        state = EibiState(parsed = parsed, loaded = text != null, overHttp = overHttp, error = null)
+        val meta = cache.read(F_META)
+        overHttp = meta?.contains("\"http\":true") == true
+        seasonFile = meta?.let { Regex("\"file\":\"([^\"]+)\"").find(it)?.groupValues?.get(1) }
+        state = EibiState(parsed = parsed, loaded = text != null, overHttp = overHttp, seasonFile = seasonFile, error = null)
         state
     }
 
     /** Downloads the season file. A short summary for the screen; a bad file leaves the last good one in place. */
     fun download(): String = synchronized(lock) {
         return try {
-            val (text, plain) = http.getText(SEASON_URL, userAgent, MAX_BYTES)
+            val file = Eibi.seasonFile(clock())
+            val (text, plain) = http.getText(SEASON_DIR + file, userAgent, MAX_BYTES)
             val parsed = Eibi.parse(text)
             if (parsed.stations.isEmpty()) throw IOException("The season file holds no listing that could be read.")
             overHttp = plain
             cache.write(F_SEASON, text)
-            cache.write(F_META, "{\"http\":$plain}")
-            state = EibiState(parsed = parsed, loaded = true, overHttp = plain, error = null, downloadedAt = clock())
+            cache.write(F_META, "{\"http\":$plain,\"file\":\"$file\"}")
+            state = EibiState(parsed = parsed, loaded = true, overHttp = plain, seasonFile = file, error = null, downloadedAt = clock())
             "${parsed.stations.size} listings downloaded."
         } catch (e: Exception) {
             state = state.copy(error = "Download failed: ${e.message ?: e.javaClass.simpleName}")
@@ -182,6 +190,8 @@ data class EibiState(
     val loaded: Boolean = false,
     /** True when the file came over plain HTTP, which the screen must say. */
     val overHttp: Boolean = false,
+    /** The season file on the phone (`sked-B26.csv`), so the screen can name it. */
+    val seasonFile: String? = null,
     val error: String? = null,
     val message: String? = null,
     val downloadedAt: Long? = null,

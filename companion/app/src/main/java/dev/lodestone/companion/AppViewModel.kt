@@ -408,7 +408,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             repeaterList.value = store.all()
-            eibiUi.value = eibiUi.value.copy(parsed = eibiRepo.load().parsed)
+            val loaded = eibiRepo.load()
+            eibiUi.value = eibiUi.value.copy(parsed = loaded.parsed, seasonName = eibiRepo.seasonFile?.let { Eibi.seasonName(it) }, downloadedAt = loaded.downloadedAt)
         }
         contactJob { }
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { basemap.value = runCatching { readBasemap() }.getOrNull() }
@@ -466,7 +467,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun importEibi(text: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val msg = eibiRepo.import(text)
-            eibiUi.update { it.copy(message = msg, error = msg.startsWith("Import failed:"), parsed = eibiRepo.state.parsed, overHttp = false) }
+            eibiUi.update { it.copy(message = msg, error = msg.startsWith("Import failed:"), parsed = eibiRepo.state.parsed, overHttp = false, seasonName = null, downloadedAt = null) }
         }
     }
 
@@ -987,7 +988,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             eibiUi.update { it.copy(busy = true, message = null, error = false) }
             viewModelScope.launch(Dispatchers.IO) {
                 val msg = eibiRepo.download()
-                eibiUi.update { it.copy(busy = false, message = msg, error = msg.startsWith("Download failed:"), parsed = eibiRepo.state.parsed, overHttp = eibiRepo.overHttp) }
+                eibiUi.update {
+                    it.copy(busy = false, message = msg, error = msg.startsWith("Download failed:"), parsed = eibiRepo.state.parsed,
+                        overHttp = eibiRepo.overHttp, seasonName = eibiRepo.seasonFile?.let { f -> Eibi.seasonName(f) }, downloadedAt = eibiRepo.state.downloadedAt)
+                }
             }
         }
         override fun eibiPickFile() { eibiPicker?.invoke() }

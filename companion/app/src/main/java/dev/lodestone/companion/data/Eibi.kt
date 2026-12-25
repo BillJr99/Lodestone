@@ -24,6 +24,8 @@ data class EibiStation(
     val language: String,
     val target: String,
     val site: String,
+    /** The day column as it stood in the file, so a token the reader cannot use can be shown. */
+    val dayToken: String,
     val persistence: Int,
     /** Persistence 6 only: the first date it is valid, as month and day (0401 is 4 January). */
     val startDate: Int?,
@@ -105,31 +107,45 @@ sealed interface EibiDays {
         }
 
         /**
-         * A list of weekdays separated by commas or a hyphen. A hyphen is a range, so `Sa-Mo` is Saturday, Sunday
-         * and Monday; `Su-Sa` is the whole week. Digits 1 to 7 are the same days, as in `1235`.
+         * A list of weekdays: commas separate, then a hyphen inside one part is a range, so
+         * `Mo-Fr,Su` is Monday to Friday and Sunday and `Sa-Mo,We` is Saturday through Monday
+         * and Wednesday. A range wraps, so `Sa-Mo` is 6, 7, 1. Digits 1 to 7 are the same
+         * days, as in `1235`.
          */
         private fun fixed(t: String): List<Int>? {
-            val parts = t.split(',', '-').filter { it.isNotEmpty() }
+            // Commas separate; a hyphen inside one part is a range.
+            val parts = t.split(',').filter { it.isNotBlank() }
             if (parts.isEmpty()) return null
             val out = LinkedHashSet<Int>()
             for (part in parts) {
-                val p = part.lowercase()
-                when {
-                    p.length == 2 && NAMES[p] != null -> out.add(NAMES[p]!!)
-                    // A run of digits such as 1235 is those weekdays, not one number.
-                    p.length > 1 && p.all { it in '1'..'7' } -> p.forEach { out.add(it - '0') }
-                    p.length == 1 && p[0] in '1'..'7' -> out.add(p[0] - '0')
-                    else -> return null
+                if (part.contains('-')) {
+                    val ends = part.split('-').filter { it.isNotBlank() }
+                    if (ends.size != 2) return null
+                    val a = weekday(ends[0]) ?: return null
+                    val b = weekday(ends[1]) ?: return null
+                    if (b < a) out.addAll((a..7).toList() + (1..b).toList()) else out.addAll((a..b).toList())
+                } else {
+                    val p = part.trim().lowercase()
+                    when {
+                        p.length == 2 && NAMES[p] != null -> out.add(NAMES[p]!!)
+                        // A run of digits such as 1235 is those weekdays, not one number.
+                        p.length > 1 && p.all { it in '1'..'7' } -> p.forEach { out.add(it - '0') }
+                        p.length == 1 && p[0] in '1'..'7' -> out.add(p[0] - '0')
+                        else -> return null
+                    }
                 }
-            }
-            // A hyphenated range wraps: Sa-Mo is 6, 7, 1; Su-Sa is the whole week.
-            if (parts.size == 2 && t.contains('-')) {
-                val a = out.first(); val b = out.last()
-                if (b < a) return (a..7).toList() + (1..b).toList()
-                return (a..b).toList()
             }
             return out.toList()
         }
+
+        /** One weekday from a two-letter name or a digit, or null. */
+        private fun weekday(t: String): Int? {
+            val p = t.trim().lowercase()
+            if (p.length == 2 && NAMES[p] != null) return NAMES[p]
+            if (p.length == 1 && p[0] in '1'..'7') return p[0] - '0'
+            return null
+        }
+
 
         fun daysInMonth(year: Int, month: Int): Int = when (month) {
             1, 3, 5, 7, 8, 10, 12 -> 31; 4, 6, 9, 11 -> 30; 2 -> if (isLeap(year)) 29 else 28; else -> 30
@@ -153,6 +169,11 @@ data class EibiResult(
     val stations: List<EibiStation> = emptyList(),
     val skipped: Int = 0,
     val warnings: List<String> = emptyList(),
+    /**
+     * Listings whose day column the reader could not use (`irr`, `alt`, `tent`). They match
+     * nothing, so they are never "on", but the screen shows them rather than dropping them.
+     */
+    val uncertain: List<EibiStation> = emptyList(),
 )
 
 /** One listing and its place in a sorted result. */
@@ -222,11 +243,10 @@ object Eibi {
      */
     fun parse(text: String): EibiResult {
         val out = ArrayList<EibiStation>()
+        val uncertain = ArrayList<EibiStation>()
         val warnings = ArrayList<String>()
         var skipped = 0
-        var line = 0
         for (raw in text.split('\n')) {
-            line++
             val s = raw.trimEnd('\r')
             if (s.isBlank()) continue
             val f = s.split(';')
@@ -239,17 +259,20 @@ object Eibi {
             if (range == null) { skipped++; continue }
             val persistence = f[8].trim().toIntOrNull()
             if (persistence == null || persistence == PERSISTENCE_INACTIVE) { skipped++; continue }
-            out.add(
-                EibiStation(
-                    khz = khz, startMin = range.first, endMin = range.second, days = EibiDays.parse(f[2]),
-                    itu = f[3].trim(), station = f[4].trim(), language = f[5].trim(), target = f[6].trim(),
-                    site = f[7].trim(), persistence = persistence,
-                    startDate = monthDay(f[9].trim()), endDate = monthDay(f[10].trim()),
-                ),
+            val days = EibiDays.parse(f[2])
+            val station = EibiStation(
+                khz = khz, startMin = range.first, endMin = range.second, days = days,
+                itu = f[3].trim(), station = f[4].trim(), language = f[5].trim(), target = f[6].trim(),
+                site = f[7].trim(), dayToken = f[2].trim(), persistence = persistence,
+                startDate = monthDay(f[9].trim()), endDate = monthDay(f[10].trim()),
             )
+            // A token the reader cannot use (irr, alt, tent) matches nothing, but it is not a
+            // bad line: keep it so the screen can say what the file said.
+            if (days is EibiDays.Weekdays && days.days.isEmpty() && f[2].isNotBlank()) uncertain.add(station)
+            out.add(station)
         }
         if (out.isEmpty() && skipped > 0) warnings.add("No listing in this file could be read ($skipped lines skipped).")
-        return EibiResult(out, skipped, warnings)
+        return EibiResult(out, skipped, warnings, uncertain)
     }
     /** `1000-1100` as minutes from midnight, or null when it is not a time range. */
     private fun timeRange(token: String): Pair<Int, Int>? {
@@ -299,26 +322,50 @@ object Eibi {
     /** True when the listing is on at the given calendar date. */
     fun onDate(s: EibiStation, year: Int, month: Int, day: Int): Boolean {
         if (!s.days.onDate(year, month, day)) return false
-        if (!inSeason(s, month)) return false
+        if (!inSeason(s, year, month, day)) return false
         val limits = s.dateLimits
         if (limits != null && s.persistence == PERSISTENCE_PART) {
-            val md = month * 100 + day
             // The season's dates run day then month (0401 is 4 January), so a range may cross the year.
-            if (limits.first <= limits.second) {
-                if (md < limits.first || md > limits.second) return false
-            } else if (md > limits.second && md < limits.first) return false
+            if (!inDateRange(month, day, limits)) return false
         }
         return true
     }
 
+    /** True for the date `month`/`day` between `limits` (month and day each), across the year. */
+    private fun inDateRange(month: Int, day: Int, limits: Pair<Int, Int>): Boolean {
+        val md = month * 100 + day
+        return if (limits.first <= limits.second) md >= limits.first && md <= limits.second
+        else md > limits.second && md < limits.first
+    }
+
     /**
      * Persistence 4 is a winter-only listing and 5 a summer-only one, by the file's own convention (B is the winter
-     * season, A the summer). 90 added to either keeps the same season.
+     * season, A the summer). The seasons change on the last Sunday of March and the last Sunday of October, not on
+     * the 1st. 90 added to either keeps the same season.
      */
-    private fun inSeason(s: EibiStation, month: Int): Boolean = when (s.persistence) {
-        PERSISTENCE_WINTER, PERSISTENCE_WINTER + PERSISTENCE_UTILITY -> month in WINTER_MONTHS
-        PERSISTENCE_SUMMER, PERSISTENCE_SUMMER + PERSISTENCE_UTILITY -> month in SUMMER_MONTHS
+    private fun inSeason(s: EibiStation, year: Int, month: Int, day: Int): Boolean = when (s.persistence) {
+        PERSISTENCE_WINTER, PERSISTENCE_WINTER + PERSISTENCE_UTILITY -> inWinter(year, month, day)
+        PERSISTENCE_SUMMER, PERSISTENCE_SUMMER + PERSISTENCE_UTILITY -> !inWinter(year, month, day)
         else -> true
+    }
+
+    /** True between the last Sunday of October and the last Sunday of March, the file's winter (B) half. */
+    private fun inWinter(year: Int, month: Int, day: Int): Boolean {
+        val march = lastSunday(year, 3)
+        val october = lastSunday(year, 10)
+        // Late October to the end of the year, then the start of the year to late March.
+        val md = month * 100 + day
+        val afterOctober = month > 10 || month == 10 && day >= october
+        val beforeMarch = month < 3 || month == 3 && day < march
+        return afterOctober || beforeMarch
+    }
+
+    /** The last Sunday of `month` in `year`, as a day of the month. */
+    private fun lastSunday(year: Int, month: Int): Int {
+        val last = EibiDays.daysInMonth(year, month)
+        // Day of week of the last day, then walk back to Sunday (7).
+        val dow = EibiDays.dayOfWeek(year, month, last)
+        return last - (dow % 7)
     }
 
     /**
@@ -336,42 +383,60 @@ object Eibi {
 
     /** Every listing on the air at [at] within [NEAR_KHZ] of [khz], any distance from it. */
     private fun onNow(r: EibiResult, khz: Khz, at: LocalDateTime): List<EibiStation> {
-        val sec = seconds(at)
-        return r.stations.filter { s -> kotlin.math.abs(khz.distanceFrom(s.khz)) <= NEAR_KHZ && onNow(s, at.toLocalDate(), sec) }
+        val date = at.toLocalDate()
+        return r.stations.filter { s ->
+            kotlin.math.abs(khz.distanceFrom(s.khz)) <= NEAR_KHZ && onNow(s, date, seconds(at))
+        }
     }
 
     /**
      * The listings near the tuned frequency whose start falls within [NEXT_MINUTES] of [at], soonest first. The
      * window is the same [NEAR_KHZ] as [nearby], so "next on this frequency" means next on this part of the band.
+     * The next day is looked at too, so a start just past midnight is not missed.
      */
     fun next(r: EibiResult, khz: Khz, at: LocalDateTime): List<EibiHit> {
-        val sec = seconds(at)
         val hits = ArrayList<EibiHit>()
+        val now = at.toLocalDate()
         for (s in r.stations) {
             val distance = khz.distanceFrom(s.khz)
             if (kotlin.math.abs(distance) > NEAR_KHZ) continue
             val start = s.startMin * 60L
-            if (start > sec && start - sec <= NEXT_MINUTES * 60L && onNow(s, at.toLocalDate(), start)) {
-                hits.add(EibiHit(s, distance, start))
+            val today = onNow(s, now, start)
+            val tomorrow = onNow(s, now.plusDays(1), start)
+            // Seconds from now to the start, on the day it is on.
+            val wait = when {
+                today && start > seconds(at) -> start - seconds(at)
+                tomorrow -> start + 86_400L - seconds(at)
+                else -> Long.MAX_VALUE
             }
+            if (wait <= NEXT_MINUTES * 60L) hits.add(EibiHit(s, distance, start + if (tomorrow && !today) 86_400L else 0))
         }
         return hits.sortedWith(compareBy({ it.startsAtSec }, { it.station.station }))
     }
 
     /**
-     * True when the listing is on at [sec] seconds after midnight UTC of [date]. The listing's day and date
-     * restrictions are checked first; then its time range, where a range that ends at or before it starts runs past
-     * midnight and so covers the listed day's late hours and the next day's early ones.
+     * True when the listing is on at [sec] seconds after midnight UTC of [date]. A range that ends at or before it
+     * starts runs past midnight, and then the early hours belong to the day before: the day and date limits are
+     * checked on the listed day, which is the day before the clock's own day for those hours.
      */
     private fun onNow(s: EibiStation, date: java.time.LocalDate, sec: Long): Boolean {
-        if (!onDate(s, date.year, date.monthValue, date.dayOfMonth)) return false
         val start = s.startMin * 60L
         val end = s.endMin * 60L
-        if (end > start) return sec >= start && sec < end
-        if (end == start) return sec >= start
-        // Past midnight: the late hours of the listed day, or the early hours of the next.
-        return sec >= start || sec < end
+        if (end > start) {
+            // Same day: the listed day is the clock's day.
+            return onDate(s, date.year, date.monthValue, date.dayOfMonth) && sec >= start && sec < end
+        }
+        if (end == start) {
+            // A whole day: the listed day is the clock's day, and the next day's hours too.
+            return (onDate(s, date.year, date.monthValue, date.dayOfMonth) && sec >= start) ||
+                (sec < 86_400L && onDate(s, date.minusDays(1).year, date.minusDays(1).monthValue, date.minusDays(1).dayOfMonth))
+        }
+        // Past midnight: the listed day's late hours, or the previous listing day's early hours.
+        if (sec >= start) return onDate(s, date.year, date.monthValue, date.dayOfMonth)
+        val before = date.minusDays(1)
+        return sec < end && onDate(s, before.year, before.monthValue, before.dayOfMonth)
     }
+
 
     private fun seconds(at: LocalDateTime): Long = at.hour * 3_600L + at.minute * 60L + at.second
 
@@ -399,6 +464,34 @@ object Eibi {
     }
     /** The UTC instant of a wall-clock reading, for tests and for the screen's clock. */
     fun toEpochSec(text: String): Long = LocalDateTime.parse(text, TIME).toEpochSecond(java.time.ZoneOffset.UTC)
+
+    /**
+     * The season file for a UTC instant: `sked-B<yy>.csv` is the winter (B) season, which runs from the last
+     * Sunday of October to the last Sunday of March, and `sked-A<yy>.csv` the summer (A) one. January to March is
+     * the winter file of the year before, so it does not run stale on the last Sunday of March.
+     */
+    fun seasonFile(epochSec: Long): String {
+        val d = java.time.Instant.ofEpochSecond(epochSec).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+        val year = d.year
+        val lastMarch = lastSunday(year, 3)
+        val lastOctober = lastSunday(year, 10)
+        val md = d.monthValue * 100 + d.dayOfMonth
+        return when {
+            // Winter of the year before: 1 January to the last Sunday of March.
+            d.monthValue < 3 || d.monthValue == 3 && d.dayOfMonth < lastMarch -> "sked-B" + (year - 1).toString().takeLast(2) + ".csv"
+            d.monthValue == 3 && d.dayOfMonth >= lastMarch -> "sked-A" + year.toString().takeLast(2) + ".csv"
+            md < 1000 + lastOctober -> "sked-A" + year.toString().takeLast(2) + ".csv"
+            else -> "sked-B" + year.toString().takeLast(2) + ".csv"
+        }
+    }
+
+    /** The season a file name belongs to, for the screen ("Winter 2026/2027"). */
+    fun seasonName(file: String): String {
+        val m = Regex("^sked-([AB])(\d{2})\.csv$").find(file) ?: return file
+        val (half, yy) = m.destructured
+        val year = 2000 + yy.toInt()
+        return if (half == "B") "Winter $year/${(year + 1).toString().takeLast(2)}" else "Summer $year"
+    }
     /** Days from 1970-01-01, from a civil date (Howard Hinnant's algorithm, as the radio's GPS code). */
     private fun civilToEpochDay(y: Int, m: Int, d: Int): Long {
         val yy = if (m <= 2) y - 1 else y
