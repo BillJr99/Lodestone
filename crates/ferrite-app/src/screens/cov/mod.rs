@@ -166,11 +166,11 @@ impl T {
 
     /// Draws, as the UI task does after every input (renders must never panic).
     pub fn draw(&mut self) {
-        ferrite_ui::clipcheck::context(self.name());
+        ferrite_ui::clipcheck::context(crate::text::load(self.name()).as_str());
         self.app.render(&mut self.fb, &self.live, &self.dev, &self.s);
     }
 
-    pub fn name(&self) -> &'static str {
+    pub fn name(&self) -> crate::text::Txt {
         self.app.screen().name()
     }
 

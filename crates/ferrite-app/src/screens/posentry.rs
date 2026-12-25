@@ -186,7 +186,7 @@ fn keep(app: &mut App, s: PosEntry) -> bool {
     let f = fmt(app);
     let t = template(f, s.row);
     if s.n < digits(t) {
-        app.show_toast(ROWS[s.row as usize].as_bytes(), b"type every digit", false);
+        app.show_toast(ROWS[s.row as usize].as_bytes(), crate::text::load(txt!("type every digit")).as_bytes(), false);
         return false;
     }
     let max = if s.row == 0 { 90 } else { 180 };
@@ -199,19 +199,19 @@ fn keep(app: &mut App, s: PosEntry) -> bool {
             true
         }
         None => {
-            app.show_toast(ROWS[s.row as usize].as_bytes(), b"out of range", false);
+            app.show_toast(ROWS[s.row as usize].as_bytes(), crate::text::load(txt!("out of range")).as_bytes(), false);
             false
         }
     }
 }
 
 impl View for PosEntry {
-    fn name(self) -> &'static str {
-        "Position entry"
+    fn name(self) -> crate::text::Txt {
+        txt!("Position entry")
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
-        b.set(b"Position");
+        b.set(crate::text::load(txt!("Position")).as_bytes());
     }
 
     fn timeout(self) -> Option<u32> {
@@ -228,9 +228,9 @@ impl View for PosEntry {
                     Some(f) => {
                         let set = &mut app.set;
                         (set.fixed, set.fixed_alt, set.fixed_on) = (f.pos, f.alt_m.clamp(i16::MIN as i32, i16::MAX as i32) as i16, true);
-                        app.show_toast(b"Fixed position", &grid(f.pos), false);
+                        app.show_toast(crate::text::load(txt!("Fixed position")).as_bytes(), &grid(f.pos), false);
                     }
-                    None => app.toast_t(b"No GPS fix", txt!("wait for a lock")),
+                    None => app.toast_r(txtr!("No GPS fix"), txt!("wait for a lock")),
                 },
                 (Key::Up | Key::Down, Short | Repeat) => {
                     s.row = if e.key == Key::Up { 3 } else { 0 };
@@ -251,7 +251,7 @@ impl View for PosEntry {
                 }
                 (Key::Hash, Short) => {
                     app.set.fixed_on = false;
-                    app.toast_t(b"Fixed position", txt!("none"));
+                    app.toast_r(txtr!("Fixed position"), txt!("none"));
                 }
                 (Key::Exit, Short) => app.back(),
                 _ => {}
@@ -282,7 +282,7 @@ impl View for PosEntry {
                 if keep(app, s) {
                     app.back();
                     if app.set.fixed_on {
-                        app.show_toast(b"Fixed position", &grid(app.set.fixed), false);
+                        app.show_toast(crate::text::load(txt!("Fixed position")).as_bytes(), &grid(app.set.fixed), false);
                     }
                 }
                 return;
@@ -290,7 +290,7 @@ impl View for PosEntry {
             (Key::Hash, Short) => {
                 app.set.fixed_on = false;
                 s.n = 0;
-                app.toast_t(b"Fixed position", txt!("none"));
+                app.toast_r(txtr!("Fixed position"), txt!("none"));
             }
             (Key::Exit, Short) if s.n > 0 => s.n -= 1,
             (Key::Exit, Short) => return app.back(),
@@ -301,7 +301,7 @@ impl View for PosEntry {
 
     fn render(self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
         app.page(lcd, 0u8);
-        app.list_head(lcd, b"Fixed position", COORD_FORMATS.at(app.set.coord_fmt as usize % COORD_FORMATS.len()).as_bytes());
+        app.list_head(lcd, crate::text::load(txt!("Fixed position")).as_bytes(), COORD_FORMATS.at(app.set.coord_fmt as usize % COORD_FORMATS.len()).as_bytes());
         for (i, label) in ROWS.iter().enumerate() {
             let mut v = Buf::<24>::new();
             row_text(app, self, i as u8, &mut v);
@@ -319,7 +319,7 @@ impl View for PosEntry {
             Some(x) => {
                 let _ = uwrite!(f, "{} fix", if x.three_d { "3D" } else { "2D" });
             }
-            None => f.set(b"No fix"),
+            None => f.set(crate::text::load(txt!("No fix")).as_bytes()),
         }
         app.row1(lcd, 4, b"From GPS", f.as_bytes(), false, self.row == 4, false);
         let note = if self.row == 4 {

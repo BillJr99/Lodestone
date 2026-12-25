@@ -67,7 +67,7 @@ impl T {
         self.app.render(&mut self.fb, &LiveAll::default(), &dev, &self.s);
     }
 
-    fn name(&self) -> &'static str {
+    fn name(&self) -> crate::text::Txt {
         self.app.screen().name()
     }
 
@@ -124,7 +124,7 @@ fn menu_paths_reach_the_lists() {
         t.tap(Key::Digit(path[1]));
         assert_eq!(t.name(), name, "MENU 0 {path:?}");
         t.tap(Key::Exit);
-        assert!(t.name().starts_with("Settings") || t.name() == "Settings group", "{path:?}: BACK returns to the group, not {}", t.name());
+        assert!(crate::text::load(t.name()).as_str().starts_with("Settings") || t.name() == "Settings group", "{path:?}: BACK returns to the group, not {}", t.name());
     }
     // MENU 0 2 5 1: the broadcast's step (BCR-3; decision 352: 0 2 5 is its settings group, no screen)
     let mut t = T::new();
@@ -303,7 +303,7 @@ fn compose_needs_a_callsign() {
     t.s.call.set(None);
     t.app.set.predictive = false; // multi-tap (TEXT-10: hold * switches)
     t.open(Dest::AprsMessages);
-    t.tap(Key::Menu); // the newest: from VE3KPW-9
+    t.tap(Key::Menu); // the newest: from N0CALL-11
     assert_eq!(t.name(), "APRS message");
     t.tap(Key::Menu); // reply
     assert_eq!(t.name(), "Compose message");
@@ -324,7 +324,7 @@ fn compose_needs_a_callsign() {
     t.tap(Key::Menu);
     assert_eq!(t.s.messages(), n + 1);
     let m = t.s.message(0).unwrap();
-    assert_eq!((m.peer.as_bytes(), m.text.as_bytes(), m.state), (&b"VE3KPW-9"[..], &b"i"[..], MsgState::Pending));
+    assert_eq!((m.peer.as_bytes(), m.text.as_bytes(), m.state), (&b"N0CALL-11"[..], &b"i"[..], MsgState::Pending));
     assert_eq!(t.name(), "APRS message", "back where it was written from");
 }
 
@@ -372,7 +372,7 @@ fn gps_pages_and_waypoints() {
     let n = t.s.waypoints();
     t.tap(Key::Hash);
     assert_eq!(t.s.waypoints(), n + 1);
-    assert_eq!(t.s.waypoint(0).unwrap().name.as_bytes(), b"VE3KPW-9");
+    assert_eq!(t.s.waypoint(0).unwrap().name.as_bytes(), b"N0CALL-11");
 }
 
 /// SCAN-17.1: on the Skip list OK lets one back in and # clears them all after the shared confirm; range presets.
@@ -459,7 +459,7 @@ fn ptt_and_hold_back_from_every_list() {
         assert!(matches!(t.app.screen(), Screen::Home), "{d:?}: hold BACK goes home");
         t.open(d);
         t.app.key_down(Key::PTT, t.t, &t.s);
-        assert!(t.name().starts_with("Transmit"), "{d:?}: PTT transmits (or says why not) from any screen (KEY-7)");
+        assert!(crate::text::load(t.name()).as_str().starts_with("Transmit"), "{d:?}: PTT transmits (or says why not) from any screen (KEY-7)");
         t.app.key_up(Key::PTT, t.t + 100, &t.s);
     }
 }
@@ -656,11 +656,11 @@ fn hold_menu_is_options_everywhere() {
 
 // ---- predictive text (TEXT-1 to TEXT-11) ----
 
-/// Compose on a draft to VE3KPW-9: the cursor starts on the text.
+/// Compose on a draft to N0CALL-11: the cursor starts on the text.
 fn compose_to(t: &mut T) {
     use crate::data::{Draft, Op};
     let mut to = ferrite_ui::text::Buf::<9>::new();
-    to.set(b"VE3KPW-9");
+    to.set(b"N0CALL-11");
     t.s.request(Op::Draft(Draft { to, ..Draft::default() }));
     t.open(Dest::Compose);
     assert_eq!(t.name(), "Compose message");
@@ -730,7 +730,7 @@ fn cursor_edits_mid_text() {
         t.tap(Key::Left);
     }
     t.tap(Key::Exit);
-    assert_eq!((text(&t).as_str(), t.name()), ("Home 73mymy 5", "Compose message"));
+    assert_eq!((text(&t).as_str(), crate::text::load(t.name()).as_str()), ("Home 73mymy 5", "Compose message"));
 }
 
 /// TEXT-4: a short form follows its word; Q-codes go in in capitals.
@@ -870,7 +870,7 @@ fn quick_list_put_away() {
         t.tap(Key::Exit);
     }
     t.draw();
-    assert_eq!((text(&t).as_str(), t.name()), ("", "Compose message"));
+    assert_eq!((text(&t).as_str(), crate::text::load(t.name()).as_str()), ("", "Compose message"));
     assert!(hint_keys(&t).contains(&("1", "Mark")), "{:?}", hint_keys(&t));
 }
 
@@ -1228,7 +1228,7 @@ fn waypoint_from_grid_square() {
 fn aprs_weather_station() {
     let mut t = T::new();
     let n = t.s.stations();
-    let i = (0..n).find(|&i| t.s.station(i).is_some_and(|s| s.call.as_bytes() == b"VE3OBW")).expect("the WX station");
+    let i = (0..n).find(|&i| t.s.station(i).is_some_and(|s| s.call.as_bytes() == b"N0CALL-3")).expect("the WX station");
     let s = t.s.station(i).unwrap();
     let w = crate::aprs::wx(s.comment.as_bytes()).expect("weather");
     assert_eq!((w.dir, w.temp_f, w.hum, w.baro), (Some(270), Some(72), Some(65), Some(10123)));
@@ -1307,9 +1307,9 @@ fn address_book_on_an_empty_recipient() {
         let (g, call, _) = b.row(t.s.data(), c.quick as u16).unwrap();
         (crate::screens::contacts::GROUPS[g], std::string::String::from_utf8(call.as_bytes().to_vec()).unwrap())
     };
-    assert_eq!(row(&t), ("Saved", "VA3RTX".into()), "contacts first, in callsign order");
+    assert_eq!(row(&t), ("Saved", "N0CALL-1".into()), "contacts first, in callsign order");
     t.tap(Key::Right);
-    assert_eq!(row(&t), ("Recent", "VE3JLH".into()), "saved ones aren't repeated as recent");
+    assert_eq!(row(&t), ("Recent", "N0CALL-6".into()), "saved ones aren't repeated as recent");
     t.tap(Key::Right);
     assert_eq!(row(&t).0, "Heard");
     t.tap(Key::Left);
@@ -1354,7 +1354,7 @@ fn contacts_added_renamed_deleted() {
     assert_eq!(t.name(), "Contacts");
     assert_eq!(t.s.contact_of(b"VE3ABC-5").unwrap().name.as_bytes(), b"Bob");
     let k = (0..t.s.contacts()).find(|&i| t.s.contact(i).unwrap().call.as_bytes() == b"VE3ABC-5").unwrap();
-    assert_eq!(k, 3, "in callsign order");
+    assert_eq!(k, 4, "in callsign order");
     for _ in 0..k {
         t.tap(Key::Down);
     }
@@ -1372,6 +1372,7 @@ fn contacts_added_renamed_deleted() {
     t.tap(Key::Menu);
     assert!(t.s.contact_of(b"VE3ABC-5").is_none());
     // OK writes the selected one a message.
+    t.tap(Key::Up); // the deleted row is gone: move onto a live one
     t.tap(Key::Menu);
     assert_eq!(t.name(), "Compose message");
 }
@@ -1446,9 +1447,9 @@ fn waypoint_delete() {
 fn contact_names_in_rows() {
     let t = T::new();
     let d = t.s.data();
-    assert_eq!(d.contact_of(b"VE3KPW-9").unwrap().name.as_bytes(), b"Mike");
-    assert!(d.station(0).is_some_and(|s| s.call.as_bytes() == b"VE3KPW-9"), "the first heard station is a contact");
-    assert!(d.contact_of(b"VE3JLH").is_none());
+    assert_eq!(d.contact_of(b"N0CALL-11").unwrap().name.as_bytes(), b"Mike");
+    assert!(d.station(0).is_some_and(|s| s.call.as_bytes() == b"N0CALL-11"), "the first heard station is a contact");
+    assert!(d.contact_of(b"N0CALL-6").is_none());
 }
 
 /// MENU-33, MENU-6.1 (decisions 256, 259): no row says only "setting comes next": Background job, Scan target and the
@@ -1693,7 +1694,8 @@ fn pause_toast_and_refusal_fixes_say_the_truth() {
     }
     assert_eq!(fix(&t.app, Refusal::Battery), None);
     t.app.settings_mut().set_region(Some(ferrite_core::txplan::Region::Us));
-    assert_eq!(fix(&t.app, Refusal::OutOfBand).map(|f| (f.0, f.1)), Some(("MENU 0 8 8 4", "Extend TX")));
+    let f = fix(&t.app, Refusal::OutOfBand).unwrap();
+    assert_eq!((f.0.read().as_str(), f.1.read().as_str()), ("MENU 0 8 8 4", "Extend TX"));
 }
 
 /// SCAN-17, SCAN-10: # on a range preset scan's hit adds the frequency to the preset's skipped list (kept, up to

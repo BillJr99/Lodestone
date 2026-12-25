@@ -32,23 +32,13 @@ The Lodestone companion app (Android) gives the same radios a rich interface: AP
 
 ## Screenshots
 
-Simulator screens (240 by 320 pixels, synthetic data, no real callsigns or locations) of Lodestone M1. More are in the manual below; the screens of the unchanged base are kept in [docs/lodestone/screenshots/baseline/](docs/lodestone/screenshots/baseline/).
+Simulator screens (240 by 320 pixels, synthetic data, no real callsigns or locations). Every picture in this manual is a simulator screen, not a photograph. The full set, grouped by topic, is in the [screenshot gallery](docs/lodestone/SCREENSHOTS.md).
 
-| ![Slot roles on: A large and operating, B tracked and monitored, C scanning](docs/lodestone/screenshots/m1/home-roles-monitor-b.png) | ![Transmitting, with the power dial under the slots](docs/lodestone/screenshots/m1/transmit.png) | ![Green phosphor theme](docs/lodestone/screenshots/m1/home-roles-phosphor.png) |
+| ![Home, receiving](docs/lodestone/screenshots/sim/home.png) | ![SSTV receiving](docs/lodestone/screenshots/sim/sstv-receiving.png) | ![Band scope](docs/lodestone/screenshots/sim/scope.png) |
 | --- | --- | --- |
-| *Slot roles on: A operating, B tracked (MON), C scanning* | *Transmitting, with the power dial* | *Green phosphor theme* |
-| ![Amber theme](docs/lodestone/screenshots/m1/home-amber.png) | ![Home with slot roles, daylight palette](docs/lodestone/screenshots/m1/home-roles-day.png) | |
-| *Amber theme* | *Home with slot roles, daylight palette* | |
-
-| ![Home, daylight palette](docs/lodestone/screenshots/m1/home-day.png) | ![Home, night red palette](docs/lodestone/screenshots/m1/home-night.png) | ![Home, cyberpunk palette](docs/lodestone/screenshots/m1/home-cyber.png) |
-| --- | --- | --- |
-| *Home, daylight palette* | *Home, night red palette* | *Home, cyberpunk palette* |
-| ![Home with slot B on a channel](docs/lodestone/screenshots/m1/home-ch.png) | ![Home with a band scope under slot A](docs/lodestone/screenshots/m1/home-scope.png) | ![Band scope](docs/lodestone/screenshots/m1/scope.png) |
-| *Home with slot B on a channel* | *Home with a band scope under slot A* | *Band scope* |
-| ![Tone search](docs/lodestone/screenshots/m1/tone-search.png) | ![APRS messages](docs/lodestone/screenshots/m1/aprs-messages.png) | ![APRS slot in KISS mode](docs/lodestone/screenshots/m1/aprskiss-card-big.png) |
-| *Tone search* | *APRS messages* | *APRS slot in KISS mode* |
-| ![GPS satellites](docs/lodestone/screenshots/m1/gps-satellites.png) | ![Satellite pass](docs/lodestone/screenshots/m1/sat-pass.png) | ![HF receive](docs/lodestone/screenshots/m1/hf.png) |
-| *GPS satellites* | *Satellite pass* | *HF receive* |
+| *Home, receiving* | *SSTV receiving* | *Band scope* |
+| ![Home, daylight palette](docs/lodestone/screenshots/sim/home-day.png) | ![HF receive](docs/lodestone/screenshots/sim/hf.png) | ![APRS messages](docs/lodestone/screenshots/sim/aprs-messages.png) |
+| *Home, daylight palette* | *HF receive* | *APRS messages* |
 
 ## Contents
 
@@ -167,17 +157,17 @@ On a radio slot, tap **MENU (OK)** to open Quick settings, then hold **MENU (OK)
 
 Open **Decoders > CW practice** (`MENU 0 4 5`) to practice Morse. Hold the **star key** for a straight key. Press **0** to cycle through Straight, Iambic A and Iambic B. In either iambic mode, **SIDE1** or **Left** plays a dit and **SIDE2** or **Right** plays a dah. **A/B/C** swaps the paddles. **Up**, **Down** and the knob set speed from 5 to 45 WPM. Use **1** for CQ, **2** for the configured callsign, and **3** for 73. **#** opens a custom draft, **OK** previews it, and **OK** again plays it locally. All three stored messages and the draft use the same timing. The radio scans the whole keypad twice before accepting a change, at 10 ms per scan when lit or 25 ms when dark. Physical paddle fidelity at the upper speeds still requires measurement.
 
-The screenshots below show a simulated receive sample.
+The simulator draws every palette for every screen; the full set is in the [screenshot gallery](docs/lodestone/SCREENSHOTS.md). Home receiving, in every palette:
 
-| Theme | Home receiving | Receive meter | Favourites | Receive tab |
-| --- | --- | --- | --- | --- |
-| Dark | ![Home receiving, Dark](docs/lodestone/screenshots/m1b/m1b-receive-dark.png) | ![Receive meter, Dark](docs/lodestone/screenshots/m1b/m1b-meter-dark.png) | ![Favourites, Dark](docs/lodestone/screenshots/m1b/m1b-favourites-dark.png) | ![Receive tab, Dark](docs/lodestone/screenshots/m1b/m1b-receive-tab-dark.png) |
-| Daylight | ![Home receiving, Daylight](docs/lodestone/screenshots/m1b/m1b-receive-day.png) | ![Receive meter, Daylight](docs/lodestone/screenshots/m1b/m1b-meter-day.png) | ![Favourites, Daylight](docs/lodestone/screenshots/m1b/m1b-favourites-day.png) | ![Receive tab, Daylight](docs/lodestone/screenshots/m1b/m1b-receive-tab-day.png) |
-| Night red | ![Home receiving, Night red](docs/lodestone/screenshots/m1b/m1b-receive-night.png) | ![Receive meter, Night red](docs/lodestone/screenshots/m1b/m1b-meter-night.png) | ![Favourites, Night red](docs/lodestone/screenshots/m1b/m1b-favourites-night.png) | ![Receive tab, Night red](docs/lodestone/screenshots/m1b/m1b-receive-tab-night.png) |
-| Cyberpunk | ![Home receiving, Cyberpunk](docs/lodestone/screenshots/m1b/m1b-receive-cyber.png) | ![Receive meter, Cyberpunk](docs/lodestone/screenshots/m1b/m1b-meter-cyber.png) | ![Favourites, Cyberpunk](docs/lodestone/screenshots/m1b/m1b-favourites-cyber.png) | ![Receive tab, Cyberpunk](docs/lodestone/screenshots/m1b/m1b-receive-tab-cyber.png) |
-| Green phosphor | ![Home receiving, Green phosphor](docs/lodestone/screenshots/m1b/m1b-receive-phosphor.png) | ![Receive meter, Green phosphor](docs/lodestone/screenshots/m1b/m1b-meter-phosphor.png) | ![Favourites, Green phosphor](docs/lodestone/screenshots/m1b/m1b-favourites-phosphor.png) | ![Receive tab, Green phosphor](docs/lodestone/screenshots/m1b/m1b-receive-tab-phosphor.png) |
-| Amber | ![Home receiving, Amber](docs/lodestone/screenshots/m1b/m1b-receive-amber.png) | ![Receive meter, Amber](docs/lodestone/screenshots/m1b/m1b-meter-amber.png) | ![Favourites, Amber](docs/lodestone/screenshots/m1b/m1b-favourites-amber.png) | ![Receive tab, Amber](docs/lodestone/screenshots/m1b/m1b-receive-tab-amber.png) |
-| Oldtimer | ![Home receiving, Oldtimer](docs/lodestone/screenshots/m1b/m1b-receive-oldtimer.png) | ![Receive meter, Oldtimer](docs/lodestone/screenshots/m1b/m1b-meter-oldtimer.png) | ![Favourites, Oldtimer](docs/lodestone/screenshots/m1b/m1b-favourites-oldtimer.png) | ![Receive tab, Oldtimer](docs/lodestone/screenshots/m1b/m1b-receive-tab-oldtimer.png) |
+| Theme | Home receiving |
+| --- | --- |
+| Dark | ![Home receiving, Dark](docs/lodestone/screenshots/m1b/m1b-receive-dark.png) |
+| Daylight | ![Home receiving, Daylight](docs/lodestone/screenshots/m1b/m1b-receive-day.png) |
+| Night red | ![Home receiving, Night red](docs/lodestone/screenshots/m1b/m1b-receive-night.png) |
+| Cyberpunk | ![Home receiving, Cyberpunk](docs/lodestone/screenshots/m1b/m1b-receive-cyber.png) |
+| Green phosphor | ![Home receiving, Green phosphor](docs/lodestone/screenshots/m1b/m1b-receive-phosphor.png) |
+| Amber | ![Home receiving, Amber](docs/lodestone/screenshots/m1b/m1b-receive-amber.png) |
+| Old timer | ![Home receiving, Old timer](docs/lodestone/screenshots/m1b/m1b-receive-oldtimer.png) |
 
 ## Menus and the quick menu
 
@@ -300,7 +290,7 @@ The transmit-capable build is the "tx" image; the "rx" (receive) image has trans
 - At power-on the transmitter is held off before anything else runs, and a fault returns the radio to that safe state.
 - Bands: transmit is allowed only inside the amateur bands of the region you chose in setup, unless Extend TX (`MENU 0 8 8 4`) is on, which allows 18-64, 136-174, 200-260 and 400-520 MHz limited to what the radio's calibration covers. Turning Extend TX on shows a warning first.
 - Emergency frequencies (121.5, 243.0 and 406.0-406.1 MHz) need a deliberate second PTT press within 5 seconds, and are refused for automatic, remote, crossband and satellite transmit.
-- Timeout: `MENU 0 8 1`, 30 to 600 seconds (default 120), with an independent backstop 5 seconds later in the radio task. A timeout cuts transmit until PTT is released.
+- Timeout: `MENU 0 8 1`, 30 to 600 seconds (default 120), including a 300 s (5 minute) choice also offered in the phone app, with an independent backstop 5 seconds later in the radio task. A timeout cuts transmit until PTT is released.
 - Busy lockout per channel, receive-only channels, and refusal when the battery voltage is out of range (cut after 500 ms out of range).
 - A duty-cycle limiter keeps long transmissions bounded.
 - All PTT keys must be seen released after boot before any transmit is allowed.
@@ -603,6 +593,8 @@ The Radio screen also opens it: below 30 MHz, a button under the keypad asks "Wh
 
 No schedule ships with the app. Tap **Download** to fetch the current season file, or **Import a file** to choose one from the phone's storage. A line the reader cannot use is skipped and counted, and the screen shows how many. The file is kept on the phone only; it is never sent to the radio.
 
+The season file name follows the date: `sked-B<yy>.csv` runs from the last Sunday of October to the last Sunday of March, and `sked-A<yy>.csv` is the summer half. The site publishes a new season a few days after it starts, so when the file for the current date is not there yet the download takes the season before it and the screen says which one it holds, along with the download time.
+
 :::note Download over plain HTTP
 `www.eibispace.de` answers HTTPS with a certificate for `*.evanzo-server.de`, which does not match its address, so the download cannot be verified. The app tries HTTPS, the handshake fails, and it fetches the same address over **plain HTTP**. The screen says this after a download, because the schedule then crossed the network without encryption.
 :::
@@ -886,6 +878,8 @@ The tx-bench image (`cargo fw --features tx-bench`, `tools/mkbtf.sh tx-bench`) l
 
 The app shows the radio's frequency counter and tone-search results (More, Counter and tone search), read from the radio's screen over the Link UI readback. Open Frequency counter (MENU 0 3 2) or Tone search (MENU 0 3 5) on the radio and leave this page open. Companion checks for new readings about once a second while the page is visible and connected over Link. It never keys or tunes the radio.
 
+**More, Shortwave guide** names the likely station on the radio's current frequency. The built-in table is only the US government time stations WWV (2.5, 5, 10, 15, 20 and 25 MHz) and WWVH (2.5, 5, 10 and 15 MHz); you can also import your own CSV (`freq_khz,start_utc_hhmm,end_utc_hhmm,station`). Nothing is downloaded and no third-party schedule is bundled. The frequency is the radio's own counter readback (open Frequency counter, MENU 0 3 2), read only; the app never tunes. A row's window is half open and crosses midnight when the end is at or before the start, and a station must be within 5 kHz of the counter. The counter is read in 10 Hz units and the match uses the kHz value rounded down, so a station at the edge of the window can be refused by up to 10 Hz. Times are `HHMM`; `2400` is refused (use `0000` for midnight). The WWV and WWVH frequencies are NIST's (see [Credits and licences](#credits-and-licences)).
+
 Half-duplex voice is a host simulation only. `ferrite_core::voicebridge` keeps a fixed ring of already-encoded frames and a four-state machine (idle, radio-to-phone, phone-to-radio, fault). Hang time and maximum key time are arguments, and the clock is injected. A `txplan::Refusal` or a DMA-wedge flag forces fault, drops the ring, and leaves the machine unkeyed until the fault is cleared. Nothing in this slice runs on a radio, and there is no firmware caller.
 
 `ferrite_core::voiceframe` is the byte layout for those frames: a sequence number, a codec id, a length and the payload (at most the ring's frame size). Decoding refuses a short buffer, a length byte that does not match the bytes present, and an empty or too long payload. A small tracker reports in-order, duplicate and gap (with the number of missing frames, wrapping at 256). The codec id is opaque, and no link opcode exists yet. Host simulation only; nothing is transmitted.
@@ -935,7 +929,7 @@ If your channel list lives in [CHIRP](https://chirp.danplanet.com) (CHIRP's own 
 .venv/bin/python tools/lodestone/lodestone-install.py --local dist --chirp my-chirp.csv
 ```
 
-The converter reads CHIRP's generic CSV columns by name (case-insensitively; a file without a `Frequency` or `Location` column, or with duplicate column names, is refused whole). A row becomes a `ch` line only when its receive and transmit frequencies both lie in the same US amateur band, its mode is FM or NFM, and every value is exactly representable on the radio (frequencies to 10 Hz, CTCSS 60.0-260.0 Hz, three-octal-digit DCS codes). It also mirrors what the radio itself refuses, so an upload never stops part way through a file: FM below 18 MHz, offsets or splits below 64 MHz (HF channels must be simplex), a transmit frequency above 1000 MHz, and the CW-only sub-bands 50.0-50.1 and 144.0-144.1 MHz (no FM privilege there); 60 m is not converted at all. A CHIRP row with Duplex `off` (transmit inhibited) becomes an `rxonly` channel, and a row with Skip `P` becomes a `priority` channel. Anything else (airband or broadcast, digital modes, cross-band splits, out-of-range tones) is skipped with a printed reason and a final count; nothing is rounded, clipped or guessed, and a name the radio cannot hold (non-ASCII or over 16 bytes) is altered with a printed note. Channels are numbered from 1 (or `--start N`) in file order, the output is checked with the same offline grammar check the uploader uses, and a `.sha256` sidecar is written next to it. The converter opens no port and writes nothing to a radio; zones, power and step are left at the radio's defaults for you to set there.
+The converter reads CHIRP's generic CSV columns by name (case-insensitively; a file without a `Frequency` or `Location` column, or with duplicate column names, is refused whole). A row becomes a `ch` line only when its receive and transmit frequencies both lie in the same US amateur band, its mode is FM or NFM, and every value is exactly representable on the radio (frequencies to 10 Hz, CTCSS 60.0-260.0 Hz, three-octal-digit DCS codes). It also mirrors what the radio itself refuses, so an upload never stops part way through a file: FM below 18 MHz, offsets or splits below 64 MHz (HF channels must be simplex), a transmit frequency above 1000 MHz, and the CW-only sub-bands 50.0-50.1 and 144.0-144.1 MHz (no FM privilege there); 60 m is not converted at all. A CHIRP row with Duplex `off` (transmit inhibited) becomes an `rxonly` channel, and a row with Skip `P` becomes a `priority` channel. Anything else (airband or broadcast, digital modes, cross-band splits, out-of-range tones) is skipped with a printed reason and a final count; nothing is rounded, clipped or guessed, and a name the radio cannot hold (non-ASCII or over 16 bytes) is altered with a printed note. Channels are numbered from 1 (or `--start N`) in file order, the output is checked with the same offline grammar check the uploader uses, and a `.sha256` sidecar is written next to it. The converter opens no port and writes nothing to a radio; zones, power and step are left at the radio's defaults for you to set there. A CHIRP driver (`tools/chirp/lodestone_rt950.py`) also opens and saves a Lodestone memory file directly, keeping every field CHIRP cannot show; see `tools/chirp/README.md`.
 
 With `--chirp`, the installer still offers the step 1 memory export first and keeps it in the verified backup folder: the upload replaces whatever channels the converted list covers (it starts at channel 1 unless you give `--chirp-start N`), and step 6 says which range it will replace before you type `UPLOAD`. The converted file is written next to the CSV as `chirp-memory.txt` (refused if one is already there, and never inside the repository); the original CSV is never touched.
 
@@ -966,6 +960,8 @@ Releases are published on the repository's GitHub releases page as `v<LODESTONE_
 | `THIRD-PARTY-LICENSES.md`, `LICENSE.md` | Licences |
 
 The `.btf` is the firmware image for the stock bootloader. The `.ffw` is Ferrite's update file: the image plus the parts kept in the radio's external flash (text and other data). Flash the `.ffw`, not the bare `.btf`, which leaves those parts out. Check the files before use: `sha256sum -c SHA256SUMS` in the folder.
+
+The text part holds the longer explanations, such as the reasons a transmit is refused and the replies Link sends for a bad message. If the text part cannot be read, those explanations are blank, but the lock after a failed calibration check and the held-PTT refusal are kept in the firmware image and still say what is wrong and how to recover.
 
 Ferrite's own releases are signed with Ferrite's key. Lodestone does not have that key, so **Lodestone's images are unsigned**, and the flasher needs `--dev-unsigned` to take them. The firmware itself shows "Unofficial build" on its boot screen.
 
@@ -1130,6 +1126,8 @@ The screenshots in this manual come from `cargo sim`, which renders 240 by 320 p
 
 ## The flash and RAM budget
 
+The radio reads display prompts from the text pack in SPI flash when it draws them. Install the matching `.ffw` update if the Checks page reports a missing pack. The menu numbers, calibration lock and power-on PTT warnings, update instructions and recovery messages remain in the radio firmware. The firmware stores common key names once. The hint bar and cable readback use the same labels, even when the pack is missing. Diagnostic messages also remain in the firmware.
+
 Measured in M0 on the unmodified base ([docs/lodestone/m0/BASELINE.md](docs/lodestone/m0/BASELINE.md)); every later milestone must fit inside it:
 
 | Region | Used | Limit | Free | Used |
@@ -1262,6 +1260,7 @@ workflow takes that number as an input.
 - **Names and logo.** The names "Ferrite", "Ferrite Console" and "Ferrite Pocket" and the Ferrite logo belong to the Ferrite project ([TRADEMARKS.md](TRADEMARKS.md)). Lodestone uses its own name and no Ferrite logo: the logo's masks and its wordmark font were removed from the firmware and tools in M1. Screenshots and references to Ferrite here are for explaining where Lodestone comes from.
 - **SPARK (firmware) and Spark Studio (desktop app) by SP3ARK, RadioGrid, https://site.radiogrid.online/spark**. SP3ARK develops these projects independently of Radtel. Their Morse practice concepts informed the original Lodestone implementation. They also provided the visual inspiration for Lodestone's screens (including RX diagnostics, Channel packs, Green LCD, and Custom hue themes) and for the Lodestone Companion app's screens (its visual hierarchy, waterfall operation, keypad favourites, radio view, live view and radar); no SPARK code is copied, and no SPARK images or assets are used. SPARK is closed source and publishes no licence; Lodestone's screens are original designs.
 - **APRS digipeater protocol references.** [TAPR/ARRL AX.25 v2.2, July 1998](https://files.tapr.org/tech_docs/AX25/AX25.2.2.pdf) describes the AX.25 address and frame fields. Bob Bruninga's [New-N guidance](https://www.aprs.org/fix14439.html) and [WIDE1-1 fill-in guide](https://www.aprs.org/newN/WIDE1-1settings.txt) describe APRS digipeater path conventions. Lodestone uses these documents as protocol references and implements the rules in its existing APRS stack.
+- **NIST radio stations WWV and WWVH.** The shortwave guide's built-in frequencies (WWV 2.5, 5, 10, 15, 20 and 25 MHz; WWVH 2.5, 5, 10 and 15 MHz) are taken from the NIST station pages: [Radio Station WWV](https://www.nist.gov/pml/time-and-frequency-division/time-distribution/radio-station-wwv) and [Radio Station WWVH](https://www.nist.gov/pml/time-and-frequency-division/time-distribution/radio-station-wwvh). The frequencies are facts; no NIST text or code is copied.
 - **Amateur Radio on the International Space Station (ARISS).** The VHF packet profile uses ARISS's published frequency and packet operations guidance. [Contact the ISS](https://www.ariss.org/contact-the-iss.html)
 - **Paul Turner G4IJE and Don Rotier K0HEO.** Their published PD modes specifications informed the PD120 encoder and timing tests. [The development of the PD modes](https://www.classicsstv.com/pdmodes.php) · [The PD120 mode](https://www.classicsstv.com/pd120.php)
 - **JL Barber (N7CXI), *Proposal for SSTV Mode Specifications*, Dayton SSTV forum, 20 May 2000.** The VIS codes, the scan timings and the picture sizes of the received SSTV modes (Robot 36, Martin M1 and M2, Scottie S1, S2 and DX, PD50, PD90 and PD120) are taken from this paper. It is offered "for use or publication by anyone who finds them useful"; the numbers are facts, no paper text or code is copied. [The paper](http://barberdsp.com/files/Dayton%20Paper.pdf) (a mirror: <http://k183.bake-neko.net/densi/doc/DaytonPaper.pdf>)
@@ -1300,4 +1299,5 @@ generator matrix `G[8][4]` and the field offsets `bits2val(dat_bits, 32)` from `
 checksum's linear map from `m10ptu.c` (cross-checked against the implementation on every fixture). Other
 fixtures are synthetic and each family has negative fixtures. The ECEF-to-geodetic step uses `libm`
 (MIT/Apache-2.0, credited in THIRD-PARTY-LICENSES.md) for `sqrt`/`atan2` on a `no_std` target. Accessed 2026-12-06.
+- **Ferrite SSB DSP.** The SSB transmit DSP in `digimodes/ussb` is ported from Ferrite's `js8_psk.rs` (commit `6847fb0d4901c955a5369dd0ac9e46ccf0fe1f6c`), by Alex Harvey, under the PolyForm Noncommercial License 1.0.0. See [digimodes/ussb/README.md](digimodes/ussb/README.md) and [UPSTREAM.md](UPSTREAM.md).
 - **Third-party crates and fonts** keep their own licences: see [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md), and the dependency inventory in [docs/lodestone/m0/REFERENCES.md](docs/lodestone/m0/REFERENCES.md).

@@ -26,23 +26,14 @@ pub type Line = Buf<256>;
 /// A command's answer, or why it was refused.
 pub type Msg = Buf<96>;
 
-/// A message from its template (in slow flash) and arguments: every answer and refusal goes through the one
-/// [`fmt`], so a call site is a pointer and its arguments rather than its own formatting code.
-macro_rules! msg {
-    ($t:literal) => {
-        fmt($t, &[])
-    };
-    ($t:literal, $($a:expr),+ $(,)?) => {
-        fmt($t, &[$(Arg::from($a)),+])
-    };
-}
+
 
 /// A refusal: its text is in the line's [`Toks`] (`t.e`), so a `Result` that carries one is a register, not a
 /// 100-byte message copied at every `?` (TERM-12's one refusal path).
 pub(crate) struct No;
 
 /// A refusal from its template and arguments, into `t`'s message: `Err(no!(t, "zone {}: ...", n))`. The template
-/// is in the text pack (UPD-22: `txt!`, build.rs collects `no!`'s literal too); without the pack, [`NO_PACK`].
+/// is in the text pack (UPD-22: `txt!`, build.rs collects `no!`'s literal too); without the pack, [`no_pack`].
 macro_rules! no {
     ($t:expr, $f:tt) => {
         $t.no(txt!($f), &[])
@@ -52,8 +43,11 @@ macro_rules! no {
     };
 }
 
-/// A refusal or usage line when the text pack is missing (UPD-22).
-pub(crate) const NO_PACK: &[u8] = b"refused (the text pack is missing: install this version's update file again)";
+/// A refusal or usage line when the text pack is missing (UPD-22). Resident, so the sentence is not also a
+/// literal in the image.
+pub(crate) fn no_pack() -> crate::text::Text {
+    txtr!("refused (the text pack is missing: install this version's update file again)").read()
+}
 
 /// A message's argument: a number, text as written, or bytes from the user (non-printing ones shown as `?`).
 #[derive(Clone, Copy)]
@@ -136,7 +130,7 @@ fn fmt(t: &str, args: &[Arg]) -> Msg {
 }
 
 /// Fills each `{}` in `t` with the next argument, into `m`: the one formatter of the terminal, so a call site
-/// ([`msg!`], `put!`) is a template pointer and its arguments rather than formatting code of its own.
+/// (`put!`) is a template pointer and its arguments rather than formatting code of its own.
 #[inline(never)]
 pub(crate) fn fmt_into(m: &mut dyn Out, t: &str, args: &[Arg]) {
     let (t, mut k, mut i) = (t.as_bytes(), 0, 0);
@@ -239,7 +233,7 @@ impl<'a> Toks<'a> {
         let t = crate::text::load(f);
         self.e.clear();
         if t.is_empty() {
-            self.e.set(NO_PACK);
+            self.e.set(no_pack().as_bytes());
         } else {
             fmt_into(&mut self.e, t.as_str(), args);
         }
@@ -250,7 +244,8 @@ impl<'a> Toks<'a> {
     #[inline(never)]
     fn say_t(&mut self, m: Txt) -> No {
         let t = crate::text::load(m);
-        self.e.set(t.or(NO_PACK));
+        let fallback = no_pack();
+        self.e.set(t.or(fallback.as_bytes()));
         No
     }
 
@@ -509,11 +504,11 @@ fn tone_word(t: u16, out: &mut Line) {
 #[inline(never)]
 fn tones(tx: u16, rx: u16, out: &mut Line) {
     if rx == tx {
-        out.push(b" tone=");
+        out.push(txtr!(" tone=").read().as_bytes());
     } else {
-        out.push(b" txtone=");
+        out.push(txtr!(" txtone=").read().as_bytes());
         tone_word(tx, out);
-        out.push(b" rxtone=");
+        out.push(txtr!(" rxtone=").read().as_bytes());
     }
     tone_word(rx, out);
 }
@@ -521,14 +516,14 @@ fn tones(tx: u16, rx: u16, out: &mut Line) {
 /// " mode=NFM".
 #[inline(never)]
 fn mode_word(m: u8, out: &mut Line) {
-    out.push(b" mode=");
+    out.push(txtr!(" mode=").read().as_bytes());
     out.push(MODES[m as usize % MODES.len()].as_bytes());
 }
 
 /// " power=high".
 #[inline(never)]
 fn power_word(p: u8, out: &mut Line) {
-    out.push(b" power=");
+    out.push(txtr!(" power=").read().as_bytes());
     out.push(POWERS[p as usize % 3].as_bytes());
 }
 
@@ -590,10 +585,10 @@ fn tone_arg(t: &mut Toks, what: &str) -> Result<u16, No> {
 #[inline(never)]
 fn offset_kv(split: bool, o: i32, out: &mut Line) {
     if split {
-        out.push(b" tx=");
+        out.push(txtr!(" tx=").read().as_bytes());
         out.push(mhz5(o.max(0) as Freq10).as_bytes());
     } else {
-        out.push(b" offset=");
+        out.push(txtr!(" offset=").read().as_bytes());
         offset_word(o, out);
     }
 }
@@ -601,7 +596,7 @@ fn offset_kv(split: bool, o: i32, out: &mut Line) {
 /// "simplex", "+0.60000", "-5.00000".
 fn offset_word(o: i32, out: &mut Line) {
     if o == 0 {
-        out.push(b"simplex");
+        out.push(txtr!("simplex").read().as_bytes());
     } else {
         out.push(if o < 0 { b"-" } else { b"+" });
         out.push(mhz5(o.unsigned_abs()).as_bytes());
@@ -609,7 +604,7 @@ fn offset_word(o: i32, out: &mut Line) {
 }
 
 fn offset(w: &[u8], t: &mut Toks) -> Result<i32, No> {
-    if same(w, b"simplex") || w == b"0" {
+    if same(w, txtr!("simplex").read().as_bytes()) || w == b"0" {
         return Ok(0);
     }
     let (neg, m) = match w.first() {
@@ -638,7 +633,7 @@ fn pick(w: &[u8], list: &[&str], what: &str, t: &mut Toks) -> Result<u8, No> {
     match list.iter().position(|l| same(w, l.as_bytes())) {
         Some(i) => Ok(i as u8),
         None => {
-            let mut m = msg!("{}: ", what);
+            let mut m = fmt(txtr!("{}: ").read().as_str(), &[Arg::from(what)]);
             for (i, l) in list.iter().enumerate() {
                 if i > 0 {
                     m.push(b", ");
@@ -668,7 +663,7 @@ const TAIL_WORDS: [&str; 3] = ["global", "off", "on"];
 /// defaults. Every field `load` reads back is here, so a dump and a load give the same channel.
 fn ch_line<S: ChannelStore>(c: &Channel, st: &S, out: &mut Line) {
     if st.nearby_protects(c.num) {
-        out.push(b"# Nearby managed memory");
+        out.push(txtr!("# Nearby managed memory").read().as_bytes());
         return;
     }
     let g = &c.cfg;
@@ -677,34 +672,34 @@ fn ch_line<S: ChannelStore>(c: &Channel, st: &S, out: &mut Line) {
     out.push(mhz5(c.rx).as_bytes());
     if g.split {
         // Split: TX is a frequency of its own (MENU 5's 4th choice)
-        out.push(b" offset=split");
+        out.push(txtr!(" offset=split").read().as_bytes());
     }
     offset_kv(g.split, g.offset, out);
     mode_word(g.mode, out);
     tones(g.tx_tone, g.rx_tone, out);
     power_word(c.cfg.power, out);
     if c.zone != NO_ZONE && c.zone < st.zones() {
-        num(out, b" zone=", c.zone as u32 + 1);
+        num(out, txtr!(" zone=").read().as_bytes(), c.zone as u32 + 1);
     }
     if g.step != DEFAULT_CFG.step {
-        out.push(b" step=");
+        out.push(txtr!(" step=").read().as_bytes());
         step_word(g.step, out);
     }
     if g.squelch >= SQ_GLOBAL {
-        out.push(b" squelch=global");
+        out.push(txtr!(" squelch=global").read().as_bytes());
     } else if g.squelch != DEFAULT_CFG.squelch {
-        num(out, b" squelch=", g.squelch as u32);
+        num(out, txtr!(" squelch=").read().as_bytes(), g.squelch as u32);
     }
     if g.busy != 0 {
-        out.push(b" busy=");
+        out.push(txtr!(" busy=").read().as_bytes());
         out.push(BUSY[g.busy.min(1) as usize].as_bytes());
     }
     if c.end_tone() != 0 {
-        out.push(b" endtone=");
+        out.push(txtr!(" endtone=").read().as_bytes());
         out.push(END_WORDS[c.end_tone() as usize].as_bytes());
     }
     if c.tail() != 0 {
-        out.push(b" tail=");
+        out.push(txtr!(" tail=").read().as_bytes());
         out.push(TAIL_WORDS[c.tail() as usize].as_bytes());
     }
     for (on, w) in [
@@ -833,7 +828,9 @@ fn field<S: ChannelStore>(c: &mut Channel, key: &[u8], v: Option<Tok>, st: &S, t
 /// What the radio's channel editor would refuse (CHAN-22, TX-9, TERM-7): [`chfield::check`] for a whole channel.
 pub(crate) fn check(c: &Channel) -> Result<(), Msg> {
     match chfield::check(c) {
-        Err(Refusal::Relay | Refusal::TxRange) if c.cfg.split && c.cfg.offset <= 0 => Err(msg!("offset=split needs its TX frequency: tx=146.52")),
+        Err(Refusal::Relay | Refusal::TxRange) if c.cfg.split && c.cfg.offset <= 0 => {
+            Err(fmt(txtr!("offset=split needs its TX frequency: tx=146.52").read().as_str(), &[]))
+        }
         r => r.map_err(refusal),
     }
 }
@@ -848,39 +845,43 @@ fn refusal(r: Refusal) -> Msg {
         Some(_) => "name: ",
         None => "",
     };
-    msg!("{}{}", key, r.why())
+    let why = r.why().read();
+    fmt(txtr!("{}{}").read().as_str(), &[Arg::from(key), Arg::from(why.as_str())])
 }
 
 /// [`check`] as a pack text and its short line, for surfaces that answer from the pack (the link's
-/// `Out::invalid`, LINK-5). The second field is what shows when the pack is missing.
-pub(crate) fn check_txt(c: &Channel) -> Result<(), (&'static str, Txt)> {
+/// `Out::invalid`, LINK-5). The short line is resident, so it still shows when the pack is missing.
+pub(crate) fn check_txt(c: &Channel) -> Result<(), (crate::text::Resident, Txt)> {
     match chfield::check(c) {
-        Err(Refusal::Relay | Refusal::TxRange) if c.cfg.split && c.cfg.offset <= 0 => {
-            Err(("offset=split needs its TX frequency: tx=146.52", txt!("offset=split needs its TX frequency: tx=146.52")))
-        }
+        Err(Refusal::Relay | Refusal::TxRange) if c.cfg.split && c.cfg.offset <= 0 => Err((
+            txtr!("offset=split needs its TX frequency: tx=146.52"),
+            txt!("offset=split needs its TX frequency: tx=146.52"),
+        )),
         r => r.map_err(refusal_txt),
     }
 }
 
 /// A channel refusal's sentence as a pack text and its short line (the same words [`refusal`] formats for
-/// the terminal).
-fn refusal_txt(r: Refusal) -> (&'static str, Txt) {
+/// the terminal). The short line is resident.
+fn refusal_txt(r: Refusal) -> (crate::text::Resident, Txt) {
     match r {
-        Refusal::RxRange => ("rx: 0.15-64 MHz (HF), 64-630 or 756-1300 MHz", txt!("rx: 0.15-64 MHz (HF), 64-630 or 756-1300 MHz")),
-        Refusal::HfMode => ("mode: an HF channel is AM, USB, LSB or CW (FM or NFM from 18 MHz)", txt!("mode: an HF channel is AM, USB, LSB or CW (FM or NFM from 18 MHz)")),
-        Refusal::HfSimplex => ("offset: an HF channel is simplex", txt!("offset: an HF channel is simplex")),
-        Refusal::NotHf => ("mode: USB, LSB and CW are for HF channels", txt!("mode: USB, LSB and CW are for HF channels")),
-        Refusal::Relay => ("Split TX needs the HF relay: not allowed with this RX frequency", txt!("Split TX needs the HF relay: not allowed with this RX frequency")),
-        Refusal::TxRange => ("offset: TX outside 64 to 1000 MHz", txt!("offset: TX outside 64 to 1000 MHz")),
-        Refusal::RxOnly => ("power: this channel is RX only", txt!("power: this channel is RX only")),
-        Refusal::NameChars => ("name: letters, digits and punctuation only", txt!("name: letters, digits and punctuation only")),
-        Refusal::NameLong => ("name: 16 characters at most", txt!("name: 16 characters at most")),
+        Refusal::RxRange => (txtr!("rx: 0.15-64 MHz (HF), 64-630 or 756-1300 MHz"), txt!("rx: 0.15-64 MHz (HF), 64-630 or 756-1300 MHz")),
+        Refusal::HfMode => (txtr!("mode: an HF channel is AM, USB, LSB or CW (FM or NFM from 18 MHz)"), txt!("mode: an HF channel is AM, USB, LSB or CW (FM or NFM from 18 MHz)")),
+        Refusal::HfSimplex => (txtr!("offset: an HF channel is simplex"), txt!("offset: an HF channel is simplex")),
+        Refusal::NotHf => (txtr!("mode: USB, LSB and CW are for HF channels"), txt!("mode: USB, LSB and CW are for HF channels")),
+        Refusal::Relay => (txtr!("Split TX needs the HF relay: not allowed with this RX frequency"), txt!("Split TX needs the HF relay: not allowed with this RX frequency")),
+        Refusal::TxRange => (txtr!("offset: TX outside 64 to 1000 MHz"), txt!("offset: TX outside 64 to 1000 MHz")),
+        Refusal::RxOnly => (txtr!("power: this channel is RX only"), txt!("power: this channel is RX only")),
+        Refusal::NameChars => (txtr!("name: letters, digits and punctuation only"), txt!("name: letters, digits and punctuation only")),
+        Refusal::NameLong => (txtr!("name: 16 characters at most"), txt!("name: 16 characters at most")),
     }
 }
 
 /// CHAN-35: the refusal for a zone that has its 256 channels already, and its short line without the pack.
 pub(crate) const ZONE_FULL: Txt = txt!("zone: full (256 channels at most)");
-pub(crate) const ZONE_FULL_OR: &[u8] = b"zone: full";
+pub(crate) fn zone_full_or() -> crate::text::Text {
+    txtr!("zone: full").read()
+}
 
 /// Saves a channel (TERM-9) unless the store already holds it exactly: a load of the same dump writes nothing.
 fn save<S: ChannelStore>(app: &mut App, st: &S, c: Channel, t: &mut Toks) -> Result<Msg, No> {
@@ -890,9 +891,9 @@ fn save<S: ChannelStore>(app: &mut App, st: &S, c: Channel, t: &mut Toks) -> Res
     if st.get(c.num) != Some(c) {
         app.put_channel(c);
     }
-    let mut m = msg!("Channel {} saved", c.num as u32 + 1);
+    let mut m = fmt(txtr!("Channel {} saved").read().as_str(), &[Arg::from(c.num as u32 + 1)]);
     if c.name().is_empty() {
-        m.push(b" (no name)");
+        m.push(txtr!(" (no name)").read().as_bytes());
     }
     Ok(m)
 }
@@ -905,9 +906,9 @@ fn save_pos<S: ChannelStore>(app: &mut App, st: &S, c: Channel, pos: Option<Pos>
     if st.get(c.num) != Some(c) || st.position(c.num) != pos {
         app.put_channel_pos(c, pos);
     }
-    let mut m = msg!("Channel {} saved", c.num as u32 + 1);
+    let mut m = fmt(txtr!("Channel {} saved").read().as_str(), &[Arg::from(c.num as u32 + 1)]);
     if c.name().is_empty() {
-        m.push(b" (no name)");
+        m.push(txtr!(" (no name)").read().as_bytes());
     }
     Ok(m)
 }
@@ -943,10 +944,10 @@ fn ch<S: ChannelStore>(app: &mut App, st: &S, t: &mut Toks) -> Result<Done, No> 
                 None => save(app, st, c, t)?,
             }))
         }
-        Some(Tok::Word(w)) if same(w, b"delete") => {
+        Some(Tok::Word(w)) if same(w, txtr!("delete").read().as_bytes()) => {
             old.ok_or_else(|| missing(t))?;
             app.delete_channel(num, st);
-            Ok(Done::Said(msg!("Channel {} deleted", num as u32 + 1)))
+            Ok(Done::Said(fmt(txtr!("Channel {} deleted").read().as_str(), &[Arg::from(num as u32 + 1)])))
         }
         // One field: ch 12 power high, ch 12 name "Club".
         Some(Tok::Word(w)) => {
@@ -1010,13 +1011,15 @@ fn zone_line<S: ChannelStore>(z: ZoneId, st: &S, out: &mut Line) {
     let c = st.data().zone_cfg(z);
     head(b"zone ", z, st.zone_label(z, b"", b"").as_bytes(), out);
     let o = |b: bool| if b { "on" } else { "off" };
-    for (k, b) in [(" scan=", c.scan_all), (" shown=", c.shown), (" distance=", c.by_distance)] {
-        out.push(k.as_bytes());
-        out.push(o(b).as_bytes());
-    }
-    out.push(b" resume=");
+    out.push(txtr!(" scan=").read().as_bytes());
+    out.push(o(c.scan_all).as_bytes());
+    out.push(txtr!(" shown=").read().as_bytes());
+    out.push(o(c.shown).as_bytes());
+    out.push(txtr!(" distance=").read().as_bytes());
+    out.push(o(c.by_distance).as_bytes());
+    out.push(txtr!(" resume=").read().as_bytes());
     resume_word(c.resume, out);
-    out.push(b" dwell=");
+    out.push(txtr!(" dwell=").read().as_bytes());
     if c.dwell == 255 {
         out.push(b"radio");
     } else {
@@ -1057,12 +1060,12 @@ fn in_order(what: &str, n: u16, have: u16, t: &mut Toks) -> Result<(), No> {
 /// Hands a zone or preset to the store, unless it is already what the store holds.
 fn put<S: ChannelStore>(st: &S, cap: &str, what: &str, n: u16, same_as_stored: bool, op: Op, t: &mut Toks) -> Result<Done, No> {
     if same_as_stored {
-        return Ok(Done::Said(msg!("{} {} unchanged", cap, n as u32 + 1)));
+        return Ok(Done::Said(fmt(txtr!("{} {} unchanged").read().as_str(), &[Arg::from(cap), Arg::from(n as u32 + 1)])));
     }
     if !st.data().request(op) {
         return Err(no!(t, "{} {}: the radio is full or busy; try again", what, n as u32 + 1));
     }
-    Ok(Done::Said(msg!("{} {} saved", cap, n as u32 + 1)))
+    Ok(Done::Said(fmt(txtr!("{} {} saved").read().as_str(), &[Arg::from(cap), Arg::from(n as u32 + 1)])))
 }
 
 const ZONE_KEYS: [&str; 7] = ["scan", "shown", "distance", "resume", "dwell", "pri1", "pri2"];
@@ -1093,16 +1096,16 @@ fn zone<S: ChannelStore>(st: &S, t: &mut Toks) -> Result<Done, No> {
 }
 
 fn preset_line(i: u8, p: &RangePreset, out: &mut Line) {
-    head(b"preset ", i as u16, p.name.as_bytes(), out);
+    head(txtr!("preset ").read().as_bytes(), i as u16, p.name.as_bytes(), out);
     out.push(b" ");
     out.push(mhz5(p.start).as_bytes());
     out.push(b" ");
     out.push(mhz5(p.end).as_bytes());
-    out.push(b" step=");
+    out.push(txtr!(" step=").read().as_bytes());
     step_word(p.step, out);
     mode_word(p.mode, out);
     if p.resume != 0 {
-        out.push(b" resume=");
+        out.push(txtr!(" resume=").read().as_bytes());
         resume_word(p.resume, out);
     }
 }
@@ -1119,7 +1122,7 @@ fn preset<S: ChannelStore>(st: &S, t: &mut Toks) -> Result<Done, No> {
         return Err(no!(t, "preset: the end must be above the start"));
     }
     let mut p = RangePreset { name, start, end, step: STEP_12K5, mode: 1, narrow: true, skips: 0, resume: 0 };
-    while let Some((k, v)) = kv(t, "preset", "step=25kHz")? {
+    while let Some((k, v)) = kv(t, "preset", txtr!("step=25kHz").read().as_str())? {
         if same(k, b"step") {
             p.step = step(v, t)?;
         } else if same(k, b"mode") {
@@ -1152,16 +1155,16 @@ fn quick<S: ChannelStore>(st: &S, t: &mut Toks) -> Result<Done, No> {
     let new = match t.next()? {
         None => {
             let mut l = Line::new();
-            l.push(b"quick ");
+            l.push(txtr!("quick ").read().as_bytes());
             l.push(&[b'1' + i]);
             l.push(b" ");
             quoted(crate::screens::msgs::quick_text(st, i as usize).as_bytes(), &mut l);
             if d.quick(i as usize).is_none() {
-                l.push(b" factory");
+                l.push(txtr!(" factory").read().as_bytes());
             }
             return Ok(Done::Said(Msg::from(l.as_bytes())));
         }
-        Some(Tok::Word(w)) if same(w, b"factory") => None,
+        Some(Tok::Word(w)) if same(w, txtr!("factory").read().as_bytes()) => None,
         Some(Tok::Quoted(q)) => {
             let b: Buf<67> = unquote(q, "quick", t)?;
             if b.as_bytes().iter().any(|c| b"|~{".contains(c)) {
@@ -1174,7 +1177,7 @@ fn quick<S: ChannelStore>(st: &S, t: &mut Toks) -> Result<Done, No> {
     if t.next()?.is_some() {
         return Err(t.say_t(usage));
     }
-    put(st, "Quick message", "quick", i as u16, d.quick(i as usize) == new, Op::Quick(i, new), t)
+    put(st, txtr!("Quick message").read().as_str(), "quick", i as u16, d.quick(i as usize) == new, Op::Quick(i, new), t)
 }
 
 // ---- Settings ----
@@ -1256,7 +1259,7 @@ fn set(app: &mut App, dev: &Device, t: &mut Toks) -> Result<Done, No> {
         // TX-48.2: the PC may turn Dry TX on (it only takes power away), never off.
         if same(t.rest(), b"on") {
             app.set_dry_tx(true);
-            return Ok(Done::Said(msg!("0 8 8 5 Dry TX: On")));
+            return Ok(Done::Said(fmt(txtr!("0 8 8 5 Dry TX: On").read().as_str(), &[])));
         }
         return Err(no!(t, "Dry TX goes off only on the radio"));
     }
@@ -1317,7 +1320,7 @@ fn set(app: &mut App, dev: &Device, t: &mut Toks) -> Result<Done, No> {
             // `get` and `dump` show 3 decimals: the value as shown is the value kept (439.987 stays 439.9875)
             if ferrite_ui::widgets::freq3(now).as_bytes() != want {
                 if let Err(why) = fs.set_setting(app, f) {
-                    return Err(no!(t, "{}: {}", name, why));
+                    return Err(no!(t, "{}: {}", name, why.read().as_str()));
                 }
             }
         }
@@ -1325,8 +1328,8 @@ fn set(app: &mut App, dev: &Device, t: &mut Toks) -> Result<Done, No> {
         // leaves Mic-E and its status behind, so a refused `set` would not put the radio back as it was.
         [5, 5, 7] => {
             use crate::aprs::{POS_FMT_COMPRESSED, POS_FMT_MICE, POS_FMT_UNCOMPRESSED};
-            let v = if same(want, b"uncompressed") { POS_FMT_UNCOMPRESSED }
-                else if same(want, b"compressed") { POS_FMT_COMPRESSED }
+            let v = if same(want, txtr!("uncompressed").read().as_bytes()) { POS_FMT_UNCOMPRESSED }
+                else if same(want, txtr!("compressed").read().as_bytes()) { POS_FMT_COMPRESSED }
                 else if same(want, b"mic-e") || same(want, b"mice") { POS_FMT_MICE }
                 else { return Err(no!(t, "{}: one of Uncompressed, Compressed, Mic-E", name)) };
             if v == POS_FMT_COMPRESSED && !app.aprs_cfg().compressed_ok() {
@@ -1341,7 +1344,7 @@ fn set(app: &mut App, dev: &Device, t: &mut Toks) -> Result<Done, No> {
         }
         [5, 7, 1] => {
             let mode = if same(want, b"off") { 0 }
-                else if same(want, b"fill-in") || same(want, b"on") { 1 }
+                else if same(want, txtr!("fill-in").read().as_bytes()) || same(want, b"on") { 1 }
                 else if same(want, b"full") { 2 }
                 else { return Err(no!(t, "{}: one of Off, Fill-in, Full", name)) };
             if mode == 2 && !app.full_digi_available() {
@@ -1444,13 +1447,13 @@ fn walk(app: &mut App, dev: &Device, p: &[u8], name: &str, want: &[u8]) -> Walk 
     let mut v = Buf::<24>::new();
     value(app, dev, p, &mut v);
     let start = v;
-    let mut all = msg!("{}: one of ", name);
+    let mut all = fmt(txtr!("{}: one of ").read().as_str(), &[Arg::from(name)]);
     let mut n = 0;
     let (mut hits, mut hit) = (0, Buf::<24>::new());
     let fail = |all: Msg, hits: u32, hit: Buf<24>| if hits == 1 { Walk::Short(hit) } else { Walk::No(all) };
     for d in [1, -1, 1] {
         if d == -1 {
-            (all, n, hits) = (msg!("{}: one of ", name), 0, 0); // the whole range, top to bottom
+            (all, n, hits) = (fmt(txtr!("{}: one of ").read().as_str(), &[Arg::from(name)]), 0, 0); // the whole range, top to bottom
         }
         for _ in 0..64 {
             if d == 1 && n > 0 && v == start {
@@ -1498,10 +1501,10 @@ fn get(app: &App, dev: &Device, t: &mut Toks) -> Result<Done, No> {
     path_text(p, &mut m);
     put!(m, " {}: {}", path_name(p), Bytes(v.as_bytes()));
     if v.as_bytes().is_empty() && !groups::is_settable(p) {
-        m.push(b"a page on the radio, not a setting"); // TERM-12.1: e.g. 0 5 1, the heard list
+        m.push(txtr!("a page on the radio, not a setting").read().as_bytes()); // TERM-12.1: e.g. 0 5 1, the heard list
     }
     if changed {
-        m.push(b" (not the default)");
+        m.push(txtr!(" (not the default)").read().as_bytes());
     }
     Ok(Done::Said(m))
 }
@@ -1541,7 +1544,7 @@ fn sat<S: ChannelStore>(st: &S, t: &mut Toks, loading: bool) -> Result<Done, No>
             let k = n as u8 - 1;
             let Some(x) = st.data().sat_rec(k) else { return Err(no!(t, "No satellite at {}", n)) };
             if st.data().request(Op::DeleteSat(k)) {
-                Ok(Done::Said(msg!("{} deleted", Bytes(x.name()))))
+                Ok(Done::Said(fmt(txtr!("{} deleted").read().as_str(), &[Arg::from(Bytes(x.name()))])))
             } else {
                 Err(no!(t, "busy: try again"))
             }
@@ -1556,14 +1559,14 @@ fn sat_list_line<S: ChannelStore>(st: &S, i: u16, out: &mut Line) -> bool {
     let held = d.sat_places();
     if held == 0 {
         if i == 0 {
-            out.push("No satellites. Load them from the web app, or sat add to paste a TLE.".as_bytes());
+            out.push(txtr!("No satellites. Load them from the web app, or sat add to paste a TLE.").read().as_bytes());
         }
         return i == 0;
     }
     let Some(k) = (0..32u8).filter(|k| held & 1 << k != 0).nth(i as usize) else { return false };
     let Some(x) = d.sat_rec(k) else { return false };
     let mut l = Line::new();
-    l.fill("{} {} #{} epoch day {} ({} transponders)", &[Arg::N(k as u32 + 1), Arg::B(x.name()), Arg::N(x.id), Arg::N(x.el.epoch / 86_400), Arg::N(x.ntp as u32)]);
+    l.fill(txtr!("{} {} #{} epoch day {} ({} transponders)").read().as_str(), &[Arg::N(k as u32 + 1), Arg::B(x.name()), Arg::N(x.id), Arg::N(x.el.epoch / 86_400), Arg::N(x.ntp as u32)]);
     out.push(l.as_bytes());
     true
 }
@@ -1610,7 +1613,7 @@ pub fn sat_line<S: ChannelStore>(st: &S, p: &mut SatPaste, line: &[u8]) -> Resul
 fn sat_paste<S: ChannelStore>(st: &S, p: &mut SatPaste, line: &[u8], t: &mut Toks) -> Result<Done, No> {
     use ferrite_core::sat::{tle, Sat, Status};
     let line = trim_sp(line);
-    let (id, name, el) = if line.is_empty() || line.starts_with(b"OBJECT_NAME") {
+    let (id, name, el) = if line.is_empty() || line.starts_with(txtr!("OBJECT_NAME").read().as_bytes()) {
         return Ok(Done::Nothing);
     } else if line.starts_with(b"1 ") && line.len() >= 61 {
         p.l1 = Some((tle_id(line).ok_or_else(|| no!(t, "not a TLE: catalogue number"))?, tle::parse_l1(line).ok_or_else(|| no!(t, "not a TLE: line 1"))?));
@@ -1652,7 +1655,12 @@ fn sat_paste<S: ChannelStore>(st: &S, p: &mut SatPaste, line: &[u8], t: &mut Tok
     if !d.sat_stage(&s) || !d.request(Op::PutSat(k)) {
         return Err(no!(t, "busy: paste it again"));
     }
-    Ok(Done::Said(if same_id.is_some() { msg!("{}: new elements", Bytes(s.name())) } else { msg!("{} added at {} (no transponders)", Bytes(s.name()), k as u32 + 1) }))
+    let said = if same_id.is_some() {
+        fmt(txtr!("{}: new elements").read().as_str(), &[Arg::from(Bytes(s.name()))])
+    } else {
+        fmt(txtr!("{} added at {} (no transponders)").read().as_str(), &[Arg::from(Bytes(s.name())), Arg::from(k as u32 + 1)])
+    };
+    Ok(Done::Said(said))
 }
 
 #[cfg(not(feature = "sat-predict"))]
@@ -1852,14 +1860,14 @@ fn home<S: ChannelStore>(app: &mut App, st: &S, t: &mut Toks) -> Result<Done, No
     let w = t.word_t(txt!("home: a channel number, or none"))?;
     if same(w, b"none") {
         app.set.home_ch = None;
-        return Ok(Done::Said(msg!("No home channel")));
+        return Ok(Done::Said(fmt(txtr!("No home channel").read().as_str(), &[])));
     }
     let n = index(w, MAX_CHANNELS as u32, "home", t)? as u16;
     if st.get(n).is_none() {
         return Err(no!(t, "home: channel {} doesn't exist", n as u32 + 1));
     }
     app.set.home_ch = Some(n);
-    Ok(Done::Said(msg!("Home channel: {}", n as u32 + 1)))
+    Ok(Done::Said(fmt(txtr!("Home channel: {}").read().as_str(), &[Arg::from(n as u32 + 1)])))
 }
 
 /// `clear channels N`: every channel deleted, N their count.
@@ -1872,7 +1880,7 @@ fn clear<S: ChannelStore>(app: &mut App, st: &S, t: &mut Toks) -> Result<Done, N
     match t.next()?.and_then(|k| if let Tok::Word(w) = k { number(w) } else { None }) {
         Some(k) if k == n as u32 && n > 0 => {
             app.erase_channels();
-            Ok(Done::Said(msg!("All {} channels deleted", n)))
+            Ok(Done::Said(fmt(txtr!("All {} channels deleted").read().as_str(), &[Arg::from(n)])))
         }
         _ if n == 0 => Err(t.say_t(txt!("There are no channels to delete"))),
         _ => Err(no!(t, "This deletes all {} channels. To go ahead, type: clear channels {}", n, n)),
@@ -1900,7 +1908,7 @@ fn key<S: ChannelStore>(app: &mut App, st: &S, t: &mut Toks) -> Result<Done, No>
     }
     let now = app.now;
     match app.remote_press(code, how, crate::remote::BY_TERM, now, st) {
-        Ok(()) => Ok(Done::Said(msg!("key {} {}", crate::uistate::key_name(code), ["up", "down", "short", "long"][how as usize]))),
+        Ok(()) => Ok(Done::Said(fmt(txtr!("key {} {}").read().as_str(), &[Arg::from(crate::uistate::key_name(code)), Arg::from(["up", "down", "short", "long"][how as usize])]))),
         Err(r) => Err(no!(t, "key: {}", r.text())),
     }
 }
@@ -1920,7 +1928,7 @@ fn knob<S: ChannelStore>(app: &mut App, st: &S, t: &mut Toks) -> Result<Done, No
     }
     let now = app.now;
     match app.remote_knob(if neg { -n } else { n }, now, st) {
-        Ok(()) => Ok(Done::Said(msg!("knob {}{}", if neg { "-" } else { "+" }, n as u32))),
+        Ok(()) => Ok(Done::Said(fmt(txtr!("knob {}{}").read().as_str(), &[Arg::from(if neg { "-" } else { "+" }), Arg::from(n as u32)]))),
         Err(r) => Err(no!(t, "knob: {}", r.text())),
     }
 }
@@ -1946,9 +1954,9 @@ fn xb(app: &mut App, t: &mut Toks) -> Result<Done, No> {
         None => {
             let m = sides(app);
             if xb::running(app) {
-                Ok(Done::Said(msg!("Crossband: running, {}, started by {}", Bytes(m.as_bytes()), xb::by_word(app.radio.xb_by))))
+                Ok(Done::Said(fmt(txtr!("Crossband: running, {}, started by {}").read().as_str(), &[Arg::from(Bytes(m.as_bytes())), Arg::from(xb::by_word(app.radio.xb_by))])))
             } else {
-                Ok(Done::Said(msg!("Crossband: off ({})", Bytes(m.as_bytes()))))
+                Ok(Done::Said(fmt(txtr!("Crossband: off ({})").read().as_str(), &[Arg::from(Bytes(m.as_bytes()))])))
             }
         }
         Some(Tok::Word(w)) if same(w, b"start") => {
@@ -1972,7 +1980,7 @@ fn xb(app: &mut App, t: &mut Toks) -> Result<Done, No> {
                 app.open(Dest::Crossband);
             }
             match xb::try_start(app, by) {
-                Ok(()) => Ok(Done::Said(msg!("Crossband started: {}", Bytes(sides(app).as_bytes())))),
+                Ok(()) => Ok(Done::Said(fmt(txtr!("Crossband started: {}").read().as_str(), &[Arg::from(Bytes(sides(app).as_bytes()))]))),
                 Err(why) => Err(no!(t, "xb start: can't start: {}", Bytes(why.as_bytes()))),
             }
         }
@@ -1981,7 +1989,7 @@ fn xb(app: &mut App, t: &mut Toks) -> Result<Done, No> {
                 return Err(no!(t, "xb stop: the repeater isn't running"));
             }
             xb::stop(app, by, xb::XB_CMD);
-            Ok(Done::Said(msg!("Crossband stopped")))
+            Ok(Done::Said(fmt(txtr!("Crossband stopped").read().as_str(), &[])))
         }
         _ => Err(no!(t, "xb, xb start or xb stop: the crossband repeater")),
     }
@@ -2436,7 +2444,12 @@ fn lcd(t: &mut Toks) -> Result<Done, No> {
         if let Some(on) = on {
             set_single_pass(on);
         }
-        return Ok(Done::Said(msg!("paint {}", if single_pass() { "new: each pixel once" } else { "old: clear, then paint" })));
+        let how = if single_pass() {
+            txtr!("new: each pixel once").read()
+        } else {
+            txtr!("old: clear, then paint").read()
+        };
+        return Ok(Done::Said(fmt(txtr!("paint {}").read().as_str(), &[Arg::from(how.as_str())])));
     }
     let set = if same(what, b"reset") {
         LcdSet::Reset
@@ -2727,10 +2740,10 @@ pub struct DumpPos {
     i: u16,
 }
 
-const HEAD: [&str; 3] = [
-    "# One command per line, as typed after : in the terminal; :load reads it back. # starts a note.",
-    "# Channels and zones are merged by number: lines replace what they name, nothing else is deleted.",
-    "# Settings, by their numbers in the radio's menu",
+const HEAD: [crate::text::Resident; 3] = [
+    txtr!("# One command per line, as typed after : in the terminal; :load reads it back. # starts a note."),
+    txtr!("# Channels and zones are merged by number: lines replace what they name, nothing else is deleted."),
+    txtr!("# Settings, by their numbers in the radio's menu"),
 ];
 
 /// The dump's next line into `out`; false once it is over (TERM-13: streamed, never held whole).
@@ -2742,11 +2755,11 @@ pub fn dump_line<S: ChannelStore>(app: &App, st: &S, dev: &Device, p: &mut DumpP
         p.i += 1;
         match p.sec {
             0 if i == 0 => {
-                put!(out, "# Ferrite dump v1, firmware {}", VERSION.strip_prefix('v').unwrap_or(VERSION));
+                fmt_into(out, txtr!("# Ferrite dump v1, firmware {}").read().as_str(), &[Arg::from(VERSION.strip_prefix('v').unwrap_or(VERSION))]);
                 return true;
             }
             0 if (i as usize) <= HEAD.len() => {
-                out.push(HEAD[i as usize - 1].as_bytes());
+                out.push(HEAD[i as usize - 1].read().as_bytes());
                 return true;
             }
             1 if (i as usize) < settable => {
@@ -2756,17 +2769,17 @@ pub fn dump_line<S: ChannelStore>(app: &App, st: &S, dev: &Device, p: &mut DumpP
                 }
             }
             1 if i as usize == settable => {
-                put!(out, "# 0 9 4 Region: {} (changes only on the radio)", app.set.region_name());
+                fmt_into(out, txtr!("# 0 9 4 Region: {} (changes only on the radio)").read().as_str(), &[Arg::from(app.set.region_name())]);
                 return true;
             }
             1 if i as usize == settable + 1 => {
                 if let Some(c) = app.set.boot_callsign() {
-                    put!(out, "# 0 8 6 Callsign: {} (set on the radio)", Bytes(c));
+                    fmt_into(out, txtr!("# 0 8 6 Callsign: {} (set on the radio)").read().as_str(), &[Arg::from(Bytes(c))]);
                     return true;
                 }
             }
             2 if i == 0 => {
-                out.push("# Zones (a channel's zone=N is one of these)".as_bytes());
+                out.push(txtr!("# Zones (a channel's zone=N is one of these)").read().as_bytes());
                 return true;
             }
             2 if i <= st.zones() => {
@@ -2774,7 +2787,7 @@ pub fn dump_line<S: ChannelStore>(app: &App, st: &S, dev: &Device, p: &mut DumpP
                 return true;
             }
             3 if i == 0 => {
-                out.push("# Range presets (0 1 4)".as_bytes());
+                out.push(txtr!("# Range presets (0 1 4)").read().as_bytes());
                 return true;
             }
             3 if i <= st.data().presets() as u16 => {
@@ -2784,8 +2797,8 @@ pub fn dump_line<S: ChannelStore>(app: &App, st: &S, dev: &Device, p: &mut DumpP
                 }
             }
             4 if i == 0 => {
-                num(out, b"# Channels (", st.count() as u32);
-                out.push(b" of 4000)");
+                num(out, txtr!("# Channels (").read().as_bytes(), st.count() as u32);
+                out.push(txtr!(" of 4000)").read().as_bytes());
                 return true;
             }
             4 if i <= st.count() => {
@@ -2830,7 +2843,7 @@ pub fn list_line<S: ChannelStore>(app: &App, st: &S, dev: &Device, live: &ferrit
             let i = i as usize;
             match HELP.get(i).or_else(|| HELP_BENCH.get(i.wrapping_sub(HELP.len()))) {
                 Some(_) if !crate::text::present() => {
-                    out.push(b"help: the text pack is missing; install this version's update file (.ffw) again");
+                    out.push(txtr!("help: the text pack is missing; install this version's update file (.ffw) again").read().as_bytes());
                     i == 0
                 }
                 Some(&t) => {
@@ -2851,7 +2864,7 @@ pub fn list_line<S: ChannelStore>(app: &App, st: &S, dev: &Device, live: &ferrit
                     true
                 }
                 None if i == 0 => {
-                    out.push("All settings are at their defaults.".as_bytes());
+                    out.push(txtr!("All settings are at their defaults.").read().as_bytes());
                     true
                 }
                 None => false,
@@ -2986,7 +2999,7 @@ fn slot<S: ChannelStore>(app: &mut App, st: &S, t: &mut Toks) -> Result<Done, No
         }
     }
     if !c.is_empty() {
-        app.slot_apply(s, &c, st).map_err(|why| no!(t, "slot {}: {}", Bytes(&[b'A' + s]), why))?;
+        app.slot_apply(s, &c, st).map_err(|why| no!(t, "slot {}: {}", Bytes(&[b'A' + s]), why.read().as_str()))?;
     }
     let mut l = Line::new();
     slot_line(app, st, s, &mut l);
@@ -3017,8 +3030,16 @@ pub fn slot_line<S: ChannelStore>(app: &App, st: &S, s: u8, out: &mut Line) {
         offset_kv(g.split, g.offset, out);
     }
     if g.scanning {
-        out.push(b" scanning");
+        out.push(txtr!(" scanning").read().as_bytes());
     }
+}
+
+#[test]
+fn refusal_without_the_text_pack_names_the_recovery_step() {
+    let _down = crate::text::PackDown::new();
+    let mut t = Toks::new(b"");
+    t.no(txt!("Mode"), &[]);
+    assert_eq!(t.e.as_bytes(), b"refused (the text pack is missing: install this version's update file again)");
 }
 
 #[cfg(test)]

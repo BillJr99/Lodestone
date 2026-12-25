@@ -138,6 +138,9 @@ open class AppActions {
     open fun sstvExport(item: SstvItem) {}
     open fun importCsvSample() {}
     open fun pickCsv() {}
+    /** The shortwave guide's own CSV picker (More, Shortwave guide, Import CSV). */
+    open fun pickGuideCsv() {}
+    open fun clearGuideCsv() {}
     open fun nearbyPreview() {}
     open fun findNearby() {}
     open fun confirmNearbyAccess(index: Int, confirmed: Boolean) {}

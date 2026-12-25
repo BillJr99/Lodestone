@@ -76,8 +76,8 @@ class ScreenshotTest {
         screenLines = MockRadio().screenText().split('\n'), kiss = KissUi(), sstv = demoSstvUi(), repeaters = repeaters())
 
     private fun demoSstvUi() = SstvUi(
-        listOf(SstvItem(1, "W3ABC-9", SstvMode.Robot36, 1, "W3ABC-9", 420, 1), SstvItem(2, "Net check-in", SstvMode.MartinM1, 2, "K3DEF", 3_600, 2),
-            SstvItem(3, "Summit view", SstvMode.PD90, 3, "KB3HT-7", 86_400, 3), SstvItem(4, "My test card", SstvMode.Robot36, null, null, 7_200, 4)), available = true)
+        listOf(SstvItem(1, "N0CALL-9", SstvMode.Robot36, 1, "N0CALL-9", 420, 1), SstvItem(2, "Net check-in", SstvMode.MartinM1, 2, "N0CALL-1", 3_600, 2),
+            SstvItem(3, "Summit view", SstvMode.PD90, 3, "N0CALL-2", 86_400, 3), SstvItem(4, "My test card", SstvMode.Robot36, null, null, 7_200, 4)), available = true)
 
     private fun repeaters(import: ImportStatus = ImportStatus.Idle, send: String? = null, params: SubsetParams = SubsetParams(radiusKm = 60.0, maxCount = 5, byteBudget = 1024), r: RadioState? = radio) =
         buildRepeaterUi(chirp.repeaters, r, params, import, send, canSend = true)
@@ -176,8 +176,8 @@ class ScreenshotTest {
         val kissConn = ready.copy(mode = LinkMode.Kiss, hello = null, info = null)
         add("kiss-2-idle", connected.copy(connection = kissConn, radio = null, kiss = KissUi(active = true)), Nav(Tab.More, Route.Kiss))
         add("kiss-3-active", connected.copy(connection = kissConn, radio = null, kiss = KissUi(true, 7, 2, 1, 250, 63, 100, listOf(
-            HeardFrame("N0CALL-7>APLDST,WIDE1-1", ">Lodestone Companion test", true), HeardFrame("W3ABC-9>APRS,WIDE2-1", "!4012.60N/07522.20W>Mobile", false),
-            HeardFrame("W3DIG-1>APRS", "!4009.00N/07515.00W#Hill digipeater", false)))), Nav(Tab.More, Route.Kiss))
+            HeardFrame("N0CALL-7>APLDST,WIDE1-1", ">Lodestone Companion test", true), HeardFrame("N0CALL-9>APRS,WIDE2-1", "!3800.00N/12300.00W>Mobile", false),
+            HeardFrame("N0CALL-1>APRS", "!3801.00N/12301.00W#North hill digipeater", false)))), Nav(Tab.More, Route.Kiss))
         add("backups-1", connected, Nav(Tab.More, Route.Backups))
         add("firmware-1", connected, Nav(Tab.More, Route.Firmware))
         add("more-1-menu", connected, Nav(Tab.More))

@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -27,6 +28,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.lodestone.companion.data.ForegroundFix
 import dev.lodestone.companion.data.ThemeChoice
+import dev.lodestone.companion.guide.ShortwaveGuide
 import dev.lodestone.companion.ui.*
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -63,6 +65,22 @@ class MainActivity : ComponentActivity() {
             // The season file is Latin-1 (it carries names such as Béchar); reading it as UTF-8 would replace them.
             val text = contentResolver.openInputStream(uri)?.use { it.readBytes().take(8 * 1024 * 1024).toByteArray().toString(Charsets.ISO_8859_1) } ?: ""
             vm.importEibi(text)
+        }
+    }
+
+    private val pickGuideCsv = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            locationScope.launch {
+                val text = withContext(Dispatchers.IO) {
+                    runCatching {
+                        contentResolver.openInputStream(uri)?.use {
+                            ShortwaveGuide.readCapped(it, ShortwaveGuide.MAX_BYTES + 1)
+                        }
+                    }.getOrNull()
+                }
+                val name = uri.lastPathSegment?.substringAfterLast('/') ?: "file.csv"
+                if (text == null) vm.guideImportFailed(name) else vm.importGuideCsv(name, text)
+            }
         }
     }
 
@@ -152,6 +170,7 @@ class MainActivity : ComponentActivity() {
             requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         vm.picker = { pickCsv.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel", "*/*")) }
+        vm.guidePicker = { pickGuideCsv.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel", "*/*")) }
         vm.tlePicker = { pickTle.launch(arrayOf("text/*", "application/json", "application/octet-stream", "*/*")) }
         vm.eibiPicker = { pickEibi.launch(arrayOf("text/*", "text/csv", "application/csv", "application/octet-stream", "*/*")) }
         vm.audioPermissionRequest = {

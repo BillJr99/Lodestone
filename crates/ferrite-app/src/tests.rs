@@ -17,7 +17,7 @@ static CHANNELS: [Channel; 4] = [
     channel(11, 2, 44_347_500, "Club repeater", DEFAULT_CFG),
 ];
 
-fn store() -> Table<'static> {
+pub(crate) fn store() -> Table<'static> {
     Table { zones: &ZONES, channels: &CHANNELS }
 }
 
@@ -930,7 +930,7 @@ fn redraws_only_what_changed() {
 fn toasts_replace_the_hint_bar_for_3_s() {
     let mut t = T::new();
     let mut fb = FrameBuffer::new();
-    t.app.notify(b"VE3KPW-9", b"On my way", false);
+    t.app.notify(b"N0CALL-11", b"On my way", false);
     t.render(&mut fb);
     assert_eq!(fb.at(120, 300), BLUE, "toast's top line");
     t.wait(TOAST_MS + 200);

@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.lodestone.companion.data.Basemap
+import dev.lodestone.companion.data.allowThrough
 import dev.lodestone.companion.protocol.*
 import androidx.lifecycle.Lifecycle
 import dev.lodestone.companion.session.*
@@ -314,7 +315,7 @@ private fun DigiSettings(actions: AppActions, session: Long) {
                 throw e
             } catch (e: Exception) {
                 problem = e.message
-                update(runCatching { actions.readDigi(session) }.getOrNull())
+                update(allowThrough { actions.readDigi(session) }.getOrNull())
             } finally {
                 busy = false
             }
@@ -570,6 +571,7 @@ fun MoreScreen(c: ConnectionUi, unread: Int, onOpen: (Route) -> Unit) {
             Route.Snapshot to "Snapshot and restore" to "Save the settings and channels before an update, diff after, restore on one tap",
             Route.SetupWizard to "Setup wizard" to "The radio's first-boot steps: a callsign and a region",
             Route.LocalZone to "Local zone" to "Channels nearest your phone's location, within 50 km",
+            Route.ShortwaveGuide to "Shortwave guide" to "The likely station on the radio's counter frequency: WWV/WWVH plus your CSV",
             Route.Radiosonde to "M10 radiosonde" to "Decode M10 radiosonde frames from audio (receive only)",
             Route.GpsPosition to "GPS position" to "Radio GPS status, coordinates, and nearest waypoint",
             Route.Waypoints to "Waypoints" to "Saved radio waypoints, distance, and bearing",
@@ -610,12 +612,12 @@ fun MoreScreen(c: ConnectionUi, unread: Int, onOpen: (Route) -> Unit) {
     }
 }
 
-enum class Route { Repeaters, Import, Connect, LiveView, CwPractice, Terminal, Rad950, Rad950Audio, Kiss, Backups, Firmware, Settings, Update, Compose, SstvSend, Report, Satellites, Outlook, Ft8, Airports, NetControl, ContactLog, Ics213, CounterTone, ChannelPacks, Snapshot, LocalZone, Radiosonde, EventLog, Diagnostics, About, KeyTest, Status, Pocsag, Acars, GpsPosition, Waypoints, Bench, HomeStatus, SetupWizard, RadioSettings, Eibi }
+enum class Route { Repeaters, Import, Connect, LiveView, CwPractice, Terminal, Rad950, Rad950Audio, Kiss, Backups, Firmware, Settings, Update, Compose, SstvSend, Report, Satellites, Outlook, Ft8, Airports, NetControl, ContactLog, Ics213, CounterTone, ChannelPacks, Snapshot, LocalZone, Radiosonde, ShortwaveGuide, Eibi, EventLog, Diagnostics, About, KeyTest, Status, Pocsag, Acars, GpsPosition, Waypoints, Bench, HomeStatus, SetupWizard, RadioSettings }
 
 /** Counter and tone readings are only available over Link. */
 internal fun autoRefreshesScreenLines(route: Route?, connection: ConnectionUi, state: Lifecycle.State): Boolean =
     state.isAtLeast(Lifecycle.State.STARTED) && connection.stage == Stage.Ready && when (route) {
         Route.LiveView, Route.Terminal -> true
-        Route.CounterTone -> connection.mode == LinkMode.Link
+        Route.CounterTone, Route.ShortwaveGuide -> connection.mode == LinkMode.Link
         else -> false
     }

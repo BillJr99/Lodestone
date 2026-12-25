@@ -49,7 +49,7 @@ fun Ics213Screen(note: String?, sending: Ics213Sending?, a: AppActions, shareTex
             "The incident general message form. Send hands it to the radio as numbered APRS messages, each with an ICS213 n/m header so the receiving station can reassemble it in order. The From, Subject, Reply and Approved-by fields lead the parts, and each part waits for the radio's small outgoing queue to free up before the next one is queued.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        OutlinedTextField(to, { to = it.uppercase().take(9); a.clearIcs213Note() }, label = { Text("To (callsign, e.g. W3ABC-9)") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("ics213-to"))
+        OutlinedTextField(to, { to = it.uppercase().take(9); a.clearIcs213Note() }, label = { Text("To (callsign, e.g. N0CALL-9)") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("ics213-to"))
         OutlinedTextField(from, { from = it.take(60); a.clearIcs213Note() }, label = { Text("From (name and position)") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("ics213-from"))
         OutlinedTextField(subject, { subject = it.take(60); a.clearIcs213Note() }, label = { Text("Subject") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("ics213-subject"))
         OutlinedTextField(message, { message = it.take(ICS213_MAX_MESSAGE); a.clearIcs213Note() }, label = { Text("Message") }, minLines = 5, modifier = Modifier.fillMaxWidth().testTag("ics213-message"),

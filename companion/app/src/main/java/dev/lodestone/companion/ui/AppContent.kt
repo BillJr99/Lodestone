@@ -8,6 +8,7 @@ import dev.lodestone.companion.acars.AcarsScreen
 import dev.lodestone.companion.data.Basemap
 import dev.lodestone.companion.data.Ics213Sending
 import dev.lodestone.companion.data.NetSession
+import dev.lodestone.companion.guide.ShortwaveGuideUi
 import dev.lodestone.companion.pocsag.PocsagScreen
 import dev.lodestone.companion.protocol.*
 import dev.lodestone.companion.session.*
@@ -73,6 +74,7 @@ data class AppUiState(
     val setupWizardUi: SetupWizardUi = SetupWizardUi(),
     val outlook: OutlookUi = OutlookUi(),
     val eibi: EibiUi = EibiUi(),
+    val guide: ShortwaveGuideUi = ShortwaveGuideUi(),
 ) {
     val unread get() = messages.count { it.inbound && it.state == MessageState.Unread }
 }
@@ -96,6 +98,7 @@ private fun title(n: Nav) = when (n.route) {
     Route.RadioSettings -> "Radio settings"
     Route.Radiosonde -> "M10 radiosonde"
     Route.Eibi -> "Shortwave schedule"
+    Route.ShortwaveGuide -> "Shortwave guide"
     Route.GpsPosition -> "GPS position"; Route.Waypoints -> "Waypoints"
     null -> when (n.tab) { Tab.Radio -> "Radio"; Tab.Channels -> "Channels"; Tab.Aprs -> "APRS"; Tab.Sstv -> "SSTV"; Tab.More -> "More" }
 }
@@ -166,6 +169,7 @@ fun AppContent(ui: AppUiState, nav: Nav, onNav: (Nav) -> Unit, a: AppActions, no
             Route.RadioSettings -> RadioSettingsScreen(ui.connection, a)
             Route.Radiosonde -> RadiosondeScreen(ui.radiosondeUi, a)
             Route.Eibi -> EibiScreen(ui.eibi.copy(radio = ui.radio), a)
+            Route.ShortwaveGuide -> ShortwaveGuideScreen(ui, a)
             Route.GpsPosition -> GpsPositionScreen(ui.radio, ui.gpsWaypoints, ui.connection, ui.gpsLoading, ui.gpsError, a::refreshWaypoints)
             Route.Waypoints -> WaypointsScreen(ui.radio, ui.gpsWaypoints, ui.connection, ui.gpsLoading, ui.gpsError, a::refreshWaypoints)
             Route.Ics213 -> {

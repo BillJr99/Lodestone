@@ -77,8 +77,8 @@ fn power_on_shows_the_owner_card() {
     t.shows("IF FOUND, PLEASE CONTACT");
     t.shows("VA7FER");
     t.shows("Sam Fernandez");
-    t.shows("+1 604 555 0142");
-    t.shows("va7fer@example.org");
+    t.shows("+1 555 555 0142");
+    t.shows("n0call@example.org");
     show_pin(&mut t, Pin::unlock());
     t.hides("Sam Fernandez"); // only at power on
     show_pin(&mut t, Pin::off());

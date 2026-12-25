@@ -492,13 +492,14 @@ object Eibi {
         val year = 2000 + yy.toInt()
         return if (half == "B") "Winter $year/${(year + 1).toString().takeLast(2)}" else "Summer $year"
     }
-    /** Days from 1970-01-01, from a civil date (Howard Hinnant's algorithm, as the radio's GPS code). */
-    private fun civilToEpochDay(y: Int, m: Int, d: Int): Long {
-        val yy = if (m <= 2) y - 1 else y
-        val era = (if (yy >= 0) yy else yy - 399) / 400
-        val yoe = yy - era * 400
-        val doy = (153 * (if (m > 2) m - 3 else m + 9) + 2) / 5 + d - 1
-        val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
-        return era * 146_097L + doe - 719_468L
+    /**
+     * The season file before [file], for the days just after a change when the site has not published the new one
+     * yet. A B (winter) file follows the A (summer) file of the same year, and an A file the B file of the year
+     * before. Null when the name is not a season file.
+     */
+    fun previousSeasonFile(file: String): String? {
+        val m = Regex("^sked-([AB])(\\d{2})\\.csv$").find(file) ?: return null
+        val (half, yy) = m.destructured
+        return if (half == "B") "sked-A$yy.csv" else "sked-B" + (yy.toInt() - 1).toString().takeLast(2) + ".csv"
     }
 }

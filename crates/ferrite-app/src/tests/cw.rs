@@ -27,7 +27,7 @@ fn cw_practice_key_edges_decode_without_transmitting() {
     for ptt in [Key::Ptt(0), Key::Ptt(1), Key::Ptt(2)] {
         t.tap(ptt);
     }
-    assert_eq!(t.app.remote_key(t.app.active(), 0, t.t, &store()), Err("CW practice: transmission disabled"));
+    assert_eq!(t.app.remote_key(t.app.active(), 0, t.t, &store()), Err(txt!("CW practice: transmission disabled")));
     assert!(t
         .cmds()
         .iter()
@@ -108,7 +108,7 @@ fn cw_text_preview_uses_normal_keys_and_never_keys_the_radio() {
     assert!(matches!(t.app.screen(), Screen::Text(editor)
         if editor.to == crate::screens::text::TextFor::CwDraft));
     t.tap(Key::PTT);
-    assert_eq!(t.app.remote_key(t.app.active(), 0, t.t, &store()), Err("CW practice: transmission disabled"));
+    assert_eq!(t.app.remote_key(t.app.active(), 0, t.t, &store()), Err(txt!("CW practice: transmission disabled")));
 
     // The normal text editor enters ET E. Morse timing is dit, letter gap, dah, word gap, dit.
     for key in [Key::Digit(3), Key::Digit(3), Key::Digit(8), Key::Star, Key::Digit(3), Key::Digit(3)] {
@@ -119,7 +119,7 @@ fn cw_text_preview_uses_normal_keys_and_never_keys_the_radio() {
     assert_eq!(t.app.cw.draft.as_bytes(), b"ET E");
     assert_eq!(t.app.cw.duration_ms(), 60 + 180 + 180 + 420 + 60);
     t.tap(Key::PTT);
-    assert_eq!(t.app.remote_key(t.app.active(), 0, t.t, &store()), Err("CW practice: transmission disabled"));
+    assert_eq!(t.app.remote_key(t.app.active(), 0, t.t, &store()), Err(txt!("CW practice: transmission disabled")));
     assert!(t.cmds().iter().all(|cmd| !matches!(
         cmd,
         RadioCmd::Transmit { .. } | RadioCmd::TxCut { .. } | RadioCmd::CwCall { .. } | RadioCmd::TxTones { .. }

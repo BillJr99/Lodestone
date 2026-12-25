@@ -377,6 +377,17 @@ impl App {
         }
     }
 
+    /// Two pack texts, copied one at a time. A pack read is 256 bytes, so a call that took both at once held
+    /// two of them on the stack (review M3). 64 bytes covers every two-line empty state.
+    #[inline(never)]
+    pub(crate) fn two_lines(a: crate::text::Txt, b: crate::text::Txt) -> (Buf<64>, Buf<64>) {
+        let mut x = Buf::<64>::new();
+        x.set(crate::text::load(a).as_bytes());
+        let mut y = Buf::<64>::new();
+        y.set(crate::text::load(b).as_bytes());
+        (x, y)
+    }
+
     pub(crate) fn empty_now(lcd: &mut impl Panel, line1: &[u8], line2: &[u8]) {
         w::field(lcd, 8, 224, 130, 147, 143, line1, const { &w::st(&UI_12B, SUB, BG, Align::Center) });
         w::field(lcd, 8, 224, 152, 169, 165, line2, const { &w::st(&UI_12, DIM, BG, Align::Center) });
@@ -625,7 +636,7 @@ pub fn clock_text(now_min: Option<u16>, ago_s: u32, b: &mut Buf<12>) {
             let t = (n as i32 - (ago_s / 60) as i32).rem_euclid(1440);
             let _ = uwrite!(b, "{}:{}{}", t / 60, if t % 60 < 10 { "0" } else { "" }, t % 60);
         }
-        None => b.set(b"--:--"),
+        None => b.set(crate::text::load(txt!("--:--")).as_bytes()),
     }
 }
 
@@ -813,17 +824,17 @@ mod tests {
 
     #[test]
     fn geo() {
-        // The sample's VE3KPW-9: 4.2 km at 48 degrees.
-        let (m, b) = dist_bearing(HERE, Pos { lat: 454_467_741, lon: -756_572_082 });
-        assert!((4150..4250).contains(&m), "{m}");
-        assert!((47..=49).contains(&b), "{b}");
-        let (m, b) = dist_bearing(HERE, Pos { lat: 452_277_209, lon: -764_557_333 });
-        assert!((62_500..63_500).contains(&m), "{m}");
-        assert!((249..=251).contains(&b), "{b}");
+        // The sample's N0CALL-11: 582 m at 343 degrees; an invented point 14 km north-east.
+        let (m, b) = dist_bearing(HERE, Pos { lat: 380_050_000, lon: -1_230_020_000 });
+        assert!((575..590).contains(&m), "{m}");
+        assert_eq!(b, 343);
+        let (m, b) = dist_bearing(HERE, Pos { lat: 381_000_000, lon: -1_229_000_000 });
+        assert!((14_100..14_200).contains(&m), "{m}");
+        assert_eq!(b, 38);
         assert_eq!(dist_bearing(HERE, HERE), (0, 0));
         assert_eq!(compass_name(48), "NE");
         assert_eq!(compass_name(350), "N");
-        assert_eq!(&grid(HERE), b"FN25dk");
+        assert_eq!(&grid(HERE), b"CM88ma");
         for d in (0..3600).step_by(37) {
             let s = sin10(d) as f64 / 4096.0;
             assert!((s - (d as f64 / 10.0).to_radians().sin()).abs() < 0.003, "{d}");
@@ -850,13 +861,13 @@ mod tests {
         assert_eq!(s(&b), "14:10");
         let mut p = Buf::<32>::new();
         pos_text(HERE, 1, &mut p);
-        assert_eq!(p.as_bytes(), "45\u{b0}25.290'N 75\u{b0}41.832'W".as_bytes(), "GPS-15.5: DDM, with its symbols");
+        assert_eq!(p.as_bytes(), "38\u{b0}00.000'N 123\u{b0}00.000'W".as_bytes(), "GPS-15.5: DDM, with its symbols");
         pos_text(HERE, 0, &mut p);
-        assert_eq!(p.as_bytes(), "45.42150\u{b0}N 75.69720\u{b0}W".as_bytes());
+        assert_eq!(p.as_bytes(), "38.00000\u{b0}N 123.00000\u{b0}W".as_bytes());
         pos_text(HERE, 2, &mut p);
-        assert_eq!(p.as_bytes(), "45\u{b0}25'17\"N 75\u{b0}41'49\"W".as_bytes(), "DMS to the whole second (49.9 s reads 49)");
+        assert_eq!(p.as_bytes(), "38\u{b0}00'00\"N 123\u{b0}00'00\"W".as_bytes(), "DMS to the whole second (49.9 s reads 49)");
         pos_text(HERE, 3, &mut p);
-        assert_eq!(p.as_bytes(), b"FN25dk", "the grid square, six characters");
+        assert_eq!(p.as_bytes(), b"CM88ma", "the grid square, six characters");
         let mut f = Buf::<16>::new();
         mhz_text(14_439_000, &mut f);
         assert_eq!(f.as_bytes(), b"144.390");

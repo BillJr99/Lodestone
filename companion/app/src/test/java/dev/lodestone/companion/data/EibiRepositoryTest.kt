@@ -110,9 +110,45 @@ class EibiRepositoryTest {
         assertEquals(listOf(EibiRepository.F_SEASON), dir.list()!!.toList().sorted())
     }
 
-    @Test fun theSeasonUrlIsTheCurrentWinterFile() {
-        assertTrue(EibiRepository.SEASON_URL.endsWith("sked-B26.csv"))
-        assertTrue(EibiRepository.SEASON_URL.startsWith("https://"))
+    @Test fun theSeasonUrlIsTheWinterFile() {
+        assertEquals(EibiRepository.SEASON_DIR + "sked-B26.csv", EibiRepository.SEASON_URL)
+        assertTrue(EibiRepository.SEASON_URL.startsWith("https://www.eibispace.de/dx/"))
+    }
+
+    // M1: a new season is not on the site yet for a few days, so the download takes the one before and says so.
+    @Test fun anUnpublishedNewSeasonFallsBackToTheOneBefore() {
+        val http = object : EibiHttp {
+            val asked = ArrayList<String>()
+            override fun getText(url: String, userAgent: String, maxBytes: Long): Pair<String, Boolean> {
+                asked.add(url)
+                if (url.endsWith("sked-A27.csv")) throw IOException("HTTP 404")
+                return (file to false)
+            }
+        }
+        val repo = EibiRepository(http, MemoryEibiCache()) { Eibi.toEpochSec("2027-04-05T00:00:00") }
+        val msg = repo.download()
+        assertTrue(msg, msg.startsWith("1 listings downloaded"))
+        assertTrue(msg, msg.contains("sked-B26.csv"))
+        assertEquals("sked-B26.csv", repo.state.seasonFile)
+        assertEquals(listOf("sked-A27.csv", "sked-B26.csv"), http.asked.map { it.substringAfterLast('/') })
+    }
+
+    // M1: a failure of both seasons is still the failure it is, and the last good file stays.
+    @Test fun aFailureOfBothSeasonsKeepsTheLastGoodFile() {
+        val cache = MemoryEibiCache()
+        cache.write(EibiRepository.F_SEASON, file)
+        val repo = EibiRepository(FakeHttp(null, IOException("HTTP 500")), cache)
+        repo.load()
+        val msg = repo.download()
+        assertTrue(msg.startsWith("Download failed:"))
+        assertTrue(msg.contains("500"))
+        assertEquals(file, cache.read(EibiRepository.F_SEASON))
+    }
+
+    @Test fun theSeasonBeforeEachFileIsTheOneThatRunsBeforeIt() {
+        assertEquals("sked-A26.csv", Eibi.previousSeasonFile("sked-B26.csv"))
+        assertEquals("sked-B25.csv", Eibi.previousSeasonFile("sked-A26.csv"))
+        assertNull(Eibi.previousSeasonFile("other.csv"))
     }
 
     private fun createTempDir(name: String) = java.io.File(System.getProperty("java.io.tmpdir"), "$name-${System.nanoTime()}").also { it.mkdirs() }

@@ -271,7 +271,7 @@ pub struct SimCore {
     /// 0 6 1 turned the sample's fix off (GPS-3: the fixed position or none stands in until it is on again).
     gps_off: bool,
     /// `--cut-restart` (decision 339): the store's writes queued as on the radio, and the next restart after a raw
-    /// write is a power cut: what the Storage task hadn't done yet is lost (the stamp, when Console sent it last).
+    /// write is a power cut: what the store writer hadn't done yet is lost (the stamp, when Console sent it last).
     cut_restart: bool,
     /// Simulated Link-task handshake for Cable/BT CAT framing/flush and effective BT power/recovery state.
     cable_cat_ack: bool,
@@ -397,7 +397,7 @@ impl SimCore {
     }
 
     /// Decision 339's check for Ferrite Console (`--cut-restart`): the store's writes queued as on the radio (the
-    /// Storage task's turn at the start of each step), and the next restart after a raw write cuts the power, so a
+    /// store writer's turn at the start of each step), and the next restart after a raw write cuts the power, so a
     /// stamp queued by the link but not yet written is lost. One restart only; after it, writes are done at once.
     pub fn cut_next_restart(&mut self) {
         self.cut_restart = true;
@@ -776,11 +776,11 @@ impl SimCore {
                         eprintln!("REPAINT miss at {now}: screen {} toast_up {} lock {}", app.screen().name(), app.toast_up(), app.locked());
                     }
                     let shots = (self.repaint_misses.len() < 8).then(|| (before, (0..H).flat_map(|y| (0..W).map(move |x| (x, y))).map(|(x, y)| self.lcd.fb.at(x, y)).collect()));
-                    self.repaint_misses.push(RepaintMiss { at: now, screen: app.screen().name(), pixels: n, area: b, shots });
+                    self.repaint_misses.push(RepaintMiss { at: now, screen: app.screen().name().built_in(), pixels: n, area: b, shots });
                 }
             }
             if self.watch {
-                let screen = app.screen().name();
+                let screen = app.screen().name().built_in();
                 let page = app.page_shown();
                 let theme = app.settings().theme;
                 let live = screen == self.last_screen && page == self.last_page && theme == self.last_theme;
@@ -835,7 +835,7 @@ impl SimCore {
         // The Storage task's turn (`--cut-restart` only: the store's writes are done at once otherwise), after the
         // restart: what the link queued (in this step or fed before it) is still pending when the power goes.
         while let Some(j) = self.store.next_job() {
-            ferrite_store::block(self.store.run(j));
+            self.store.run(j);
         }
         if self.lcd.pixels > 0 {
             self.last_px = self.lcd.pixels;
@@ -1297,7 +1297,7 @@ impl SimCore {
         if !self.booting && !cut {
             self.store.flush(&self.app);
             while let Some(j) = self.store.next_job() {
-                ferrite_store::block(self.store.run(j));
+                self.store.run(j);
             }
         }
         if cut {
@@ -1341,7 +1341,7 @@ impl SimCore {
         let live = self.live();
         let app = &mut self.app;
         match e {
-            Event::Message if live => app.notify_message(b"VE3KPW-9", b"On my way"),
+            Event::Message if live => app.notify_message(b"N0CALL-11", b"On my way"),
             Event::Alert if live => {
                 // The fake decoder's SAME warning now, as if heard on slot C (it also comes by itself 8 s after a
                 // slot settles on a weather channel).
@@ -1442,7 +1442,7 @@ impl SimCore {
         if self.off {
             return "Off";
         }
-        self.screen().map_or("Boot", |s| s.name())
+        self.screen().map_or("Boot", |s| s.name().built_in())
     }
 
     /// The look-review mock-up for the screen on show (a placeholder has none: the boot one stands in).

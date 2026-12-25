@@ -43,7 +43,7 @@ fn info_pages_go_round() {
         assert_eq!(page(&t), p);
         let name = t.app.screen().name();
         // the help pages' hint names #'s next page instead (HOME-10)
-        assert!(key == "#" || label == name || label == crate::screens::short_title(name), "{p:?}: the hint said {label:?}, the page is {name:?}");
+        assert!(key == "#" || label == name || label == crate::text::load(crate::screens::short_title(name)).as_str(), "{p:?}: the hint said {label:?}, the page is {name:?}");
     }
     t.tap(Key::Left);
     assert_eq!(page(&t), Page::Checks, "◀ goes back");
@@ -63,7 +63,7 @@ fn help_pages_draw_and_hints_fit() {
         let lit = (21..300).flat_map(|y| (0..240).map(move |x| (x, y))).filter(|&(x, y)| fb.at(x, y) != ferrite_ui::gfx::BG).count();
         assert!(lit > 1000, "{:?} drew its content", page(&t));
         let name = t.app.screen().name();
-        assert!(crate::screens::short_title(name).len() <= 8, "{name}: status bar name over 8 characters (SBAR-5)");
+        assert!(crate::text::load(crate::screens::short_title(name)).as_str().len() <= 8, "{name}: status bar name over 8 characters (SBAR-5)");
         let h = t.app.screen().hints(&t.app);
         assert!(hint_width(&mut fb, h.as_slice()) <= 224, "{:?}: hint bar overflows", page(&t));
     }
@@ -138,7 +138,7 @@ fn help_digits_are_the_shortcut_table() {
     for (_, a) in rows_in(HOLD_KEYS).map(|r| r.parts()) {
         assert!(text4_width(a.as_bytes(), &UI_12) <= ACTION_W, "{a} fits");
     }
-    assert_eq!(crate::screens::short_title("Holds"), "Holds");
+    assert_eq!(crate::text::load(crate::screens::short_title(txt!("Holds"))).as_str(), "Holds");
 }
 
 

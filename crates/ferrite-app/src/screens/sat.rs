@@ -61,7 +61,7 @@ impl SatScr {
 #[inline(never)]
 pub fn open(app: &mut App) -> Screen {
     if app.radio.keyed.is_some() || app.radio.mode == super::activity::Mode::Xb {
-        app.show_toast(b"Satellites", if app.radio.keyed.is_some() { b"not keyed" } else { b"stop repeater first" }, false);
+        app.toast_tt(txt!("Satellites"), if app.radio.keyed.is_some() { txt!("not keyed") } else { txt!("stop repeater first") }, false);
         return app.screen;
     }
     // The open pass, else the alarm's, else the next one the source holds. With none the page says so;
@@ -200,14 +200,14 @@ impl App {
 }
 
 impl View for SatScr {
-    fn name(self) -> &'static str {
-        "Satellites"
+    fn name(self) -> crate::text::Txt {
+        txt!("Satellites")
     }
 
     fn title(self, app: &App, b: &mut Buf<10>) {
         let n = name_of(app, self.sat);
         if n.is_empty() {
-            b.set(b"Passes");
+            b.set(crate::text::load(txt!("Passes")).as_bytes());
         } else {
             b.set(&n.as_bytes()[..n.len().min(8)]);
         }
@@ -228,10 +228,13 @@ impl View for SatScr {
             let mut pr = app.sat_data().prefs(self.sat);
             pr.power = (pr.power + 1) % 3;
             set_prefs(app, self.sat, pr);
-            let name: &[u8] = [&b"Low"[..], b"Mid", b"High"][pr.power as usize];
-            let body: &[u8] = if self.page & TX != 0 { b"from the next key-up" } else { name };
-            let head: &[u8] = if self.page & TX != 0 { [&b"Uplink power: Low"[..], b"Uplink power: Mid", b"Uplink power: High"][pr.power as usize] } else { b"Uplink power" };
-            app.show_popup(head, body);
+            let name = [txt!("Low"), txt!("Mid"), txt!("High")][pr.power as usize];
+            let body = if self.page & TX != 0 { txt!("from the next key-up") } else { name };
+            let head = if self.page & TX != 0 { [txt!("Uplink power: Low"), txt!("Uplink power: Mid"), txt!("Uplink power: High")][pr.power as usize] } else { txt!("Uplink power") };
+            {
+                let (pack_a, pack_b) = crate::App::two_lines(head, body);
+                app.show_popup(pack_a.as_bytes(), pack_b.as_bytes());
+            }
             return;
         }
         if !matches!(e.press, Press::Short | Press::Repeat) {
@@ -292,7 +295,7 @@ impl View for SatScr {
     /// keyed (a toast says so).
     fn options(self, app: &mut App) -> bool {
         if self.page & TX != 0 {
-            app.show_toast(b"Options", b"after you release PTT", false);
+            app.toast_tt(txt!("Options"), txt!("after you release PTT"), false);
             return true;
         }
         let Some(p) = app.sat.cur else { return false };
@@ -344,7 +347,7 @@ impl View for SatScr {
             // TX-30: unkey at the timeout; PTT must come up before the next transmission
             if app.now.wrapping_sub(app.radio.t0) >= app.settings().tx_timeout_s() * 1000 {
                 app.ptt_released();
-                app.show_toast(b"TX timeout", b"release PTT", false);
+                app.toast_tt(txt!("TX timeout"), txt!("release PTT"), false);
                 app.timeout_beep = app.now.wrapping_add(400).max(1);
             }
         }
@@ -481,7 +484,7 @@ fn opts_page(app: &mut App, lcd: &mut impl Panel, s: SatScr) {
     super::opts::options_page(app, lcd, OPT_ROWS.iter().zip(vals.iter()).map(|((l, _), v)| (l.as_bytes(), v.as_bytes())), s.opt - 1);
     let mut p = Buf::<24>::new();
     p.set(name_of(app, s.sat).as_bytes());
-    p.push(b" MENU");
+    p.push(crate::text::load(txt!(" MENU")).as_bytes());
     app.help_txt(lcd, super::opts::opts_help_y(OPT_ROWS.len()), 46, OPT_ROWS[(s.opt - 1) as usize % OPT_ROWS.len()].1, p.as_bytes());
 }
 
@@ -539,7 +542,7 @@ fn picker(app: &mut App, lcd: &mut impl Panel, sel: u8) {
     ferrite_ui::canvas::banded(lcd, x, y, wd, 150, BG, |lcd| {
         lcd.fill_r(x, y, wd, 150, 6, SURFACE);
         lcd.frame_r(x, y, wd, 150, 6, LINE);
-        lcd.text4_rows(x + 12, y + 20, b"Alarm before it rises", &UI_12B, TEXT, SURFACE, y + 4, y + 24);
+        lcd.text4_rows(x + 12, y + 20, crate::text::load(txt!("Alarm before it rises")).as_bytes(), &UI_12B, TEXT, SURFACE, y + 4, y + 24);
         for (i, &m) in LEADS.iter().enumerate() {
             let ry = y + 28 + i as i32 * 23;
             let on = i as u8 == sel;
@@ -550,7 +553,7 @@ fn picker(app: &mut App, lcd: &mut impl Panel, sel: u8) {
             }
             let mut t = Buf::<12>::new();
             if m == 0 {
-                t.set(b"Off");
+                t.set(crate::text::load(txt!("Off")).as_bytes());
             } else {
                 let _ = uwrite!(t, "{} min", m);
             }
@@ -628,7 +631,10 @@ fn plot(app: &mut App, lcd: &mut impl Panel, p: &Pass, now: u32, g: (i32, i32, i
 fn pass_page(app: &mut App, lcd: &mut impl Panel, s: SatScr, live: &LiveAll) {
     let Some((p, sat, t, pr)) = app.sat_cur() else {
         if app.dirty(15, 1) {
-            app.empty(lcd, b"No pass open", b"Sync from the phone");
+            {
+                let (pack_a, pack_b) = crate::App::two_lines(txt!("No pass open"), txt!("Sync from the phone"));
+                app.empty(lcd, pack_a.as_bytes(), pack_b.as_bytes());
+            }
         }
         return;
     };
@@ -663,15 +669,15 @@ fn pass_page(app: &mut App, lcd: &mut impl Panel, s: SatScr, live: &LiveAll) {
         let _ = uwrite!(lines[1], "{} min pass", (p.dur as u32 + 30) / 60);
         let _ = uwrite!(lines[2], "rises {}", look::point8(p.aos_az as f32 * 2.0));
         if p.max_el < 10 {
-            lines[3].set(b"Low: hard to hear");
+            lines[3].set(crate::text::load(txt!("Low: hard to hear")).as_bytes());
         }
         (b"Rises in", p.aos - now, AMBER)
     } else {
-        lines[0].set(b"Pass over");
+        lines[0].set(crate::text::load(txt!("Pass over")).as_bytes());
         (b"Set", 0, SUB)
     };
     if !app.sat.by_gps {
-        lines[3].set(b"time \xc2\xb11 min"); // SAT-5
+        lines[3].set(crate::text::load(txt!("time \u{b1}1 min")).as_bytes()); // SAT-5
     }
     if app.dirty(2, Mix::new().b(head).n(secs).b(lines[0].as_bytes()).b(lines[1].as_bytes()).b(lines[2].as_bytes()).b(lines[3].as_bytes()).get()) {
         ferrite_ui::canvas::banded(lcd, 128, 24, 112, 122, BG, |lcd| {
@@ -719,14 +725,14 @@ fn pass_page(app: &mut App, lcd: &mut impl Panel, s: SatScr, live: &LiveAll) {
         if t.tone != 0 {
             let mut tt = Buf::<12>::new();
             tone(t.tone, &mut tt);
-            us.push(b" \xc2\xb7 ");
+            us.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
             us.push(tt.as_bytes());
         }
     }
     if app.dirty(5, Mix::new().b(uf.as_bytes()).b(us.as_bytes()).get()) {
         ferrite_ui::canvas::banded(lcd, 0, 194, 240, 24, BG, |lcd| {
             if t.up == 0 {
-                lcd.text4(26, 211, b"Receive only", &UI_12, SUB, BG);
+                lcd.text4(26, 211, crate::text::load(txt!("Receive only")).as_bytes(), &UI_12, SUB, BG);
                 return;
             }
             arrow(lcd, 8, 198, true, BLUE);
@@ -750,10 +756,15 @@ fn pass_page(app: &mut App, lcd: &mut impl Panel, s: SatScr, live: &LiveAll) {
     let lvl = sat.age_level(now);
     if app.dirty(6, Mix::new().b(info.as_bytes()).n(pr.hd as u32 | (lvl as u32) << 1 | (pr.power as u32) << 3).n(age).get()) {
         ferrite_ui::canvas::banded(lcd, 0, 219, 240, 18, BG, |lcd| {
-            let wd = lcd.text4(8, 232, info.as_bytes(), &UI_12, SUB, BG);
-            let mut x = lcd.text4(14 + wd, 232, if pr.hd { b"* HD" } else { b"* FD" }, &UI_12B, TEXT, BG) + 14 + wd;
             let mut a = Buf::<8>::new();
             let _ = uwrite!(a, "{} d", age);
+            let fd: &[u8] = if pr.hd { b"* HD" } else { b"* FD" };
+            // Fit the mode line so the * FD hint and the age still have their room at the right.
+            let room = (212 - ferrite_ui::gfx::text4_width(a.as_bytes(), &UI_12)
+                - ferrite_ui::gfx::text4_width(fd, &UI_12B)).max(0);
+            let shown = w::fit(info.as_bytes(), &UI_12, room);
+            let wd = lcd.text4(8, 232, shown, &UI_12, SUB, BG);
+            let mut x = lcd.text4(14 + wd, 232, fd, &UI_12B, TEXT, BG) + 14 + wd;
             // SAT-22.1: hold 2's hint, the uplink power, when it fits before the age (a long mode line leaves it off)
             let pw: &[u8] = [&b"Low"[..], b"Mid", b"High"][pr.power as usize % 3];
             let need = ferrite_ui::gfx::text4_width(b"2", &UI_12B) + 4 + ferrite_ui::gfx::text4_width(pw, &UI_12);
@@ -835,7 +846,7 @@ fn keyed_page(app: &mut App, lcd: &mut impl Panel, p: &Pass, sat: &ferrite_core:
         // the status bar's place: the red bar (the screen draws its own while keyed)
         ferrite_ui::canvas::banded(lcd, 0, 0, 240, w::SBAR_H, RED, |lcd| {
             let mut n = Buf::<20>::new();
-            n.set(b"TX \xc2\xb7 ");
+            n.set(crate::text::load(txt!("TX \u{b7} ")).as_bytes());
             n.push(sat.name());
             w::field(lcd, 8, 100, 0, 20, 15, n.as_bytes(), const { &w::st(&UI_12B, BLACK, RED, Align::Left) });
             w::field(lcd, 108, 44, 0, 20, 15, tt.as_bytes(), const { &w::st(&UI_12B, BLACK, RED, Align::Center) });
@@ -865,7 +876,7 @@ fn keyed_page(app: &mut App, lcd: &mut impl Panel, p: &Pass, sat: &ferrite_core:
     if t.tone != 0 {
         let mut tn = Buf::<12>::new();
         tone(if app.now.wrapping_sub(app.sat.arm_until) > u32::MAX / 2 { t.arm } else { t.tone }, &mut tn);
-        sh.push(b" \xc2\xb7 ");
+        sh.push(crate::text::load(txt!(" \u{b7} ")).as_bytes());
         sh.push(tn.as_bytes());
     }
     let pw = crate::sat::POWER_BARS[pr.power.min(2) as usize];
@@ -891,7 +902,7 @@ fn keyed_page(app: &mut App, lcd: &mut impl Panel, p: &Pass, sat: &ferrite_core:
             let wd = lcd.text4(30, 192, df.as_bytes(), &DIG_17, if pr.hd { DIM } else { TEXT }, BG);
             lcd.text4(36 + wd, 191, ds.as_bytes(), &UI_12, SUB, BG);
             if pr.hd {
-                lcd.text4(30, 214, b"Muted while you talk (HD)", &UI_12, SUB, BG);
+                lcd.text4(30, 214, crate::text::load(txt!("Muted while you talk (HD)")).as_bytes(), &UI_12, SUB, BG);
                 return;
             }
             lcd.text4(30, 212, b"you", &UI_12, GREEN, BG);
@@ -899,13 +910,13 @@ fn keyed_page(app: &mut App, lcd: &mut impl Panel, p: &Pass, sat: &ferrite_core:
             let mut sb = Buf::<4>::new();
             let _ = uwrite!(sb, "S{}", su);
             lcd.text4(200, 212, sb.as_bytes(), &UI_12B, TEXT, BG);
-            let say: &[u8] = if open { b"Hearing yourself through it" } else { b"Listening for yourself" };
-            lcd.text4(30, 230, say, &UI_12, GREEN, BG);
+            let say = if open { txt!("Hearing yourself through it") } else { txt!("Listening for yourself") };
+            lcd.text4(30, 230, crate::text::load(say).as_bytes(), &UI_12, GREEN, BG);
         });
     }
     let to = app.settings().tx_timeout_s().saturating_sub(secs);
     let mut b = Buf::<48>::new();
-    b.set("Doppler on \u{b7} timeout ".as_bytes());
+    b.set(crate::text::load(txt!("Doppler on \u{b7} timeout ")).as_bytes());
     mmss_after(&mut b, to);
     if app.dirty(10, Mix::new().b(b.as_bytes()).get()) {
         w::field(lcd, 8, 224, 278, 296, 291, b.as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Left) });

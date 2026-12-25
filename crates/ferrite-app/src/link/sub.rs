@@ -218,6 +218,12 @@ impl Session {
                 let sig = heard_sig(d);
                 if sig != self.sub.heard {
                     if let Some(s) = d.station(0) {
+                        // the record and its 2-byte header share one frame: a station too long for it is not
+                        // sent (the `HEARD` request path stops at the same bound), and is not retried forever
+                        if 2 + station_len(&s) > MAX_PAYLOAD {
+                            self.sub.heard = sig;
+                            return;
+                        }
                         let mut o = Out { a: &mut p, n: 0 };
                         o.put(&[ev::HEARD, d.stations().min(255) as u8]);
                         station(&mut o, &s);
@@ -575,7 +581,7 @@ pub(super) fn msg_send<S: ChannelStore>(app: &mut App, st: &S, dev: &Device, p: 
     if !sent {
         return Status::Busy; // the queue is full: try again shortly
     }
-    app.show_toast(b"Message queued", call.as_bytes(), false);
+    app.show_toast(txtr!("Message queued").read().as_bytes(), call.as_bytes(), false);
     o.put(&[app.aprs_on() as u8]);
     Status::Ok
 }
@@ -597,7 +603,7 @@ pub(super) fn msg_stop<S: ChannelStore>(st: &S, p: &[u8], o: &mut Out) -> Status
         Some(i) if d.request(Op::StopMessage(i)) => Status::Ok,
         Some(_) => Status::Busy,
         None => {
-            o.put(b"not being sent");
+            o.put(txtr!("not being sent").read().as_bytes());
             Status::Invalid
         }
     }
@@ -619,7 +625,7 @@ pub(super) fn msg_delete<S: ChannelStore>(st: &S, p: &[u8], o: &mut Out) -> Stat
         Some(i) if d.request(Op::DeleteMessage(i)) => Status::Ok,
         Some(_) => Status::Busy,
         None => {
-            o.put(b"no such message");
+            o.put(txtr!("no such message").read().as_bytes());
             Status::Invalid
         }
     }
@@ -793,16 +799,16 @@ pub(super) fn digi_apply(app: &mut App, rec: &[u8], o: &mut Out) -> Status {
     let [1, expected, desired] = rec else { return Status::BadArg };
     let mut cfg = *app.aprs_cfg();
     if cfg.digi != *expected {
-        o.put(b"digipeater settings changed: read them again");
+        o.put(txtr!("digipeater settings changed: read them again").read().as_bytes());
         return Status::Invalid;
     }
     if desired >> 4 & 7 > crate::aprs::DIGI_WAIT_MAX {
-        o.put(b"digipeater wait must be 0 to 5 seconds");
+        o.put(txtr!("digipeater wait must be 0 to 5 seconds").read().as_bytes());
         return Status::Invalid;
     }
     let next = crate::aprs::normalize_digi(*desired);
     if next & crate::aprs::DIGI_FULL != 0 && !app.full_digi_available() {
-        o.put(b"Full is unavailable in this build");
+        o.put(txtr!("Full is unavailable in this build").read().as_bytes());
         return Status::Refused;
     }
     if !app.set.remote_keys && digi_arms(cfg.digi, next) {

@@ -250,6 +250,12 @@ class GeneralSettings(val record: ByteArray) {
 
     val fmSleep: Int get() = if (fmFieldsPresent) record[FM_SLEEP_AT].toInt() and 0xFF else -1
 
+    /** The transmit timeout choice, stored 1-20 in 30 s steps, or -1 when the record predates it. */
+    val txTimeout: Int get() = if (txTimeoutPresent) record[TX_TIMEOUT_AT].toInt() and 0xFF else -1
+
+    /** A record from the radio holds the timeout byte; anything shorter predates it. */
+    val txTimeoutPresent: Boolean get() = record.size > TX_TIMEOUT_AT
+
     fun regionName(): String = if (region in 1..8) REGIONS[region - 1] else "Not set"
 
     fun tzText(): String {
@@ -305,6 +311,7 @@ class GeneralSettings(val record: ByteArray) {
     fun withFmAgc(v: Int) = withByte(FM_AGC_AT, v)
     fun withFmMonitor(on: Boolean) = withFlag(FM_MONITOR_AT, on)
     fun withFmSleep(v: Int) = withByte(FM_SLEEP_AT, v)
+    fun withTxTimeout(v: Int) = withByte(TX_TIMEOUT_AT, v)
 
     companion object {
         const val CALL_AT = 0
@@ -322,6 +329,7 @@ class GeneralSettings(val record: ByteArray) {
         const val FM_AGC_AT = 94
         const val FM_MONITOR_AT = 95
         const val FM_SLEEP_AT = 392
+        const val TX_TIMEOUT_AT = 399
         /** The first byte this class does not decode (home_ch ends here; xb follows). */
         const val MIN_LEN = 99
 
@@ -352,6 +360,8 @@ class GeneralSettings(val record: ByteArray) {
         val FM_AGC = listOf("Auto") + (1..10).map { "Fixed $it" }
         /** SLEEP_TIMES in crates/ferrite-app/src/settings.rs (0 2 5 4), in minutes. */
         val FM_SLEEP = listOf("Off", "15 min", "30 min", "45 min", "60 min", "90 min", "120 min")
+        /** The 0 8 1 timeout in 30 s steps, stored 1-20, as the radio names them. */
+        val TX_TIMEOUTS = (1..20).map { "${it * 30} s" }
         val THEMES = listOf(
             "Dark", "Daylight", "Night red", "Cyberpunk", "Green phosphor",
             "Amber", "Oldtimer", "Green LCD", "Custom",

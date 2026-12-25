@@ -248,6 +248,21 @@ fn timeout_follows_the_setting() {
     assert!(t.cmds().contains(&RadioCmd::Transmit { slot: 0, on: false }));
 }
 
+/// TX-30: the 300 s choice cuts off at five minutes, with the Radio task's backstop following the setting.
+#[test]
+fn timeout_cuts_off_at_300s() {
+    let mut t = ready();
+    t.app.set.tx_timeout = 10; // 300 s
+    t.app.send_radio_settings();
+    assert!(t.cmds().contains(&RadioCmd::TxTimeout(300)), "the Radio task's backstop follows");
+    ptt(&mut t, true);
+    t.cmds();
+    t.wait(299_000);
+    assert!(!t.cmds().contains(&RadioCmd::Transmit { slot: 0, on: false }), "not before the setting");
+    t.wait(1_200);
+    assert!(t.cmds().contains(&RadioCmd::Transmit { slot: 0, on: false }));
+}
+
 /// TX-3.1, TX-3.2: on an emergency frequency the first PTT only prompts; a second within 5 s transmits.
 #[test]
 fn emergency_frequency_needs_ptt_twice() {
@@ -450,7 +465,7 @@ fn scan_hit_list() {
     t.hold(Key::VfoMem);
     assert_eq!(t.app.screen(), list, "hold V/M: still the list");
     t.hold(Key::Digit(9));
-    assert_eq!((t.app.screen().name(), t.freq()), ("Save as channel", a));
+    assert_eq!((crate::text::load(t.app.screen().name()).as_str(), t.freq()), ("Save as channel", a));
 }
 
 /// SCAN-16: ▲▼ set the direction; stopped on a hit they leave it at once.
@@ -2237,7 +2252,7 @@ fn random_use_keeps_modes_in_step() {
             seen.insert(std::format!("{m:?}"));
             assert_eq!(m, t.app.wanted_mode(), "seed {seed} step {step} ({what}): reconciled");
             assert_eq!(radio, (kind(m), t.app.radio.fm_on), "seed {seed} step {step} ({what}): the Radio task runs what the app thinks");
-            let fm = m == Mode::Fm || m == Mode::Strip && t.app.bcast_slot().is_some();
+            let fm = m == Mode::Fm || m == Mode::Strip && t.app.bcast_plays(); // BCR-6.1: not an off slot
             assert_eq!(t.app.radio.fm_on, fm, "seed {seed} step {step} ({what}): the broadcast plays in FM, or beside the strip");
             if radio == (Some(Kind::Sweep), true) {
                 beside += 1;
@@ -2246,7 +2261,7 @@ fn random_use_keeps_modes_in_step() {
             }
             let mode_screen = |s: &Screen| matches!(s, Screen::Scope(_) | Screen::ToneSearch(_) | Screen::Counter(_) | Screen::Hf(_) | Screen::Crossband(_) | Screen::Sat(_));
             if t.app.screen() == Screen::Home && t.app.set.layout == 0 && !t.app.back.iter().flatten().any(mode_screen) {
-                let want = if t.app.bcast_slot().is_some() && t.app.radio.keyed.is_none() { Mode::Fm } else { Mode::Off };
+                let want = if t.app.bcast_plays() && t.app.radio.keyed.is_none() { Mode::Fm } else { Mode::Off };
                 assert_eq!(m, want, "seed {seed} step {step} ({what}): home is normal receive, or the broadcast slot's");
             }
             if let Some(b) = t.app.bcast_slot() {
@@ -2654,12 +2669,12 @@ fn aprs_frequency_back_to_the_region() {
 #[test]
 fn aprs_address_takes_the_ssid_setting() {
     let mut t = ready();
-    t.app.set.set_callsign(b"VE3KPW");
-    assert_eq!(t.app.aprs_call().as_bytes(), b"VE3KPW-7");
-    t.app.set.set_callsign(b"VE3KPW-9");
-    assert_eq!(t.app.aprs_call().as_bytes(), b"VE3KPW-7", "the setting wins over one typed in");
+    t.app.set.set_callsign(b"N0CALL");
+    assert_eq!(t.app.aprs_call().as_bytes(), b"N0CALL-7");
+    t.app.set.set_callsign(b"N0CALL-11");
+    assert_eq!(t.app.aprs_call().as_bytes(), b"N0CALL-7", "the setting wins over one typed in");
     t.app.set_aprs(crate::aprs::AprsCfg { ssid: 0, ..*t.app.aprs_cfg() });
-    assert_eq!(t.app.aprs_call().as_bytes(), b"VE3KPW");
+    assert_eq!(t.app.aprs_call().as_bytes(), b"N0CALL");
     let dev = Default::default();
     let mut b = Buf::<24>::new();
     crate::screens::groups::change(&mut t.app, &[5, 5, 1], -1);
@@ -2669,7 +2684,7 @@ fn aprs_address_takes_the_ssid_setting() {
     // the 0 5 5 row in the APRS group shows the address beacons send (it said "-9" whatever the SSID)
     t.app.set_aprs(crate::aprs::AprsCfg { ssid: 7, ..*t.app.aprs_cfg() });
     crate::screens::groups::wired(&t.app, &dev, &[5, 5], &mut b);
-    assert_eq!(b.as_bytes(), b"VE3KPW-7");
+    assert_eq!(b.as_bytes(), b"N0CALL-7");
     t.app.set.set_callsign(b"");
     assert!(t.app.aprs_call().is_empty(), "no callsign, no address");
 }

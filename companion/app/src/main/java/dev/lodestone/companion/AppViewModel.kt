@@ -9,6 +9,8 @@ import dev.lodestone.companion.ft8.Ft8Mode
 import dev.lodestone.companion.ft8.Ft8State
 import dev.lodestone.companion.ft8.audio.AudioRecordSource
 import dev.lodestone.companion.ft8.audio.AudioSource
+import dev.lodestone.companion.guide.ShortwaveGuide
+import dev.lodestone.companion.guide.ShortwaveGuideUi
 import dev.lodestone.companion.rad950.Rad950Controller
 import dev.lodestone.companion.rad950.Rad950Mode
 import dev.lodestone.companion.rad950.Rad950State
@@ -61,6 +63,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val airportUi = MutableStateFlow(AirportUi())
     private val channelsUi = MutableStateFlow(ChannelsUi())
     private val setupWizardUi = MutableStateFlow(SetupWizardUi())
+    private val guideUi = MutableStateFlow(ShortwaveGuideUi())
     private val radiosondeUi = MutableStateFlow(RadiosondeUi())
     private val snapshotFile = java.io.File(app.filesDir, "settings_snapshot.bin")
     private var savedSnapshot: SettingsSnapshot? =
@@ -148,6 +151,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var tlePicker: (() -> Unit)? = null
     /** Set by the activity: opens Android's file picker for an EiBi season CSV. */
     var eibiPicker: (() -> Unit)? = null
+    /** Set by the activity: opens Android's file picker for the shortwave guide's CSV. */
+    var guidePicker: (() -> Unit)? = null
     /** Set by the activity: opens a More route, so a screen's button can navigate. */
     var openRoute: ((Route) -> Unit)? = null
     var audioPermissionRequest: (() -> Unit)? = null
@@ -355,6 +360,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             radioError,
             outlookUi,
             eibiUi,
+            guideUi,
         ),
     ) { v ->
         @Suppress("UNCHECKED_CAST")
@@ -379,7 +385,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             snapshot = v[41] as SnapshotUi,
             radioError = v[42] as String?,
             outlook = v[43] as OutlookUi,
-            eibi = v[44] as EibiUi)
+            eibi = v[44] as EibiUi,
+            guide = v[45] as ShortwaveGuideUi)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AppUiState())
 
     init {
@@ -487,6 +494,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 updateNearbyUi(NearbyUi())
             }
         }
+    }
+
+    /**
+     * The guide's CSV could not be read at all (the document died or the stream threw), so say that
+     * instead of handing an empty string to [importGuideCsv], which would report an empty file.
+     */
+    fun guideImportFailed(name: String) {
+        guideUi.value = ShortwaveGuideUi(
+            problems = listOf("The file could not be read."),
+            fileName = name,
+        )
+    }
+
+    /** The shortwave guide's CSV: parse, keep the good rows, report the bad ones. Never fatal. */
+    fun importGuideCsv(name: String, text: String) {
+        val r = ShortwaveGuide.parse(text)
+        guideUi.value = ShortwaveGuideUi(
+            userRows = r.rows,
+            problems = r.problems,
+            badRows = r.badRows,
+            fileName = name,
+            truncated = r.truncated,
+        )
     }
 
     private fun updateNearbyUi(state: NearbyUi) {
@@ -711,10 +741,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         rstRcvd = "59",
         name = if (call == "N0CALL") "Net control" else null,
         comment = if (call == "N0CALL") "Weekly check-in" else null,
-        stationLat = 40.1234,
-        stationLon = -75.4321,
-        ownLat = 39.9526,
-        ownLon = -75.1652,
+        stationLat = 38.0,
+        stationLon = -123.0,
+        ownLat = 38.0001,
+        ownLon = -123.0001,
     )
 
     /** The one place a demo contact store is built: seeded before anything can read it, in memory only. */
@@ -1004,6 +1034,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         override fun eibiManualText(text: String) { eibiUi.update { it.copy(manualText = text.filter { c -> c.isDigit() || c == '.' }) } }
         override fun eibiSearch(text: String) { eibiUi.update { it.copy(query = text) } }
         override fun eibiTick() { eibiUi.update { it.copy(clockTick = System.currentTimeMillis() / 1000) } }
+        override fun pickGuideCsv() { guidePicker?.invoke() }
+        override fun clearGuideCsv() { guideUi.value = ShortwaveGuideUi() }
         override fun clearRepeaters() {
             clearNearby()
             viewModelScope.launch(Dispatchers.IO) {
@@ -1433,9 +1465,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         override suspend fun applyDigi(session: Long, expected: Int, desired: Int) = cur().applyDigi(session, expected, desired)
         override suspend fun readSettingRecord(session: Long, what: Int) = cur().readSettingRecord(session, what)
         override suspend fun writeSettingRecord(session: Long, what: Int, record: ByteArray, region: Int?) = cur().writeSettingRecord(session, what, record, region)
+
         override fun readLog(onResult: (Result<List<LogRecord>>) -> Unit) {
             viewModelScope.launch {
-                onResult(runCatching { cur().readLog() })
+                // A cancellation here means the caller left, so the read stops and no result
+                // is delivered. Any other failure is delivered with its own message.
+                onResult(allowThrough { cur().readLog() })
             }
         }
     }
@@ -1443,8 +1478,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
 fun demoSstv() = SstvUi(
     gallery = listOf(
-        SstvItem(1, "W3ABC-9", SstvMode.Robot36, 1, "W3ABC-9", 420, 1), SstvItem(2, "Net check-in", SstvMode.MartinM1, 2, "K3DEF", 3_600, 2),
-        SstvItem(3, "Summit view", SstvMode.PD90, 3, "KB3HT-7", 86_400, 3), SstvItem(4, "My test card", SstvMode.Robot36, null, null, 7_200, 4),
+        SstvItem(1, "N0CALL-9", SstvMode.Robot36, 1, "N0CALL-9", 420, 1), SstvItem(2, "Net check-in", SstvMode.MartinM1, 2, "N0CALL-1", 3_600, 2),
+        SstvItem(3, "Summit view", SstvMode.PD90, 3, "N0CALL-2", 86_400, 3), SstvItem(4, "My test card", SstvMode.Robot36, null, null, 7_200, 4),
     ),
     available = true,
 )

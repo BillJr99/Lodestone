@@ -687,7 +687,7 @@ fn other_tasks_records_pass_through() {
 }
 
 /// INBOX-3.1: at power-on the mail badge counts the unread messages to us (a read one or ours doesn't count). On
-/// the radio the log entry, the message and the heard row wait in the queue until the Storage task writes them;
+/// the radio the log entry, the message and the heard row wait in the queue until the store writer writes them;
 /// meanwhile there is no room for a link's channel records (LINK-41.1: only channel writes may queue together).
 #[test]
 fn the_radio_queue_and_the_mail_badge() {
@@ -703,13 +703,13 @@ fn the_radio_queue_and_the_mail_badge() {
     assert!(s.has_jobs() && !s.idle() && s.busy());
     assert_eq!((s.write_room(), s.events(), s.messages(), s.heard_stored()), (0, 0, 0, 0), "nothing written yet");
     while let Some(j) = s.next_job() {
-        assert!(ferrite_store::block(s.run(j)));
+        assert!(s.run(j));
     }
     assert!(s.idle() && !s.has_jobs() && s.write_room() > 0);
     assert_eq!((s.events(), s.messages(), s.heard_stored()), (1, 3, 1));
     assert!(s.request(Op::MessageRead(1)));
     while let Some(j) = s.next_job() {
-        assert!(ferrite_store::block(s.run(j)));
+        assert!(s.run(j));
     }
     let s = cycle(s);
     let mut a = app();

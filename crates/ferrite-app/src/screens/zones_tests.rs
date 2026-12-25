@@ -226,7 +226,7 @@ fn nearby_row_only_with_a_fix_and_positions() {
     assert!(nearby_line(&t).is_some(), "show hidden");
     // The fixed position stands in for a fix (GPS-3): the store's fix answers for both.
     t.app.set.show_hidden = false;
-    t.s.fix.set(Some(Fix { pos: Pos { lat: 455_454_000, lon: -757_283_000 }, three_d: false, alt_m: 0, speed_kmh: 0, heading: 0, hdop_x10: 0, used: 0, age_s: u16::MAX, utc_s: 0, phone: false }));
+    t.s.fix.set(Some(Fix { pos: Pos { lat: 380_100_000, lon: -1_230_100_000 }, three_d: false, alt_m: 0, speed_kmh: 0, heading: 0, hdop_x10: 0, used: 0, age_s: u16::MAX, utc_s: 0, phone: false }));
     for n in [9, 11, 14, 16, 17] {
         t.s.request(crate::data::Op::Hide(n, false));
     }
@@ -472,7 +472,7 @@ fn slot_key_opens_the_zone_editor() {
     assert_eq!(t.app.screen().name(), "Zone editor");
     assert_eq!(t.app.active, 0, "SLOT here doesn't change the active slot");
     t.tap(Key::Slot);
-    assert_eq!((t.app.screen().name(), t.zones().cur.sel), ("Zones", 0));
+    assert_eq!((crate::text::load(t.app.screen().name()).as_str(), t.zones().cur.sel), ("Zones", 0));
     t.tap(Key::Up);
     assert!(t.zones().on_nearby());
     t.tap(Key::Slot);

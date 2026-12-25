@@ -111,4 +111,23 @@ class EibiScreenTest {
         rule.setContent { LodestoneTheme(false) { AppContent(AppUiState(eibi = ui()), Nav(Tab.More, Route.Eibi), {}, AppActions()) } }
         assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("EiBi", substring = true)).fetchSemanticsNodes().size >= 1)
     }
+
+    // M1: the screen names the season and when it was downloaded.
+    @Test fun theScreenNamesTheSeasonAndWhenItWasDownloaded() {
+        val u = ui().copy(seasonName = "Winter 2026/27", downloadedAt = 1_767_000_000L)
+        rule.setContent { LodestoneTheme(false) { AppContent(AppUiState(eibi = u), Nav(Tab.More, Route.Eibi), {}, AppActions()) } }
+        assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("Winter 2026/27", substring = true)).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("Downloaded", substring = true)).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    // M4: a day token the reader cannot use is shown, not dropped.
+    @Test fun anUnreadableDayTokenIsShownOnTheScreen() {
+        val r = dev.lodestone.companion.data.Eibi.parse(
+            "kHz:75;Time(UTC):93;Days:59;ITU:49;Station:201;Lng:49;Target:62;Remarks:135;P:35;Start:60;Stop:60;\n" +
+                "9600;1000-1100;irr;G;Test Irregular;D;Eu;b;1;;\n")
+        val u = ui().copy(parsed = r, radio = demoRadio(9600))
+        rule.setContent { LodestoneTheme(false) { AppContent(AppUiState(eibi = u), Nav(Tab.More, Route.Eibi), {}, AppActions()) } }
+        assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("Test Irregular", substring = true)).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("irr", substring = true)).fetchSemanticsNodes().isNotEmpty())
+    }
 }

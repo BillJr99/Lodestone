@@ -36,6 +36,10 @@ pub mod dtmfrx;
 pub mod fskbench;
 pub mod foxhunt;
 pub mod freq;
+// FT8 transmit planning (M16 slice 2a): sums and rules only. In the transmit image and the host tests; the
+// receive image does not compile it, so its flash and RAM delta is 0.
+#[cfg(any(feature = "tx", test))]
+pub mod ft8tx;
 pub mod gps;
 pub mod gpspower;
 pub mod hangmark;
@@ -77,6 +81,7 @@ pub use usstv;
 pub mod aprssq;
 pub mod sqcal;
 pub mod sweephold;
+pub mod threadloop;
 pub mod tonegen;
 pub mod tonehint;
 pub mod tonesearch;
