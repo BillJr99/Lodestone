@@ -110,6 +110,10 @@ class EibiRepositoryTest {
         assertEquals(listOf(EibiRepository.F_SEASON), dir.list()!!.toList().sorted())
     }
 
+    @Test fun theSeasonSampleLiesInTheWinterItNames() {
+        assertEquals("sked-B26.csv", Eibi.seasonFile(EibiRepository.SEASON_SAMPLE_SEC))
+    }
+
     @Test fun theSeasonUrlIsTheWinterFile() {
         assertEquals(EibiRepository.SEASON_DIR + "sked-B26.csv", EibiRepository.SEASON_URL)
         assertTrue(EibiRepository.SEASON_URL.startsWith("https://www.eibispace.de/dx/"))

@@ -108,8 +108,10 @@ class EibiRepository(
     companion object {
         /** The season CSV's directory; the file name follows the date ([Eibi.seasonFile]). */
         const val SEASON_DIR = "https://www.eibispace.de/dx/"
+        /** A date inside the winter 2026/27 season, for [SEASON_URL]. */
+        const val SEASON_SAMPLE_SEC: Long = 1_794_700_800L // 2026-11-15, in the winter season
         /** The winter season URL, for a test to assert the file name a download asks for. */
-        const val SEASON_URL = "https://www.eibispace.de/dx/sked-B26.csv"
+        val SEASON_URL = SEASON_DIR + Eibi.seasonFile(SEASON_SAMPLE_SEC)
         const val MAX_BYTES = 4L * 1024 * 1024
         const val F_SEASON = "eibi-season.csv"
         const val F_META = "eibi-meta.json"
