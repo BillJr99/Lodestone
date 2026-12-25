@@ -63,7 +63,7 @@ class RadioSessionTest {
 
     @Test fun deletingAMessage() = runTest(UnconfinedTestDispatcher()) {
         val t = MockTransport(); val s = session(t); s.connect(dev)
-        s.deleteMessage(s.messages.value.first { it.peer == "K3DEF" })
+        s.deleteMessage(s.messages.value.first { it.peer == "N0CALL-2" })
         assertEquals(3, s.messages.value.size)
     }
 

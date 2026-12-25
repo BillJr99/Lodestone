@@ -211,7 +211,7 @@ fun ComposeScreen(result: SendResult?, a: AppActions, initialTo: String = "", in
     var to by remember { mutableStateOf(initialTo) }
     var text by remember { mutableStateOf(initialText) }
     Column(Modifier.verticalScroll(rememberScrollState()).testTag("screen-compose")) {
-        OutlinedTextField(to, { to = it.uppercase().take(9); a.clearSendResult() }, label = { Text("To (callsign, e.g. W3ABC-9)") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+        OutlinedTextField(to, { to = it.uppercase().take(9); a.clearSendResult() }, label = { Text("To (callsign, e.g. N0CALL-9)") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
         OutlinedTextField(text, { text = it.take(80); a.clearSendResult() }, label = { Text("Message") }, minLines = 3, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             supportingText = { Text("${text.length} / 67", color = if (text.length > 67) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) })
         Button(onClick = { a.send(to, text) }, enabled = to.isNotBlank() && text.isNotBlank(), modifier = Modifier.padding(top = 8.dp).testTag("send")) { Icon(Icons.Filled.Send, null); Spacer(Modifier.width(8.dp)); Text("Send") }
