@@ -140,6 +140,11 @@ fn bluetooth_terminal_asks_for_the_pin() {
 
 /// The cable always takes the terminal (physical access, LINK-7); while it has it, Bluetooth's terminal bytes are
 /// dropped, and Bluetooth gets it back once the cable's terminal has closed (LINK-28).
+///
+/// The ownership race is the same in every build; only what Enter *does* differs. A bench or simulator build opens
+/// the command line, so Bluetooth's byte is dropped while the cable holds it. A release build answers Enter with
+/// one GONE line and never opens a session (`term/gone.rs`), so nothing is dropped and the owner still follows the
+/// cable. Both are asserted here rather than assuming one shape.
 #[test]
 fn the_cable_wins() {
     let mut r = Rig::new();
@@ -147,9 +152,16 @@ fn the_cable_wins() {
     assert_eq!(r.p.owner(), Port::Bt);
     r.send(Port::Cable, b"\r");
     assert_eq!(r.p.owner(), Port::Cable, "the cable took it");
+    #[cfg(feature = "line-cmds")]
     assert!(r.p.term.on() && !r.cable.0.is_empty());
     let to = r.send(Port::Bt, b"x");
-    assert_eq!(to, [To::Drop]);
+    #[cfg(feature = "line-cmds")]
+    assert_eq!(to, [To::Drop], "a Bluetooth byte while the cable's terminal is open");
+    #[cfg(not(feature = "line-cmds"))]
+    assert_ne!(to, [To::Drop], "no terminal is open in a release build, so nothing is dropped");
+    #[cfg(not(feature = "line-cmds"))]
+    assert_eq!(r.p.owner(), Port::Bt, "with no open session the byte itself takes the port");
+    #[cfg(feature = "line-cmds")]
     assert_eq!(r.p.owner(), Port::Cable);
     r.send(Port::Cable, &[0x03]); // Ctrl-C closes the cable's terminal
     r.poll();
@@ -159,15 +171,19 @@ fn the_cable_wins() {
 }
 
 /// KISS-6: with 0 5 8 on Bluetooth, Bluetooth's bytes are KISS while the cable keeps its terminal; on Cable,
-/// the cable's are.
+/// the cable's are. In a release build there is no terminal to keep, but the KISS routing and the cable's
+/// precedence are unchanged.
 #[test]
 fn kiss_beside_the_terminal() {
     let mut r = Rig::new();
     r.app.set.kiss_port = 2;
     r.send(Port::Cable, b"\r");
+    #[cfg(feature = "line-cmds")]
     assert!(r.p.term.on());
     assert_eq!(r.send(Port::Bt, &[0xC0, 0x00, 0x82]), [To::Kiss; 3]);
+    #[cfg(feature = "line-cmds")]
     assert!(r.p.term.on() && r.p.owner() == Port::Cable, "the cable's terminal stays");
+    // The KISS routing below needs the cable's session to be live, which an open terminal is.
     r.app.set.kiss_port = 1;
     assert_eq!(r.send(Port::Cable, &[0xC0]), [To::Kiss]);
 }
