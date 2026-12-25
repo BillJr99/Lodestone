@@ -330,6 +330,10 @@ fn settings_round_trip_keeps_protected() {
     assert_eq!(pc.app.set.callsign.as_bytes(), b"VA7FER", "the callsign is written, in capitals (LINK-26)");
     assert_eq!((pc.app.set.region, pc.app.set.extend_tx, pc.app.set.cable_port), (region, false, 0), "kept");
     assert_eq!(pc.app.set.pin, 1234, "kept, not zeroed by the masked read");
+    // Remote keys off: a record that changes the region is refused whole, and nothing is written.
+    pc.app.set.remote_keys = false;
+    assert_eq!(pc.write(what::SETTINGS, 0, &out[..n], 100).0, Status::Refused as u8);
+    assert_eq!(pc.app.set.region, region, "nothing written");
 }
 
 /// Where the settings record holds the fields a link write never changes (`keep_protected`) and the ones it refuses
@@ -2219,6 +2223,53 @@ fn zone_deleted_over_the_link_leaves_no_slot_in_it() {
     assert!(pc.app.slots[0].ch.is_none_or(|c| c.zone == crate::chan::NO_ZONE));
 }
 
+/// LINK-29, LINK-50, LINK-28: the session a new connection starts over leaves nothing of the old one behind: a
+/// `STREAM` half sent and a `WRITE` half assembled are dropped, so the new port is not served the old connection's
+/// answers and its `writing()` is clear.
+#[test]
+fn set_port_drops_a_stream_and_a_half_assembled_write() {
+    let mut pc = Pc::new(true);
+    for k in 0..40u16 {
+        let num = pc.st.free_num(100 + k).unwrap();
+        let r = chan_rec(num, 43_500_000 + k as u32 * 2_500, b"STREAM");
+        let mut p = std::vec![what::CHANNEL];
+        p.extend_from_slice(&num.to_le_bytes());
+        p.push(r.len() as u8);
+        p.extend_from_slice(&r);
+        assert_eq!(pc.ask(msg::WRITE_MANY, &p).0, 0);
+    }
+    // a STREAM that does not fit the first pass: more than one frame's worth
+    let mut p = std::vec![msg::READ_MANY, what::CHANNEL];
+    p.extend_from_slice(&0u16.to_le_bytes());
+    p.extend_from_slice(&1000u16.to_le_bytes());
+    let mut w = [0u8; MAX_WIRE];
+    let n = wire::build(msg::STREAM, 90, &p, &mut w).unwrap();
+    pc.raw(&w[..n]);
+    let mut out = Wire(Vec::new());
+    pc.now += 10;
+    pc.link.poll(&mut pc.app, &pc.st, &pc.dev, &LiveAll::default(), pc.now, &mut out);
+    assert!(pc.link.stream.is_some(), "the stream is under way");
+    // the new connection: the old stream must not be served to it
+    pc.link.set_port(true, 115_200);
+    assert!(pc.link.stream.is_none(), "set_port drops the old stream");
+    out.0.clear();
+    pc.now += 10;
+    pc.link.poll(&mut pc.app, &pc.st, &pc.dev, &LiveAll::default(), pc.now, &mut out);
+    assert!(out.0.is_empty(), "the new connection gets no old stream frames");
+    // a WRITE half assembled (two parts of a record): the new connection must not inherit it
+    let rec = pc.read(what::SETTINGS, 0).unwrap();
+    let mut p = std::vec![what::SETTINGS];
+    p.extend_from_slice(&0u16.to_le_bytes());
+    p.extend_from_slice(&0u16.to_le_bytes());
+    p.extend_from_slice(&(rec.len() as u16).to_le_bytes());
+    p.extend_from_slice(&rec[..rec.len() / 2]);
+    assert_eq!(pc.ask(msg::WRITE, &p).0, 0);
+    assert!(pc.link.writing(), "the record is half assembled");
+    pc.link.set_port(true, 115_200);
+    assert!(!pc.link.writing(), "set_port drops the half-assembled record");
+    assert_eq!(pc.link.progress(), None, "and the old session's progress");
+}
+
 /// LINK-50: a stream ends with its connection. `set_port` clears it, so the next (unauthenticated on Bluetooth)
 /// connection is not served the last one's records.
 #[test]
@@ -2760,6 +2811,28 @@ fn remote_keys_off_refuses_settings_record_arming() {
     s.vox = false;
     assert_eq!(pc.put_settings(&s), 0, "off-transitions are accepted");
     assert!(!pc.app.set.vox);
+}
+
+/// LINK-5: the link never changes the region, Remote keys On or Off. A record that changes it answers Ok (it arms
+/// nothing) and the radio keeps its own region; with Remote keys Off such a record is refused whole, as any arming one is.
+#[test]
+fn a_settings_record_never_changes_the_region() {
+    let mut pc = Pc::new(true);
+    assert!(pc.app.set.remote_keys, "the test helper's On");
+    let region = pc.app.set.region;
+    let before = pc.settings();
+    let mut s = before;
+    s.region = region.wrapping_add(1) % 9;
+    assert_ne!(s.region, region);
+    assert_eq!(pc.put_settings(&s), 0, "Remote keys On accepts the rest of the record");
+    assert_eq!(pc.app.set.region, region, "and the region is untouched");
+    assert_eq!(pc.settings().region, region, "and it reads back");
+    // Remote keys off: the same record is refused whole, and nothing is written.
+    pc.app.set.remote_keys = false;
+    let mut s = pc.settings();
+    s.region = s.region.wrapping_add(1) % 9;
+    assert_eq!(pc.put_settings(&s), Status::Refused as u8);
+    assert_eq!(pc.app.set.region, region, "nothing written");
 }
 
 /// Remote keys, On, never arm a beacon, After voice, or the digipeater: those rows refuse `remote_in`.

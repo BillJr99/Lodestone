@@ -230,10 +230,11 @@ fn multitap_keys() {
     for _ in 0..4 {
         t.tap(Key::Exit);
     }
-    assert_eq!(draft(&t), "");
+    assert_eq!(draft(&t), "", "BACK deletes the text");
     t.tap(Key::Exit); // an empty message: BACK goes to the recipient
     assert!(matches!(t.screen(), Screen::Compose(c) if c.field == 0));
-    t.tap(Key::Down);
+    t.tap(Key::Down); // and back to the text, the cursor at its end
+    assert_eq!(draft(&t), "");
     // TEXT-5: full at 67.
     let mut d = t.s.draft();
     d.text.set(&[b'x'; 67]);

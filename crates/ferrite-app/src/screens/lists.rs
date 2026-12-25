@@ -127,8 +127,13 @@ impl Cursor {
     /// over the records each time (sim/tests/limits.rs, Nov 17, 2026).
     pub fn step(self, d: i32, n: u16, vis: u16, keep: &dyn Fn(u16) -> bool) -> Cursor {
         let mut sel = self.sel;
-        let mut left = d.unsigned_abs().min(n as u32);
+        // One lap is the only pass over the records, so a turn longer than the list costs one lap plus the steps
+        // left over, never a read per step (sim/tests/limits.rs, Nov 17, 2026). The remainder is `d % taken`: the
+        // turn lands where the delta says, not `d - taken`, which stopped a row short.
+        let want = d.unsigned_abs();
+        let mut left = want.min(n as u32);
         let mut taken = 0u32;
+        let mut lapped = false;
         while left > 0 {
             left -= 1;
             taken += 1;
@@ -143,8 +148,9 @@ impl Cursor {
                     None => return self,
                 },
             };
-            if sel == self.sel {
-                left %= taken; // round once: `taken` shown items
+            if sel == self.sel && !lapped {
+                lapped = true;
+                left = want % taken;
             }
         }
         Cursor { sel, top: self.top }.shown(n, vis, keep)
@@ -890,6 +896,21 @@ mod tests {
         let mut seen = std::vec::Vec::new();
         c.rows(20, 3, &keep, |_, i| seen.push(i));
         assert_eq!(seen, [12, 15, 18]);
+    }
+
+    /// A knob turn past the end still lands where the delta says: the walk rounds the list and takes the remainder
+    /// modulo the items it found, so `d` is not clamped to `n` (a fast turn used to stop one row short, and a
+    /// sparse view's turn count is not the list's length).
+    #[test]
+    fn cursor_walks_a_turn_past_the_end() {
+        let all = |_: u16| true;
+        assert_eq!(Cursor { sel: 0, top: 0 }.step(4, 3, 3, &all).sel, 1, "4 over 3 rows is one step on");
+        assert_eq!(Cursor { sel: 2, top: 0 }.step(-4, 3, 3, &all).sel, 1, "back four from the last row");
+        assert_eq!(Cursor { sel: 0, top: 0 }.step(3, 3, 3, &all).sel, 0, "three rows of three steps is back at the start");
+        // Two shown rows: a lap is two steps, so a turn lands on the start row unless the delta is odd.
+        let sparse = |i: u16| i == 2 || i == 5;
+        assert_eq!(Cursor { sel: 2, top: 0 }.step(3, 10, 3, &sparse).sel, 5, "three steps over two shown rows is one lap and one: row 5");
+        assert_eq!(Cursor { sel: 2, top: 0 }.step(11, 10, 3, &sparse).sel, 5, "eleven steps over two shown rows is five laps and one: row 5");
     }
 }
 

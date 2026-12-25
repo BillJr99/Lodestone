@@ -1337,20 +1337,32 @@ impl View for Compose {
                 } else if to || s.quick_edit_on() {
                     return app.back(); // the draft stays with the APRS task
                 } else {
+                    // TEXT-12: BACK at the text's start goes back to the recipient. `cur` is empty here, so
+                    // the write below stores nothing and the text stays as the store holds it; no explicit
+                    // Compose return is needed.
                     s.field = 0;
                     s.case = 1;
                 }
                 s.key = 0;
             }
             (Key::Down | Key::Up, Short) if !s.quick_edit_on() => {
+                // TEXT-12: ▲▼ move between the fields. The recipient has no cursor; `tail` is set to 0 for
+                // the trip back, and nothing is written, or the part before the cursor would replace the
+                // whole text.
                 s.field ^= 1;
                 (s.key, s.tail) = (0, 0);
                 s.case = if s.field == 0 { 1 } else { 0 };
+                app.screen = Screen::Compose(s);
+                return;
             }
             (Key::Menu, Short) if to => {
+                // OK on the recipient goes to the text with the cursor at the end, as TEXT-12 says; nothing is
+                // written, so the text the store holds is unchanged.
                 s.field = 1;
                 (s.key, s.tail) = (0, 0);
                 s.case = 0;
+                app.screen = Screen::Compose(s);
+                return;
             }
             // APRS-50: the comment as typed is kept; an empty one is none
             (Key::Menu, Short) if s.comment_on() => {

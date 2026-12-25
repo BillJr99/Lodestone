@@ -200,6 +200,15 @@ impl Session {
         self.run = Run::Off;
         self.many = None;
         self.stream = None; // LINK-50: a stream ends with the connection, not the next one's
+        // LINK-28: a record half assembled, or a write session under way, goes with its connection. A
+        // Nearby record is the one exception: it is assembled on the radio's side and can outlive the
+        // cable or Bluetooth changing, so its bytes stay; the write-session counters below are not
+        // Nearby's, so they are cleared either way.
+        if self.asm_key.0 != ASSEMBLING_NEARBY {
+            (self.asm_key, self.asm_len) = ((0, 0, 0), 0);
+        }
+        (self.session, self.total, self.done, self.cancelled) = (false, 0, 0, false);
+        self.last = 0;
         self.lz = false; // LINK-51: the shared block goes back
         self.audio = 0; // LINK-13.5: listening ends with the connection
         self.ssb = None; // LINK-73: a patch half sent is begun again
@@ -2077,7 +2086,8 @@ fn apply_settings(app: &mut App, rec: &[u8]) -> Status {
     new.sanitize();
     // Remote keys off: a record that arms transmit is refused whole, before the protected fields are copied back.
     // Any region change counts: the regions have no tighter-or-looser order, so a change that only tightens cannot be told
-    // from one that loosens the band plan (plan rule 4, read strictly). Change it on the radio, or turn Remote keys On.
+    // from one that loosens the band plan (plan rule 4, read strictly). The region is protected either way (`keep_protected`);
+    // change it on the radio.
     if !old.remote_keys
         && (new.vox && !old.vox || new.scan_tx && !old.scan_tx || new.extend_tx && !old.extend_tx || new.kiss_port != 0 && old.kiss_port == 0 || new.region != old.region)
     {
