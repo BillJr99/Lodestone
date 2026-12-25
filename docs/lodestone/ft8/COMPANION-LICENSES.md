@@ -56,3 +56,23 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
 USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## Companion shortwave schedule (EiBi)
+
+EiBi, Eike Bierwirth, publishes the shortwave season schedule the app reads. His
+conditions of use, quoted from http://www.eibispace.de/dx/README.TXT section A:
+
+```
+A) Conditions of use.
+
+All my frequency lists are free of cost, and any person
+is absolutely free to download, use, copy, or distribute
+these files or to use them within third-party software.
+Should any mistake, omission or misinformation be found
+in my lists, please send your helpful comment to
+Eike.Bierwirth (at) yandex.com
+[replace the "(at)" by the @ sign]
+```
+
+No EiBi record, station, schedule or file text ships in the app. The owner imports
+a season file or downloads one, and the app parses it; the tests use made-up lines.

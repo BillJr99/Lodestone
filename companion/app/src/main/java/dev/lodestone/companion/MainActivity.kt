@@ -58,6 +58,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val pickEibi = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) runCatching {
+            // The season file is Latin-1 (it carries names such as Béchar); reading it as UTF-8 would replace them.
+            val text = contentResolver.openInputStream(uri)?.use { it.readBytes().take(8 * 1024 * 1024).toByteArray().toString(Charsets.ISO_8859_1) } ?: ""
+            vm.importEibi(text)
+        }
+    }
+
     private var awaitingAudioPermission = false
     private var pendingAudioResult: Pair<Boolean, Boolean>? = null
     private val requestAudio = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -145,6 +153,7 @@ class MainActivity : ComponentActivity() {
         }
         vm.picker = { pickCsv.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel", "*/*")) }
         vm.tlePicker = { pickTle.launch(arrayOf("text/*", "application/json", "application/octet-stream", "*/*")) }
+        vm.eibiPicker = { pickEibi.launch(arrayOf("text/*", "text/csv", "application/csv", "application/octet-stream", "*/*")) }
         vm.audioPermissionRequest = {
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !awaitingAudioPermission) {
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
@@ -192,6 +201,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
             LifecycleResumeEffect(Unit) { vm.actions.continueInstall(); onPauseOrDispose { } }
+            // A screen's button (the HF screen's "who is listed") navigates through the same state as the tabs.
+            vm.openRoute = { route -> nav = nav.copy(route = route) }
             val onUpdateRoute = nav.route == Route.Update
             BackHandler(enabled = nav.route != null) { nav = nav.copy(route = if (onUpdateRoute) Route.Settings else null) }
             LodestoneTheme(dark) { AppContent(ui, nav, { nav = it }, vm.actions, nowMs) }

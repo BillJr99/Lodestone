@@ -1,0 +1,113 @@
+package dev.lodestone.companion.ui
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.lodestone.companion.data.sampleEibiCsv
+import dev.lodestone.companion.protocol.RadioState
+import dev.lodestone.companion.transport.MockRadio
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+/** The shortwave schedule screen: the tuned frequency, the listings on it, the next ones and the search. */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34], qualifiers = "w411dp-h1200dp-hdpi")
+class EibiScreenTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val parsed = dev.lodestone.companion.data.Eibi.parse(sampleEibiCsv())
+
+    /** A fixed UTC reading (Monday 1 June 2026, 10:30), so the listings a test asserts do not depend on the day it runs. */
+    private val clock = java.time.LocalDateTime.parse("2026-06-01T10:30:00")
+
+    private fun ui(radio: RadioState? = null, query: String = "") = EibiUi(
+        parsed = parsed,
+        radio = radio,
+        query = query,
+        manualText = "9600",
+        clockTick = clock.toEpochSecond(java.time.ZoneOffset.UTC),
+    )
+
+    private fun demoRadio(khz: Long) = MockRadio.demoState().copy(
+        activeSlot = 2,
+        slots = MockRadio.demoState().slots.mapIndexed { i, s -> if (i == 2) s.copy(freq10Hz = khz * 100) else s },
+    )
+
+    @Test fun moreOpensTheScheduleScreen() {
+        rule.setContent {
+            var nav by mutableStateOf(Nav(tab = Tab.More))
+            LodestoneTheme(false) { AppContent(AppUiState(eibi = ui()), nav, { nav = it }, AppActions()) }
+        }
+        rule.onNodeWithTag("more-Eibi").performScrollTo().performClick()
+        rule.onNodeWithTag("screen-eibi").assertIsDisplayed()
+        rule.onNodeWithTag("eibi-not-proof").assertIsDisplayed()
+    }
+
+    @Test fun theHfScreenOffersTheScheduleAndOpensIt() {
+        var opened: Route? = null
+        val action = object : AppActions() { override fun openEibi() { opened = Route.Eibi } }
+        rule.setContent {
+            LodestoneTheme(false) {
+                RadioScreen(demoRadio(9600), dev.lodestone.companion.session.ConnectionUi(stage = dev.lodestone.companion.session.Stage.Ready), action)
+            }
+        }
+        rule.onNodeWithTag("open-eibi").assertExists()
+        rule.onNodeWithText("Who is listed on 9600 kHz?").assertExists()
+        rule.onNodeWithTag("open-eibi").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(Route.Eibi, opened) }
+    }
+
+    @Test fun theHfButtonIsAbsentAboveThirtyMhz() {
+        rule.setContent { LodestoneTheme(false) { RadioScreen(demoRadio(146_520), dev.lodestone.companion.session.ConnectionUi(stage = dev.lodestone.companion.session.Stage.Ready), AppActions()) } }
+        rule.onNodeWithTag("open-eibi").assertDoesNotExist()
+    }
+
+    @Test fun theScreenSaysTheTunedFrequencyAndTheListingsOnIt() {
+        rule.setContent { LodestoneTheme(false) { AppContent(AppUiState(radio = demoRadio(9600), eibi = ui()), Nav(Tab.More, Route.Eibi), {}, AppActions()) } }
+        rule.onNodeWithTag("screen-eibi").assertIsDisplayed()
+        // A listing may sit below the fold of the lazy list; it is in the tree either way.
+        rule.onAllNodesWithText("Test Berlin").onFirst().assertExists()
+        rule.onAllNodesWithText("site b").onFirst().assertExists()
+    }
+
+    @Test fun withNoFileTheScreenOffersDownloadAndImport() {
+        rule.setContent { LodestoneTheme(false) { AppContent(AppUiState(eibi = EibiUi()), Nav(Tab.More, Route.Eibi), {}, AppActions()) } }
+        rule.onNodeWithTag("eibi-empty").assertIsDisplayed()
+        rule.onNodeWithTag("eibi-download").assertIsDisplayed()
+        rule.onNodeWithTag("eibi-import").assertIsDisplayed()
+    }
+
+    @Test fun searchFiltersTheListings() {
+        rule.setContent { LodestoneTheme(false) { AppContent(AppUiState(radio = demoRadio(9600), eibi = ui(query = "Night owl")), Nav(Tab.More, Route.Eibi), {}, AppActions()) } }
+        rule.onNodeWithTag("screen-eibi").assertIsDisplayed()
+        rule.onAllNodesWithText("Night owl").onFirst().assertExists()
+        rule.onNodeWithText("Test Berlin").assertDoesNotExist()
+    }
+
+    @Test fun aTypedFrequencyReplacesTheRadioAndCanBeCleared() {
+        var cleared = false
+        val action = object : AppActions() { override fun eibiClearManual() { cleared = true } }
+        rule.setContent { LodestoneTheme(false) { AppContent(AppUiState(eibi = ui().copy(manualKhz = dev.lodestone.companion.data.Khz.parse("9600"))), Nav(Tab.More, Route.Eibi), {}, action) } }
+        rule.onNodeWithTag("eibi-clear-manual").performClick()
+        rule.runOnIdle { assertTrue(cleared) }
+    }
+
+    @Test fun theScreenNamesTheCredit() {
+        rule.setContent { LodestoneTheme(false) { AppContent(AppUiState(eibi = ui()), Nav(Tab.More, Route.Eibi), {}, AppActions()) } }
+        assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("EiBi", substring = true)).fetchSemanticsNodes().size >= 1)
+    }
+}

@@ -144,6 +144,13 @@ class ScreenshotTest {
         add("import-3-no-positions", connected.copy(repeaters = repeaters(ImportStatus.Parsed("chirp-export.csv", 8, 0, 2, 6, listOf("Line 4: no usable frequency (\"abc\")."))).copy()), Nav(Tab.More, Route.Import))
         add("import-4-error", connected.copy(repeaters = repeaters(ImportStatus.Error("No Frequency column: this is not a CHIRP CSV."))), Nav(Tab.More, Route.Import))
 
+        val eibiFile = dev.lodestone.companion.data.Eibi.parse(dev.lodestone.companion.data.sampleEibiCsv())
+        val eibiRadio = radio.copy(activeSlot = 2, slots = radio.slots.mapIndexed { i, s -> if (i == 2) s.copy(freq10Hz = 96_000_000, mode = 2, name = "40M BC") else s })
+        add("eibi-1-empty", connected, Nav(Tab.More, Route.Eibi))
+        add("eibi-2-list", connected.copy(eibi = EibiUi(parsed = eibiFile, radio = eibiRadio, overHttp = true)), Nav(Tab.More, Route.Eibi))
+        add("eibi-3-search", connected.copy(eibi = EibiUi(parsed = eibiFile, radio = eibiRadio, query = "Night owl")), Nav(Tab.More, Route.Eibi))
+        add("eibi-4-manual", connected.copy(eibi = EibiUi(parsed = eibiFile, radio = eibiRadio, manualKhz = dev.lodestone.companion.data.Khz.parse("9600"), manualText = "9600")), Nav(Tab.More, Route.Eibi))
+
         add("home-status-1", connected, Nav(Tab.More, Route.HomeStatus))
         add("radio-settings-1", connected, Nav(Tab.More, Route.RadioSettings))
         val wizard = SetupWizardUi(loading = false, callsign = "N0CALL", region = 1, regionName = "United States", loadedDeviceId = devices[0].id)
@@ -233,7 +240,7 @@ class ScreenshotTest {
     private val SHOT_NOW = 1_000_000L
 
     /** Long screens are drawn in a tall window so nothing is cut off; the rest at a normal phone height. */
-    private val tall = setOf("radio-1-receiving", "radio-2-transmitting", "radio-4-slot-b-active", "radio-5-vfo-slot-c", "connect-4-connected", "settings-1",
+    private val tall = setOf("eibi-2-list", "eibi-3-search", "eibi-4-manual", "radio-1-receiving", "radio-2-transmitting", "radio-4-slot-b-active", "radio-5-vfo-slot-c", "connect-4-connected", "settings-1",
         "settings-2-token-saved", "repeaters-2-list-and-subset", "kiss-3-active", "backups-1", "firmware-1", "sstv-4-prepare", "sstv-5-prepared", "update-4-available",
         "report-1-default", "report-2-all", "liveview-3-pages", "net-control-active")
 

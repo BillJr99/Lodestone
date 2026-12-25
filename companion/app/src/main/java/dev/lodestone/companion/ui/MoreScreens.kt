@@ -575,6 +575,7 @@ fun MoreScreen(c: ConnectionUi, unread: Int, onOpen: (Route) -> Unit) {
             Route.Waypoints to "Waypoints" to "Saved radio waypoints, distance, and bearing",
             Route.Satellites to "Satellites" to "Fresh orbits and transmitters, passes, and the radio's satellite list",
             Route.Outlook to "HF outlook" to "Solar flux and A/K indices with a rough per-band HF estimate, from NOAA SWPC",
+            Route.Eibi to "Shortwave schedule" to "Who is listed on the frequency now, from an imported EiBi season file (receive only)",
             Route.LiveView to "Live View" to "The radio's screen, mirrored as text",
             Route.CwPractice to "Morse practice" to "Key and decode CW on the phone, no radio involved",
             Route.Terminal to "Terminal" to "The radio's Link screen-description text in a monospace grid (display only)",
@@ -609,7 +610,7 @@ fun MoreScreen(c: ConnectionUi, unread: Int, onOpen: (Route) -> Unit) {
     }
 }
 
-enum class Route { Repeaters, Import, Connect, LiveView, CwPractice, Terminal, Rad950, Rad950Audio, Kiss, Backups, Firmware, Settings, Update, Compose, SstvSend, Report, Satellites, Outlook, Ft8, Airports, NetControl, ContactLog, Ics213, CounterTone, ChannelPacks, Snapshot, LocalZone, Radiosonde, EventLog, Diagnostics, About, KeyTest, Status, Pocsag, Acars, GpsPosition, Waypoints, Bench, HomeStatus, SetupWizard, RadioSettings }
+enum class Route { Repeaters, Import, Connect, LiveView, CwPractice, Terminal, Rad950, Rad950Audio, Kiss, Backups, Firmware, Settings, Update, Compose, SstvSend, Report, Satellites, Outlook, Ft8, Airports, NetControl, ContactLog, Ics213, CounterTone, ChannelPacks, Snapshot, LocalZone, Radiosonde, EventLog, Diagnostics, About, KeyTest, Status, Pocsag, Acars, GpsPosition, Waypoints, Bench, HomeStatus, SetupWizard, RadioSettings, Eibi }
 
 /** Counter and tone readings are only available over Link. */
 internal fun autoRefreshesScreenLines(route: Route?, connection: ConnectionUi, state: Lifecycle.State): Boolean =

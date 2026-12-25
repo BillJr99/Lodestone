@@ -72,6 +72,7 @@ data class AppUiState(
     val autoReply: dev.lodestone.companion.protocol.AutoReply? = null,
     val setupWizardUi: SetupWizardUi = SetupWizardUi(),
     val outlook: OutlookUi = OutlookUi(),
+    val eibi: EibiUi = EibiUi(),
 ) {
     val unread get() = messages.count { it.inbound && it.state == MessageState.Unread }
 }
@@ -94,6 +95,7 @@ private fun title(n: Nav) = when (n.route) {
     Route.LocalZone -> "Local zone"
     Route.RadioSettings -> "Radio settings"
     Route.Radiosonde -> "M10 radiosonde"
+    Route.Eibi -> "Shortwave schedule"
     Route.GpsPosition -> "GPS position"; Route.Waypoints -> "Waypoints"
     null -> when (n.tab) { Tab.Radio -> "Radio"; Tab.Channels -> "Channels"; Tab.Aprs -> "APRS"; Tab.Sstv -> "SSTV"; Tab.More -> "More" }
 }
@@ -163,6 +165,7 @@ fun AppContent(ui: AppUiState, nav: Nav, onNav: (Nav) -> Unit, a: AppActions, no
             Route.LocalZone -> LocalZoneScreen(ui.channelsUi, ui.connection, a)
             Route.RadioSettings -> RadioSettingsScreen(ui.connection, a)
             Route.Radiosonde -> RadiosondeScreen(ui.radiosondeUi, a)
+            Route.Eibi -> EibiScreen(ui.eibi.copy(radio = ui.radio), a)
             Route.GpsPosition -> GpsPositionScreen(ui.radio, ui.gpsWaypoints, ui.connection, ui.gpsLoading, ui.gpsError, a::refreshWaypoints)
             Route.Waypoints -> WaypointsScreen(ui.radio, ui.gpsWaypoints, ui.connection, ui.gpsLoading, ui.gpsError, a::refreshWaypoints)
             Route.Ics213 -> {

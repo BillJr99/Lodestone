@@ -146,6 +146,16 @@ open class AppActions {
     open fun cancelNearbyPreview() {}
     open fun clearRepeaters() {}
     open fun setSubsetParams(p: dev.lodestone.companion.data.SubsetParams) {}
+    /** The shortwave schedule: open it from the HF screen, download the season file, import one, type a frequency. */
+    open fun openEibi() {}
+    open fun eibiDownload() {}
+    open fun eibiPickFile() {}
+    open fun eibiSetManual() {}
+    open fun eibiClearManual() {}
+    open fun eibiManualText(text: String) {}
+    open fun eibiSearch(text: String) {}
+    /** Bumps the screen's UTC clock, so the readout and the listings follow the passing time. */
+    open fun eibiTick() {}
     /** The airport list: one foreground coarse fix, a pick, a confirm that writes the channels, and a cancel. */
     open fun airportLocate() {}
     open fun airportPick(airport: dev.lodestone.companion.data.NearbyAirport) {}

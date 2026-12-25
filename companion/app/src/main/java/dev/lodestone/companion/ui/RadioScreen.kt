@@ -82,6 +82,12 @@ fun RadioScreen(radio: RadioState?, c: ConnectionUi, a: AppActions, radioError: 
         Text("Power is read-only here: change it on the radio.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SectionTitle("Keypad")
         Keypad(entry, { entry = it }, onEnter = { mhz -> a.setFrequency(radio.activeSlot, mhz); entry = "" })
+        // HF only: below 30 MHz the EiBi season file can say who is listed on this frequency. Nothing is sent.
+        if (s.freqMhz < 30.0) {
+            OutlinedButton(onClick = a::openEibi, modifier = Modifier.padding(top = 4.dp).fillMaxWidth().testTag("open-eibi")) {
+                Text("Who is listed on ${dev.lodestone.companion.data.Khz.of10Hz(s.freq10Hz)} kHz?")
+            }
+        }
         SectionTitle("Slots")
         radio.slots.forEachIndexed { i, sl -> SlotRow(i, sl, radio.activeSlot == i, a) }
         Spacer(Modifier.height(16.dp))

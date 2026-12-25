@@ -595,6 +595,26 @@ More, Satellites keeps fresh satellite data on the phone and sends the radio's s
 
 The pass math is the near-Earth SGP4 in double precision (WGS-84, as the radio). Its tests hold it to Vallado's verification satellite and to Skyfield's passes for fixed element sets (`companion/app/src/test/resources/sat/`).
 
+### Shortwave schedule (EiBi)
+
+More, Shortwave schedule says who the EiBi season file lists on the frequency the radio is tuned to. It reads the tuned slot, shows the UTC time, and lists the stations on that frequency within 5 kHz, nearest first, with the distance in kHz, the language, the target area and the transmitter site. Under them it lists the next stations due to start within 60 minutes. A **Search** box matches a station, language, target or site (`site:a` for one site, `"quoted"` for an exact station name).
+
+The Radio screen also opens it: below 30 MHz, a button under the keypad asks "Who is listed on this frequency?". Nothing on the screen keys or tunes the radio, and the screen says out loud that a listing is not proof of who is heard.
+
+No schedule ships with the app. Tap **Download** to fetch the current season file, or **Import a file** to choose one from the phone's storage. A line the reader cannot use is skipped and counted, and the screen shows how many. The file is kept on the phone only; it is never sent to the radio.
+
+:::note Download over plain HTTP
+`www.eibispace.de` answers HTTPS with a certificate for `*.evanzo-server.de`, which does not match its address, so the download cannot be verified. The app tries HTTPS, the handshake fails, and it fetches the same address over **plain HTTP**. The screen says this after a download, because the schedule then crossed the network without encryption.
+:::
+
+The pictures are rendered by the app's own screenshot test with a made-up season file and the built-in mock radio, so no real station or schedule appears in them.
+
+| ![The shortwave schedule, a made-up listing on 9600 kHz](docs/lodestone/screenshots/companion/eibi-2-list-light.png) | ![The same screen, searching for a station](docs/lodestone/screenshots/companion/eibi-3-search-light.png) |
+| --- | --- |
+| *On the frequency, nearest first* | *A search* |
+
+The file is EiBi's season CSV (`sked-Xzz.csv` from `eibispace.de/dx/`). The reader takes the frequency in kHz, the UTC time range (a range that ends at or before it starts runs past midnight), the days of operation (weekday names, `Mo-Fr` ranges that wrap past Sunday, `1235` digits, `1.Sa`, `Last7`, a `24Dec` date, and a comment such as `irr` that names no day), the station, its language and target codes, the site code, and the persistence code (an inactive `8` entry is skipped, and a `6` entry is only shown between its two dates). Times are read in UTC.
+
 ### HF outlook
 
 More, HF outlook is a rough estimate of HF band conditions from NOAA SWPC's public Geophysical Alert message. Nothing on this screen keys the radio. Tap **Refresh** to download the current solar flux, A index and K index over HTTPS; offline, or when the download fails, the last good numbers stay in use and the screen says why.
@@ -1251,6 +1271,7 @@ workflow takes that number as an input.
 - **Skyfield** (https://rhodesmill.org/skyfield/, MIT) and the **sgp4** package (https://pypi.org/project/sgp4/, MIT, Vallado's SGP4) produced the Companion's reference numbers (`companion/app/src/test/resources/sat/gen_reference.py`, run in a container); neither is part of the app or the firmware.
 - **Natural Earth** (https://www.naturalearthdata.com/, public domain, terms at https://www.naturalearthdata.com/about/terms-of-use/). The Companion map uses the 1:110m land, coastline, and admin-0 land borders (physical 5.1.0, physical 5.1.0, and cultural 5.1.1). SHA-256 lines for the inputs and the binaries are in companion/app/src/main/assets/basemap/SOURCE.txt. No Natural Earth code is copied. OpenStreetMap is not used.
 - **OurAirports** (https://ourairports.com/data/, data dictionary at https://ourairports.com/help/data-dictionary.html, public domain: "All data is released to the Public Domain, and comes with no guarantee of accuracy or fitness for use."). The Companion ships a filtered offline extract of US airport frequencies (`companion/app/src/main/assets/airports/us-airport-freqs.bin`, built by `tools/lodestone/airports/build-airport-extract.py` from the pinned commit `21987acd95a115b5eed0238bf2a7efc07dbfd767` of `davidmegginson/ourairports-data`): identifiers, airport names, positions and the UNIC, A/D, APP, APP/DEP, CTAF, CTAF/UNICOM, AWOS and ASOS frequencies only. No description text and no `ourairports.com` URL ships in the app. The airport screen shows the credit and says the list can be wrong.
+- **EiBi, Eike Bierwirth** (http://www.eibispace.de/, season file `sked-Xzz.csv` and `README.TXT`). The Companion's Shortwave schedule screen reads a season file the owner imports or downloads; no EiBi record, station or schedule ships in the app, and its unit tests use made-up lines. Conditions of use, quoted from his `README.TXT` section A: "All my frequency lists are free of cost, and any person is absolutely free to download, use, copy, or distribute these files or to use them within third-party software." His contact in the same section is `Eike.Bierwirth (at) yandex.com`. The download falls back to plain HTTP because the site's HTTPS certificate does not match its address; the screen says so.
 - **NOAA Space Weather Prediction Center** (https://www.swpc.noaa.gov/). The HF outlook downloads its current observed solar flux, A index and K index from SWPC's public Geophysical Alert message (`wwv.txt`) when you tap Refresh; nothing from SWPC is bundled in the app. The unit tests keep one saved message in `companion/app/src/test/resources/outlook/wwv.txt`.
 - **Nearby repeater source.** HearHam Live by Great Maps LLC offers its JSON download free for application use. The published terms do not grant an open-data redistribution license. Companion ships without provider records and keeps owner-imported CSV listings separate. [Publisher listing](https://hearham.com/repeaters) · [Terms](https://hearham.com/terms)
 - **Privacy: nearby airports.** The Nearby airports screen asks the phone for one coarse location fix, once, when you tap it. That fix is used to sort the extract by distance; it is not stored on the phone (not written to disk or a log), not uploaded, and not sent to the radio. The permission is `ACCESS_COARSE_LOCATION` only, and nothing on that screen transmits.
