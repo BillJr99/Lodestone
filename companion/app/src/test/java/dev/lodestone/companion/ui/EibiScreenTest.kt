@@ -125,8 +125,8 @@ class EibiScreenTest {
         val r = dev.lodestone.companion.data.Eibi.parse(
             "kHz:75;Time(UTC):93;Days:59;ITU:49;Station:201;Lng:49;Target:62;Remarks:135;P:35;Start:60;Stop:60;\n" +
                 "9600;1000-1100;irr;G;Test Irregular;D;Eu;b;1;;\n")
-        val u = ui().copy(parsed = r, radio = demoRadio(9600))
-        rule.setContent { LodestoneTheme(false) { AppContent(AppUiState(eibi = u), Nav(Tab.More, Route.Eibi), {}, AppActions()) } }
+        val u = ui().copy(parsed = r)
+        rule.setContent { LodestoneTheme(false) { AppContent(AppUiState(radio = demoRadio(9600), eibi = u), Nav(Tab.More, Route.Eibi), {}, AppActions()) } }
         assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("Test Irregular", substring = true)).fetchSemanticsNodes().isNotEmpty())
         assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("irr", substring = true)).fetchSemanticsNodes().isNotEmpty())
     }

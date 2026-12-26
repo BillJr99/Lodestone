@@ -137,8 +137,8 @@ class EibiTest {
         val hit = Eibi.active(r, Khz.parse("9600.0")!!, now)
         assertEquals(1, hit.size); assertEquals("Night owl", hit.single().station)
         val late = at("2026-06-02T00:15:00")
-        // Tuesday, so the Monday listing is not on.
-        assertEquals(0, Eibi.active(r, Khz.parse("9600.0")!!, late).size)
+        // The early hours belong to the day before, so the Monday listing is still on.
+        assertEquals(1, Eibi.active(r, Khz.parse("9600.0")!!, late).size)
         val daily = parse(csv("9600;2200-0100;;G;Every night;D;Eu;b;1;;"))
         assertEquals(1, Eibi.active(daily, Khz.parse("9600.0")!!, late).size)
     }

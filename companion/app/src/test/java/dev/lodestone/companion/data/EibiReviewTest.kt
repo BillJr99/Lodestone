@@ -50,10 +50,10 @@ class EibiReviewTest {
         val all = Eibi.parse(csv("9600;0000-2400;Sa;G;Saturday;D;Eu;b;1;;"))
         assertEquals(0, Eibi.active(all, Khz.parse("9600")!!, at("2026-12-31T23:59:00")).size)  // New Year's Eve, a Thursday
         assertEquals(1, Eibi.active(all, Khz.parse("9600")!!, at("2027-01-02T12:00:00")).size)  // the first Saturday of 2027
-        val newYear = Eibi.parse(csv("9600;2200-0100;Fr;G;New Year;D;Eu;b;1;;"))
-        assertEquals(1, Eibi.active(newYear, Khz.parse("9600")!!, at("2026-12-31T23:30:00")).size)  // Fri 23:30
-        assertEquals(1, Eibi.active(newYear, Khz.parse("9600")!!, at("2027-01-01T00:30:00")).size)  // Sat 00:30, still 31 Dec's listing
-        assertEquals(0, Eibi.active(newYear, Khz.parse("9600")!!, at("2027-01-01T23:30:00")).size)  // Sat 23:30, not Friday
+        val newYear = Eibi.parse(csv("9600;2200-0100;Th;G;New Year;D;Eu;b;1;;"))
+        assertEquals(1, Eibi.active(newYear, Khz.parse("9600")!!, at("2026-12-31T23:30:00")).size)  // Thu 23:30
+        assertEquals(1, Eibi.active(newYear, Khz.parse("9600")!!, at("2027-01-01T00:30:00")).size)  // Fri 00:30, still 31 Dec's listing
+        assertEquals(0, Eibi.active(newYear, Khz.parse("9600")!!, at("2027-01-01T23:30:00")).size)  // Fri 23:30, not Thursday
     }
 
     // H3: next() looks past midnight, at the next day's own onDate.

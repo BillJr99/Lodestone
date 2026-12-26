@@ -124,6 +124,8 @@ class MoreRoutes216Test {
         }
         rule.onNodeWithTag("more-ShortwaveGuide").performScrollTo().performClick()
         rule.onNodeWithTag("screen-shortwave-guide").assertIsDisplayed()
+        // Back to the More list before opening the other merged route.
+        rule.onNodeWithTag("tab-More").performClick()
         rule.onNodeWithTag("more-Eibi").performScrollTo().performClick()
         rule.onNodeWithTag("screen-eibi").assertIsDisplayed()
     }
