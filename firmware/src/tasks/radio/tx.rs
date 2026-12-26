@@ -91,7 +91,7 @@ impl Radio {
     /// SSTV: DAC1 may be theirs, SSTV-5.6), a DTMF sequence being dialled or a bench test. The microphone is off for it
     /// as for the talk permit (TONE-21.1): REG_30 to tone transmit with the generator silent (`keyed_quiet`), the beep
     /// from DAC1 to the speaker amplifier only (PC12 low, DAC channel 2 untouched: TX-26.1), the tone and speaker off,
-    /// [`ferrite_core::permit::GUARD_MS`], then the microphone back with its read-back. The far end hears a quiet
+    /// [`txseq::WARN_GUARD_MS`], then the microphone back with its read-back. The far end hears a quiet
     /// carrier for about 0.2 s.
     async fn tx_warn(&mut self) {
         let Some(n) = self.tx.chip.filter(|&n| self.has(n)) else { return };
@@ -105,12 +105,12 @@ impl Radio {
             return;
         }
         radio_chip::keyed_quiet(&mut self.chip(n));
-        speaker(true);
+        self.speaker(true, Why::Beep);
         crate::hal::tone::start(txseq::WARN_HZ as u32, self.beep_level);
         Timer::after_millis(txseq::WARN_MS as u64).await;
         crate::hal::tone::stop();
-        speaker(false); // with the tone, before the guard (TONE-21.1's order)
-        Timer::after_millis(ferrite_core::permit::GUARD_MS as u64).await;
+        self.speaker(false, Why::Beep); // with the tone, before the guard (TONE-21.1's order)
+        Timer::after_millis(txseq::WARN_GUARD_MS as u64).await;
         let (_, mic_ok) = radio_chip::keyed_tone(&mut self.chip(n), None, None, false, false);
         if !mic_ok {
             log(b"tx mic read-back failed, chip ", n as u32);
