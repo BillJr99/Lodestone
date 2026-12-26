@@ -123,7 +123,7 @@ class SettingsWizardLink(
         val back = readRawRecord() ?: return WizardSaveResult.Failed("The callsign was written but could not be read back.")
         val verified = SettingsWizard.parseSettingsRecord(back)
         if (verified?.callsign != SettingsWizard.normalizeCallsign(callsign)) {
-            return WizardSaveResult.Failed("The radio's settings read back differ from what was written. Check them on the radio.")
+            return WizardSaveResult.Failed("The radio's settings read back does not match what was written. Check them on the radio.")
         }
         return WizardSaveResult.Saved
     }
