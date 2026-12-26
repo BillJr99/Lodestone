@@ -23,13 +23,16 @@ class EibiReviewTest {
         assertEquals(0, Eibi.active(r, Khz.parse("9600")!!, at("2026-06-07T00:30:00")).size)  // Sun 00:30
     }
 
-    // H2: the day before is the one that matters at 00:30, so a Thursday listing must not be on.
+    // H2: the early hours belong to the day before, so a Thursday listing is on at Friday 00:30
+    // and a Friday listing is off then.
     @Test fun theEarlyHoursFollowTheDayBeforeNotTheClockDay() {
         val thu = Eibi.parse(csv("9600;2200-0100;Th;G;Thursday;D;Eu;b;1;;"))
-        assertEquals(0, Eibi.active(thu, Khz.parse("9600")!!, at("2026-06-05T00:30:00")).size)  // Fri 00:30
+        assertEquals(1, Eibi.active(thu, Khz.parse("9600")!!, at("2026-06-05T00:30:00")).size)  // Fri 00:30, still Thursday's listing
         assertEquals(1, Eibi.active(thu, Khz.parse("9600")!!, at("2026-06-04T23:30:00")).size)  // Thu 23:30
+        assertEquals(0, Eibi.active(thu, Khz.parse("9600")!!, at("2026-06-05T23:30:00")).size)  // Fri 23:30, not Thursday
         val fri = Eibi.parse(csv("9600;2200-0100;Fr;G;Friday;D;Eu;b;1;;"))
-        assertEquals(1, Eibi.active(fri, Khz.parse("9600")!!, at("2026-06-06T00:30:00")).size)  // Sat 00:30
+        assertEquals(0, Eibi.active(fri, Khz.parse("9600")!!, at("2026-06-05T00:30:00")).size)  // Fri 00:30, belongs to Thursday
+        assertEquals(1, Eibi.active(fri, Khz.parse("9600")!!, at("2026-06-06T00:30:00")).size)  // Sat 00:30, belongs to Friday
     }
 
     // H2: the date limits apply to the listed day, so a seasonal entry runs past midnight on its
@@ -41,14 +44,16 @@ class EibiReviewTest {
         assertEquals(0, Eibi.active(r, Khz.parse("9600")!!, at("2026-12-26T00:30:00")).size)  // 25 Dec, outside
     }
 
-    // H2: a whole-year range and the year boundary.
+    // H2: a whole-day range is on only on its listed day, and a wrapped range crossing the
+    // year boundary keeps the day before at the new year's first minutes.
     @Test fun aWholeDayRangeAndTheYearBoundary() {
         val all = Eibi.parse(csv("9600;0000-2400;Sa;G;Saturday;D;Eu;b;1;;"))
-        assertEquals(1, Eibi.active(all, Khz.parse("9600")!!, at("2026-12-31T23:59:00")).size)  // a Friday, off
-        assertEquals(0, Eibi.active(all, Khz.parse("9600")!!, at("2026-12-31T12:00:00")).size)
-        val newYear = Eibi.parse(csv("9600;2200-0100;Sa;G;New Year;D;Eu;b;1;;"))
-        assertEquals(1, Eibi.active(newYear, Khz.parse("9600")!!, at("2027-01-02T00:30:00")).size)  // Sat 00:30
-        assertEquals(0, Eibi.active(newYear, Khz.parse("9600")!!, at("2027-01-03T00:30:00")).size)  // Sun 00:30
+        assertEquals(0, Eibi.active(all, Khz.parse("9600")!!, at("2026-12-31T23:59:00")).size)  // New Year's Eve, a Thursday
+        assertEquals(1, Eibi.active(all, Khz.parse("9600")!!, at("2027-01-02T12:00:00")).size)  // the first Saturday of 2027
+        val newYear = Eibi.parse(csv("9600;2200-0100;Fr;G;New Year;D;Eu;b;1;;"))
+        assertEquals(1, Eibi.active(newYear, Khz.parse("9600")!!, at("2026-12-31T23:30:00")).size)  // Fri 23:30
+        assertEquals(1, Eibi.active(newYear, Khz.parse("9600")!!, at("2027-01-01T00:30:00")).size)  // Sat 00:30, still 31 Dec's listing
+        assertEquals(0, Eibi.active(newYear, Khz.parse("9600")!!, at("2027-01-01T23:30:00")).size)  // Sat 23:30, not Friday
     }
 
     // H3: next() looks past midnight, at the next day's own onDate.
@@ -75,12 +80,12 @@ class EibiReviewTest {
 
     // M1: the season file name follows the year, from the last Sundays.
     @Test fun theSeasonNameFollowsTheYear() {
-        assertEquals("sked-B26.csv", Eibi.seasonFile(Eibi.toEpochSec("2026-01-15T00:00:00")))
-        assertEquals("sked-B26.csv", Eibi.seasonFile(Eibi.toEpochSec("2026-03-29T00:00:00")))  // the last Sunday of March
+        assertEquals("sked-B25.csv", Eibi.seasonFile(Eibi.toEpochSec("2026-01-15T00:00:00")))
+        assertEquals("sked-A26.csv", Eibi.seasonFile(Eibi.toEpochSec("2026-03-29T00:00:00")))  // the last Sunday of March
         assertEquals("sked-A26.csv", Eibi.seasonFile(Eibi.toEpochSec("2026-03-30T00:00:00")))
-        assertEquals("sked-A26.csv", Eibi.seasonFile(Eibi.toEpochSec("2026-10-25T00:00:00")))  // the last Sunday of October
-        assertEquals("sked-B27.csv", Eibi.seasonFile(Eibi.toEpochSec("2026-10-26T00:00:00")))
-        assertEquals("sked-B27.csv", Eibi.seasonFile(Eibi.toEpochSec("2027-03-28T00:00:00")))
+        assertEquals("sked-B26.csv", Eibi.seasonFile(Eibi.toEpochSec("2026-10-25T00:00:00")))  // the last Sunday of October
+        assertEquals("sked-B26.csv", Eibi.seasonFile(Eibi.toEpochSec("2026-10-26T00:00:00")))
+        assertEquals("sked-A27.csv", Eibi.seasonFile(Eibi.toEpochSec("2027-03-28T00:00:00")))  // the last Sunday of March
         assertEquals("sked-A27.csv", Eibi.seasonFile(Eibi.toEpochSec("2027-03-29T00:00:00")))
     }
 
