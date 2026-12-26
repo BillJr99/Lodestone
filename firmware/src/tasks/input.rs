@@ -47,6 +47,7 @@ pub async fn task() {
         ROWS,
         DIRECT,
         20,
+        8,
     );
     let ptt = [(KEY_PTT, CODE_PTT_A), (KEY_SIDE1, CODE_PTT_B), (KEY_SIDE2, CODE_PTT_VFO)];
     // 20 ms debounce; press and release only: long press and repeat are the UI's (ferrite-app's KeyTracker,
