@@ -182,7 +182,7 @@ MENU opens the quick menu for the active slot (squelch, TX power, mode, tones, o
 | 5 APRS | Heard, messages, APRS mode, frequency, my station, beacon, digipeat, KISS port, advanced |
 | 6 GPS and time | GPS, position, coordinates, units, time zone, clock (Clock format/GPS, read-only YYYY-MM-DD Date, Set by hand), waypoints, GPS off during, fixed position |
 | 7 Display, sound, power | Theme, layout, display, backlight, sounds, LEDs, power saving, auto power off, menu timeout |
-| 8 Transmit | Timeout, VOX, mic gain, end tone, DTMF, callsign and ID, busy lockout default, advanced |
+| 8 Transmit | Timeout, VOX, mic gain, end tone, DTMF, callsign and ID, busy lockout default, advanced, voice filters (TX high-pass, pre-emphasis, RX high-pass, de-emphasis) |
 | 9 System | Keys and lock, connections, PIN and lock, region, squelch, SSB patch, setup and reset, advanced |
 
 Some numbers worth knowing, from the help screen: `0 2 1` channels, `0 2 3` zones, `0 2 5` FM broadcast, `0 3 1 6` band scope, `0 3 2` frequency counter, `0 3 3` HF mode, `0 3 5` tone search, `0 4 1` SSTV capture, `0 5 1` APRS heard, `0 5 2` messages, `0 7 2` home layout, `0 9 2 1` Bluetooth, `0 9 7 1` run setup again.
