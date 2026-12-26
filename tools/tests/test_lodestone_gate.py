@@ -6,6 +6,7 @@ import importlib.util
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -340,11 +341,70 @@ class GateTest(unittest.TestCase):
         code[2] = (4, "addw", "r3, pc, #8")
         self.assertTrue(unsupported([4, 0, 5, 0]))  # wrong base register
 
+    def test_store_halfword_table_guard_with_an_unrelated_branch_before_it(self):
+        """TX image, ferrite::store::work: the guard's cmp sits behind an unrelated b.n.
+
+        LLVM laid the jump table's own block out before an earlier case's tail branch, so
+        walking back from the tbh meets `b.n` before the `cmp`/`bhi` pair. The guard is still
+        a real one; the scan must not give up on it.
+        """
+        analyzer = load(Path(ROOT) / "tools/lodestone/analyze_tx_stack.py", "analyzer")
+        # The function runs 0..48. cmp r2,#52 at 2, bhi to 44 (inside the function), then an
+        # unrelated earlier-tail branch, then addw + tbh at 12.
+        # The exact shape from the TX image (ferrite::store::work's job-kind table at
+        # 0x080bba8e): an earlier case's tail branch first, then this table's own cmp/guard pair,
+        # then a 4-byte addw immediately followed by the tbh, then a 2-byte nop in the delay slot,
+        # then the table itself.
+        code = [(0, "b.n", "40"), (2, "movs", "r0, #0"), (4, "ldr", "r2, [sp, #36]"),
+                (6, "movs", "r0, #0"), (8, "cmp", "r2, #2"), (10, "bhi.w", "40"),
+                (14, "addw", "r1, pc, #12"), (18, "tbh", "[r1, r2, lsl #1]"),
+                (20, "nop", ""), (40, "bx", "lr")]
+        # addw at 14 -> table = (14 & ~3) + 12 = 28, past the nop at 20 and the tbh's own end.
+        image = bytearray(64)
+        struct.pack_into("<HHH", image, 28, 9, 9, 9)   # halfword v branches to 18 + 4 + 2v = 40
+
+        def unsupported():
+            result = analyzer.propagate_thumb_targets(0, 48, code, {}, lambda pc: pc, bytes(image))
+            return result["unsupported_sites"]
+
+        self.assertFalse(unsupported(), "the guard and bound are still there")
+
+        # Red guards: each of these must stay unsupported.
+        def run(src, img=None):
+            return analyzer.propagate_thumb_targets(0, 48, src, {}, lambda pc: pc,
+                                                    bytes(img if img is not None else image))["unsupported_sites"]
+
+        broken = list(code); broken[4] = (8, "movs", "r0, #1")     # the cmp is gone: no bound
+        self.assertTrue(run(broken), "no cmp: unsupported")
+
+        broken = list(code); broken[4] = (8, "cmp", "r3, #2")      # cmp on another register
+        self.assertTrue(run(broken), "cmp on a different register: unsupported")
+
+        broken = list(code); broken[4] = (8, "beq", "40")          # conditional, but not an out-of-range guard
+        self.assertTrue(run(broken), "guard branch replaced by another conditional: unsupported")
+
+        broken = list(code); broken[4] = (8, "bhi.w", "20")        # guard target inside the table's run
+        self.assertTrue(run(broken), "guard branch not leaving the range: unsupported")
+
+        broken = list(code); broken[5] = (10, "mov", "r1, r4")     # rB written between addw and tbh
+        self.assertTrue(run(broken), "base register overwritten before the tbh: unsupported")
+
+        broken = list(code); broken[5] = (10, "mov", "r2, r4")     # rI written between addw and tbh
+        self.assertTrue(run(broken), "index register overwritten before the tbh: unsupported")
+
+        # An entry outside the function stays unsupported.
+        bad = bytearray(image)
+        struct.pack_into("<HHH", bad, 28, 9, 9, 200)               # 18 + 4 + 2*200 = 422
+        self.assertTrue(run(code, bad), "a table entry outside the function: unsupported")
+
+        # A truncated table stays unsupported.
+        self.assertTrue(run(code, bytearray(64)), "truncated table: unsupported")
+
     def test_analyzer_is_in_the_repo(self):  # M2
         import hashlib
         tools = Path(ROOT) / "tools/lodestone"
         h = hashlib.sha256((tools / "analyze_tx_stack.py").read_bytes()).hexdigest()
-        self.assertTrue(h.startswith("addbd0b8"))
+        self.assertEqual(h, "9a8bca82f59ab0dc32a0e6f1734c3a5258df5d2f0358f844c8d4b8d10e34719a")
         self.assertIn(h, (tools / "gate.sh").read_text())
 
     def test_public_bound_files_have_no_internal_tool_or_personal_names(self):  # H1

@@ -299,13 +299,19 @@ def propagate_thumb_targets(fa: int, fe: int, insns, funcs, vaddr_to_off, data: 
             if r_idx is not None and i + 1 < n and o is not None:
                 nxt_pc = insns[i + 1][0]
                 step_sz = 1 if base_op == "tbb" else 2
-                pool_limit = min([nxt_pc] + [pa for pa in all_pc_pool_addrs if pa >= table])
                 guard_n = _find_tb_guard_bound(i, r_idx)
+                # The next instruction may sit between the tbh and its own table: a `nop` delay
+                # slot does exactly that, as in ferrite::store::work's job-kind jump table. So a
+                # lower address never caps the table. A literal pool address above it does; with
+                # none, the guarded bound itself is the extent (that is the whole check).
+                pooled = [pa for pa in all_pc_pool_addrs if pa >= table]
+                pool_limit = min(pooled) if pooled else None
                 resolved_tgts = None
 
                 if guard_n is not None and guard_n >= 1:
                     need = guard_n * step_sz
-                    if need <= pool_limit - table and o + need <= len(data):
+                    fits_pool = pool_limit is None or need <= pool_limit - table
+                    if fits_pool and o + need <= len(data):
                         tgts = []
                         ok = True
                         for k in range(0, need, step_sz):
