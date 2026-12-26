@@ -4,6 +4,17 @@
 
 Items held on purpose. Nothing here is planned work until its reopen condition is met.
 
+### Ferrite 0.9.13
+
+We deferred these radio changes because the plan calls for removing or moving the features they would shrink. Revisit each change if the corresponding feature stays on the radio.
+
+- ACARS decoding and labels (`72842abe`, `cc7700d0`, lode-slim-24).
+- Satellite screens and position entry (`9fd1f28b`, `5afd0480`, lode-slim-13 and lode-slim-15).
+- APRS messages (`c2712c87`, `8b15e416`, `bc9e5e59`, lode-slim-4).
+- Event log names (`430bda63`, lode-slim-9). Check that the Companion viewer shows all 28 SAME events when work resumes on lode-slim-8.
+
+Ferrite's shared Link checks and parsers (`a6e71369`) diverge from Lodestone's scoped Link and Nearby commands. Revisit them if both protocols can share the checks while preserving command permissions.
+
 ### RAD950 RX timing calibration on real hardware
 
 Status: uncalibrated USART3 NMEA-start anchoring enabled on hardware (decided 2026-12-02, option B); bench measurement pending.
