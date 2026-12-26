@@ -94,7 +94,10 @@ class AprsMailTest {
         override val inbound: List<AprsMessage> get() = seen
 
         override fun queue(message: AprsMessage) {
-            if (message.inbound && message.peer == callsign) queued.addLast(message.text)
+            if (message.inbound && message.peer == callsign) {
+                queued.addLast(message.text)
+                seen.add(0, message)
+            }
         }
 
         override fun unread(text: String): AprsMessage {
@@ -146,7 +149,7 @@ class AprsMailTest {
         companion object {
             const val TRIES = 5
             /** The radio's waits between tries (`RETRY_S`), then the last wait before it gives up. */
-            val RETRY_WAIT_MS = listOf(30_000L, 60_000L, 120_000L, 240_000L, 240_000L)
+            val RETRY_WAIT_MS = AprsMail.RETRY_WAITS_S.map { it * 1000L } + AprsMail.LAST_WAIT_S * 1000L
         }
     }
 
