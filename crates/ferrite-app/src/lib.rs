@@ -2336,6 +2336,8 @@ impl App {
         self.out.push(RadioCmd::ToneLevel(self.set.tone_level));
         self.out.push(RadioCmd::BeepVol(self.set.beep_vol.clamp(1, 3)));
         self.out.push(self.set.mic_gains());
+        // SND-15: the four voice filters (0 8 8 6 to 0 8 8 9), so a restart leaves the radio on what the screen shows.
+        self.out.push(RadioCmd::AudioFilters(self.set.audio_filters()));
         self.out.push(RadioCmd::TxTimeout(self.set.tx_timeout_s() as u16));
         self.send_vox();
         self.send_tx_tones();

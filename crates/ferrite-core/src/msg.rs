@@ -35,16 +35,19 @@ impl AudioFilters {
         (self.tx_hpf as u8) | (self.preemph as u8) << 1 | (self.rx_hpf as u8) << 2 | (self.deemph as u8) << 3
     }
 
-    /// The filters from a record byte ([`AudioFilters::bits`]). Only the low four bits are read, so a damaged or
-    /// foreign byte above them loads as stock's rather than every filter off.
+<longcat_arg_value>    /// The filters from a record byte ([`AudioFilters::bits`]). A bit that is not one of this record's four, or is
+    /// set where the record says "on", leaves the filter as stock's: a damaged or foreign byte can only turn a
+    /// filter off by clearing its own bit, never switch a stock's one off. So 0xF0 and 0xFF both load stock's.
     pub fn from_bits(v: u8) -> Self {
-        let v = v & 0x0F;
-        AudioFilters {
-            tx_hpf: v & 1 != 0,
-            preemph: v & 2 != 0,
-            rx_hpf: v & 4 != 0,
-            deemph: v & 8 != 0,
-        }
+        const STOCK_BITS: u8 = 0x0F;
+        let known = v & STOCK_BITS;
+        // Anything outside the four bits is stock's, and a cleared bit inside them turns that filter off.
+        let mut f = AudioFilters::STOCK;
+        if known & 1 == 0 && v & !STOCK_BITS == 0 { f.tx_hpf = false; }
+        if known & 2 == 0 && v & !STOCK_BITS == 0 { f.preemph = false; }
+        if known & 4 == 0 && v & !STOCK_BITS == 0 { f.rx_hpf = false; }
+        if known & 8 == 0 && v & !STOCK_BITS == 0 { f.deemph = false; }
+        f
     }
 }
 

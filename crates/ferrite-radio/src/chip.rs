@@ -64,9 +64,21 @@ pub fn tx_voice_off(f: &ferrite_core::msg::AudioFilters) -> u16 {
 /// in the register stays. Returns the set-up as it is now.
 pub fn rx_voice_switch<B: Bus>(bk: &mut Bk4829<B>, was: &RxSetup, voice_off: u16) -> RxSetup {
     let now = RxSetup { voice_off, ..*was };
-    if rx_af(was) != rx_af(&now) {
-        let r = bk.read(bk4829::reg::AF_FILTERS);
-        bk.write(bk4829::reg::AF_FILTERS, (r & !RX_VOICE_BITS) | rx_af(&now).unwrap_or(0));
+    // The whole voice value is written, so a change clears the old bits before setting what the set-up asks: a chip
+    // can hold the voice bits alongside an unrelated one (0x0005), and leaving them would keep a filter off.
+    let writes = match (rx_af(was), rx_af(&now)) {
+        (None, None) => None,
+        (_, Some(a)) => {
+            let r = bk.read(bk4829::reg::AF_FILTERS);
+            Some((r & !RX_VOICE_BITS) | a)
+        }
+        (Some(_), None) => {
+            let r = bk.read(bk4829::reg::AF_FILTERS);
+            Some(r & !RX_VOICE_BITS)
+        }
+    };
+    if let Some(v) = writes {
+        bk.write(bk4829::reg::AF_FILTERS, v);
     }
     now
 }

@@ -1522,13 +1522,11 @@ fn snd15_record_bits_round_trip_and_damage_is_stock() {
     f.rx_hpf = false;
     f.deemph = false;
     assert_eq!(f.bits(), 0x00);
-    // Only the low four bits are read; anything above them loads as stock's, never every filter off.
+    // A byte outside the four bits cannot turn a stock's filter off: 0xF0 and 0xFF load stock's, and 0x00 turns
+    // every filter off (the owner's own choice, saved as such).
     assert_eq!(ferrite_core::msg::AudioFilters::from_bits(0xF0), all);
     assert_eq!(ferrite_core::msg::AudioFilters::from_bits(0xFF), all);
-    // One filter at a time, in the record's order.
-    for (bit, on) in [(1u8, all)] {
-        let _ = (bit, on);
-    }
+    assert_eq!(ferrite_core::msg::AudioFilters::from_bits(0x00), AudioFilters { tx_hpf: false, preemph: false, rx_hpf: false, deemph: false });
     let mut one = all;
     one.tx_hpf = false;
     assert_eq!(ferrite_core::msg::AudioFilters::from_bits(one.bits()), one);
