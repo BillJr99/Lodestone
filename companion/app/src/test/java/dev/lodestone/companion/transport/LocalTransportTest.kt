@@ -40,7 +40,7 @@ class LocalTransportTest {
         }.also { it.start() }
 
         val t = LocalTransport(CoroutineScope(SupervisorJob() + Dispatchers.IO), port = server.localPort)
-        withContext(Dispatchers.IO) { t.connect("[IP_ADDRESS]:${server.localPort}") }
+        withContext(Dispatchers.IO) { t.connect("127.0.0.1:${server.localPort}") }
         assertEquals("the transport never connected", Phase.Connected, t.state.value.phase)
         val collector = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { t.incoming.collect { answers.put(it) } }
 
@@ -75,7 +75,7 @@ class LocalTransportTest {
         }.also { it.start() }
         // a real dispatcher: runTest's virtual time would park the socket reader while the real server runs
         val t = LocalTransport(CoroutineScope(SupervisorJob() + Dispatchers.IO), port = server.localPort)
-        t.connect("[IP_ADDRESS]:${server.localPort}")
+        t.connect("127.0.0.1:${server.localPort}")
         val collector = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { t.incoming.collect { answers.put(it) } }
         t.write(t.line("set 5 1"))
         assertTrue("no answer arrived", refused.await(3, TimeUnit.SECONDS))
@@ -109,7 +109,7 @@ class LocalTransportTest {
         }.also { it.start() }
 
         val t = LocalTransport(CoroutineScope(SupervisorJob() + Dispatchers.IO), port = server.localPort)
-        t.connect("[IP_ADDRESS]:${server.localPort}")
+        t.connect("127.0.0.1:${server.localPort}")
         val collector = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { t.incoming.collect { answers.put(it) } }
         t.write(t.line("get 0 5 1"))
         val answer = answers.poll(10, TimeUnit.SECONDS) ?: error("the answer after the quiet spell never arrived")
@@ -124,8 +124,8 @@ class LocalTransportTest {
 
     @Test
     fun onlyLoopbackIsAccepted() = runTest {
-        val t = LocalTransport(CoroutineScope(SupervisorJob() + Dispatchers.IO), host = "[IP_ADDRESS]", port = 8765)
-        t.connect("[IP_ADDRESS]:8765")          // the transport reports it; it does not throw mid-call
+        val t = LocalTransport(CoroutineScope(SupervisorJob() + Dispatchers.IO), host = "192.168.1.5", port = 8765)
+        t.connect("192.168.1.5:8765")          // the transport reports it; it does not throw mid-call
         assertEquals(Phase.Failed, t.state.value.phase)
         assertTrue((t.state.value.error ?: "").contains("this phone only"))
         t.disconnect()
@@ -135,7 +135,7 @@ class LocalTransportTest {
     fun anUnreachableServerFailsClearlyRatherThanHanging() = runTest {
         val dead = ServerSocket(0).use { it.localPort }        // a port nothing listens on
         val t = LocalTransport(CoroutineScope(SupervisorJob() + Dispatchers.IO), port = dead)
-        t.connect("[IP_ADDRESS]:$dead")
+        t.connect("127.0.0.1:$dead")
         assertEquals(Phase.Failed, t.state.value.phase)
         assertTrue((t.state.value.error ?: "").isNotEmpty())
         t.disconnect()
