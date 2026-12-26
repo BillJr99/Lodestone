@@ -284,9 +284,10 @@ impl Radio {
                     // a packet not cut), where they change; a chip asleep or keyed has no receive set-up and takes
                     // them at its next tune.
                     for n in 0..2u8 {
+                        // The slot's filter set-up is read before `self.chip`, which borrows this task mutably.
                         if let (Some(was), Some((s, _))) = (self.rx_set[n as usize], self.tuned[n as usize]) {
-                            self.rx_set[n as usize] =
-                                Some(radio_chip::rx_voice_switch(&mut self.chip(n), &was, self.voice_rx_off(s)));
+                            let off = self.voice_rx_off(s);
+                            self.rx_set[n as usize] = Some(radio_chip::rx_voice_switch(&mut self.chip(n), &was, off));
                         }
                     }
                 }
