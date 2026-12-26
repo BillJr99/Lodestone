@@ -4,11 +4,15 @@ import dev.lodestone.companion.protocol.AprsMessage
 import dev.lodestone.companion.protocol.MessageState
 import dev.lodestone.companion.session.SendResult
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -16,42 +20,73 @@ import org.junit.Test
  * APRSLink (WLNK-1) email exchange over APRS messages: compose line by line with the ack of that
  * line before each next one, `/EX` to finish, and the inbox read back from replies.
  *
- * The fake gateway below is the only Winlink stand-in here. Callsigns are invented; no test names
- * a real person or address, and the only password value is Winlink's own documented example.
+ * The fake gateway below is the only Winlink stand-in here, and it behaves as the radio does: it
+ * numbers every message it queues itself, transmits the first try at once and then repeats on the
+ * radio's own schedule (`crates/ferrite-app/src/aprs.rs` `RETRY_S`: 30, 60, 120 and 240 seconds,
+ * five tries), answers an ack only on [ackOnTry] tries, keeps other traffic coming between lines,
+ * and ends its repeats at [stop]. Callsigns are invented; no test names a real person or address,
+ * and the only password value is Winlink's own documented example.
  *
- * On the air one line waits 30 s for its ack and the radio then tries it again, four times over.
- * `runTest` runs on a fake clock that does not advance inside a suspending wait, so those waits
- * cannot be exercised as they happen on the radio. The tests therefore run one try per line
- * (`retries = 0`) with a short [TEST_ACK_TIMEOUT_MS], and the fake gateway answers while the
- * message is still going out, which is what a gateway on the air does. The production schedule is
- * [AprsMail.RETRIES] and [AprsMail.ACK_TIMEOUT_MS], the numbers the radio itself uses.
+ * `runTest` advances its virtual clock through `delay`, so the real schedule runs here in seconds:
+ * a line waits up to 30 + 60 + 120 + 240 + 240 seconds before the radio gives up. The gateway ticks
+ * on that same clock, which is what makes one transmission per line visible rather than assumed.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class AprsMailTest {
 
-    /** A scripted gateway: it numbers what it sends, records sends and stops, and answers in order. */
-    private class FakeGateway(
+    /** One queued message of ours, as the radio holds it: its number, text, state and try count. */
+    private class Out(
+        val number: Int,
+        val text: String,
+        var state: MessageState = MessageState.Pending,
+        var tries: Int = 0,
+        var nextAt: Long = 0L,
+    )
+
+    /** A scripted gateway on the test's clock: it sends, repeats and stops like the radio. */
+    private inner class FakeGateway(
         override val callsign: String = "WLNK-1",
-        /** The reply to each message text, or null for none. */
+        /** Which try gets the ack; null never answers. 1 is the first transmission. */
+        private val ackOnTry: Int? = 1,
+        /** Extra reply for a message text, or null for none. */
         private val reply: (String) -> String? = { null },
     ) : AprsMailGateway {
+        /** Every message handed to the radio, in order: the station and the text. */
         val sent = ArrayList<Pair<String, String>>()
+        /** Every transmission the radio made of its own messages: (number, try). */
+        val onAir = ArrayList<Pair<Int, Int>>()
+        /** Every MSG_STOP: the station and the text asked to stop. */
         val stopped = ArrayList<Pair<String, String>>()
-        var next: SendResult? = null
-        private val queued = ArrayDeque<AprsMessage>()
-        private val seen = ArrayList<AprsMessage>()
+        /** Inbound text the exchange has seen, newest first, as the radio stores it. */
+        val seen = ArrayList<AprsMessage>()
+        /** Replies waiting for [nextInbound], in order. */
+        private val queued = ArrayDeque<String>()
         private var number = 1
+        /** Set by a test to refuse the next send, as a busy radio would. */
+        var fail: String? = null
 
-        override val inbound: List<AprsMessage> get() = seen
-        override fun number(): String = (number++).toString()
+        /** The radio's own messages, newest first, as MSGS reports them. */
+        val ours get() = this@AprsMailTest.ours
 
-        /** A real gateway answers while the message is still going out, so the reply is already queued. */
+        /** The test scheduler's clock, which moves when a delay is awaited or time is advanced. */
+        private fun now() = testScheduler.currentTime
+
         override suspend fun send(to: String, text: String): SendResult {
+            fail?.let { fail = null; return SendResult.Failed(it) }
             sent += to to text
-            reply(text)?.let { queued.addLast(AprsMessage(true, MessageState.Unread, 0, 0, callsign, it)) }
-            return next ?: SendResult.Queued(goesNow = true)
+            // The radio takes the message and queues it: a number of its own, its first try now.
+            val n = number++
+            val m = Out(n, text, nextAt = now())
+            ours.add(m)
+            m.tries = 1
+            onAir += n to 1
+            if (ackOnTry != null && ackOnTry == 1) queued.addLast("ack$n")
+            reply(text)?.let { queued.addLast(it) }
+            return SendResult.Queued(goesNow = true)
         }
 
-        override fun queue(message: AprsMessage) { queued.addLast(message) }
+        override fun queue(message: AprsMessage) { seen.add(0, message) }
+
         override fun unread(text: String) {
             seen.add(0, AprsMessage(true, MessageState.Unread, 0, 0, callsign, text))
         }
@@ -60,125 +95,153 @@ class AprsMailTest {
         fun _push(message: AprsMessage) { seen.add(0, message) }
 
         override suspend fun nextInbound(timeoutMs: Long): String? {
-            // A queued reply is there at once; with none, wait the slice on the test's clock, so
-            // the exchange's wait stays open and Cancel has something to stop.
-            while (queued.isEmpty()) delay(10)
-            return queued.removeFirst().text
+            // A gateway on the air answers while the message goes out, so a queued reply is there at
+            // once. With none, the radio keeps its own schedule on this same clock: every step
+            // transmits what has come due, then waits the slice.
+            while (queued.isEmpty()) {
+                val step = minOf(timeoutMs, STEP_MS)
+                testScheduler.advanceTimeBy(step)
+                tick(now())
+                delay(step)
+            }
+            return queued.removeFirstOrNull()
         }
 
-        override suspend fun stop(to: String, text: String) { stopped += to to text }
+        /** The radio's clock moves to [atMs], transmitting every try that has come due. */
+        private fun tick(atMs: Long) {
+            var t = now()
+            while (t < atMs) {
+                t += STEP_MS
+                for (m in ours) {
+                    if (m.state != MessageState.Pending && m.state != MessageState.Retrying) continue
+                    while (m.tries < TRIES && t >= m.nextAt) {
+                        val due = m.tries + 1
+                        m.tries = due
+                        m.state = if (due == 1) MessageState.Pending else MessageState.Retrying
+                        m.nextAt = t + RETRY_WAIT_MS[due - 1]
+                        onAir += m.number to due
+                        if (ackOnTry != null && due >= ackOnTry) queued.addLast("ack${m.number}")
+                    }
+                    if (m.tries >= TRIES && t >= m.nextAt) m.state = MessageState.Failed
+                }
+            }
+        }
+
+        override suspend fun stop(to: String, text: String) {
+            stopped += to to text
+            // The radio stops trying that message, as MSG_STOP does: kept, cancelled.
+            ours.firstOrNull { it.text == text && (it.state == MessageState.Pending || it.state == MessageState.Retrying) }
+                ?.let { it.state = MessageState.Cancelled }
+        }
+
+        companion object {
+            const val TRIES = 5
+            /** How far each step of the radio's clock moves, so the exchange polls as it runs. */
+            const val STEP_MS = 250L
+            /** The radio's waits between tries (`RETRY_S`), then the last wait before it gives up. */
+            val RETRY_WAIT_MS = listOf(30_000L, 60_000L, 120_000L, 240_000L, 240_000L)
+        }
     }
 
-    /** One try per line, so a missing ack stops the exchange at once. */
-    private fun mail(g: FakeGateway, password: String = "") =
-        AprsMail(g, password = password, retries = 0, ackTimeoutMs = TEST_ACK_TIMEOUT_MS)
+    /** Messages the radio holds, newest first, as MSGS reports them: the numbers the acks name. */
+    private val ours = ArrayList<Out>()
 
-    /** The ack of the n-th message this gateway numbered, as APRS writes it ("ack3"). */
-    private fun ackOf(n: Int) = "ack$n"
+    /** The exchange under the test's own clock. */
+    private fun TestScope.mail(g: FakeGateway, password: String = "", retries: Int = AprsMail.RETRIES) =
+        AprsMail(g, password = password, retries = retries, clock = { testScheduler.currentTime })
 
     // ---- compose -------------------------------------------------------------------------
 
     @Test
     fun happyPathSendsEachLineOnceAndEndsWithEx() = runTest {
-        var sent = 0
-        val g = FakeGateway(reply = { ackOf(++sent) })
+        val g = FakeGateway(ackOnTry = 1)
         val m = mail(g)
         assertTrue(m.begin("sam@example.test", "Test Message"))
         assertTrue(m.sendLine("Some text for the body"))
         assertTrue(m.sendLine("Some more text"))
         assertTrue(m.finish())
 
-        val onAir = g.sent.map { it.second }
-        assertEquals(4, onAir.size)
-        assertEquals("SP sam@example.test Test Message", onAir[0])
-        assertEquals("Some text for the body", onAir[1])
-        assertEquals("Some more text", onAir[2])
-        assertEquals("/EX", onAir[3])
+        assertEquals(listOf("SP sam@example.test Test Message", "Some text for the body", "Some more text", "/EX"),
+            g.sent.map { it.second })
+        // Four messages went out, each answered on its first try: exactly four transmissions, so no
+        // line was repeated by anyone but the gateway itself answering.
+        assertEquals(listOf(1, 1, 1, 1), g.onAir.map { it.second })
         assertTrue(m.complete)
-        assertEquals(null, m.failure)
+        assertNull(m.failure)
     }
 
     @Test
-    fun aLateAckOfAnEarlierTryDoesNotAcknowledgeTheNextLine() = runTest {
-        val g = FakeGateway(reply = { "ack1" })     // always the ack of the first message
+    fun theRadioRepeatsALineUntilItsAckComesAndTheAppSendsItOnce() = runTest {
+        val g = FakeGateway(ackOnTry = 3)
         val m = mail(g)
         assertTrue(m.begin("sam@example.test", "Hi"))
-        // Line 2 goes out with its own number (2); the only reply is the late ack of the SP (number 1).
-        assertFalse(m.sendLine("first"))
-        assertTrue(m.failure!!.contains("line 2"))
-        assertTrue(m.failure!!.contains("no acknowledgement"))
-        assertEquals(2, g.sent.size)          // SP + the one try at line 2
+
+        assertTrue(m.sendLine("first"))
+
+        // The radio repeated the line on its own schedule; the app handed it over once.
+        assertEquals(1, g.sent.count { it.second == "first" })
+        assertEquals(3, g.onAir.count { it.first == 2 })
     }
 
     @Test
     fun helpTextDuringAWaitGoesToTheInboxAndDoesNotEndTheWait() = runTest {
-        val g = FakeGateway(reply = { if (it == "SP sam@example.test Hi") "ack1" else "ack2" })
+        val g = FakeGateway(ackOnTry = 1, reply = { "H or ? for help" })
         val m = mail(g)
         assertTrue(m.begin("sam@example.test", "Hi"))
-        // A help reply arrives while line 2 is going out; the line's own ack answers it.
-        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "H or ? for help"))
+        // A help reply arrives with the SP's ack; it must not be taken for the line's answer.
+        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "H or ? for help"))
         assertTrue(m.sendLine("first"))
 
         assertTrue(m.received().any { it.text == "H or ? for help" })
-        assertEquals(2, g.sent.size)          // SP + the line, sent once
+        assertEquals(2, g.sent.size)          // SP + the line, one message each
     }
 
     @Test
-    fun lostAckStopsAndNamesTheLine() = runTest {
-        val g = FakeGateway(reply = { "ack1" })     // the SP is acked; the line never is
+    fun lostAckStopsNamesTheLineAndStopsTheRadio() = runTest {
+        val g = FakeGateway(ackOnTry = null)
         val m = mail(g)
         assertTrue(m.begin("sam@example.test", "Hi"))
         assertFalse(m.sendLine("first"))
 
         assertTrue(m.failure!!.contains("no acknowledgement"))
-        assertTrue(m.failure!!.contains("line 2"))
+        assertTrue(m.failure!!.contains("line 1"))
         assertFalse(m.complete)
+        // The radio tried the line its whole schedule, and the exchange asked it to stop it.
+        assertEquals(FakeGateway.TRIES, g.onAir.count { it.first == 1 })
+        assertEquals(listOf("WLNK-1" to "SP sam@example.test Hi"), g.stopped)
     }
 
     @Test
     fun rejectStopsAndNamesTheLine() = runTest {
-        val g = FakeGateway(reply = { if (it == "SP sam@example.test Hi") "ack1" else "rej2" })
+        val g = FakeGateway(reply = { text -> if (text.startsWith("SP ")) "ack1" else "rej2" })
         val m = mail(g)
         assertTrue(m.begin("sam@example.test", "Hi"))
         assertFalse(m.sendLine("second"))
 
         assertTrue(m.failure!!.contains("rejected"))
-        assertTrue(m.failure!!.contains("line 2"))
+        assertTrue(m.failure!!.contains("line 1"))
         assertFalse(m.complete)
     }
 
     @Test
     fun aRadioRefusalStopsTheExchange() = runTest {
-        val g = FakeGateway(reply = { "ack1" })
+        val g = FakeGateway(ackOnTry = 1)
         val m = mail(g)
         assertTrue(m.begin("sam@example.test", "Hi"))
-        g.next = SendResult.Failed("too long")
+        // The line is refused before it ever reaches the air.
+        g.fail = "too long"
         assertFalse(m.sendLine("anything"))
         assertTrue(m.failure!!.contains("refused"))
         assertEquals(2, g.sent.size)              // the SP and the refused line
     }
 
     @Test
-    fun cancelHalfWaySendsNothingFurther() = runTest {
-        val g = FakeGateway(reply = { if (it.startsWith("SP ")) ackOf(1) else null })
+    fun cancelHalfWaySendsNothingFurtherAndStopsTheRadio() = runTest {
+        val g = FakeGateway(ackOnTry = null)
         val m = mail(g)
         assertTrue(m.begin("sam@example.test", "Hi"))
         val job = launch(start = CoroutineStart.UNDISPATCHED) { m.sendLine("first") }
         m.cancel()
-        job.join()
-
-        assertTrue(m.failure!!.contains("cancelled"))
-        assertEquals(2, g.sent.size)
-        assertTrue(!job.isActive)
-    }
-
-    @Test
-    fun cancelDuringTheFirstWaitStopsTheRadioToo() = runTest {
-        val g = FakeGateway(reply = { if (it.startsWith("SP ")) ackOf(1) else null })
-        val m = mail(g)
-        assertTrue(m.begin("sam@example.test", "Hi"))
-        val job = launch(start = CoroutineStart.UNDISPATCHED) { m.sendLine("first") }
-        m.cancel()                                  // from the test's side, while the wait is open
         job.join()
 
         assertTrue(m.failure!!.contains("cancelled"))
@@ -187,36 +250,48 @@ class AprsMailTest {
     }
 
     @Test
-    fun aLineThatWouldEndOrRestartTheMailIsRefusedBeforeSending() = runTest {
-        val g = FakeGateway(reply = { "ack1" })
+    fun cancelDuringTheLoginPromptStopsTheRadioToo() = runTest {
+        val g = FakeGateway(ackOnTry = 1)
+        val m = mail(g, password = "AbC123")
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { m.login() }
+        m.cancel()
+        job.join()
+
+        assertTrue(m.failure!!.contains("cancelled"))
+        assertEquals(listOf("WLNK-1" to "any characters"), g.stopped)
+    }
+
+    @Test
+    fun aLineThatIsOnlyACommandIsNotSent() = runTest {
+        val g = FakeGateway(ackOnTry = 1)
         val m = mail(g)
         assertTrue(m.begin("sam@example.test", "Hi"))
 
-        for (bad in listOf("/EX", "P", "SP other@x.test again", "SMS someone hello")) {
+        for (bad in listOf("/EX", "P", "L", "R2", "K1", "AL", "SMS someone hello")) {
             val before = g.sent.size
             assertFalse(m.sendLine(bad))
-            assertTrue(m.failure!!.contains("end or restart"))
             assertEquals(before, g.sent.size)     // nothing went out
             m.cancel()                            // the refusal left the exchange stopped
         }
     }
 
     @Test
-    fun aLongLineCannotBeSplitIntoSomethingThatLooksLikeACommand() = runTest {
-        val g = FakeGateway(reply = { if (it.startsWith("SP ")) "ack1" else null })
+    fun proseThatBeginsLikeACommandStillGoesOut() = runTest {
+        val g = FakeGateway(ackOnTry = 1)
         val m = mail(g)
         assertTrue(m.begin("sam@example.test", "Hi"))
-        // 66 spaces then "P": the split makes a chunk exactly "P".
-        val before = g.sent.size
-        assertFalse(m.sendLine(" ".repeat(66) + "P"))
-        assertTrue(m.failure!!.contains("\"P\""))
-        assertEquals(before, g.sent.size)
+
+        assertTrue(m.sendLine("SPRING cleaning is done"))
+        assertTrue(m.sendLine("SMSes are not commands"))
+        assertTrue(m.finish())
+
+        assertTrue(g.sent.any { it.second == "SPRING cleaning is done" })
+        assertTrue(g.sent.any { it.second == "SMSes are not commands" })
     }
 
     @Test
-    fun aLongPlainLineSplitsIntoAprsMessages() = runTest {
-        var sent = 0
-        val g = FakeGateway(reply = { ackOf(++sent) })
+    fun aLongLineSplitsIntoAprsMessages() = runTest {
+        val g = FakeGateway(ackOnTry = 1)
         val m = mail(g)
         assertTrue(m.begin("sam@example.test", "Hi"))
         assertTrue(m.sendLine("x".repeat(140)))
@@ -229,7 +304,7 @@ class AprsMailTest {
 
     @Test
     fun anOverlongSpLineIsRefusedWithTheNumberToTakeOff() = runTest {
-        val g = FakeGateway(reply = { "ack1" })
+        val g = FakeGateway(ackOnTry = 1)
         val m = mail(g)
         val subject = "S".repeat(90)
         assertFalse(m.begin("sam@example.test", subject))
@@ -263,15 +338,6 @@ class AprsMailTest {
     }
 
     @Test
-    fun readReturnsTheReplyBodyUnchanged() = runTest {
-        val g = FakeGateway()
-        val m = mail(g)
-        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "1 Hello there"))
-        assertEquals("1 Hello there", m.read(1))
-        assertEquals(null, m.read(4))
-    }
-
-    @Test
     fun aDuplicateReplyIsReportedOnce() = runTest {
         val g = FakeGateway()
         val m = mail(g)
@@ -287,24 +353,41 @@ class AprsMailTest {
         g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "3 third"))
         g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "1 first"))
         g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "2 second"))
-        assertEquals("1 first", m.read(1))
-        assertEquals("2 second", m.read(2))
-        assertEquals("3 third", m.read(3))
+        val bodies = m.list().associate { it.number to it.raw }
+        assertEquals("1 first", bodies["1"])
+        assertEquals("2 second", bodies["2"])
+        assertEquals("3 third", bodies["3"])
+    }
+
+    @Test
+    fun readAsksTheGatewayForTheNumber() = runTest {
+        // The gateway answers R2 with the reply itself, whose text begins with a digit, so reading
+        // by the list line alone could not tell it from a numbered reply.
+        val g = FakeGateway(ackOnTry = 1, reply = { text ->
+            if (text == "R2") "2 the whole message body" else "ack1"
+        })
+        val m = mail(g)
+        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "2 the whole message body"))
+
+        assertEquals("2 the whole message body", m.read(2))
+        assertTrue(g.sent.any { it.second == "R2" })
     }
 
     // ---- login ---------------------------------------------------------------------------
 
     @Test
     fun loginWaitsForTheThreeDigitChallengeAndShufflesTheResponse() = runTest {
-        val g = FakeGateway(reply = { text -> when {
-            text == "any characters" -> "425"
-            text.startsWith("RESP ") -> ackOf(2)
-            else -> ackOf(3)
-        } })
+        val g = FakeGateway(ackOnTry = 1, reply = { text ->
+            when {
+                text == "any characters" -> "425"
+                text.startsWith("RESP ") -> "ack2"
+                else -> "ack1"
+            }
+        })
         val m = mail(g, password = "AbC123")
         assertTrue(m.login())
 
-        val resp = g.sent[1].second.removePrefix("RESP ")
+        val resp = g.sent.map { it.second }.first { it.startsWith("RESP ") }.removePrefix("RESP ")
         assertEquals(6, resp.length)
         // the three positioned characters of AbC123 (1, b, 2) plus three others, any order
         assertEquals(("1b2" + resp.filterNot { it in "1b2" }).toSortedSet(), resp.toSortedSet())
@@ -313,7 +396,7 @@ class AprsMailTest {
 
     @Test
     fun aPasswordShorterThanAChallengePositionIsRefused() = runTest {
-        val g = FakeGateway(reply = { "125" })   // positions 1, 2 and 5; the password has 2
+        val g = FakeGateway(ackOnTry = 1, reply = { "125" })   // positions 1, 2 and 5; the password has 2
         val m = mail(g, password = "Ab")
         assertFalse(m.login())
         assertTrue(m.failure!!.contains("past the end"))
@@ -322,7 +405,7 @@ class AprsMailTest {
 
     @Test
     fun aLoginThatNeverCompletesReportsIt() = runTest {
-        val g = FakeGateway()                     // no challenge ever comes
+        val g = FakeGateway(ackOnTry = null)
         val m = mail(g, password = "AbC123")
         assertFalse(m.login())
         assertTrue(m.failure!!.contains("challenge"))
@@ -330,37 +413,50 @@ class AprsMailTest {
 
     @Test
     fun anAckBeforeTheChallengeIsNotTakenForIt() = runTest {
-        val g = FakeGateway()
+        val g = FakeGateway(ackOnTry = null)
         val m = mail(g, password = "AbC123")
         // An ack for the login prompt arrives first, then the challenge, then RESP's ack.
         g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "ack1"))
         g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "425"))
         g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "ack2"))
         assertTrue(m.login())
-        assertEquals("RESP ", g.sent[1].second.substringBefore(' ') + " ")
+        assertTrue(g.sent.any { it.second.startsWith("RESP ") })
     }
 
     @Test
     fun thePasswordIsNeverWrittenToAMessageOrALog() = runTest {
-        val g = FakeGateway(reply = { text -> when {
-            text == "any characters" -> "425"
-            text.startsWith("RESP ") -> ackOf(2)
-            else -> ackOf(3)
-        } })
+        val g = FakeGateway(ackOnTry = 1, reply = { text ->
+            when {
+                text == "any characters" -> "425"
+                text.startsWith("RESP ") -> "ack2"
+                else -> "ack1"
+            }
+        })
         val m = mail(g, password = "AbC123")
         assertTrue(m.login())
         assertTrue(m.sendLine("body"))
 
         val everything = buildString {
             g.sent.forEach { append(it.first); append(' '); append(it.second); append('\n') }
+            g.stopped.forEach { append(it.first); append(' '); append(it.second); append('\n') }
             m.failure?.let { append(it); append('\n') }
             m.received().forEach { append(it.text); append('\n') }
         }
         assertFalse(everything.contains("AbC123"))
     }
 
-    private companion object {
-        /** Short enough that a genuinely missing ack is quick under the test's fake clock. */
-        const val TEST_ACK_TIMEOUT_MS = 50L
+    @Test
+    fun theRespIsNotCarriedInAnyFailureText() = runTest {
+        val g = FakeGateway(ackOnTry = 1, reply = { text -> if (text == "any characters") "425" else null })
+        val m = mail(g, password = "AbC123")
+        // The RESP goes out but nothing acknowledges it, so the exchange stops without naming it.
+        assertFalse(m.login())
+        val everything = buildString {
+            g.sent.forEach { append(it.first); append(' '); append(it.second); append('\n') }
+            g.stopped.forEach { append(it.first); append(' '); append(it.second); append('\n') }
+            m.failure?.let { append(it); append('\n') }
+            m.received().forEach { append(it.text); append('\n') }
+        }
+        assertFalse(everything.contains("RESP"))
     }
 }
