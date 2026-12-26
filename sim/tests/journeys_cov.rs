@@ -1,5 +1,5 @@
 //! Journeys for the rules the first rounds left uncovered: channel names and zones, the home channel, greyed
-//! settings, squelch, scans, HF memory, APRS frames, the go-to dial and the terminal's redraw. The harness is
+//! settings, squelch, scans, HF memory, APRS frames, the go-to dial and terminal commands. The harness is
 //! `common`; a rule counts as covered when its ID is in a test's doc comment.
 
 mod common;
@@ -7,7 +7,7 @@ mod common;
 use common::Radio;
 use ferrite_core::keys::Key;
 
-/// One terminal command line: Esc back to the menu first, then `:` and the command; the answer is the
+/// One terminal command line: Esc clears the prompt first, then `:` and the command; the answer is the
 /// terminal's output with the escape sequences taken out.
 fn term(r: &mut Radio, line: &str) -> String {
     r.sim.term_feed(b"\x1b");
@@ -163,25 +163,6 @@ fn hf_memory_written_on_leaving_not_while_tuning() {
     assert!(r.sim.flash_changed(), "written on leaving");
 }
 
-/// The terminal shows a setting; a change made on the radio is redrawn there without asking (TERM-10).
-#[test]
-fn terminal_redraws_radio_edits() {
-    let mut r = Radio::new();
-    r.sim.term_size(80, 24);
-    r.sim.term_feed(b"\r");
-    r.wait(400);
-    r.sim.term_feed(b"\r"); // past the splash: the menu, with the "Radio now" lines
-    r.wait(400);
-    let menu = plain(&String::from_utf8_lossy(&r.sim.term_take()));
-    assert!(menu.contains("146.52000"), "{menu}");
-    let before = r.sim.app().slot(0).freq();
-    r.home();
-    r.run("type 4462; press OK; wait 3s");
-    assert_ne!(r.sim.app().slot(0).freq(), before);
-    let out = plain(&String::from_utf8_lossy(&r.sim.term_take()));
-    assert!(out.contains("446.20000"), "the terminal redrew the new frequency:\n{out}");
-}
-
 /// A channel flagged Skip is left out of a scan: the UI answers the Radio task's asks for its position in the
 /// scan's list with no frequency (no stop), and gives the others in the zone theirs (SCAN-9, SCAN-25).
 #[test]
@@ -282,6 +263,6 @@ fn speaker_mic_marks_the_status_bar() {
 fn terminal_gps_gga() {
     let mut r = Radio::new();
     let out = term(&mut r, ":gps");
-    assert!(out.contains("GGA, 1 s ago: $GNGGA,143210.000,4525.2950,N,07541.8600,W,1,09,0.9,-12.3,M,,M,,*57"), "{out}");
+    assert!(out.contains("GGA, 1 s ago: $GNGGA,221320.000,3800.0000,N,12300.0000,W,1,09,0.9,-12.3,M,,M,,*58"), "{out}");
     assert!(out.contains("altitude (field 9) -12.3 m, geoid separation (field 11) empty"), "{out}");
 }

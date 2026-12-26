@@ -78,6 +78,8 @@ fn no_mcu_flash_writes() {
 /// turns on the BK4829 driver's own `tx` feature (directly and through `ferrite-radio`'s, which only forwards it
 /// and is no default); nothing else enables the driver's transmit code, so a build without it has no transmit
 /// code at all. `ferrite-radio`'s host tests enable its `tx` as a dev-dependency, which never reaches `cargo fw`.
+/// `ferrite-core`'s `tx` (the FT8 transmit planning module, M16 slice 2a) is a forward of the same feature, so the
+/// receive image leaves it out and its flash and RAM delta stays 0.
 #[test]
 fn transmit_is_a_feature() {
     let section = |manifest: &str| {
@@ -85,7 +87,10 @@ fn transmit_is_a_feature() {
         m.split("[features]").nth(1).and_then(|s| s.split("\n[").next()).unwrap_or("").to_string()
     };
     let fw = section("firmware/Cargo.toml");
-    assert!(fw.contains("tx = [\"bk4829/tx\", \"ferrite-radio/tx\"]"), "the firmware's tx feature enables bk4829/tx");
+    let fw_tx = fw.lines().find(|l| l.trim_start().starts_with("tx = ")).unwrap();
+    for needed in ["bk4829/tx", "ferrite-radio/tx", "ferrite-core/tx"] {
+        assert!(fw_tx.contains(needed), "the firmware's tx feature enables {needed}");
+    }
     let radio = section("crates/ferrite-radio/Cargo.toml");
     assert!(radio.contains("tx = [\"bk4829/tx\"]"), "ferrite-radio's tx only forwards the driver's");
     for f in [&fw, &radio] {
@@ -276,7 +281,7 @@ fn bench_is_a_feature() {
     let line = |name: &str| fw.lines().find(|l| l.starts_with(&format!("{name} = "))).unwrap_or_default().to_string();
     // `bench` is `bench-core` (the commands) plus the drawing profile; the bring-up image takes the commands alone
     // because the profile overflows its FLASH region. Either way the commands reach ferrite-core/bench.
-    // tx-bench takes the commands alone too: it leaves out the profile and the terminal's pages (lode-txbench-trim).
+    // tx-bench takes the commands alone too: it leaves out the profile (lode-txbench-trim).
     assert!(line("tx-bench").contains("\"bench-core\"") && line("bringup").contains("\"bench-core\""), "tx-bench and bringup are bench builds");
     assert!(line("bench-core").contains("\"ferrite-core/bench\"") && line("bench").contains("\"bench-core\""), "bench-core carries the commands");
     assert!(!line("tx").contains("bench") && !line("default").contains("bench"), "bench is never a default or in tx");

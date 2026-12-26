@@ -32,23 +32,13 @@ The Lodestone companion app (Android) gives the same radios a rich interface: AP
 
 ## Screenshots
 
-Simulator screens (240 by 320 pixels, synthetic data, no real callsigns or locations) of Lodestone M1. More are in the manual below; the screens of the unchanged base are kept in [docs/lodestone/screenshots/baseline/](docs/lodestone/screenshots/baseline/).
+Simulator screens (240 by 320 pixels, synthetic data, no real callsigns or locations). Every picture in this manual is a simulator screen, not a photograph. The full set, grouped by topic, is in the [screenshot gallery](docs/lodestone/SCREENSHOTS.md).
 
-| ![Slot roles on: A large and operating, B tracked and monitored, C scanning](docs/lodestone/screenshots/m1/home-roles-monitor-b.png) | ![Transmitting, with the power dial under the slots](docs/lodestone/screenshots/m1/transmit.png) | ![Green phosphor theme](docs/lodestone/screenshots/m1/home-roles-phosphor.png) |
+| ![Home, receiving](docs/lodestone/screenshots/sim/home.png) | ![SSTV receiving](docs/lodestone/screenshots/sim/sstv-receiving.png) | ![Band scope](docs/lodestone/screenshots/sim/scope.png) |
 | --- | --- | --- |
-| *Slot roles on: A operating, B tracked (MON), C scanning* | *Transmitting, with the power dial* | *Green phosphor theme* |
-| ![Amber theme](docs/lodestone/screenshots/m1/home-amber.png) | ![Home with slot roles, daylight palette](docs/lodestone/screenshots/m1/home-roles-day.png) | |
-| *Amber theme* | *Home with slot roles, daylight palette* | |
-
-| ![Home, daylight palette](docs/lodestone/screenshots/m1/home-day.png) | ![Home, night red palette](docs/lodestone/screenshots/m1/home-night.png) | ![Home, cyberpunk palette](docs/lodestone/screenshots/m1/home-cyber.png) |
-| --- | --- | --- |
-| *Home, daylight palette* | *Home, night red palette* | *Home, cyberpunk palette* |
-| ![Home with slot B on a channel](docs/lodestone/screenshots/m1/home-ch.png) | ![Home with a band scope under slot A](docs/lodestone/screenshots/m1/home-scope.png) | ![Band scope](docs/lodestone/screenshots/m1/scope.png) |
-| *Home with slot B on a channel* | *Home with a band scope under slot A* | *Band scope* |
-| ![Tone search](docs/lodestone/screenshots/m1/tone-search.png) | ![APRS messages](docs/lodestone/screenshots/m1/aprs-messages.png) | ![APRS slot in KISS mode](docs/lodestone/screenshots/m1/aprskiss-card-big.png) |
-| *Tone search* | *APRS messages* | *APRS slot in KISS mode* |
-| ![GPS satellites](docs/lodestone/screenshots/m1/gps-satellites.png) | ![Satellite pass](docs/lodestone/screenshots/m1/sat-pass.png) | ![HF receive](docs/lodestone/screenshots/m1/hf.png) |
-| *GPS satellites* | *Satellite pass* | *HF receive* |
+| *Home, receiving* | *SSTV receiving* | *Band scope* |
+| ![Home, daylight palette](docs/lodestone/screenshots/sim/home-day.png) | ![HF receive](docs/lodestone/screenshots/sim/hf.png) | ![APRS messages](docs/lodestone/screenshots/sim/aprs-messages.png) |
+| *Home, daylight palette* | *HF receive* | *APRS messages* |
 
 ## Contents
 
@@ -167,17 +157,17 @@ On a radio slot, tap **MENU (OK)** to open Quick settings, then hold **MENU (OK)
 
 Open **Decoders > CW practice** (`MENU 0 4 5`) to practice Morse. Hold the **star key** for a straight key. Press **0** to cycle through Straight, Iambic A and Iambic B. In either iambic mode, **SIDE1** or **Left** plays a dit and **SIDE2** or **Right** plays a dah. **A/B/C** swaps the paddles. **Up**, **Down** and the knob set speed from 5 to 45 WPM. Use **1** for CQ, **2** for the configured callsign, and **3** for 73. **#** opens a custom draft, **OK** previews it, and **OK** again plays it locally. All three stored messages and the draft use the same timing. The radio scans the whole keypad twice before accepting a change, at 10 ms per scan when lit or 25 ms when dark. Physical paddle fidelity at the upper speeds still requires measurement.
 
-The screenshots below show a simulated receive sample.
+The simulator draws every palette for every screen; the full set is in the [screenshot gallery](docs/lodestone/SCREENSHOTS.md). Home receiving, in every palette:
 
-| Theme | Home receiving | Receive meter | Favourites | Receive tab |
-| --- | --- | --- | --- | --- |
-| Dark | ![Home receiving, Dark](docs/lodestone/screenshots/m1b/m1b-receive-dark.png) | ![Receive meter, Dark](docs/lodestone/screenshots/m1b/m1b-meter-dark.png) | ![Favourites, Dark](docs/lodestone/screenshots/m1b/m1b-favourites-dark.png) | ![Receive tab, Dark](docs/lodestone/screenshots/m1b/m1b-receive-tab-dark.png) |
-| Daylight | ![Home receiving, Daylight](docs/lodestone/screenshots/m1b/m1b-receive-day.png) | ![Receive meter, Daylight](docs/lodestone/screenshots/m1b/m1b-meter-day.png) | ![Favourites, Daylight](docs/lodestone/screenshots/m1b/m1b-favourites-day.png) | ![Receive tab, Daylight](docs/lodestone/screenshots/m1b/m1b-receive-tab-day.png) |
-| Night red | ![Home receiving, Night red](docs/lodestone/screenshots/m1b/m1b-receive-night.png) | ![Receive meter, Night red](docs/lodestone/screenshots/m1b/m1b-meter-night.png) | ![Favourites, Night red](docs/lodestone/screenshots/m1b/m1b-favourites-night.png) | ![Receive tab, Night red](docs/lodestone/screenshots/m1b/m1b-receive-tab-night.png) |
-| Cyberpunk | ![Home receiving, Cyberpunk](docs/lodestone/screenshots/m1b/m1b-receive-cyber.png) | ![Receive meter, Cyberpunk](docs/lodestone/screenshots/m1b/m1b-meter-cyber.png) | ![Favourites, Cyberpunk](docs/lodestone/screenshots/m1b/m1b-favourites-cyber.png) | ![Receive tab, Cyberpunk](docs/lodestone/screenshots/m1b/m1b-receive-tab-cyber.png) |
-| Green phosphor | ![Home receiving, Green phosphor](docs/lodestone/screenshots/m1b/m1b-receive-phosphor.png) | ![Receive meter, Green phosphor](docs/lodestone/screenshots/m1b/m1b-meter-phosphor.png) | ![Favourites, Green phosphor](docs/lodestone/screenshots/m1b/m1b-favourites-phosphor.png) | ![Receive tab, Green phosphor](docs/lodestone/screenshots/m1b/m1b-receive-tab-phosphor.png) |
-| Amber | ![Home receiving, Amber](docs/lodestone/screenshots/m1b/m1b-receive-amber.png) | ![Receive meter, Amber](docs/lodestone/screenshots/m1b/m1b-meter-amber.png) | ![Favourites, Amber](docs/lodestone/screenshots/m1b/m1b-favourites-amber.png) | ![Receive tab, Amber](docs/lodestone/screenshots/m1b/m1b-receive-tab-amber.png) |
-| Oldtimer | ![Home receiving, Oldtimer](docs/lodestone/screenshots/m1b/m1b-receive-oldtimer.png) | ![Receive meter, Oldtimer](docs/lodestone/screenshots/m1b/m1b-meter-oldtimer.png) | ![Favourites, Oldtimer](docs/lodestone/screenshots/m1b/m1b-favourites-oldtimer.png) | ![Receive tab, Oldtimer](docs/lodestone/screenshots/m1b/m1b-receive-tab-oldtimer.png) |
+| Theme | Home receiving |
+| --- | --- |
+| Dark | ![Home receiving, Dark](docs/lodestone/screenshots/m1b/m1b-receive-dark.png) |
+| Daylight | ![Home receiving, Daylight](docs/lodestone/screenshots/m1b/m1b-receive-day.png) |
+| Night red | ![Home receiving, Night red](docs/lodestone/screenshots/m1b/m1b-receive-night.png) |
+| Cyberpunk | ![Home receiving, Cyberpunk](docs/lodestone/screenshots/m1b/m1b-receive-cyber.png) |
+| Green phosphor | ![Home receiving, Green phosphor](docs/lodestone/screenshots/m1b/m1b-receive-phosphor.png) |
+| Amber | ![Home receiving, Amber](docs/lodestone/screenshots/m1b/m1b-receive-amber.png) |
+| Old timer | ![Home receiving, Old timer](docs/lodestone/screenshots/m1b/m1b-receive-oldtimer.png) |
 
 ## Menus and the quick menu
 
@@ -535,7 +525,7 @@ The radio itself no longer decodes radiosondes: the Radiosonde RX screen, its gr
 
 ## Settings and palettes
 
-**MCU clock** (`MENU 0 9 8 4`). In Dynamic mode outside Low Power Mode, a screen redraw that takes more than half a second at 24 MHz requests a faster clock for the next five seconds. Before switching speeds, the radio gives each serial port up to 250 ms to finish sending. If a port times out, the radio keeps its current speed and tries again later. When restarting or turning off a port, the radio waits for the current byte only, then proceeds even if the wait times out.
+**MCU clock** (`MENU 0 9 8 3`). In Dynamic mode outside Low Power Mode, a screen redraw that takes more than half a second at 24 MHz requests a faster clock for the next five seconds. Before switching speeds, the radio gives each serial port up to 250 ms to finish sending. If a port times out, the radio keeps its current speed and tries again later. When restarting or turning off a port, the radio waits for the current byte only, then proceeds even if the wait times out.
 
 Theme (`MENU 0 7 1`) offers **Dark**, **Daylight**, **Night red**, **Cyberpunk**, **Green phosphor**, **Amber**, **Oldtimer**, **Green LCD** (reflective light green background with dark olive ink), and **Custom** (the semantic monochrome engine driven by the 12 contrast-checked hue presets under `MENU 0 7 3 4` **Theme colour**): one hue, with meaning carried by brightness, shape and words (text and the accent full, lines and hints dimmer, transmit and alerts brighter with a touch of white). Layout (`0 7 2`) chooses what home shows. Display (`0 7 3`) sets S-meter, power-on text, boot screen, and Theme colour (for Custom). In Clock (`MENU 0 6 6`), **Clock** selects 12/24 h and GPS time (`0 6 6 1`), **Date** is a read-only `YYYY-MM-DD` local date or `--` when unset (`0 6 6 2`, not in terminal `dump`), and **Set by hand** opens entry (`0 6 6 3`). Backlight (timeout, brightness, wake, key light), sounds, LEDs, power saving (Battery Save, Low Power Mode and the battery level that turns it on automatically), auto power off and menu timeout share group 7. Everything else is in group 9; `MENU 0 9 7` resets or reruns setup, and `MENU 0 9 8` is Advanced, which holds squelch, calibration, the terminal colour and the MCU clock. Holding `#` locks the keys. **Oldtimer** gives the large Home receiver card a full-width analog S-meter.
 
@@ -813,7 +803,9 @@ The phone's speed limits come from [CwPractice.dotMs and CwDecoder](companion/ap
 
 **Live View** mirrors the radio's screen as text (the screen name, the status bar, the three slot cards and the hint bar) and refreshes about once a second while the page is open. Turn on **Remote keys** on the radio under **MENU 0 9 2 5** to use the Companion keypad in Live View. It offers the ordinary radio keys and one-step knob controls. Tap for a short press or hold an ordinary key for a long press. The keypad waits for the radio's reply and refreshes after the action. A timed-out key is never sent again automatically. The keypad has no PTT button, and an out-of-date screen copy disables its controls. You can still share a screenshot that shows the age of the screen copy.
 
-**More, Terminal** shows the radio's screen description in a read-only grid. Scroll sideways to read long lines or down to see the rest of the page. The app refreshes about once a second and collects additional lines through Link's `MORE` replies. Link sends text descriptions (`UI`). The cable terminal's full-screen VT100 pages are available only over the cable. Use **Live View** for the keypad.
+**More, Terminal** shows the radio's screen description in a read-only grid. Scroll sideways to read long lines or down to see the rest of the page. The app refreshes about once a second and collects additional lines through Link's `MORE` replies. Link sends text descriptions (`UI`). Use **Live View** for the keypad.
+
+**Cable and Bluetooth terminal.** On a release build, pressing Enter points you to Lodestone Companion. In the simulator and on a bench build, press Enter, type `help` and press Enter again to list the commands. Press Ctrl-C to leave. FT-817 CAT still uses the port you select on the radio. The full-screen VT100 pages and Terminal colour setting are gone. Under System, Advanced, MCU clock is MENU 0 9 8 3 and Cable log is MENU 0 9 8 4 on bench builds.
 
 **KISS TNC** is for packet software or a test. With the session set to KISS TNC on the Connect page, it shows the TNC's status (connected and idle, or active), counters (frames heard, frames sent, bad frames dropped), and the frames themselves (`TX` and `RX`, with callsigns, path and text). The Android app lets you set TXDELAY, persistence P and slot time, and send a test UI frame. In the merged firmware (host tests only, never keyed on air), the radio honors port 0 data, TXDELAY, P, SLOTTIME, TXTAIL (command 4: 3 to 40 flags, 10 ms units at 1.5 flags per unit, with 0 giving 3 flags) and Return (`0xFF` to leave KISS mode), while FULLDUPLEX (5) is read with the radio staying half duplex and SETHARDWARE (6) does nothing. The radio queues up to 8 outgoing frames in order (refusing and counting a ninth while 8 wait), and reports dropped frames (queue full, channel busy for 5 seconds, refused key-up, or fewer than 15 bytes) in the radio's event log rather than the KISS stream (at most one "KISS dropped" line every 5 seconds). To use it, turn KISS on for Bluetooth on the radio (menu 0 5 8 = 1, and 0 9 2 1 = On).
 
@@ -857,12 +849,12 @@ Before Android is asked to install anything, the app checks, in this order: the 
 
 ## What Lodestone has changed, and plans to change
 
-M1 changed what this chapter marks **Lodestone**: the name on the radio (boot screen, setup's "Welcome to Lodestone", the terminal's "Lodestone terminal", APRS replies and the SSTV test card), the boot mark, the APRS tocall, slot roles, the power dial and the Green phosphor and Amber themes. Everything else is the Ferrite base. The default firmware leaves out [satellite pass prediction](#satellites). The full-screen VT100 pages are off in release images (the `vt100` feature is no longer a default): the cable terminal is the plain command line there, while `bench`, bring-up and simulator builds still enable the pages. The line commands, dump and load, and CAT are unchanged in every build. The rest of the plan is in the [Roadmap](#roadmap).
+M1 changed what this chapter marks **Lodestone**: the name on the radio (boot screen, setup's "Welcome to Lodestone", the terminal's "Lodestone terminal", APRS replies and the SSTV test card), the boot mark, the APRS tocall, slot roles, the power dial and the Green phosphor and Amber themes. Everything else is the Ferrite base. The default firmware leaves out [satellite pass prediction](#satellites). The rest of the plan is in the [Roadmap](#roadmap).
 Lodestone shares its constant tables. The FSK modems use the one quarter-wave sine table in `udsp::trig`, and the flash store uses the CRC-32 table in `ferrite_core::reader`, so the image carries one copy of each. A host test hashes both tables and checks the image's symbol map for one symbol per table.
 
-The terminal's debug commands (`mem`, `gpio`, `bk`, `si`, `bt`, `rx`, `mic`, `txtest`, `fsk`, `meter`, `synthfsk`, `pin`, `dac`, `lcd`, `crash` and `mem32`) are in bench and bring-up builds only, each with its receive-side forms (`rx`, `mic` and `bt` are cut whole). A release image leaves them out, so the cable terminal is smaller and `help` lists them as not in the build. The bare `gps` query of the last GGA stays in every build. `gps query`, `gps nmea` and `gps standby` (the module's CASIC sends) are in bench and bring-up builds only and answer "not in this build" elsewhere. The `dev-cmds` feature that switches the debug commands on also turns on the shared `ferrite-core/bench` items they read, which today are the debug constants and message types. The line commands, dump and load, and CAT are unchanged.
+The terminal's debug commands (`mem`, `gpio`, `bk`, `si`, `bt`, `rx`, `mic`, `txtest`, `fsk`, `meter`, `synthfsk`, `pin`, `dac`, `lcd`, `crash` and `mem32`) are in bench and bring-up builds only, each with its receive-side forms (`rx`, `mic` and `bt` are cut whole). A release image leaves them out. The `dev-cmds` feature that switches the debug commands on also turns on the shared `ferrite-core/bench` items they read, which today are the debug constants and message types. The line commands, dump and load, and CAT are unchanged.
 
-The tx-bench image (`cargo fw --features tx-bench`, `tools/mkbtf.sh tx-bench`) leaves out two things to save flash: the terminal's full-screen pages (the cable terminal there is the plain command line, with every debug command and the bench steps' commands intact) and the drawing profile. The `bench` and bring-up images keep what they had. The gate links `tx`, `tx-bench` and `bench`, so an image that no longer fits fails the gate instead of passing lint. Leaving them out saved 12,452 B when it was done. The tx-bench image uses 190,152 B of the 212 KiB fast flash budget and leaves 46,228 B free across the full flash region.
+The tx-bench image (`cargo fw --features tx-bench`, `tools/mkbtf.sh tx-bench`) omits the drawing profile to save flash. The gate links the tx, tx-bench and bench images to check that they fit.
 
 The app shows the radio's frequency counter and tone-search results (More, Counter and tone search), read from the radio's screen over the Link UI readback. Open Frequency counter (MENU 0 3 2) or Tone search (MENU 0 3 5) on the radio and leave this page open. Companion checks for new readings about once a second while the page is visible and connected over Link. It never keys or tunes the radio.
 

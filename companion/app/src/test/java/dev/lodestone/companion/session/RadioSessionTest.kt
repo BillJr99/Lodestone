@@ -17,7 +17,7 @@ import org.junit.Test
 class RadioSessionTest {
     private val dev = "00:00:00:00:00:01"
 
-    private fun TestScope.session(t: MockTransport) = RadioSession(t, backgroundScope, requestTimeoutMs = 1_000, keepaliveMs = 1_000_000)
+    private fun TestScope.session(t: RadioTransport) = RadioSession(t, backgroundScope, requestTimeoutMs = 1_000, keepaliveMs = 1_000_000)
 
     @Test fun connectsAndLoadsEverything() = runTest(UnconfinedTestDispatcher()) {
         val t = MockTransport(); val s = session(t)
@@ -63,7 +63,7 @@ class RadioSessionTest {
 
     @Test fun deletingAMessage() = runTest(UnconfinedTestDispatcher()) {
         val t = MockTransport(); val s = session(t); s.connect(dev)
-        s.deleteMessage(s.messages.value.first { it.peer == "K3DEF" })
+        s.deleteMessage(s.messages.value.first { it.peer == "N0CALL-2" })
         assertEquals(3, s.messages.value.size)
     }
 
@@ -859,6 +859,64 @@ class RadioSessionTest {
         s.connect(dev)
         val err = expectReadLogError(s)
         assertEquals("The radio wants its PIN first.", err.message)
+    }
+
+    /** An empty store still answers every index, so the walk ends at MAX_CHANNELS, and a channel at the very end is listed. */
+    @Test fun refreshChannelsEndsAtMaxChannelsAndListsTheLastChannel() = runTest(UnconfinedTestDispatcher()) {
+        val radio = MockRadio()
+        radio.channelStore.clear() // the demo channels fill whole frames, and each full frame costs one ask more
+        radio.channelStore[3_999] = Channel(3_999, 0, 444_000_000, "LAST")
+        val t = RecordingTransport(MockTransport(radio))
+        val s = session(t)
+        s.connect(dev)
+        val before = t.channelAsks.size // connect() already walked the store once
+
+        s.refreshChannels()
+
+        org.junit.Assert.assertTrue(
+            "channel 3,999 is listed: ${s.channels.value.map { it.number }}",
+            s.channels.value.any { it.number == 3_999 },
+        )
+        // The radio answers where it stopped, past any gap, so an empty page is no end: one walk asks
+        // 4,000 / 64 = 62.5 -> 63 pages, never more.
+        val asks = t.channelAsks.size - before
+        org.junit.Assert.assertTrue("the walk ended in at most 63 asks: $asks", asks <= 63)
+        org.junit.Assert.assertTrue("the walk actually asked: $asks", asks > 0)
+    }
+
+    /** The walk reads past the old 1,000 bound (the mock holds a channel there). */
+    @Test fun refreshChannelsReadsPastIndex1000() = runTest(UnconfinedTestDispatcher()) {
+        val radio = MockRadio()
+        radio.channelStore[2_000] = Channel(2_000, 0, 147_000_000, "FAR IN")
+        val t = RecordingTransport(MockTransport(radio))
+        val s = session(t)
+        s.connect(dev)
+
+        s.refreshChannels()
+
+        // The listing is the whole store, not a prefix: a channel past 1,000 is listed.
+        org.junit.Assert.assertTrue(
+            "channel 2,000 is listed: ${s.channels.value.map { it.number }}",
+            s.channels.value.any { it.number == 2_000 },
+        )
+        org.junit.Assert.assertTrue(
+            "the walk asked past index 1,000: ${t.channelAsks}",
+            t.channelAsks.any { it > 1_000 },
+        )
+    }
+
+    /** Records every `READ_MANY` of channels the app sent, and forwards to the mock. */
+    private class RecordingTransport(private val mock: MockTransport) : RadioTransport by mock {
+        val channelAsks = ArrayList<Int>()
+        override suspend fun write(bytes: ByteArray) {
+            val f = FrameAssembler().feed(bytes).firstOrNull()
+            if (f != null && f.type == Msg.READ_MANY && f.payload.isNotEmpty()
+                && (f.payload[0].toInt() and 0xFF) == What.CHANNEL
+            ) {
+                val r = Reader(f.payload); r.u8(); channelAsks += r.u16(); r.u16()
+            }
+            mock.write(bytes)
+        }
     }
 
     private suspend fun expectReadLogError(s: RadioSession): RadioSession.RadioError {
