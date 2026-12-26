@@ -45,6 +45,8 @@ class LocalTransportTest {
         withContext(Dispatchers.IO) { t.write(t.line("get 0 5 1")) }
         val line = sent.poll(3, TimeUnit.SECONDS) ?: error("the peer never saw the line")
         assertEquals(t.line("get 0 5 1").toList(), line.toList())
+        val answer = t.received.poll(3, TimeUnit.SECONDS) ?: error("the answer never arrived")
+        assertEquals("answer\r\n", answer.toString(Charsets.US_ASCII))
         assertTrue(t.sent.single().toString(Charsets.US_ASCII).contains("get"))
         server.close()
         t.disconnect()
@@ -55,6 +57,7 @@ class LocalTransportTest {
         val executor = Executors.newSingleThreadExecutor()
         val server = executor.submit<ServerSocket> { ServerSocket(0) }.get()
         val refused = CountDownLatch(1)
+        val done = CountDownLatch(1)
         val thread = Thread {
             val s = server.accept()
             val buf = ByteArray(4096)
@@ -62,6 +65,7 @@ class LocalTransportTest {
             s.getOutputStream().write("ERR refused: set is not a read\r\n".toByteArray())
             s.getOutputStream().flush()
             refused.countDown()
+            done.await(3, TimeUnit.SECONDS)
             s.close()
         }.also { it.start() }
         // a real dispatcher: runTest's virtual time would park the socket reader while the real server runs
@@ -69,9 +73,12 @@ class LocalTransportTest {
         t.connect("127.0.0.1:${server.localPort}")
         t.write(t.line("set 5 1"))
         assertTrue("no answer arrived", refused.await(3, TimeUnit.SECONDS))
+        assertEquals(Phase.Connected, t.state.value.phase)      // a refusal is data, not a link failure
+        val refusal = t.received.poll(3, TimeUnit.SECONDS) ?: error("the refusal never arrived")
+        assertEquals("ERR refused: set is not a read\r\n", refusal.toString(Charsets.US_ASCII))
+        done.countDown()
         thread.join(3_000)
         server.close()
-        assertEquals(Phase.Connected, t.state.value.phase)      // a refusal is data, not a link failure
         t.disconnect()
         executor.shutdownNow()
     }

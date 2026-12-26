@@ -4,7 +4,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -12,6 +11,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.LinkedBlockingQueue
 
 /**
  * The carrier behind [RadioTransport] for the read-only remote link (M16): a localhost socket carrying terminal
@@ -40,6 +40,9 @@ class LocalTransport(
     /** Every line sent, in order: what the tests assert and what the logs show. */
     val sent = ArrayList<ByteArray>()
 
+    /** Every answer block received, in order: what the tests assert when they check the answer itself. */
+    val received = LinkedBlockingQueue<ByteArray>()
+
     private var socket: Socket? = null
     private var reader: Job? = null
 
@@ -55,7 +58,7 @@ class LocalTransport(
     override suspend fun connect(deviceId: String) {
         if (host != "127.0.0.1" && host != "::1" && !host.equals("localhost", ignoreCase = true)) {
             // The server refuses any non-loopback bind; so does the client, before it opens anything.
-            _state.value = TransportState(Phase.Failed, error = "LocalTransport listens on this phone only: $host")
+            _state.value = TransportState(Phase.Failed, error = "LocalTransport connects on this phone only: $host")
             return
         }
         _state.value = TransportState(Phase.Connecting, connected = Device(deviceId, deviceId, 0))
@@ -63,6 +66,7 @@ class LocalTransport(
             val s = Socket()
             s.soTimeout = 3_000
             s.connect(InetSocketAddress(host, port), 3_000)
+            s.soTimeout = 0      // never let a quiet link look unplugged; connect() above is the only timeout
             socket = s
             reader = scope.launch(Dispatchers.IO) { readLoop(s) }
             _state.value = TransportState(Phase.Connected, connected = Device(deviceId, deviceId, 0))
@@ -78,12 +82,16 @@ class LocalTransport(
             while (!Thread.currentThread().isInterrupted) {
                 val n = s.getInputStream().read(buf)
                 if (n < 0) break
-                if (n > 0) incomingChannel.trySend(buf.copyOf(n))
+                if (n > 0) {
+                    val block = buf.copyOf(n)
+                    incomingChannel.trySend(block)
+                    received.add(block)
+                }
             }
         } catch (_: Exception) {
             // unplugged or refused mid-read: the client sees the stream stop and can reconnect
         } finally {
-            _state.value = _state.value.copy(phase = Phase.Disconnected)
+            if (socket === s) _state.value = _state.value.copy(phase = Phase.Disconnected)
         }
     }
 
@@ -111,6 +119,4 @@ class LocalTransport(
     /** A line the tests and a future UI send: newline-terminated, as lode_remote.py reads it. */
     fun line(command: String): ByteArray = (command + "\r\n").toByteArray(Charsets.US_ASCII)
 
-    /** Pause long enough for one answer round trip; tests use it with advanceTimeBy. */
-    suspend fun pause(ms: Long) = delay(ms)
 }
