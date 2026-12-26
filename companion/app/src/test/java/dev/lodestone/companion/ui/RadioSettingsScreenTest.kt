@@ -137,6 +137,33 @@ class RadioSettingsScreenTest {
         assertEquals(1, saved[GeneralSettings.FM_STEP_AT].toInt() and 0xFF)
     }
 
+    /**
+     * H1: each field is keyed on its own value, so saving another group (which refreshes the merged
+     * general record) does not put an untouched field back to the screen's old value.
+     */
+    @Test fun savingWatchDoesNotPutTheRadioSNewFmStepBack() {
+        val radio = object : Radio() {
+            var fmStep = 0
+            override suspend fun readSettingRecord(session: Long, what: Int): ByteArray = when (what) {
+                SettingWhat.SETTINGS -> ByteArray(439).also {
+                    it[GeneralSettings.REGION_AT] = 1
+                    it[GeneralSettings.FM_STEP_AT] = fmStep.toByte()
+                }
+                SettingWhat.APRS -> aprs
+                else -> RadioSettings(1, 1, 0, 0, 0, 0, 0).encode()
+            }
+        }
+        show(radio)
+        radio.fmStep = 2                       // changed on the radio after the screen read it
+        rule.onNodeWithText("Save watch and battery").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Fixed 5").performScrollTo().performClick()
+        rule.onNodeWithText("Save FM broadcast").performScrollTo().performClick()
+        rule.waitForIdle()
+        val saved = GeneralSettings.parse(radio.written.last().second).record
+        assertEquals(2, saved[GeneralSettings.FM_STEP_AT].toInt() and 0xFF)
+    }
+
     @Test fun aChangedFmFieldIsWrittenAndReadBack() {
         val radio = Radio()
         show(radio)

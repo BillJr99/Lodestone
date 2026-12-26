@@ -46,8 +46,13 @@ class Updater(
      * second check or download ran beside the first and both deleted and wrote the same folder. Only one runs now.
      */
     private fun guarded(block: suspend () -> Unit) {
-        job?.cancel()
-        job = scope.launch { block() }
+        val old = job
+        job = scope.launch {
+            // cancel() alone does not wait, so the job being replaced could still be deleting or
+            // writing the same folder while this one starts.
+            old?.cancelAndJoin()
+            block()
+        }
     }
     private var offered: ReleaseInfo? = null
     private var pending: File? = null
@@ -62,7 +67,7 @@ class Updater(
 
     /** On app start: checks when the switch is on, a day has passed and the network is not metered. */
     fun maybeCheckDaily() {
-        if (_ui.value is UpdateUi.Checking) return
+        if (_ui.value is UpdateUi.Checking || job?.isActive == true) return
         if (!UpdateSchedule.dailyDue(prefs.dailyCheck, platform.now(), prefs.lastCheckAt, prefs.lastAttemptAt) || platform.isMetered()) return
         guarded { check(manual = false) }
     }

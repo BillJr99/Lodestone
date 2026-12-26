@@ -177,6 +177,50 @@ class UpdaterTest {
         assertTrue(File(dir, "updates").listFiles().orEmpty().isEmpty())
     }
 
+    /** M1: the daily check does not start a second check while one is running. */
+    @Test fun theDailyCheckDoesNotStartASecondCheckWhileOneRuns() = runTest {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val io = Executors.newSingleThreadExecutor { r -> Thread(r, "sweep1c-daily") }
+        try {
+            val http = FakeHttp(Result.success(releaseJson()), sums()) { _, _ -> entered.countDown(); release.await() }
+            val p = FakePlatform()
+            val u = Updater(repo, FakePrefs(), MemoryTokenStore("ghp_secret_token_value_123"), http, p, backgroundScope,
+                            createTempDir("upd"), io.asCoroutineDispatcher())
+            u.check(manual = true)
+            repeat(200) { runCurrent() }
+            val started = CompletableFuture.supplyAsync { entered.await(20, TimeUnit.SECONDS) }
+            assertTrue("the manual check never started", started.get())
+            val n = http.calls.size
+            u.maybeCheckDaily()
+            assertEquals("the daily check started a second check", n, http.calls.size)
+        } finally {
+            release.countDown()
+            io.shutdown()
+        }
+    }
+
+    /** M2: a replaced job is joined, so it cannot still write the folder the new job uses. */
+    @Test fun aReplacedJobIsJoinedBeforeTheNewOneStarts() = runTest {
+        val firstDone = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val io = Executors.newSingleThreadExecutor { r -> Thread(r, "sweep1c-join") }
+        try {
+            val http = FakeHttp(Result.success(releaseJson()), sums()) { _, _ -> release.await(); firstDone.countDown() }
+            val p = FakePlatform(archive = ArchiveFacts("dev.lodestone.companion", 2, setOf("aa")))
+            val u = Updater(repo, FakePrefs(), MemoryTokenStore("ghp_secret_token_value_123"), http, p, backgroundScope,
+                            createTempDir("upd"), io.asCoroutineDispatcher())
+            u.check(manual = true)
+            u.update()
+            repeat(200) { runCurrent() }
+            u.update()
+            assertTrue("the replaced job was joined", firstDone.await(20, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+            io.shutdown()
+        }
+    }
+
     /**
      * Sweep item 3: `job` was one field, so a second download ran beside the first and both deleted and wrote the
      * same file. A second [Updater.update] now cancels the first, so only one download body runs at a time.

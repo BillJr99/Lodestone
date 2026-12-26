@@ -151,8 +151,8 @@ fun RadioSettingsScreen(c: ConnectionUi, a: AppActions) {
             Text("The radio record did not read; the rest of this group stays on the radio (MENU 0 1).")
         } else {
             // Sweep item 5: keyed on the session, not on the record, so saving another group does not reset an edit here.
-            var watch by remember(session) { mutableStateOf(r0.watch) }
-            var bsave by remember(session) { mutableStateOf(r0.batterySave) }
+            var watch by remember(session, r0.watch) { mutableStateOf(r0.watch) }
+            var bsave by remember(session, r0.batterySave) { mutableStateOf(r0.batterySave) }
             ChoiceRow("Watch", listOf("Off", "A", "A+B"), watch) { watch = it }
             ChoiceRow("Battery save", listOf("Off", "1", "2", "3"), bsave) { bsave = it }
             Text("Scan lists, resume and priority stay on the radio (MENU 0 1).", style = small(), modifier = Modifier.padding(top = 4.dp))
@@ -179,10 +179,10 @@ fun RadioSettingsScreen(c: ConnectionUi, a: AppActions) {
                 )
             } else {
                 KeyValue("FM broadcast", fmFreqText(g0.record))
-                var fmStep by remember(session) { mutableStateOf(g0.fmStep) }
-                var fmAgc by remember(session) { mutableStateOf(g0.fmAgc) }
-                var fmMonitor by remember(session) { mutableStateOf(g0.fmMonitor) }
-                var fmSleep by remember(session) { mutableStateOf(g0.fmSleep) }
+                var fmStep by remember(session, g0.fmStep) { mutableStateOf(g0.fmStep) }
+                var fmAgc by remember(session, g0.fmAgc) { mutableStateOf(g0.fmAgc) }
+                var fmMonitor by remember(session, g0.fmMonitor) { mutableStateOf(g0.fmMonitor) }
+                var fmSleep by remember(session, g0.fmSleep) { mutableStateOf(g0.fmSleep) }
                 ChoiceRow("FM step", GeneralSettings.FM_STEPS, fmStep) { fmStep = it }
                 ChoiceRow("FM AGC", GeneralSettings.FM_AGC, fmAgc) { fmAgc = it }
                 SwitchRow("FM monitor", fmMonitor) { fmMonitor = it }
@@ -206,7 +206,7 @@ fun RadioSettingsScreen(c: ConnectionUi, a: AppActions) {
         if (r4 == null) {
             Text("The radio record did not read; decoders stay on the radio (MENU 0 4).")
         } else {
-            var sound by remember(session) { mutableStateOf(r4.sound.toString()) }
+            var sound by remember(session, r4.sound) { mutableStateOf(r4.sound.toString()) }
             NumberRow("Message sound", sound, "0-5", onChange = { sound = it })
             Text("Pagers, popups and weather alerts stay on the radio (MENU 0 4).", style = small(), modifier = Modifier.padding(top = 4.dp))
             Button(enabled = !saving, onClick = {
@@ -229,10 +229,10 @@ fun RadioSettingsScreen(c: ConnectionUi, a: AppActions) {
         if (g6 == null) {
             Text("The general settings did not read; GPS and time stay on the radio (MENU 0 6).")
         } else {
-            var tz by remember(session) { mutableStateOf(g6.tz) }
-            var clock by remember(session) { mutableStateOf(g6.clock) }
-            var gps by remember(session) { mutableStateOf(g6.clockGps) }
-            var units by remember(session) { mutableStateOf(g6.units) }
+            var tz by remember(session, g6.tz) { mutableStateOf(g6.tz) }
+            var clock by remember(session, g6.clock) { mutableStateOf(g6.clock) }
+            var gps by remember(session, g6.clockGps) { mutableStateOf(g6.clockGps) }
+            var units by remember(session, g6.units) { mutableStateOf(g6.units) }
             ChoiceRow("Time zone", GeneralSettings.TIME_ZONES.map { q -> tzName(q) }, tz.coerceIn(GeneralSettings.TIME_ZONES.indices)) { tz = it }
             ChoiceRow("Clock", GeneralSettings.CLOCKS, clock.coerceIn(GeneralSettings.CLOCKS.indices)) { clock = it }
             SwitchRow("Time from GPS", gps) { gps = it }
@@ -251,8 +251,8 @@ fun RadioSettingsScreen(c: ConnectionUi, a: AppActions) {
         if (g7 == null) {
             Text("The general settings did not read; display stays on the radio (MENU 0 7).")
         } else {
-            var layout by remember(session) { mutableStateOf(g7.layout) }
-            var theme by remember(session) { mutableStateOf(g7.theme) }
+            var layout by remember(session, g7.layout) { mutableStateOf(g7.layout) }
+            var theme by remember(session, g7.theme) { mutableStateOf(g7.theme) }
             ChoiceRow("Home layout", GeneralSettings.LAYOUTS, layout.coerceIn(GeneralSettings.LAYOUTS.indices)) { layout = it }
             ChoiceRow("Theme", GeneralSettings.THEMES, theme.coerceIn(GeneralSettings.THEMES.indices)) { theme = it }
             Text("Backlight, power saving and timers stay on the radio (MENU 0 7).", style = small(), modifier = Modifier.padding(top = 4.dp))
@@ -267,7 +267,7 @@ fun RadioSettingsScreen(c: ConnectionUi, a: AppActions) {
         if (g8 == null) {
             Text("The general settings did not read; transmit stays on the radio (MENU 0 8).")
         } else {
-            var call by remember(session) { mutableStateOf(g8.callsign) }
+            var call by remember(session, g8.callsign) { mutableStateOf(g8.callsign) }
             var callError by remember(session) { mutableStateOf<String?>(null) }
             OutlinedTextField(
                 value = call,
@@ -281,7 +281,7 @@ fun RadioSettingsScreen(c: ConnectionUi, a: AppActions) {
             if (!g8.txTimeoutPresent) {
                 Text("Timeout needs the newer general settings; it stays on the radio (MENU 0 8 1).", style = small(), modifier = Modifier.padding(top = 4.dp))
             } else {
-                var timeout by remember(session) { mutableStateOf(g8.txTimeout) }
+                var timeout by remember(session, g8.txTimeout) { mutableStateOf(g8.txTimeout) }
                 ChoiceRow("Timeout", GeneralSettings.TX_TIMEOUTS, timeout - 1) { timeout = it + 1 }
                 if (timeout !in 1..GeneralSettings.TX_TIMEOUTS.size) {
                     Text("The radio's timeout is not one this app knows; it is kept as it is.", style = small(), modifier = Modifier.padding(top = 4.dp))
@@ -308,8 +308,8 @@ fun RadioSettingsScreen(c: ConnectionUi, a: AppActions) {
         if (g9 == null) {
             Text("The general settings did not read; system stays on the radio (MENU 0 9).")
         } else {
-            var bt by remember(session) { mutableStateOf(g9.bluetooth) }
-            var same by remember(session) { mutableStateOf(g9.sameAlerts) }
+            var bt by remember(session, g9.bluetooth) { mutableStateOf(g9.bluetooth) }
+            var same by remember(session, g9.sameAlerts) { mutableStateOf(g9.sameAlerts) }
             KeyValue("Region", "${g9.regionName()} (set on the radio)")
             SwitchRow("Bluetooth", bt) { bt = it }
             SwitchRow("SAME weather alerts", same) { same = it }
