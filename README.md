@@ -18,7 +18,7 @@ Lodestone is an unofficial build based on Ferrite, the free firmware for the Rad
 
 > **Safety notice.** Flashing a radio and transmitting are the owner's own decisions, made at the owner's own risk. Never transmit without the licence the band needs and without following the band plan and rules where you are. Back the radio up before you flash anything. The release images are unsigned (see [Deployment manual](#deployment-manual)).
 
-Selected fixes from Ferrite 0.9.11 are credited in [Upstream](UPSTREAM.md).
+Lodestone includes selected fixes through Ferrite 0.9.13, including a fix for GPS readings with too many digits. [Upstream](UPSTREAM.md#selected-safety-fixes) lists the contributors and commits.
 
 The Lodestone companion app (Android) gives the same radios a rich interface: APRS screens with the stations list, message UI, car radar and traffic view, quick messages (edit the radio's nine canned texts or reset them to the factory defaults), contacts (add, rename and delete contacts by callsign and name), and the radio's auto reply settings (on or off, who it answers, the delay and the reply text).
 
@@ -738,6 +738,8 @@ The Channels tab lists the radio's channels (number, name, zone, frequency), wit
 
 
 ### APRS
+
+The Companion includes an [APRSLink email exchange](docs/lodestone/APRSLINK.md) for tests with a simulated gateway. It waits for an acknowledgement before sending the next line and rejects standalone commands such as `R2` in the body. There is no email screen yet. APRS is public. Anyone can read the email.
 
 The APRS tab has five parts.
 

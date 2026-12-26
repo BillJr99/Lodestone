@@ -1,5 +1,20 @@
 # Lodestone downstream changes
 
+- Ferrite 0.9.13 (s23). README.md and UPSTREAM.md summarize the selected fixes and credit W4UO for the GPS fix. docs/lodestone/PLAN.md records the terminal changes and TODO.md lists when to revisit the deferred work.
+
+- Settings write-back wording (`lodestone/lode-sweep-3-2b`, `companion/app/src/main/java/dev/lodestone/companion/protocol/SettingsWizard.kt` and `.../session/RadioSession.kt`): when a settings record does not read back as written, the message now says the radio's settings read back does not match what was written and to check them on the radio. It no longer says nothing else was changed, which was not known once a write had gone out. The scope screen (`crates/ferrite-app/src/screens/scope.rs`, `.../screens/activity.rs`) and `.../tests/radio_activity.rs` are taken back to `origin/master`, dropping that lane's scope-knob change: the three faults it was asked to fix (two knob turns before a frame counting once, a typed centre remembered after leaving the scope, and edge labels using the step asked for instead of the frame's) were in that change and not on master. Host unit tests only; no RF.
+- APRSLink keeps only the latest list replies and reads each body by its listed number. The login challenge has one 30-second deadline. Login tests generate temporary input.
+
+- APRSLink waits for the number the radio assigned, honors the selected retry count and stops a pending login response through the same link command as other lines. Wrapping a line no longer drops text that resembles a command.
+
+- The APRSLink test gateway now models the radio’s 240-second wait after the last try at each retry setting. A separate test checks that a queued read reply reaches the caller.
+
+- Added regression tests for APRSLink list entries, acknowledgement numbers, time limits, cancellation and line wrapping.
+
+- The APRSLink composer recognizes numbered commands such as `R2` and `K1` and keeps them out of the email body.
+
+- The Companion APRSLink tests use the coroutine test clock to model retries. Each command check starts a fresh message so an earlier refusal cannot hide a later failure.
+
 - FT8 transmit slice 2a (`crates/ferrite-core/src/ft8tx.rs`): the sums and the refusal rules, and nothing that keys. The 79 tones, the wanted carrier and the slope measured on the radio become the carrier word and the eight per-level gains, with the worst error against the ideal 6.25 Hz grid; the whole rule list (transmit image, setting on, slope set, US band with the carrier and carrier + 50 Hz inside, not busy, not PIN locked, not CAT, not remote, not Dry TX, start within 1.0 s) is one pure function. Compiled only in the transmit image and the host tests, so the receive image's flash and RAM delta is 0. Host unit tests only; nothing transmitted.
 
 - FT8 transmit slice 1 (`companion/app/src/main/java/dev/lodestone/companion/ft8/Ft8Encoder.kt`): text to the 79 FT8 tone numbers, pure Kotlin, no radio, no audio, no screen. Ported from the pinned ft8_lib pack and encode path (MIT, `9fec6ca`), and the tone lists are pinned against a throwaway-container build of that reference. The encoder refuses a message that would not decode back to the same text (a non-standard call, a report below -30, free text over 13 characters, empty text). Host unit tests only; nothing transmitted.
