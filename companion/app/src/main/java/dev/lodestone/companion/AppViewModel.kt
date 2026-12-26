@@ -109,6 +109,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
     private val netError = MutableStateFlow<String?>(null)
     private val netEdits = Mutex()
+    private val eibiRepo = EibiRepository(SeasonHttp(), FileEibiCache(java.io.File(app.filesDir, "eibi")), "Lodestone-Companion/${BuildConfig.VERSION_NAME}")
+    private val eibiUi = MutableStateFlow(EibiUi())
 
     private suspend fun netStore(demo: Boolean): NetStore =
         if (demo) demoNetStore else withContext(Dispatchers.IO) { realNetStore }
@@ -147,8 +149,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var picker: (() -> Unit)? = null
     /** Set by the activity: opens Android's file picker for a .tle or CelesTrak .json file. */
     var tlePicker: (() -> Unit)? = null
+    /** Set by the activity: opens Android's file picker for an EiBi season CSV. */
+    var eibiPicker: (() -> Unit)? = null
     /** Set by the activity: opens Android's file picker for the shortwave guide's CSV. */
     var guidePicker: (() -> Unit)? = null
+    /** Set by the activity: opens a More route, so a screen's button can navigate. */
+    var openRoute: ((Route) -> Unit)? = null
     var audioPermissionRequest: (() -> Unit)? = null
     var audioPermissionCancel: (() -> Unit)? = null
     /** The microphone source both audio features share; tests substitute a fake. */
@@ -353,6 +359,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             snapshotUi,
             radioError,
             outlookUi,
+            eibiUi,
             guideUi,
         ),
     ) { v ->
@@ -378,7 +385,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             snapshot = v[41] as SnapshotUi,
             radioError = v[42] as String?,
             outlook = v[43] as OutlookUi,
-            guide = v[44] as ShortwaveGuideUi)
+            eibi = v[44] as EibiUi,
+            guide = v[45] as ShortwaveGuideUi)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AppUiState())
 
     init {
@@ -405,7 +413,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
         }
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { repeaterList.value = store.all() }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            repeaterList.value = store.all()
+            val loaded = eibiRepo.load()
+            eibiUi.value = eibiUi.value.copy(parsed = loaded.parsed, seasonName = eibiRepo.seasonFile?.let { Eibi.seasonName(it) }, seasonFile = eibiRepo.seasonFile, downloadedAt = loaded.downloadedAt)
+        }
         contactJob { }
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { basemap.value = runCatching { readBasemap() }.getOrNull() }
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
@@ -456,6 +468,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val coast = assets.open("basemap/coast.bin").use { Basemap.load(it) } ?: return null
         val borders = assets.open("basemap/borders.bin").use { Basemap.load(it) } ?: return null
         return Basemap(land.layers + coast.layers + borders.layers)
+    }
+
+    /** Imports a season file the owner chose from the phone's storage. */
+    fun importEibi(text: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val msg = eibiRepo.import(text)
+            eibiUi.update { it.copy(message = msg, error = msg.startsWith("Import failed:"), parsed = eibiRepo.state.parsed, overHttp = false, seasonName = null, seasonFile = null, downloadedAt = null) }
+        }
     }
 
     fun importCsv(name: String, text: String) {
@@ -993,6 +1013,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         override fun dismissUpdate() = updater.dismiss()
         override fun pickCsv() { picker?.invoke() }
         override fun importCsvSample() { importText("sample.csv", sampleChirpCsv()) }
+        override fun openEibi() { openRoute?.invoke(Route.Eibi) }
+        override fun eibiDownload() {
+            eibiUi.update { it.copy(busy = true, message = null, error = false) }
+            viewModelScope.launch(Dispatchers.IO) {
+                val msg = eibiRepo.download()
+                eibiUi.update {
+                    it.copy(busy = false, message = msg, error = msg.startsWith("Download failed:"), parsed = eibiRepo.state.parsed,
+                        overHttp = eibiRepo.overHttp, seasonName = eibiRepo.seasonFile?.let { f -> Eibi.seasonName(f) }, seasonFile = eibiRepo.seasonFile, downloadedAt = eibiRepo.state.downloadedAt)
+                }
+            }
+        }
+        override fun eibiPickFile() { eibiPicker?.invoke() }
+        override fun eibiRemove() {
+            eibiRepo.clear()
+            eibiUi.update {
+                it.copy(parsed = eibiRepo.state.parsed, seasonName = null, seasonFile = null, downloadedAt = null, overHttp = false,
+                    message = "The season file was removed.", error = false)
+            }
+        }
+        override fun eibiSetManual() {
+            val text = eibiUi.value.manualText
+            val khz = Khz.parse(text) ?: return
+            eibiUi.update { it.copy(manualKhz = khz) }
+        }
+        override fun eibiClearManual() { eibiUi.update { it.copy(manualKhz = null) } }
+        override fun eibiManualText(text: String) { eibiUi.update { it.copy(manualText = text.filter { c -> c.isDigit() || c == '.' }) } }
+        override fun eibiSearch(text: String) { eibiUi.update { it.copy(query = text) } }
+        override fun eibiTick() { eibiUi.update { it.copy(clockTick = System.currentTimeMillis() / 1000) } }
         override fun pickGuideCsv() { guidePicker?.invoke() }
         override fun clearGuideCsv() { guideUi.value = ShortwaveGuideUi() }
         override fun clearRepeaters() {
