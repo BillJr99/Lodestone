@@ -66,9 +66,7 @@ jobs:
         run: cat gate-evidence/status.txt 2>/dev/null >> "$GITHUB_STEP_SUMMARY" || true
       - name: Failure lines from the gate logs
         if: failure()
-        run: >-
-          grep -h -A3 -E 'FAIL|panicked|^error|Error:|Traceback|^e: |went wrong'
-          gate-evidence/*.log target/just/test.log 2>/dev/null | tail -n 160 || true
+        run: "grep -h -A3 -E 'FAIL|panicked|^error|Error:|Traceback|^e: |went wrong' gate-evidence/*.log target/just/test.log 2>/dev/null | tail -n 160 || true"
       - name: Upload the gate evidence
         if: failure()
         uses: actions/upload-artifact@v4
@@ -150,9 +148,7 @@ jobs:
         run: cat gate-evidence/status.txt 2>/dev/null >> "$GITHUB_STEP_SUMMARY" || true
       - name: Failure lines from the gate logs
         if: failure()
-        run: >-
-          grep -h -A3 -E 'FAIL|panicked|^error|Error:|Traceback|^e: |went wrong'
-          gate-evidence/*.log 2>/dev/null | tail -n 160 || true
+        run: "grep -h -A3 -E 'FAIL|panicked|^error|Error:|Traceback|^e: |went wrong' gate-evidence/*.log 2>/dev/null | tail -n 160 || true"
       - name: Upload slice status
         if: always()
         uses: actions/upload-artifact@v4
