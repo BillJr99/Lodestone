@@ -635,10 +635,11 @@ pub struct TestRegs {
 /// REG_2B[2:0]: the TX HPF300, LPF1 and pre-emphasis, each 1 = off (the register table).
 #[cfg(feature = "tx")]
 pub const TX_FILTERS_OFF: u16 = 0b111;
-/// REG_2B[2:0] for `data`: the TX HPF300 off (bit 2), pre-emphasis and LPF on. Measured on the black radio
-/// (Oct 13, 2026): the pre-emphasis cancels the DAC injection's 6 dB/octave fall, +-1 dB from 250 Hz to 2.5 kHz.
+/// REG_2B[2:0] for `data`: the TX HPF300 off (bit 2), pre-emphasis and LPF on, which is [`TX_HPF_OFF`]. Measured on the
+/// black radio (Oct 13, 2026): the pre-emphasis cancels the DAC injection's 6 dB/octave fall, +-1 dB from 250 Hz to
+/// 2.5 kHz.
 #[cfg(feature = "tx")]
-pub const TX_HPF_OFF: u16 = 0b100;
+pub const TX_DATA_FILTERS: u16 = 0b100;
 /// REG_19[15]: MIC AGC, 1 = off (the register table; the BK4819 app note turns it off for DMR).
 #[cfg(feature = "tx")]
 pub const MIC_AGC_OFF: u16 = 1 << 15;
@@ -658,7 +659,7 @@ pub const TX_MUTE: u16 = 1 << 15;
 #[cfg(feature = "tx")]
 pub fn tx_test_filters<B: Bus>(bk: &mut Bk4829<B>, f: ferrite_core::txfilters::Filters) -> TestRegs {
     let was = TestRegs { r2b: bk.read(bk4829::reg::AF_FILTERS), r19: bk.read(0x19), r7d: bk.read(bk4829::reg::MIC), r50: bk.read(0x50) };
-    let bits = if f == ferrite_core::txfilters::Filters::Flat { TX_FILTERS_OFF } else { TX_HPF_OFF };
+    let bits = if f == ferrite_core::txfilters::Filters::Flat { TX_FILTERS_OFF } else { TX_DATA_FILTERS };
     bk.write(bk4829::reg::AF_FILTERS, (was.r2b & !TX_FILTERS_OFF) | bits);
     bk.write(0x19, was.r19 | MIC_AGC_OFF);
     bk.write(bk4829::reg::MIC, was.r7d | ALC_OFF);
@@ -789,7 +790,7 @@ fn suite_filters<B: Bus>(bk: &mut Bk4829<B>, was: &TestRegs, f: ferrite_core::tx
         tx_test_restore(bk, was);
         return;
     }
-    let bits = if f == Filters::Flat { TX_FILTERS_OFF } else { TX_HPF_OFF };
+    let bits = if f == Filters::Flat { TX_FILTERS_OFF } else { TX_DATA_FILTERS };
     bk.write(bk4829::reg::AF_FILTERS, (was.r2b & !TX_FILTERS_OFF) | bits);
     bk.write(0x19, was.r19 | MIC_AGC_OFF);
     bk.write(bk4829::reg::MIC, was.r7d | ALC_OFF);

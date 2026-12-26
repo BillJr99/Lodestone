@@ -700,10 +700,10 @@ static SETTINGS: [Setting; 102 + cfg!(feature = "bench") as usize - BRINGUP as u
     field!([8, 3, 1], mic_gain: u8, Kind::Level(1, ferrite_core::vox::MIC_MAX, 1, mic_gain_text), MicGain),
     field!([8, 3, 2], spk_gain: u8, Kind::Level(1, ferrite_core::vox::MIC_MAX, 1, mic_gain_text), MicGain), // VOX-15.4
     // SND-15, ported from Ferrite `41453360`: each voice filter on (stock's) or off.
-    field!([8, 8, 6], tx_hpf: bool, Kind::Flip(&ON_OFF), AudioFilters), // SND-15
-    field!([8, 8, 7], preemph: bool, Kind::Flip(&ON_OFF), AudioFilters),
-    field!([8, 8, 8], rx_hpf: bool, Kind::Flip(&ON_OFF), AudioFilters),
-    field!([8, 8, 9], deemph: bool, Kind::Flip(&ON_OFF), AudioFilters),
+    field!([8, 8, 6], snd15_tx_hpf: bool, Kind::Flip(&ON_OFF), AudioFilters), // SND-15
+    field!([8, 8, 7], snd15_preemph: bool, Kind::Flip(&ON_OFF), AudioFilters),
+    field!([8, 8, 8], snd15_rx_hpf: bool, Kind::Flip(&ON_OFF), AudioFilters),
+    field!([8, 8, 9], snd15_deemph: bool, Kind::Flip(&ON_OFF), AudioFilters),
     field!([8, 4, 0], end_tone: u8, pick!(END_TONE_NAMES), SlotTones),
     // 50-200 ms in 10 ms steps (DTMF-3)
     field!([8, 5, 3], dtmf_ms: u8, Kind::Level(50, 200, 10, dtmf_ms_text), TxTones),

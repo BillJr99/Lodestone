@@ -232,7 +232,10 @@ macro_rules! settings_fields {
             msg_vol, mcu_fixed, sq_chip_old, aprs_mute, dtmf_rx, aprs_share, spare_local, sat_min_el,
             decode_log, sq_soft, tracker, kiss_via, mic_v2, pocsag_fast, acars_freq_old, resume_tool,
             roles, favourites, theme_hue, sat_doppler, remote_keys, peak_hold, sstv_profile, spk_gain,
-            audio_filters,
+        } audio {
+            // SND-15: one record byte for the four voice filters (the menu rows are the truth; `K_AUDIO` folds and
+            // unfolds them). Last in the record, so an S6 record still reads its own spk_gain.
+            snd15_tx_hpf, snd15_preemph, snd15_rx_hpf, snd15_deemph,
         } }
     };
 }
@@ -283,12 +286,10 @@ const K_HF: u8 = 5;
 impl Leaf for HfMem {
     const CODE: u8 = K_HF << 5;
 }
-/// SND-15: the four voice filters as one record byte (`AudioFilters::bits`); a short or damaged record loads
-/// stock's, which is what an FM set-up writes today.
+/// SND-15: one record byte for the four voice filters (the menu rows are the truth; `K_AUDIO` folds and unfolds
+/// them). The entry's `n` is the four bool fields that follow it, so a save reads those and a load writes them;
+/// a record with no byte (S6) or a damaged one keeps the stock's rows.
 const K_AUDIO: u8 = 7;
-impl Leaf for ferrite_core::msg::AudioFilters {
-    const CODE: u8 = K_AUDIO << 5 | 1;
-}
 
 const _: () = assert!(cfg!(target_endian = "little"));
 
@@ -348,20 +349,22 @@ const fn flag<S>(_: fn(&S) -> &bool, off: usize) -> Field {
 
 /// The table of `persist!`'s three-part form: the fields, the flag byte and its bools, the fields after it.
 macro_rules! fields {
-    ($t:ty { $($f:ident),* $(,)? } bits { $($b:ident),* $(,)? } then { $($g:ident),* $(,)? }) => {
+    ($t:ty { $($f:ident),* $(,)? } bits { $($b:ident),* $(,)? } then { $($g:ident),* $(,)? } audio { $($a:ident),* $(,)? }) => {
         [
             $(field::<$t, _>(|s| &s.$f, core::mem::offset_of!($t, $f)),)*
             Field { off: 0, code: K_FLAGS << 5, n: { let n = [$(stringify!($b)),*].len(); assert!(n <= 8); n as u8 } },
             $(flag::<$t>(|s| &s.$b, core::mem::offset_of!($t, $b)),)*
             $(field::<$t, _>(|s| &s.$g, core::mem::offset_of!($t, $g)),)*
+            Field { off: 0, code: K_AUDIO << 5, n: { let n = [$(stringify!($a)),*].len(); n as u8 } },
+            $(flag::<$t>(|s| &s.$a, core::mem::offset_of!($t, $a)),)*
         ]
     };
 }
 
 /// The number of entries `fields!` makes.
 macro_rules! fields_len {
-    ($t:ty { $($f:ident),* $(,)? } bits { $($b:ident),* $(,)? } then { $($g:ident),* $(,)? }) => {
-        [$(stringify!($f),)* "flags", $(stringify!($b),)* $(stringify!($g),)*].len()
+    ($t:ty { $($f:ident),* $(,)? } bits { $($b:ident),* $(,)? } then { $($g:ident),* $(,)? } audio { $($a:ident),* $(,)? }) => {
+        [$(stringify!($f),)* "flags", $(stringify!($b),)* $(stringify!($g),)* "audio", $(stringify!($a),)*].len()
     };
 }
 
@@ -383,7 +386,13 @@ unsafe fn table_save(base: *const u8, dflt: *const u8, t: &[Field], s: &mut dyn 
         unsafe {
             match f.code >> 5 {
                 K_HF => (&*base.add(off).cast::<HfMem>()).save(s),
-                K_AUDIO => s.put(&[(&*base.add(off).cast::<ferrite_core::msg::AudioFilters>()).bits()]),
+                // SND-15: the four menu bools are the truth (each its own field in the table, at its offset); the
+                // byte is folded from them, so a save cannot write one the screen's rows disagree with.
+                K_AUDIO => {
+                    let bit = |o: u16| unsafe { *(base.add(o as usize)) };
+                    let bits = bit(t[i + 1]) & 1 | (bit(t[i + 2]) & 1) << 1 | (bit(t[i + 3]) & 1) << 2 | (bit(t[i + 4]) & 1) << 3;
+                    s.put(&[bits]);
+                }
                 K_POS => (&*base.add(off).cast::<crate::data::Pos>()).save(s),
                 K_XB => (&*base.add(off).cast::<XbCfg>()).save(s),
                 K_OPT16 => base.add(off).cast::<Option<u16>>().read().save(s),
@@ -420,11 +429,23 @@ unsafe fn table_load(base: *mut u8, dflt: *const u8, t: &[Field], r: &mut dyn So
             match f.code >> 5 {
                 K_HF => (&mut *base.add(off).cast::<HfMem>()).load(r),
                 K_AUDIO => {
-                    let mut b = [0u8; 1];
-                    if r.take(&mut b) {
-                        *base.add(off).cast::<ferrite_core::msg::AudioFilters>() =
-                            ferrite_core::msg::AudioFilters::from_bits(b[0]);
+                    // SND-15: the record's one byte becomes the four menu bools ([`AudioFilters::from_bits`]); a
+                    // record with no byte keeps them at the defaults (stock's), and a damaged one loads stock's.
+                    let bits = &t[i + 1..i + 1 + n];
+                    let mut v = 0u8;
+                    let f = r.take(core::slice::from_mut(&mut v)).then(|| ferrite_core::msg::AudioFilters::from_bits(v));
+                    for (j, e) in bits.iter().enumerate() {
+                        *base.add(e.off as usize) = match f {
+                            Some(f) => match j {
+                                0 => f.tx_hpf as u8,
+                                1 => f.preemph as u8,
+                                2 => f.rx_hpf as u8,
+                                _ => f.deemph as u8,
+                            },
+                            None => *dflt.add(e.off as usize),
+                        };
                     }
+                    i += n;
                 }
                 K_POS => (&mut *base.add(off).cast::<crate::data::Pos>()).load(r),
                 K_XB => (&mut *base.add(off).cast::<XbCfg>()).load(r),
@@ -754,9 +775,13 @@ mod tests {
         assert_eq!(got, want_set, "no value is out of range, so none fell back to a default");
         let mut v = Vec2(std::vec::Vec::new());
         got.save(&mut v);
-        assert_eq!(v.0.len(), set.len() + 1, "spk_gain: one byte more");
-        assert_eq!(&v.0[..set.len()], set, "saved again byte for byte, the old bytes unchanged");
-        assert_eq!(v.0[set.len()], ferrite_core::vox::SPK_DEFAULT, "spk_gain: the default appended");
+        // SND-15's filters are one more byte at the very end: spk_gain then the four voice filters, so an S6 record
+        // (which ends at spk_gain) still reads its own bytes and a short one takes stock's rows.
+        let mut set2 = std::vec::Vec::from(set);
+        set2.push(ferrite_core::vox::SPK_DEFAULT);
+        assert_eq!(v.0.len(), set2.len() + 1, "audio filters: one byte more again");
+        assert_eq!(&v.0[..set2.len()], &set2, "saved again byte for byte, the old bytes unchanged");
+        assert_eq!(v.0[set2.len()], 0x0F, "audio filters: stock's default appended");
 
         let store = Sample::new();
         let app = || App::new(std::boxed::Box::leak(std::boxed::Box::new(Settings::DEFAULT)), std::boxed::Box::leak(std::boxed::Box::new(crate::screens::alert::AlertInfo::NONE)));
@@ -1046,16 +1071,18 @@ mod tests {
             peak_hold: false, // the default is On
             sstv_profile: 3,
             spk_gain: ferrite_core::vox::SPK_DEFAULT,
+            // SND-15: one filter off pins the new byte (stock's would be indistinguishable from a default).
+            snd15_deemph: false,
             ..Settings::DEFAULT
         };
         let mut v = Vec2(std::vec::Vec::new());
         want.save(&mut v);
         let n = v.0.len();
-        assert_eq!(n, 440, "the settings record's length (spk_gain: one byte more)");
+        assert_eq!(n, 441, "the settings record's length (audio filters: one byte more)");
         assert_eq!(
-            &v.0[n - 15..],
-            &[1, 2, 3, 4, 5, 6, 7, 8, 9, 7, 5, 1, 0, 3, ferrite_core::vox::SPK_DEFAULT],
-            "favourites, theme hue, Doppler, Remote keys, peak hold (off), SSTV profile, spk_gain"
+            &v.0[n - 16..],
+            &[1, 2, 3, 4, 5, 6, 7, 8, 9, 7, 5, 1, 0, 3, ferrite_core::vox::SPK_DEFAULT, 0b0111],
+            "favourites, theme hue, Doppler, Remote keys, peak hold (off), SSTV profile, spk_gain, audio filters"
         );
         let mut back = Settings::DEFAULT;
         back.load(&mut SliceSource(&v.0));

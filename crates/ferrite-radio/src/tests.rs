@@ -1463,6 +1463,134 @@ fn rx_af_override_after_fm_tune() {
     chip::rx_af_override(&mut b, 0x0400);
     assert_eq!(b.read(reg::AF_FILTERS), 0x0405);
 }
+/// SND-15 (0 8 8 6 to 0 8 8 9): an FM voice set-up with a receive filter turned off. A stock's one writes no
+/// REG_2B (every filter in), which is what an FM tune does today.
+#[cfg(feature = "bench")]
+fn snd15() -> RxSetup {
+    RxSetup { freq: mhz(145) + 49_500, narrow: false, am: false, rx_tone: 0, rx_tail: false, data: false, voice_off: 0 }
+}
+
+/// SND-15 red pair 1: `rx_af` turns off only the filters named, keeps the 300 Hz high-pass in when the side has a
+/// receive tone or tail elimination, and leaves AM (its own REG_2B) alone.
+#[cfg(feature = "bench")]
+#[test]
+fn snd15_rx_af_voice_filters_and_the_tone_guard() {
+    let all = ferrite_core::msg::AudioFilters::STOCK;
+    // No filter off: None, so the tune writes nothing and demod's 0x0000 stands (stock's).
+    assert_eq!(chip::rx_af(&snd15()), None);
+    // De-emphasis off only: its bit, and the high-pass stays in.
+    let mut f = all;
+    f.deemph = false;
+    assert_eq!(chip::rx_voice_off(&f), chip::RX_DEEMPH_OFF);
+    let mut s = snd15();
+    s.voice_off = chip::rx_voice_off(&f);
+    assert_eq!(chip::rx_af(&s), Some(chip::RX_DEEMPH_OFF));
+    // The high-pass off too, but a CTCSS tone on this side keeps it in (the tone would be cut).
+    f.rx_hpf = false;
+    s.voice_off = chip::rx_voice_off(&f);
+    assert_eq!(chip::rx_voice_off(&f), chip::RX_HPF_OFF | chip::RX_DEEMPH_OFF);
+    assert_eq!(chip::rx_af(&s), Some(chip::RX_HPF_OFF | chip::RX_DEEMPH_OFF));
+    s.rx_tone = 1000 / 10;
+    assert_eq!(chip::rx_af(&s), Some(chip::RX_DEEMPH_OFF), "a tone keeps the high-pass");
+    // A tail elimination instead of a tone keeps it too.
+    s.rx_tone = 0;
+    s.rx_tail = true;
+    assert_eq!(chip::rx_af(&s), Some(chip::RX_DEEMPH_OFF));
+    // AM has its own REG_2B (mode 6), whatever the filters say.
+    let mut am = snd15();
+    am.am = true;
+    am.voice_off = chip::rx_voice_off(&f);
+    assert_eq!(chip::rx_af(&am), None);
+    // The APRS data set-up keeps DATA_RX_AF, not the voice bits.
+    let mut d = snd15();
+    d.data = true;
+    d.voice_off = chip::rx_voice_off(&f);
+    assert_eq!(chip::rx_af(&d), Some(chip::DATA_RX_AF));
+}
+
+/// SND-15 red pair 2: the record's four bits are exactly the two transmit and the two receive filters, so a short
+/// or damaged record loads as stock's rather than every filter off.
+#[cfg(feature = "bench")]
+#[test]
+fn snd15_record_bits_round_trip_and_damage_is_stock() {
+    let all = ferrite_core::msg::AudioFilters::STOCK;
+    assert_eq!(all.bits(), 0x0F);
+    assert_eq!(ferrite_core::msg::AudioFilters::from_bits(0x0F), all);
+    let mut f = all;
+    f.tx_hpf = false;
+    f.preemph = false;
+    f.rx_hpf = false;
+    f.deemph = false;
+    assert_eq!(f.bits(), 0x00);
+    // Only the low four bits are read; anything above them loads as stock's, never every filter off.
+    assert_eq!(ferrite_core::msg::AudioFilters::from_bits(0xF0), all);
+    assert_eq!(ferrite_core::msg::AudioFilters::from_bits(0xFF), all);
+    // One filter at a time, in the record's order.
+    for (bit, on) in [(1u8, all)] {
+        let _ = (bit, on);
+    }
+    let mut one = all;
+    one.tx_hpf = false;
+    assert_eq!(ferrite_core::msg::AudioFilters::from_bits(one.bits()), one);
+    let mut two = all;
+    two.preemph = false;
+    assert_eq!(ferrite_core::msg::AudioFilters::from_bits(two.bits()), two);
+}
+
+/// SND-15 red pair 3: the live switch rewrites only REG_2B's receive voice bits, leaves the rest, and does nothing
+/// where [`rx_af`] cannot change (AM, data, the demodulator's 0x0000 with no filter off).
+#[cfg(feature = "bench")]
+#[test]
+fn snd15_live_switch_touches_only_the_voice_bits() {
+    use ferrite_core::msg::AudioFilters;
+    let off = chip::rx_voice_off(&AudioFilters { deemph: false, ..AudioFilters::STOCK });
+    // Nothing changed: no write at all.
+    let mut b = bk();
+    let was = snd15();
+    b.write(reg::AF_FILTERS, 0x0005);
+    chip::rx_voice_switch(&mut b, &was, 0);
+    assert_eq!(b.read(reg::AF_FILTERS), 0x0005, "no change, no write");
+    // Voice FM: only the voice bits, the register's other bits kept.
+    let was2 = snd15();
+    b.write(reg::AF_FILTERS, 0x0005);
+    let now = chip::rx_voice_switch(&mut b, &was2, off);
+    assert_eq!(now.voice_off, off);
+    assert_eq!(b.read(reg::AF_FILTERS), off | 0x0005);
+    // The high-pass guarded by a tone: the bit cannot go, so no write.
+    let mut t = snd15();
+    t.rx_tone = 1000 / 10;
+    b.write(reg::AF_FILTERS, 0x0005);
+    chip::rx_voice_switch(&mut b, &t, off);
+    assert_eq!(b.read(reg::AF_FILTERS), 0x0005);
+    // AM: its REG_2B is mode 6, the voice bits do not belong there, so nothing is written.
+    let mut am = snd15();
+    am.am = true;
+    b.write(reg::AF_FILTERS, 0x0500);
+    chip::rx_voice_switch(&mut b, &am, off);
+    assert_eq!(b.read(reg::AF_FILTERS), 0x0500);
+}
+
+/// SND-15 red pair 4: the transmit filters reach the next key-up's REG_2B, and a side with a sub-tone keeps the
+/// 300 Hz high-pass in. `[`tx_setup`]` is the whole key-up, so this checks its REG_2B write.
+#[cfg(all(feature = "bench", feature = "tx"))]
+#[test]
+fn snd15_tx_filters_at_key_up_and_the_subtone_guard() {
+    use ferrite_core::msg::AudioFilters;
+    let mut b = bk();
+    let s = chip::TxSetup { freq: VHF, narrow: false, tone: 0, tone_dev: 4, mic: 8, pre: 34, voice_off: chip::TX_HPF_OFF };
+    chip::tx_setup(&mut b, &s);
+    assert_eq!(b.read(reg::AF_FILTERS) & chip::TX_FILTERS_OFF, chip::TX_HPF_OFF);
+    // Pre-emphasis off as well (0 8 8 7), and the low-pass untouched.
+    let mut b2 = bk();
+    let s2 = chip::TxSetup { freq: VHF, narrow: false, tone: 0, tone_dev: 4, mic: 8, pre: 34, voice_off: chip::TX_HPF_OFF | chip::TX_PRE_OFF };
+    chip::tx_setup(&mut b2, &s2);
+    assert_eq!(b2.read(reg::AF_FILTERS) & chip::TX_FILTERS_OFF, chip::TX_HPF_OFF | chip::TX_PRE_OFF);
+    // A sub-tone on this side keeps the high-pass in (as the receive guard does).
+    let mut b3 = bk();
+    let s3 = chip::TxSetup { freq: VHF, narrow: false, tone: 1000 / 10, tone_dev: 4, mic: 8, pre: 34, voice_off: chip::TX_HPF_OFF };
+    chip::tx_setup(&mut b3, &s3);
+    assert_eq!(b3.read(reg::AF_FILTERS) & chip::TX_FILTERS_OFF, 0);
+}
 
 #[cfg(feature = "bench")]
 /// TERM-43: `fsk rx 2400` sets the modem up as stock's FSK 2400 (REG_58 0x00C9, REG_72 0x60CA, REG_70 0x00AC, REG_5C

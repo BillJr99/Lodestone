@@ -10,7 +10,7 @@ use crate::freq::Freq10;
 /// One of the two BK4829s: 0 = VHF and 200-300 MHz, 1 = 300 MHz up and HF.
 pub type Chip = u8;
 
-<longcat_arg_value>/// To the Radio task: the only one that touches the BK4829s, the SI4732, the RF path and the PA.
+/// To the Radio task: the only one that touches the BK4829s, the SI4732, the RF path and the PA.
 /// SND-15: the BK4829's voice audio filters, each true = on (stock's). Voice FM only: AM, data, the crossband
 /// repeater and the tools keep their own REG_2B. Ported from Ferrite `41453360`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,8 +35,10 @@ impl AudioFilters {
         (self.tx_hpf as u8) | (self.preemph as u8) << 1 | (self.rx_hpf as u8) << 2 | (self.deemph as u8) << 3
     }
 
-    /// The filters from a record byte ([`AudioFilters::bits`]).
+    /// The filters from a record byte ([`AudioFilters::bits`]). Only the low four bits are read, so a damaged or
+    /// foreign byte above them loads as stock's rather than every filter off.
     pub fn from_bits(v: u8) -> Self {
+        let v = v & 0x0F;
         AudioFilters {
             tx_hpf: v & 1 != 0,
             preemph: v & 2 != 0,

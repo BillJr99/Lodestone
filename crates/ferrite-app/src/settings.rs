@@ -391,11 +391,35 @@ pub struct Settings {
     /// 0 8 3 2 (VOX-15.4, issue #642): Speaker mic gain 1-12, for a key-up through the speaker mic; 9 the default
     /// (the old Mic gain + 1 at Mic gain's default 8).
     pub spk_gain: u8,
-    /// SND-15 (0 8 8 6 to 0 8 8 9), ported from Ferrite `41453360`: the BK4829's voice audio filters, each on
-    /// (stock's) or off. One byte at the very end of the record, after `spk_gain`, so an S6 record still reads its
-    /// own speaker gain: the settings are read in order and a byte put earlier would shift it.
-    pub audio_filters: ferrite_core::msg::AudioFilters,
+    // SND-15 (0 8 8 6 to 0 8 8 9), ported from Ferrite `41453360`: the BK4829's voice audio filters, each on
+    // (stock's) or off. Four `bool`s, which is what a menu row's offset points at; the record keeps them as one
+    // byte (`K_AUDIO`) at the very end, after `spk_gain`, so an S6 record still reads its own speaker gain.
+    /// 0 8 8 6: the transmit 300 Hz high-pass, on (stock's) or off.
+    pub snd15_tx_hpf: bool,
+    /// 0 8 8 7: transmit pre-emphasis.
+    pub snd15_preemph: bool,
+    /// 0 8 8 8: the receive 300 Hz high-pass.
+    pub snd15_rx_hpf: bool,
+    /// 0 8 8 9: receive de-emphasis.
+    pub snd15_deemph: bool,
 }
+
+impl Settings {
+    /// SND-15: the saved byte as a live `AudioFilters`, from the four rows.
+    pub fn audio_filters(&self) -> ferrite_core::msg::AudioFilters {
+        ferrite_core::msg::AudioFilters { tx_hpf: self.snd15_tx_hpf, preemph: self.snd15_preemph, rx_hpf: self.snd15_rx_hpf, deemph: self.snd15_deemph }
+    }
+
+    /// SND-15: the four rows from a record byte ([`AudioFilters::from_bits`]), which `K_AUDIO`'s load calls; an S6
+    /// record with no byte keeps the stock's rows.
+    pub fn set_audio_rows(&mut self, f: ferrite_core::msg::AudioFilters) {
+        self.snd15_tx_hpf = f.tx_hpf;
+        self.snd15_preemph = f.preemph;
+        self.snd15_rx_hpf = f.rx_hpf;
+        self.snd15_deemph = f.deemph;
+    }
+}
+
 
 /// 0 7 9's choices, seconds (0 never; MENU-28) and names. 30 s by default.
 pub const MENU_TIMEOUTS_S: [u8; 6] = [0, 10, 20, 30, 45, 60];
@@ -654,7 +678,10 @@ impl Settings {
         roles: false,
         sstv_profile: 0,
         spk_gain: ferrite_core::vox::SPK_DEFAULT,
-        audio_filters: ferrite_core::msg::AudioFilters::STOCK,
+        snd15_tx_hpf: true,
+        snd15_preemph: true,
+        snd15_rx_hpf: true,
+        snd15_deemph: true,
     };
 
     /// Values a stored or linked record may hold out of range, brought back in (load_settings, the link's
