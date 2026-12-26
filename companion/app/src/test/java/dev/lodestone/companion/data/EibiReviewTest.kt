@@ -130,8 +130,8 @@ class EibiReviewTest {
     /** Two rows can both be on the air at once, and both are read from the same file. */
     @Test fun bothListingsOnAFrequencyAreReported() {
         val r = Eibi.parse(csv(
-            "9600;1000-1100;Mo;G;Winter;D;Eu;b;4;;",
-            "9610;1000-1100;Mo;G;Summer;D;Eu;b;5;;",
+            "9600;1000-1100;Mo;G;First;D;Eu;b;1;;",
+            "9610;1000-1100;Mo;G;Second;D;Eu;b;1;;",
         ))
         assertEquals(2, r.stations.size)
         val monday = at("2026-03-30T10:30:00")
