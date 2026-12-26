@@ -112,8 +112,7 @@ EXPECTED = {
         "0 8 6 2": "CW ID",
         "0 9 2 3": "Cable port",
         "0 5 8": "KISS port",
-        "0 9 8 5": "Cable log",
-        "0 9 8 3": "Terminal colour",
+        "0 9 8 4": "Cable log",
         "0 7 8": "Auto power off",
         "0 9 2 1": "Bluetooth",
         "0 9 3 1": "PIN lock",
@@ -133,7 +132,7 @@ EXPECTED = {
         "0 9 2 1": "Bluetooth",
         "0 9 3 1": "PIN lock",
         "0 9 3 3": "Change PIN",
-        "0 9 8 5": "Cable log",
+        "0 9 8 4": "Cable log",
     },
 }
 

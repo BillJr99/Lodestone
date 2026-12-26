@@ -4,6 +4,8 @@
 
 - FT8 transmit slice 1 (`companion/app/src/main/java/dev/lodestone/companion/ft8/Ft8Encoder.kt`): text to the 79 FT8 tone numbers, pure Kotlin, no radio, no audio, no screen. Ported from the pinned ft8_lib pack and encode path (MIT, `9fec6ca`), and the tone lists are pinned against a throwaway-container build of that reference. The encoder refuses a message that would not decode back to the same text (a non-standard call, a report below -30, free text over 13 characters, empty text). Host unit tests only; nothing transmitted.
 
+- Removed the VT100 pages and their SPI templates. Bench builds and the simulator retain line commands. Release builds direct terminal users to Companion. Settings retain the former colour byte.
+
 - The stack check now includes the flash writer's live frames when a task runs during a flash wait. It also checks the ticker and the writer's own deepest call path. See `tools/lodestone/analyze_tx_stack.py`, `tools/lodestone/gate.sh` and `tools/tests/test_lodestone_gate.py`. No radio operation changed.
 
 - The main loop now runs one flash operation between task polls. While the chip is busy, the radio continues to poll the UI, link and GPS tasks. A new edit replaces the last queued edit only when both are ordinary writes to the same channel. If the queue fills, the UI retries the pending write before accepting another edit. Restart and power-off include that retry in their existing time limits. The flash record format stays the same. This change covers the store and its callers, the thread loop, the firmware memory layout and the stack checks (Ferrite `1a302285` and `ba4dfb36`).

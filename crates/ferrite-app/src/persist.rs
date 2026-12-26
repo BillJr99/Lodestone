@@ -219,7 +219,7 @@ macro_rules! settings_fields {
             layout, theme, pin_mode, pin, pin_len, pin_misses, pin_wait, bt, same, fm_freq, fm_step,
             fm_agc, fm_monitor, setup_done, home_ch, xb, hf, cable_port, coord_fmt, fixed_on, fixed,
             fixed_alt, same_codes, scope_bars, scope_step, scope_dwell, scope_trig, scope_line, scope_wf,
-            scope_mode, term_colour, aprs_mode, predictive, lpm, lpm_below, spare_tokens, backlight,
+            scope_mode, spare_colour, aprs_mode, predictive, lpm, lpm_below, spare_tokens, backlight,
             keypad_light, leds, auto_off, auto_lock, dtmf_sidetone, arrival_tone,
         } bits {
             show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, acars_text_old, sstv_watch,
@@ -668,7 +668,7 @@ mod tests {
             scope_line: 124,
             scope_wf: true,
             scope_mode: 125,
-            term_colour: true,
+            spare_colour: true,
             aprs_mode: true,
             predictive: false,
             lpm: 1,
@@ -802,6 +802,17 @@ mod tests {
         assert!(set.sstv_watch);
         set.load(&mut SliceSource(&old.0));
         assert!(!set.sstv_watch);
+    }
+
+    #[test]
+    fn old_terminal_colour_is_ignored() {
+        let expected = Settings { spare_colour: true, ..Settings::DEFAULT };
+        let record = saved(&old::Old(expected));
+        assert_ne!(record, saved(&Settings::DEFAULT));
+        let mut loaded = Settings::DEFAULT;
+        loaded.load(&mut SliceSource(&record));
+        assert_eq!(loaded, expected);
+        assert_eq!(saved(&loaded), record);
     }
 
     /// KEY-14.5: the byte that held 0 9 1 2's Lock covers (decision 302) stays where it was, so the record keeps
@@ -949,7 +960,7 @@ mod tests {
             callsign, owner, boot_card, region, extend_tx, extend_warned, tz, clock, clock_gps, units, layout, theme,
             pin_mode, pin, pin_len, pin_misses, pin_wait, bt, same, fm_freq, fm_step, fm_agc, fm_monitor, setup_done,
             home_ch, xb, hf, cable_port, coord_fmt, fixed_on, fixed, fixed_alt, same_codes, scope_bars, scope_step,
-            scope_dwell, scope_trig, scope_line, scope_wf, scope_mode, term_colour,
+            scope_dwell, scope_trig, scope_line, scope_wf, scope_mode, spare_colour,
             aprs_mode, predictive,
             lpm, lpm_below, spare_tokens, backlight, keypad_light, leds, auto_off, auto_lock, dtmf_sidetone, arrival_tone,
         } bits { show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, acars_text_old, sstv_watch } then { pon, pon_text, tone_level, scan_resume, scan_prio, tail_mode, tail_phase, end_tone, dtmf_ms, dtmf_delay, cw_id, gps, gps_rxtx, arrival, kiss_port, pocsag_on, pocsag_freq, pocsag_cap, popups, key_beep, beep_vol, alert_tones, vox, vox_level, vox_tail, fm_sleep, brightness, brightness_night, tx_light, wake_on, spare_temp, mic_gain, tx_timeout, menu_timeout, pause_time, spare_lock, busy_default, smeter_dbm, ch_display, scan_down, scan_return_hit, msg_vol, mcu_fixed, sq_chip_old, aprs_mute, dtmf_rx, aprs_share, spare_local, sat_min_el, decode_log, sq_soft, tracker, kiss_via, mic_v2, pocsag_fast, acars_freq_old, resume_tool, roles, favourites, theme_hue, sat_doppler, remote_keys, peak_hold, sstv_profile, spk_gain });
@@ -1089,7 +1100,7 @@ mod tests {
         s.scope_line.save(out);
         s.scope_wf.save(out);
         s.scope_mode.save(out);
-        s.term_colour.save(out);
+        s.spare_colour.save(out);
         s.aprs_mode.save(out);
         s.predictive.save(out);
         s.lpm.save(out);
@@ -1250,7 +1261,7 @@ mod tests {
         s.scope_line = 5;
         s.scope_wf = true;
         s.scope_mode = 1;
-        s.term_colour = true;
+        s.spare_colour = true;
         s.aprs_mode = true;
         s.predictive = true;
         s.lpm = 1;
