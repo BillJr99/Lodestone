@@ -95,10 +95,14 @@ class EibiReviewTest {
 
         // Any other IOException surfaces; it is not a reason to retry without encryption.
         val timeout = SeasonHttp(opener = { _, _, _ -> throw java.io.IOException("timeout") })
-        val e = assertFailsWith<java.io.IOException> {
+        var thrown: java.io.IOException? = null
+        try {
             timeout.getText("https://www.eibispace.de/dx/sked-B26.csv", "ua", 1000)
+        } catch (e: java.io.IOException) {
+            thrown = e
         }
-        assertEquals("timeout", e.message)
+        assertNotNull(thrown)
+        assertEquals("timeout", thrown!!.message)
     }
 
     // M3: commas split first, then a hyphen is a range inside one part.
