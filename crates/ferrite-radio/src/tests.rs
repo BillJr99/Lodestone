@@ -1444,7 +1444,7 @@ fn aprs_slot_tune_writes_the_data_rx_setup() {
     let bus = b.release();
     assert_eq!((bus.last(reg::AF_FILTERS), bus.last(0x28), bus.last(0x73)), (Some(0), None, None));
     let mut b = fresh();
-    chip::tune(&mut b, &RxSetup { am: true, ..fm(true) );
+    chip::tune(&mut b, &RxSetup { am: true, ..fm(true) });
     let bus = b.release();
     let r2b: Vec<u16> = bus.writes.iter().filter(|w| w.0 == reg::AF_FILTERS).map(|w| w.1).collect();
     assert_eq!(r2b, [0x0500], "AM: stock's mode 6 only");
