@@ -72,7 +72,7 @@ impl Radio {
         self.chips & 1 << n != 0
     }
 
-<longcat_arg_value><longcat_arg_value>    /// SND-15.3: the receive voice filters turned off (REG_2B bits) for a chip tuned to `s`. Only an ordinary slot
+    /// SND-15.3: the receive voice filters turned off (REG_2B bits) for a chip tuned to `s`. Only an ordinary slot
     /// listen takes them (`ModeLive::Off`, which is what listening to a slot leaves): the band scope, tone search,
     /// FM broadcast, HF, the crossband repeater and the satellite all have their own REG_2B or pass received audio
     /// on, so none of them takes a voice filter. That is what keeps the crossband's source chip from getting the
