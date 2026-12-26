@@ -1,5 +1,7 @@
 # Lodestone downstream changes
 
+- Ferrite 0.9.13 (s23). README.md and UPSTREAM.md summarize the selected fixes and credit W4UO for the GPS fix. docs/lodestone/PLAN.md records the terminal changes and TODO.md lists when to revisit the deferred work.
+
 - Settings write-back wording (`lodestone/lode-sweep-3-2b`, `companion/app/src/main/java/dev/lodestone/companion/protocol/SettingsWizard.kt` and `.../session/RadioSession.kt`): when a settings record does not read back as written, the message now says the radio's settings read back does not match what was written and to check them on the radio. It no longer says nothing else was changed, which was not known once a write had gone out. The scope screen (`crates/ferrite-app/src/screens/scope.rs`, `.../screens/activity.rs`) and `.../tests/radio_activity.rs` are taken back to `origin/master`, dropping that lane's scope-knob change: the three faults it was asked to fix (two knob turns before a frame counting once, a typed centre remembered after leaving the scope, and edge labels using the step asked for instead of the frame's) were in that change and not on master. Host unit tests only; no RF.
 - APRSLink keeps only the latest list replies and reads each body by its listed number. The login challenge has one 30-second deadline. Login tests generate temporary input.
 
