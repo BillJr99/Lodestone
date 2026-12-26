@@ -44,6 +44,13 @@ class EibiReviewTest {
         assertEquals(0, Eibi.active(r, Khz.parse("9600")!!, at("2026-12-26T00:30:00")).size)  // 25 Dec, outside
     }
 
+    // H2: a date range that crosses the year (1 Dec to 15 Jan) is on at both ends.
+    @Test fun aDateRangeCrossingNewYearCoversBothEnds() {
+        val r = Eibi.parse(csv("9600;1000-1100;Mo;G;Winter;D;Eu;b;6;0112;1501"))
+        assertEquals(1, Eibi.active(r, Khz.parse("9600")!!, at("2026-12-21T10:30:00")).size)  // 21 Dec, a Monday
+        assertEquals(0, Eibi.active(r, Khz.parse("9600")!!, at("2026-06-15T10:30:00")).size)  // 15 June, a Monday, outside
+    }
+
     // H2: a whole-day range is on only on its listed day, and a wrapped range crossing the
     // year boundary keeps the day before at the new year's first minutes.
     @Test fun aWholeDayRangeAndTheYearBoundary() {
@@ -56,6 +63,14 @@ class EibiReviewTest {
         assertEquals(0, Eibi.active(newYear, Khz.parse("9600")!!, at("2027-01-01T23:30:00")).size)  // Fri 23:30, not Thursday
     }
 
+    // H2: a whole-day row written 0000-0000 is on its listed day only, not the next one.
+    @Test fun aWholeDayZeroRangeIsOnTheListedDayOnly() {
+        val r = Eibi.parse(csv("9600;0000-0000;Fr;G;Friday;D;Eu;b;1;;"))
+        assertEquals(1, Eibi.active(r, Khz.parse("9600")!!, at("2026-06-05T12:00:00")).size)  // Fri
+        assertEquals(0, Eibi.active(r, Khz.parse("9600")!!, at("2026-06-06T12:00:00")).size)  // Sat
+        assertEquals(0, Eibi.active(r, Khz.parse("9600")!!, at("2026-06-04T12:00:00")).size)  // Thu
+    }
+
     // H3: next() looks past midnight, at the next day's own onDate.
     @Test fun nextReachesPastMidnight() {
         val r = Eibi.parse(csv(
@@ -64,6 +79,14 @@ class EibiReviewTest {
         // Fri 23:30: the Saturday listing starts at 00:10, 40 minutes away.
         val next = Eibi.next(r, Khz.parse("9600")!!, at("2026-06-05T23:30:00"))
         assertEquals(listOf("Just after midnight"), next.map { it.station.station })
+    }
+
+    // H3: a daily listing whose start has already passed today is next tomorrow, at tomorrow's start.
+    @Test fun nextUsesTomorrowsStartWhenTodaysHasPassed() {
+        val r = Eibi.parse(csv("9600;0010-0100;;G;Daily;D;Eu;b;1;;"))
+        val next = Eibi.next(r, Khz.parse("9600")!!, at("2026-06-05T23:30:00"))
+        assertEquals(1, next.size)
+        assertEquals(600L + 86_400L, next.single().startsAtSec)
     }
 
     // H3: a listing whose next-day start is out of the window is not next.

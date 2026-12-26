@@ -35,6 +35,8 @@ data class EibiUi(
     val clockTick: Long = System.currentTimeMillis() / 1000,
     /** The season file on the phone, as a name for the screen ("Winter 2026/2027"). */
     val seasonName: String? = null,
+    /** The season file's own name ("sked-B26.csv"), so the screen can say when its season is over. */
+    val seasonFile: String? = null,
     /** When the season file was downloaded, in seconds since the epoch. */
     val downloadedAt: Long? = null,
 )

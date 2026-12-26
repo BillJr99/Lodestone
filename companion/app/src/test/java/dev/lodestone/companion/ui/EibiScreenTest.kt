@@ -34,12 +34,12 @@ class EibiScreenTest {
     /** A fixed UTC reading (Monday 1 June 2026, 10:30), so the listings a test asserts do not depend on the day it runs. */
     private val clock = java.time.LocalDateTime.parse("2026-06-01T10:30:00")
 
-    private fun ui(radio: RadioState? = null, query: String = "") = EibiUi(
+    private fun ui(radio: RadioState? = null, query: String = "", clockTick: Long = clock.toEpochSecond(java.time.ZoneOffset.UTC)) = EibiUi(
         parsed = parsed,
         radio = radio,
         query = query,
         manualText = "9600",
-        clockTick = clock.toEpochSecond(java.time.ZoneOffset.UTC),
+        clockTick = clockTick,
     )
 
     private fun demoRadio(khz: Long) = MockRadio.demoState().copy(
@@ -129,5 +129,49 @@ class EibiScreenTest {
         rule.setContent { LodestoneTheme(false) { AppContent(AppUiState(radio = demoRadio(9600), eibi = u), Nav(Tab.More, Route.Eibi), {}, AppActions()) } }
         assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("Test Irregular", substring = true)).fetchSemanticsNodes().isNotEmpty())
         assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("irr", substring = true)).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    // H3: a listing that starts tomorrow says how long on the screen, not a negative wait.
+    @Test fun aListingThatStartsTomorrowSaysSoOnTheScreen() {
+        val r = dev.lodestone.companion.data.Eibi.parse(
+            "kHz:75;Time(UTC):93;Days:59;ITU:49;Station:201;Lng:49;Target:62;Remarks:135;P:35;Start:60;Stop:60;\n" +
+                "9600;0010-0100;;G;Just after midnight;D;Eu;b;1;;\n")
+        val tick = java.time.LocalDateTime.parse("2026-06-05T23:30:00").toEpochSecond(java.time.ZoneOffset.UTC)
+        val u = ui(clockTick = tick).copy(parsed = r)
+        rule.setContent { LodestoneTheme(false) { AppContent(AppUiState(radio = demoRadio(9600), eibi = u), Nav(Tab.More, Route.Eibi), {}, AppActions()) } }
+        assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("starts in 40 min", substring = true)).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    // M4: only the irregular stations within 5 kHz of the tuned frequency are listed.
+    @Test fun irregularListsOnlyTheTunedFrequency() {
+        val r = dev.lodestone.companion.data.Eibi.parse(
+            "kHz:75;Time(UTC):93;Days:59;ITU:49;Station:201;Lng:49;Target:62;Remarks:135;P:35;Start:60;Stop:60;\n" +
+                "9600;1000-1100;irr;G;Near;D;Eu;b;1;;\n" +
+                "15000;1000-1100;irr;G;Far;D;Eu;b;1;;\n")
+        val u = ui().copy(parsed = r)
+        rule.setContent { LodestoneTheme(false) { AppContent(AppUiState(radio = demoRadio(9600), eibi = u), Nav(Tab.More, Route.Eibi), {}, AppActions()) } }
+        assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("Near", substring = true)).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("Far", substring = true)).fetchSemanticsNodes().isEmpty())
+    }
+
+    // With a file on the phone the owner can still update, import and remove it.
+    @Test fun withAFileTheScreenOffersUpdateImportAndRemove() {
+        rule.setContent { LodestoneTheme(false) { AppContent(AppUiState(eibi = ui()), Nav(Tab.More, Route.Eibi), {}, AppActions()) } }
+        rule.onNodeWithTag("eibi-update").assertIsDisplayed()
+        rule.onNodeWithTag("eibi-import").assertIsDisplayed()
+        rule.onNodeWithTag("eibi-remove").assertIsDisplayed()
+    }
+
+    @Test fun aMessageIsShownWithAFileToo() {
+        val u = ui().copy(message = "2 listings downloaded.", error = false)
+        rule.setContent { LodestoneTheme(false) { AppContent(AppUiState(eibi = u), Nav(Tab.More, Route.Eibi), {}, AppActions()) } }
+        assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("2 listings downloaded.", substring = true)).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test fun aSeasonOverNoteIsShownWhenTheFileIsStale() {
+        val tick = java.time.LocalDateTime.parse("2026-06-01T10:30:00").toEpochSecond(java.time.ZoneOffset.UTC)
+        val u = ui(clockTick = tick).copy(seasonName = "Winter 2025/2026", seasonFile = "sked-B25.csv")
+        rule.setContent { LodestoneTheme(false) { AppContent(AppUiState(eibi = u), Nav(Tab.More, Route.Eibi), {}, AppActions()) } }
+        rule.onNodeWithTag("eibi-season-over").assertIsDisplayed()
     }
 }
