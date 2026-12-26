@@ -37,6 +37,8 @@ object Msg {
     const val HEARD = 0x52
     const val MSGS = 0x53
     const val MSG_SEND = 0x54
+    /** Stop sending one of our APRS messages (LINK-49): to and text, as [MSG_SEND]'s. */
+    const val MSG_STOP = 0x55
     const val MSG_DELETE = 0x59
     const val RAD950_CAL = 0x67
     const val LOG_READ = 0x40
@@ -269,7 +271,8 @@ data class RadioState(
 /** An APRS message as MSGS gives it (LINK-44). */
 data class AprsMessage(val inbound: Boolean, val state: MessageState, val tries: Int, val agoSeconds: Long, val peer: String, val text: String)
 
-enum class MessageState { Unread, Read, Pending, Acked, Retrying, Failed;
+/** The radio's own states (LINK-44), in its order: `Rejected` is APRS-34, `Cancelled` is a sender's Stop sending. */
+enum class MessageState { Unread, Read, Pending, Acked, Retrying, Failed, Rejected, Cancelled;
     companion object { fun of(i: Int) = entries.getOrElse(i) { Failed } }
 }
 
@@ -304,6 +307,9 @@ object Requests {
         if (renew) Writer().u8(mask).u8(0).u8(Msg.RENEW).toBytes() else Writer().u8(mask).toBytes()
     fun msgs(from: Int): ByteArray = Writer().u16(from).toBytes()
     fun msgSend(to: String, text: String): ByteArray = Writer().text(to).text(text).toBytes()
+
+    /** MSG_STOP: the station and the message to stop, as [msgSend]. */
+    fun msgStop(to: String, text: String): ByteArray = Writer().text(to).text(text).toBytes()
     fun msgDelete(inbound: Boolean, peer: String, text: String): ByteArray = Writer().u8(if (inbound) 1 else 0).text(peer).text(text).toBytes()
     /** TUNE: slot, op, argument. */
     fun tuneStep(slot: Int, steps: Int): ByteArray = Writer().u8(slot).u8(2).u8(steps).toBytes()

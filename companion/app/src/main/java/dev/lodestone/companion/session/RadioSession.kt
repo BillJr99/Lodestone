@@ -1251,6 +1251,19 @@ class RadioSession(
         } catch (e: CancellationException) { throw e } catch (e: Exception) { SendResult.Failed(describe(e)) }
     }
 
+    /**
+     * Stops the radio trying one of ours (LINK-49, APRS-13.1), as its own Stop sending does. Null when it was not
+     * being tried; a refusal leaves the radio's next report showing the truth.
+     */
+    suspend fun stopSending(to: String, text: String): String? = try {
+        val a = ask(Msg.MSG_STOP, Requests.msgStop(to.trim().uppercase(), text))
+        if (a.ok) null else a.reason()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        describe(e)
+    }
+
     suspend fun deleteMessage(m: AprsMessage) {
         try {
             ask(Msg.MSG_DELETE, Requests.msgDelete(m.inbound, m.peer, m.text)); refreshMessages()

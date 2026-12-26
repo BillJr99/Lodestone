@@ -67,6 +67,22 @@ class RadioSessionTest {
         assertEquals(3, s.messages.value.size)
     }
 
+    /** LINK-49: stopping one of ours mid send marks it cancelled; a message no longer being tried is not found. */
+    @Test fun stoppingASendCancelsItAndAnOlderOneIsNotFound() = runTest(UnconfinedTestDispatcher()) {
+        val radio = MockRadio()
+        val t = MockTransport(radio); val s = session(t); s.connect(dev)
+        s.sendMessage("w3abc-9", "hi")
+        val sent = s.messages.value.first { !it.inbound && it.text == "hi" }
+        assertEquals(MessageState.Pending, sent.state)
+
+        assertNull(s.stopSending("W3ABC-9", "hi"))
+        assertEquals(MessageState.Cancelled, radio.messages.first { it.text == "hi" }.state)
+        // Nothing to that station with that text is being tried now, so the radio answers Invalid.
+        assertNotNull(s.stopSending("W3ABC-9", "hi"))
+        // The stop named exactly what was queued, and asked for nothing else.
+        assertEquals(listOf("W3ABC-9" to "hi"), radio.sentMessages)
+    }
+
     @Test fun pinLockNeedsTheRightPin() = runTest(UnconfinedTestDispatcher()) {
         val t = MockTransport(MockRadio(pin = "1234")); val s = session(t)
         s.connect(dev)

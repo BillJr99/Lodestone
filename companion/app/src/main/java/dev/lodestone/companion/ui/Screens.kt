@@ -197,10 +197,11 @@ fun MessageRow(m: AprsMessage, a: AppActions) {
                 Text(m.text, style = MaterialTheme.typography.bodyLarge)
                 val state = when (m.state) {
                     MessageState.Pending -> "sending"; MessageState.Retrying -> "retrying (try ${m.tries})"; MessageState.Acked -> "delivered"
-                    MessageState.Failed -> "failed after ${m.tries} tries"; MessageState.Unread -> "new"; MessageState.Read -> "read"
+                    MessageState.Failed -> "failed after ${m.tries} tries"; MessageState.Rejected -> "refused by the station"
+                    MessageState.Cancelled -> "stopped, not sent"; MessageState.Unread -> "new"; MessageState.Read -> "read"
                 }
                 Text("${Format.ago(m.agoSeconds)}   $state", style = MaterialTheme.typography.bodySmall,
-                    color = if (m.state == MessageState.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    color = if (m.state == MessageState.Failed || m.state == MessageState.Rejected) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

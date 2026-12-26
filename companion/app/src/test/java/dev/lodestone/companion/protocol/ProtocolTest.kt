@@ -109,6 +109,9 @@ class ProtocolTest {
 
     @Test fun requestPayloads() {
         assertArrayEquals(byteArrayOf(3, 'a'.code.toByte(), 'b'.code.toByte(), 'c'.code.toByte(), 2, 'h'.code.toByte(), 'i'.code.toByte()), Requests.msgSend("abc", "hi"))
+        // LINK-49 stops one of ours with the same two fields as MSG_SEND.
+        assertArrayEquals(byteArrayOf(3, 'a'.code.toByte(), 'b'.code.toByte(), 'c'.code.toByte(), 2, 'h'.code.toByte(), 'i'.code.toByte()), Requests.msgStop("abc", "hi"))
+        assertEquals(0x55, Msg.MSG_STOP)
         assertArrayEquals(byteArrayOf(0, 0xC2.toByte(), 1, 0), Requests.baud(115_200).copyOf(4).also { assertEquals(0, it[3].toInt()) }.let { byteArrayOf(0, it[1], it[2], 0) })
         assertEquals(9 + 19, Requests.hello().size)
         assertEquals(20, Requests.speedUnlock(ByteArray(15)).size)
