@@ -389,8 +389,12 @@ pub struct Settings {
     /// record's end: an older record reads Auto.
     pub sstv_profile: u8,
     /// 0 8 3 2 (VOX-15.4, issue #642): Speaker mic gain 1-12, for a key-up through the speaker mic; 9 the default
-    /// (the old Mic gain + 1 at Mic gain's default 8). Its byte is last in the record: an older one loads 9.
+    /// (the old Mic gain + 1 at Mic gain's default 8).
     pub spk_gain: u8,
+    /// SND-15 (0 8 8 6 to 0 8 8 9), ported from Ferrite `41453360`: the BK4829's voice audio filters, each on
+    /// (stock's) or off. One byte at the very end of the record, after `spk_gain`, so an S6 record still reads its
+    /// own speaker gain: the settings are read in order and a byte put earlier would shift it.
+    pub audio_filters: ferrite_core::msg::AudioFilters,
 }
 
 /// 0 7 9's choices, seconds (0 never; MENU-28) and names. 30 s by default.
@@ -650,6 +654,7 @@ impl Settings {
         roles: false,
         sstv_profile: 0,
         spk_gain: ferrite_core::vox::SPK_DEFAULT,
+        audio_filters: ferrite_core::msg::AudioFilters::STOCK,
     };
 
     /// Values a stored or linked record may hold out of range, brought back in (load_settings, the link's

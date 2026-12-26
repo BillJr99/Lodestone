@@ -232,6 +232,7 @@ macro_rules! settings_fields {
             msg_vol, mcu_fixed, sq_chip_old, aprs_mute, dtmf_rx, aprs_share, spare_local, sat_min_el,
             decode_log, sq_soft, tracker, kiss_via, mic_v2, pocsag_fast, acars_freq_old, resume_tool,
             roles, favourites, theme_hue, sat_doppler, remote_keys, peak_hold, sstv_profile, spk_gain,
+            audio_filters,
         } }
     };
 }
@@ -282,6 +283,13 @@ const K_HF: u8 = 5;
 impl Leaf for HfMem {
     const CODE: u8 = K_HF << 5;
 }
+/// SND-15: the four voice filters as one record byte (`AudioFilters::bits`); a short or damaged record loads
+/// stock's, which is what an FM set-up writes today.
+const K_AUDIO: u8 = 7;
+impl Leaf for ferrite_core::msg::AudioFilters {
+    const CODE: u8 = K_AUDIO << 5 | 1;
+}
+
 const _: () = assert!(cfg!(target_endian = "little"));
 
 /// A type a table can hold, with its [`Field::code`] and element count.
@@ -375,6 +383,7 @@ unsafe fn table_save(base: *const u8, dflt: *const u8, t: &[Field], s: &mut dyn 
         unsafe {
             match f.code >> 5 {
                 K_HF => (&*base.add(off).cast::<HfMem>()).save(s),
+                K_AUDIO => s.put(&[(&*base.add(off).cast::<ferrite_core::msg::AudioFilters>()).bits()]),
                 K_POS => (&*base.add(off).cast::<crate::data::Pos>()).save(s),
                 K_XB => (&*base.add(off).cast::<XbCfg>()).save(s),
                 K_OPT16 => base.add(off).cast::<Option<u16>>().read().save(s),
@@ -410,6 +419,13 @@ unsafe fn table_load(base: *mut u8, dflt: *const u8, t: &[Field], r: &mut dyn So
         unsafe {
             match f.code >> 5 {
                 K_HF => (&mut *base.add(off).cast::<HfMem>()).load(r),
+                K_AUDIO => {
+                    let mut b = [0u8; 1];
+                    if r.take(&mut b) {
+                        *base.add(off).cast::<ferrite_core::msg::AudioFilters>() =
+                            ferrite_core::msg::AudioFilters::from_bits(b[0]);
+                    }
+                }
                 K_POS => (&mut *base.add(off).cast::<crate::data::Pos>()).load(r),
                 K_XB => (&mut *base.add(off).cast::<XbCfg>()).load(r),
                 K_OPT16 => {

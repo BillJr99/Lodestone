@@ -427,7 +427,9 @@ impl Radio {
         };
         self.tx.meter_gain = (mic, pre); // TX-12.5
         let freq = self.tx.cal.map_or(freq, |c| c.tx_word(freq)); // CAL-12: the factory crystal trim
-        radio_chip::TxSetup { freq, narrow, tone, tone_dev, mic, pre }
+<longcat_arg_value>        // SND-15.1: a voice key-up takes the transmit filters; a data burst keeps its own set-up.
+        let voice_off = if data { 0 } else { self.tx_af_off };
+        radio_chip::TxSetup { freq, narrow, tone, tone_dev, mic, pre, voice_off }
     }
 
     /// While keyed: the sequencer's own unkeys (timeout backstop, duty limit, battery under load).
