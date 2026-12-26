@@ -45,9 +45,6 @@ bench-core = ["ferrite-core/bench", "ferrite-app/bench", "ferrite-radio/bench", 
 # because the 0.9.12 repaint port (s5a) overflowed its FLASH region by 480 B and the profile's per-draw atomic
 # adds cost 1,368 B; the bring-up build keeps every bench command and drops only the profile.
 bench = ["bench-core", "ferrite-ui/prof"]
-# Extra bench-only reads (tx.rs warn-beep path): declared so the cfg is a real feature, not an
-# unexpected one that `cargo clippy -D warnings` rejects. Empty: it gates code, adds no dependency.
-bench-extra = []
 # The line commands (decision 347): bench builds only; a user build's Console uses the binary records.
 line-cmds = ["ferrite-app/line-cmds"]
 # The cable log (TERM-28): bench builds only (Alex, Nov 3, 2026); without it `bringup::line`/`linef` compile to

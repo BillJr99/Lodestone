@@ -95,12 +95,13 @@ impl Radio {
     /// carrier for about 0.2 s.
     async fn tx_warn(&mut self) {
         let Some(n) = self.tx.chip.filter(|&n| self.has(n)) else { return };
+        // Every term here is a bench-only read; there is no separate feature for one of them
+        // (ferrite-checks allows only a crate's own bench, tx-bench or bringup to turn bench on).
         #[cfg(feature = "bench")]
-        let testing = self.tx.test_playing || self.tx.bk.is_some() || self.tx.suite.is_some() || self.tx.test_extra.is_some();
+        let testing = self.tx.test_playing || self.tx.bk.is_some() || self.tx.suite.is_some()
+            || self.tx.test_extra.is_some() || self.fsk.is_some();
         #[cfg(not(feature = "bench"))]
         let testing = false;
-        #[cfg(feature = "bench-extra")]
-        let testing = testing || self.fsk.is_some();
         if self.tx.data.is_some() || self.tx.dial.is_some() || testing {
             return;
         }
