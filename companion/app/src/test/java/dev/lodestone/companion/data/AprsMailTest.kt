@@ -85,6 +85,8 @@ class AprsMailTest {
             return SendResult.Queued(goesNow = true)
         }
 
+        override val inbound: List<AprsMessage> get() = seen
+
         override fun queue(message: AprsMessage) { seen.add(0, message) }
 
         override fun unread(text: String) {
