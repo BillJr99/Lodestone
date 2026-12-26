@@ -133,10 +133,10 @@ class EibiReviewTest {
             "9600;1000-1100;Mo;G;Winter;D;Eu;b;4;;",
             "9610;1000-1100;Mo;G;Summer;D;Eu;b;5;;",
         ))
-        assertEquals(2, r.stations.size, "both listings parsed")
+        assertEquals(2, r.stations.size)
         val monday = at("2026-03-30T10:30:00")
-        assertEquals(1, Eibi.active(r, Khz.parse("9600")!!, monday).size, "exactly on the dial")
-        assertEquals(1, Eibi.active(r, Khz.parse("9610")!!, monday).size, "and on the other dial")
+        assertEquals(1, Eibi.active(r, Khz.parse("9600")!!, monday).size)
+        assertEquals(1, Eibi.active(r, Khz.parse("9610")!!, monday).size)
     }
 
     /** An HTTPS attempt that fails on the certificate, then a plain HTTP read. */
