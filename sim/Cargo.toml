@@ -34,7 +34,7 @@ bench = ["ferrite-core/bench", "ferrite-app/bench"]
 [dependencies]
 ferrite-core.workspace = true
 # sat-predict stays on here on purpose: the simulator and host tests exercise the pass-prediction code that the radio image leaves out.
-ferrite-app = { workspace = true, features = ["vt100", "line-cmds", "sat-predict"] }
+ferrite-app = { workspace = true, features = ["line-cmds", "sat-predict"] }
 ferrite-ui = { workspace = true, features = ["std"] }
 ferrite-store = { workspace = true, features = ["std"] }
 

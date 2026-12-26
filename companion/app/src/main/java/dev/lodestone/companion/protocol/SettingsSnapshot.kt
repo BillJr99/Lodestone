@@ -171,7 +171,9 @@ object SettingsRecords {
      * fits one `Msg.WRITE` frame (`LinkCodec.MAX_PAYLOAD`).
      */
     fun writePlan(total: Int, maxFrame: Int = LinkCodec.MAX_PAYLOAD): List<Pair<Int, Int>> {
-        require(total >= 0) { "write plan out of range" }
+        // a frame holds the 7-byte WRITE header: at or under it a part is empty or negative and the plan would
+        // never advance, so the plan is refused instead
+        require(total >= 0 && maxFrame > 7) { "write plan out of range" }
         val parts = ArrayList<Pair<Int, Int>>()
         var off = 0
         while (off < total) {

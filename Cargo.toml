@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/ferrite-core", "crates/ferrite-ui", "crates/ferrite-app", "crates/ferrite-store", "crates/ferrite-checks", "crates/ferrite-fuzzkit", "crates/ferrite-radio", "firmware", "reader", "restorer", "sim", "sim-web", "drivers/bus", "drivers/bk4829", "drivers/si4732", "drivers/st7789", "drivers/w25q", "drivers/keypad", "drivers/nmea", "digimodes/udsp", "digimodes/ufx25", "digimodes/uafsk", "digimodes/udsc", "digimodes/uaprs", "digimodes/usstv"]
+members = ["crates/ferrite-core", "crates/ferrite-ui", "crates/ferrite-app", "crates/ferrite-store", "crates/ferrite-checks", "crates/ferrite-fuzzkit", "crates/ferrite-radio", "firmware", "reader", "restorer", "sim", "sim-web", "drivers/bus", "drivers/bk4829", "drivers/si4732", "drivers/st7789", "drivers/w25q", "drivers/keypad", "drivers/nmea", "digimodes/udsp", "digimodes/ufx25", "digimodes/uafsk", "digimodes/udsc", "digimodes/uaprs", "digimodes/usstv", "digimodes/ussb"]
 # Plain `cargo test` / `cargo clippy` cover what runs on the PC; the firmware builds with `cargo fw` (radio only).
-default-members = ["crates/ferrite-core", "crates/ferrite-ui", "crates/ferrite-app", "crates/ferrite-store", "crates/ferrite-checks", "crates/ferrite-fuzzkit", "crates/ferrite-radio", "sim", "drivers/bus", "drivers/bk4829", "drivers/si4732", "drivers/st7789", "drivers/w25q", "drivers/keypad", "drivers/nmea", "digimodes/udsp", "digimodes/ufx25", "digimodes/uafsk", "digimodes/udsc", "digimodes/uaprs", "digimodes/usstv"]
+default-members = ["crates/ferrite-core", "crates/ferrite-ui", "crates/ferrite-app", "crates/ferrite-store", "crates/ferrite-checks", "crates/ferrite-fuzzkit", "crates/ferrite-radio", "sim", "drivers/bus", "drivers/bk4829", "drivers/si4732", "drivers/st7789", "drivers/w25q", "drivers/keypad", "drivers/nmea", "digimodes/udsp", "digimodes/ufx25", "digimodes/uafsk", "digimodes/udsc", "digimodes/uaprs", "digimodes/usstv", "digimodes/ussb"]
 
 [workspace.package]
 version = "0.9.8"
@@ -14,7 +14,7 @@ publish = false
 [workspace.dependencies]
 ferrite-core = { path = "crates/ferrite-core" }
 ferrite-ui = { path = "crates/ferrite-ui" }
-ferrite-app = { path = "crates/ferrite-app", default-features = false } # the vt100 pages: each user says
+ferrite-app = { path = "crates/ferrite-app", default-features = false }
 ferrite-store = { path = "crates/ferrite-store", default-features = false }
 ferrite-radio = { path = "crates/ferrite-radio" }
 ferrite-fuzzkit = { path = "crates/ferrite-fuzzkit" } # dev-dependency only: the deterministic fuzz tests
@@ -38,6 +38,7 @@ udsp = { path = "digimodes/udsp" }
 udsc = { path = "digimodes/udsc" }
 uaprs = { path = "digimodes/uaprs", default-features = false }
 usstv = { path = "digimodes/usstv" }
+ussb = { path = "digimodes/ussb" }
 
 [profile.release]
 opt-level = "z"

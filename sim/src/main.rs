@@ -21,9 +21,23 @@ mod shots_tracking;
 mod termport;
 mod window;
 
+use std::sync::Mutex;
+/// The name of the screen the simulator last drew, so each saved picture can record what it shows.
+static LAST_SCREEN: Mutex<String> = Mutex::new(String::new());
+pub(crate) fn note_screen(app: &App) {
+    *LAST_SCREEN.lock().unwrap() = app.screen().name().built_in().to_string();
+}
+pub(crate) fn last_screen() -> String {
+    LAST_SCREEN.lock().unwrap().clone()
+}
+
 fn save(fb: &FrameBuffer, name: &str, scale: u32) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/sim");
     save_fb(fb, &dir.join(format!("{name}.png")), scale);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("shots.tsv")) {
+        use std::io::Write;
+        let _ = writeln!(f, "{}\t{}", name, last_screen());
+    }
 }
 
 /// The frame buffer as a PNG, scaled up by a whole number.
@@ -140,7 +154,7 @@ fn main() {
         Check { label: "SI4732", value: "not tested", state: State::Off },
         Check { label: "Calibration", value: "", state: State::Pending },
     ];
-    let info = BootInfo { version: ferrite_core::LODESTONE_VERSION, callsign: Some(b"VA7FER"), line: Some(b"VA7FER"), owner: None, checks: &checks, note: None };
+    let info = BootInfo { version: ferrite_core::LODESTONE_VERSION, callsign: Some(b"N0CALL"), line: Some(b"N0CALL"), owner: None, checks: &checks, note: None };
     let mut fb = FrameBuffer::new();
     boot::draw(&mut fb, &info);
     save(&fb, "boot", scale);
@@ -179,6 +193,7 @@ fn main() {
             radio.step(*t as f32 / 1000.0, app.active());
             app.tick(*t, &radio.live, &store);
             app.render(fb, &radio.live, &dev, &store);
+            note_screen(app);
             *t += 20;
         }
         radio.live.slots[0].squelch_open
@@ -214,9 +229,9 @@ fn main() {
     press(&mut app, Key::Exit, 100, &mut t);
     press(&mut app, Key::Hash, 100, &mut t); // Help
     run(&mut app, &mut fb, t, &mut t);
-    save(&fb, "status", scale);
+    save(&fb, "help", scale);
     press(&mut app, Key::Exit, 100, &mut t);
-    app.notify_message(b"VE3KPW-9", b"On my way");
+    app.notify_message(b"N0CALL-11", b"On my way");
     run(&mut app, &mut fb, t + 100, &mut t);
     save(&fb, "toast", scale);
     run(&mut app, &mut fb, t + 3500, &mut t); // the toast times out
@@ -228,7 +243,7 @@ fn main() {
             *t += 150;
         }
     };
-    use Key::{Digit as D, Down, Exit, Menu, Right, Slot, Star, VfoMem};
+    use Key::{Digit as D, Down, Exit, Menu, Right, Slot, Star};
     press(&mut app, Exit, 800, &mut t);
     tap(&mut app, &mut t, &[D(1), D(4), D(6), D(9), D(4)]); // NAV-4: frequency entry
     run(&mut app, &mut fb, t, &mut t);
@@ -273,7 +288,8 @@ fn main() {
     run(&mut app, &mut fb, t, &mut t);
     save(&fb, "tones", scale);
     press(&mut app, Exit, 800, &mut t);
-    press(&mut app, VfoMem, 800, &mut t); // hold V/M: save as channel
+    press(&mut app, Menu, 100, &mut t); // quick settings
+    tap(&mut app, &mut t, &[D(8), Menu]); // Channel row, OK: save the VFO as a channel
     run(&mut app, &mut fb, t, &mut t);
     save(&fb, "save-channel", scale);
     tap(&mut app, &mut t, &[Down, Down, Menu, D(4), D(4)]); // its name: text entry, "H"
@@ -297,7 +313,7 @@ fn main() {
     save(&fb, "home-edit-ch", scale);
     tap(&mut app, &mut t, &[Exit, Slot, Slot]);
     press(&mut app, Menu, 800, &mut t); // MENU 0 9 7 2: reset asks first
-    tap(&mut app, &mut t, &[D(9), D(8), D(2)]);
+    tap(&mut app, &mut t, &[D(9), D(7), D(2)]);
     run(&mut app, &mut fb, t, &mut t);
     save(&fb, "confirm", scale);
     press(&mut app, Exit, 800, &mut t);
@@ -315,8 +331,8 @@ fn main() {
     app.key_down(Key::PTT, t, &store);
     shot!(2800, "transmit");
     app.key_up(Key::PTT, t, &store);
-    // Refused: 420.500 is outside 70 cm in Canada (the TxRefused mock-up).
-    app.set_vfo(0, 42_050_000);
+    // Refused: 410.000 is outside the US 70 cm band (the TxRefused mock-up).
+    app.set_vfo(0, 41_000_000);
     app.key_down(Key::PTT, t, &store);
     app.key_up(Key::PTT, t + 200, &store);
     shot!(300, "tx-refused");
@@ -367,14 +383,14 @@ fn main() {
     shot!(300, "tx-refused-relay");
     home(&mut app, &mut t);
     // Emergency: 406.025 (EPIRB) with Extend TX on; the first PTT only prompts.
-    app.set_region(Some(ferrite_core::txplan::Region::Canada), true);
+    app.set_region(Some(ferrite_core::txplan::Region::Us), true);
     app.set_vfo_cfg(0, ferrite_app::slot::DEFAULT_CFG); // simplex: the offset would move it off 406.025
     app.set_vfo(0, 40_602_500);
     app.key_down(Key::PTT, t, &store);
     app.key_up(Key::PTT, t + 200, &store);
     shot!(1500, "tx-emergency");
     home(&mut app, &mut t);
-    app.set_region(Some(ferrite_core::txplan::Region::Canada), false);
+    app.set_region(Some(ferrite_core::txplan::Region::Us), false);
     fake::sample_app(&mut app, &store);
     app.set_vfo(0, 14_652_000);
     run(&mut app, &mut fb, t, &mut t);
@@ -456,6 +472,7 @@ fn main() {
     press(&mut app, Key::Hash, 100, &mut t);
     shot!(14_000, "xb-ready");
     shot!(21_000, "xb-passing");
+    press(&mut app, Key::Exit, 800, &mut t); // stop the running repeater (XB-20.5)
     home(&mut app, &mut t);
     // Home's other layouts (MENU 0 7 2).
     app.set_layout(1);
@@ -477,7 +494,7 @@ fn main() {
     app.key_up(Key::Ptt(1), t, &store);
     home(&mut app, &mut t);
     let cfg = ferrite_app::slot::DEFAULT_CFG;
-    app.set_channel_rec(1, ferrite_app::chan::channel(140, 1, 14_694_000, "Mount Seymour RP", cfg));
+    app.set_channel_rec(1, ferrite_app::chan::channel(140, 1, 14_694_000, "North Hill Radio", cfg));
     shot!(300, "home-ch-long");
     app.set_channel_rec(1, ferrite_app::chan::channel(141, 1, 14_652_000, "", cfg));
     shot!(300, "home-ch-noname");
@@ -617,6 +634,7 @@ fn lodestone_m1b(scale: u32) {
                 rx.carrier = true;
                 app.tick(*now, &radio.live, &store);
                 app.render(fb, &radio.live, &dev, &store);
+                note_screen(app);
                 *now += 20;
             }
         };
@@ -665,6 +683,7 @@ fn lodestone_modulation(scale: u32) {
             radio.step(*t as f32 / 1000.0, app.active());
             app.tick(*t, &radio.live, &store);
             app.render(fb, &radio.live, dev, &store);
+            note_screen(app);
             *t += 20;
         }
     };
@@ -747,6 +766,7 @@ fn lodestone_m1(scale: u32) {
             radio.step(*t as f32 / 1000.0, app.active());
             app.tick(*t, &radio.live, &store);
             app.render(fb, &radio.live, &dev, &store);
+            note_screen(app);
             *t += 20;
         }
     };
@@ -791,7 +811,7 @@ fn themed(scale: u32) {
         let name = |n: &str| format!("{n}-{suffix}");
         let mut fb = FrameBuffer::new();
         ferrite_ui::theme::set(theme);
-        boot::draw(&mut fb, &BootInfo { version: ferrite_core::LODESTONE_VERSION, callsign: Some(b"VA7FER"), line: Some(b"VA7FER"), owner: None, checks: &checks, note: None });
+        boot::draw(&mut fb, &BootInfo { version: ferrite_core::LODESTONE_VERSION, callsign: Some(b"N0CALL"), line: Some(b"N0CALL"), owner: None, checks: &checks, note: None });
         save(&fb, &name("boot"), scale);
         let store = fake::store();
         let mut radio = fake::FakeRadio::new();
@@ -814,6 +834,7 @@ fn themed(scale: u32) {
                 radio.step(*t as f32 / 1000.0, app.active());
                 app.tick(*t, &radio.live, &store);
                 app.render(fb, &radio.live, &dev, &store);
+                note_screen(app);
                 *t += 20;
             }
         };
@@ -881,6 +902,7 @@ fn lodestone_theme_extras(scale: u32) {
             radio.step(*t as f32 / 1000.0, app.active());
             app.tick(*t, &radio.live, &store);
             app.render(fb, &radio.live, &dev, &store);
+            note_screen(app);
             *t += 20;
         }
     };

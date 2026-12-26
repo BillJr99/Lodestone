@@ -278,7 +278,7 @@ Verifies `lode-ferrite-0916-s2` (Ferrite's APRS fix `3a4a74b3`). ADC1's control 
 
 Receive:
 
-1. Set the MCU clock to Dynamic (MENU 0 9 8 4); on Fixed the run hardly tests this change. Set slot C to 144.390 with APRS decoding on, GPS on and set to switch off around received signals, key beeps on and VOX off. Leave it on a busy channel, or a signal generator sending a packet every 30 seconds, for at least 8 hours. Press keys now and then so beeps fall near packets.
+1. Set the MCU clock to Dynamic (MENU 0 9 8 3); on Fixed the run hardly tests this change. Set slot C to 144.390 with APRS decoding on, GPS on and set to switch off around received signals, key beeps on and VOX off. Leave it on a busy channel, or a signal generator sending a packet every 30 seconds, for at least 8 hours. Press keys now and then so beeps fall near packets.
 2. Read `ui radio` at the start, every hour and at the end. On the `decode` line, `frames` keeps rising as packets come in; on a bench build `captures` rises each time the squelch opens. Packets are still decoded in the last hour, with no restart.
 3. In the same run the battery level and the MCU temperature in the `ui radio` readback stay believable (no drop to 0), and the GPS gets its fix back after each time it was switched off.
 
@@ -318,7 +318,7 @@ Pass: every step as written. The simulator cannot check any of this, because the
 
 ## DAC control changes hold interrupts off
 
-Verifies `lode-dac-ctrl-shared`. The DAC's control register holds the PA drive (channel 2) and the transmit audio and beeps (channel 1). Each change to it is now made with interrupts off for one read and one write. Nothing should look, sound or transmit differently. Steps 1 and 2 do not key the transmitter. Steps 3 to 8 do: a person keys by hand, into a 50 ohm dummy load, at Low power unless a step says otherwise. Set the MCU clock to Dynamic (MENU 0 9 8 4) for all steps.
+Verifies `lode-dac-ctrl-shared`. The DAC's control register holds the PA drive (channel 2) and the transmit audio and beeps (channel 1). Each change to it is now made with interrupts off for one read and one write. Nothing should look, sound or transmit differently. Steps 1 and 2 do not key the transmitter. Steps 3 to 8 do: a person keys by hand, into a 50 ohm dummy load, at Low power unless a step says otherwise. Set the MCU clock to Dynamic (MENU 0 9 8 3) for all steps.
 
 Beeps:
 

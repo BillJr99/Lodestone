@@ -8,11 +8,7 @@ publish.workspace = true
 description = "Ferrite's UI state machine: keys and the radio's snapshot in, radio commands and screen redraws out; shared by the firmware's UI task and the simulator"
 
 [features]
-default = ["vt100", "line-cmds"]
-# The terminal's full-screen VT100 pages (decision 342): templates in a pack (`src/term/pages.vt`, compiled by
-# build.rs) and their interpreter. Without it the cable terminal is a plain command line; the line commands
-# (TERM-12), dump and load stay either way (Console and the tools use them).
-vt100 = []
+default = ["line-cmds"]
 # The terminal's bench commands (decision 151): `txtest`, `bk`, `si`, `mem`, `gpio`, `rx`, `mic` and `bt`. Without it they are known by name only and refused ("not in this build").
 bench = ["ferrite-core/bench", "line-cmds", "dev-cmds"]
 # The terminal's debug commands (TERM-21 to TERM-24, TERM-27, TERM-29, TERM-31 to TERM-33): the same set as
@@ -20,11 +16,8 @@ bench = ["ferrite-core/bench", "line-cmds", "dev-cmds"]
 dev-cmds = ["ferrite-core/bench"]
 # The line commands (TERM-12; decision 347): the terminal's command line, `CMD` over the link (LINK-34), dump and
 # load. On by default (Console's scratch radio and the simulator use them) and in bench builds; a user build leaves
-# them out: `CMD` and the command line answer "not in this build", Console uses the records (caps2 RADIO).
+# them out: `CMD` and the command line are unavailable. Companion uses Link records.
 line-cmds = []
-# The tx-bench image's slimming: no full-screen pages (the `vt100` feature is ignored) so the image fits its fast flash.
-# The line commands, dump and load stay, so every command a bench step types (docs/lodestone/*BENCH*.md) still answers.
-slim-image = []
 # Omit the shared native Link compression block in the compact TX evaluation image.
 compact-link = []
 # The first-install image leaves out the SSTV capture profile and its watch-pause label.

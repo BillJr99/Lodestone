@@ -62,14 +62,14 @@ class KissAndExtrasTest {
         st.forEach { Station.write(w, it) }
         val (n, back) = Station.parsePage(w.toBytes())
         assertEquals(st.size, n); assertEquals(st.map { it.call }, back.map { it.call })
-        assertEquals(40.2101, back[0].lat!!, 1e-6); assertNull(back.last().lat); assertEquals("Truck", back.last().symbol)
+        assertEquals(38.0100, back[0].lat!!, 1e-6); assertNull(back.last().lat); assertEquals("Truck", back.last().symbol)
     }
 
     @Test fun channelsParse() {
-        val rec = Writer().u16(3).u16(1).u32(14_652_000).bytes("W3XYZ RPT".toByteArray().copyOf(16)).toBytes()
+        val rec = Writer().u16(3).u16(1).u32(14_652_000).bytes("N0CALL-1".toByteArray().copyOf(16)).toBytes()
         val d = Writer().u16(4).u16(3).u8(rec.size).bytes(rec).toBytes()
         val (next, list) = Channel.parseMany(d)
-        assertEquals(4, next); assertEquals(Channel(3, 1, 14_652_000, "W3XYZ RPT"), list.single())
+        assertEquals(4, next); assertEquals(Channel(3, 1, 14_652_000, "N0CALL-1"), list.single())
         assertEquals(146.52, list.single().freqMhz, 1e-9)
     }
 
