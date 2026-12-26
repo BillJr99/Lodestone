@@ -546,7 +546,6 @@ pub struct App {
     pub(crate) packet: Option<&'static mut packet::Engine>,
     #[cfg(not(target_os = "none"))]
     pub(crate) packet: Option<alloc::boxed::Box<packet::Engine>>,
-    /// The length of the frame [`App::packet_outbound`] last handed the APRS task.
     /// Where BACK returns from screens opened with [`App::open`], newest last (MENU-24).
     back: [Option<Screen>; BACK_DEPTH],
     /// APRS-3.1: per-entry callsign saved alongside `back` so nested APRS screens keep their own selection

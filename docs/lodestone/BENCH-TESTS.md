@@ -168,7 +168,7 @@ Pass: every step as written. A peer that never answers and leaves the radio stuc
 not sent, a transcript that will not scroll, a line 0 that is not kept, or BACK that does not release is a fail;
 note the step and save the transcript.
 
-
+## Transmit timeout at 300 s
 
 Verifies B32. It keys the transmitter: use a dummy load, never an antenna, and watch the heat throughout.
 

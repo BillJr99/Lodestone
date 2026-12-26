@@ -264,7 +264,8 @@ pub struct Fix {
 
 crate::screens::shared::mix_fields!(Fix { pos, three_d, alt_m, speed_kmh, heading, hdop_x10, used, age_s, utc_s, phone });
 
-/// task fills it as the session moves; the App only writes commands for it.
+/// The packet terminal's session (M5 slice 3): the engine fills it as the session moves, the screen and
+/// the radio's APRS task read it, and the App writes the commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PacketState {
     /// The session's link state, as the engine reports it.

@@ -102,8 +102,8 @@ pub(crate) fn shortcut<'a>(out: &'a mut [u8; SHORTCUT_MAX], store: &impl Channel
 
 /// The APRS list's Packet row, C3f (PLAN 2.1): a connected-mode terminal over slot C.
 impl View for Packet {
-    fn name(self) -> &'static str {
-        "Packet terminal"
+    fn name(self) -> crate::text::Txt {
+        txt!("Packet terminal")
     }
 
     fn title(self, _: &App, b: &mut Buf<10>) {
@@ -269,6 +269,9 @@ pub(crate) fn keep_line(app: &mut App, store: &impl ChannelStore, d: u8, t: &[u8
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chan::{channel, Table};
+    use crate::slot::DEFAULT_CFG;
+    use crate::data::Data;
     use crate::keys::{KeyEvent, Press};
     use crate::tests::{alert, set};
 
@@ -360,7 +363,7 @@ mod tests {
         assert!(app.screen_packet(), "an open session owns C");
         assert_eq!(app.aprs_holder(), Some(crate::aprs::Holder::Packet));
         // BACK releases and goes back to the previous screen.
-        let st = store();
+        let st = rec();
         Packet::default().key(&mut app, KeyEvent { key: Key::Exit, press: Press::Short }, &st);
         assert!(app.packet.is_none(), "BACK closes the session");
         assert!(!matches!(app.screen, Screen::Packet(_)), "BACK leaves the terminal");

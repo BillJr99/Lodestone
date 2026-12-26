@@ -10,12 +10,12 @@ use crate::packet::WIRE_MAX;
 
 impl App {
     /// OK on the terminal: connect to the target the screen holds (PLAN 2.1.2).
-    pub(crate) fn packet_connect(&mut self, _store: &impl ChannelStore) {
+    pub(crate) fn packet_connect(&mut self, store: &impl ChannelStore) {
         if let Some(why) = super::screens::packet::refusal(self) {
             return self.show_toast(b"Packet", why, false);
         }
         let Some(engine) = self.packet.as_mut() else {
-            return self.show_toast(b"Packet", b"No target", false);
+            return super::screens::packet::edit_target(self, store);
         };
         engine.connect(self.now);
     }
@@ -60,7 +60,6 @@ impl App {
     pub fn packet_open(&self) -> bool {
         self.packet.is_some()
     }
-
 
 
     /// The session's state, for the store the screen and the APRS task read.
