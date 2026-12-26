@@ -449,4 +449,66 @@ class AprsMailTest {
         assertFalse(m.failure!!.contains(resp.second))
         assertFalse(m.received().any { it.text.contains(resp.second) })
     }
+
+    @Test
+    fun aBodyStartingWithADigitIsNeverAListEntry() = runTest {
+        val g = FakeGateway(testScheduler)
+        val m = mail(g)
+        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "2 parcels arrived"))
+        assertTrue(m.list().isEmpty())
+    }
+
+    @Test
+    fun aChallengeHasOneDeadlineAfterThePromptAck() = runTest {
+        val g = FakeGateway(testScheduler)
+        val m = mail(g, password = "AbC123")
+        assertFalse(m.login())
+        assertEquals(AprsMail.ACK_TIMEOUT_MS, testScheduler.currentTime)
+        assertTrue(m.failure!!.contains("challenge"))
+    }
+
+    @Test
+    fun aLateAckDoesNotAcceptTheNextLine() = runTest {
+        val g = FakeGateway(testScheduler)
+        val m = mail(g)
+        assertTrue(m.begin("sam@example.test", "Hi"))
+        g.ackOnTry = null
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "ack1"))
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "rej2"))
+        assertFalse(m.sendLine("first"))
+        assertEquals(listOf("WLNK-1" to "first"), g.stopped)
+    }
+
+    @Test
+    fun retryCountBoundsTheWait() = runTest {
+        for (retries in 0..2) {
+            val g = FakeGateway(testScheduler, ackOnTry = null)
+            val m = mail(g, retries = retries)
+            val start = testScheduler.currentTime
+            assertFalse(m.begin("sam@example.test", "Hi"))
+            assertEquals(listOf(30_000L, 60_000L, 120_000L)[retries], testScheduler.currentTime - start)
+            assertEquals(retries + 1, g.onAir.size)
+        }
+    }
+
+    @Test
+    fun cancelledLoginCannotRestartItself() = runTest {
+        val g = FakeGateway(testScheduler)
+        val m = mail(g, password = "AbC123")
+        m.cancel()
+        assertFalse(m.login())
+        assertTrue(g.sent.isEmpty())
+        assertEquals("cancelled", m.failure)
+    }
+
+    @Test
+    fun wrappingKeepsEveryCharacterOfACommandLikeSuffix() = runTest {
+        val g = FakeGateway(testScheduler)
+        val m = mail(g)
+        val body = "x".repeat(67) + "R2"
+        assertTrue(m.sendLine(body))
+        assertEquals(body, g.sent.joinToString("") { it.second })
+        assertTrue(g.sent.none { AprsMail.isCommand(it.second) })
+        assertEquals(listOf("x".repeat(67), "x"), AprsMail.wrap("x".repeat(68)))
+    }
 }

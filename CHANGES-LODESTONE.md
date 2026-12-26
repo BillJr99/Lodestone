@@ -1,5 +1,7 @@
 # Lodestone downstream changes
 
+- Added regression tests for APRSLink list entries, acknowledgement numbers, time limits, cancellation and line wrapping.
+
 - The APRSLink composer recognizes numbered commands such as `R2` and `K1` and keeps them out of the email body.
 
 - The Companion APRSLink tests use the coroutine test clock to model retries. Each command check starts a fresh message so an earlier refusal cannot hide a later failure.
