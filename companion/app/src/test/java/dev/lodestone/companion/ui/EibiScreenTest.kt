@@ -174,4 +174,20 @@ class EibiScreenTest {
         rule.setContent { LodestoneTheme(false) { AppContent(AppUiState(eibi = u), Nav(Tab.More, Route.Eibi), {}, AppActions()) } }
         rule.onNodeWithTag("eibi-season-over").assertIsDisplayed()
     }
+
+    // The screenshot data (ScreenshotTest): the demo radio at 9600 kHz and the fixed clock must show
+    // On the frequency, Next and Irregular, so the pictures do not depend on the wall clock.
+    @Test fun theScreenshotDataShowsEveryRow() {
+        val csv = "kHz:75;Time(UTC):93;Days:59;ITU:49;Station:201;Lng:49;Target:62;Remarks:135;P:35;Start:60;Stop:60;\n" +
+            "9600;1000-1100;Mo,We;G;Test Berlin;D;Eu;b;1;;\n" +
+            "9602;1100-1200;Mo;G;Next soon;D;Eu;b;1;;\n" +
+            "9601;1000-1100;irr;G;Irregular;D;Eu;b;1;;\n"
+        val tick = java.time.LocalDateTime.parse("2026-06-01T10:30:00").toEpochSecond(java.time.ZoneOffset.UTC)
+        val u = ui(clockTick = tick).copy(parsed = dev.lodestone.companion.data.Eibi.parse(csv))
+        rule.setContent { LodestoneTheme(false) { AppContent(AppUiState(radio = demoRadio(9600), eibi = u), Nav(Tab.More, Route.Eibi), {}, AppActions()) } }
+        assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("On the frequency", substring = true)).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("Next, within", substring = true)).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("Irregular (1)", substring = true)).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("Next soon", substring = true)).fetchSemanticsNodes().isNotEmpty())
+    }
 }

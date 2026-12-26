@@ -144,12 +144,21 @@ class ScreenshotTest {
         add("import-3-no-positions", connected.copy(repeaters = repeaters(ImportStatus.Parsed("chirp-export.csv", 8, 0, 2, 6, listOf("Line 4: no usable frequency (\"abc\")."))).copy()), Nav(Tab.More, Route.Import))
         add("import-4-error", connected.copy(repeaters = repeaters(ImportStatus.Error("No Frequency column: this is not a CHIRP CSV."))), Nav(Tab.More, Route.Import))
 
-        val eibiFile = dev.lodestone.companion.data.Eibi.parse(dev.lodestone.companion.data.sampleEibiCsv())
-        val eibiRadio = radio.copy(activeSlot = 2, slots = radio.slots.mapIndexed { i, s -> if (i == 2) s.copy(freq10Hz = 96_000_000, mode = 2, name = "40M BC") else s })
+        // The EiBi shots use the demo radio tuned to 9600 kHz and a fixed UTC clock (Monday 1 June 2026,
+        // 10:30, as EibiScreenTest), so the picture shows the same On the frequency, Next and Irregular rows
+        // on every run instead of whatever the wall clock and the demo VFO happen to be.
+        val eibiCsv = "kHz:75;Time(UTC):93;Days:59;ITU:49;Station:201;Lng:49;Target:62;Remarks:135;P:35;Start:60;Stop:60;\n" +
+            "9600;1000-1100;Mo,We;G;Test Berlin;D;Eu;b;1;;\n" +
+            "9602;1100-1200;Mo;G;Next soon;D;Eu;b;1;;\n" +
+            "9601;1000-1100;irr;G;Irregular;D;Eu;b;1;;\n"
+        val eibiFile = dev.lodestone.companion.data.Eibi.parse(eibiCsv)
+        val eibiClock = java.time.LocalDateTime.parse("2026-06-01T10:30:00").toEpochSecond(java.time.ZoneOffset.UTC)
+        val eibiRadio = radio.copy(activeSlot = 2, slots = radio.slots.mapIndexed { i, s -> if (i == 2) s.copy(freq10Hz = 960_000, mode = 2, name = "40M BC") else s })
+        val eibiConnected = connected.copy(radio = eibiRadio)
         add("eibi-1-empty", connected, Nav(Tab.More, Route.Eibi))
-        add("eibi-2-list", connected.copy(eibi = EibiUi(parsed = eibiFile, radio = eibiRadio, overHttp = true)), Nav(Tab.More, Route.Eibi))
-        add("eibi-3-search", connected.copy(eibi = EibiUi(parsed = eibiFile, radio = eibiRadio, query = "Night owl")), Nav(Tab.More, Route.Eibi))
-        add("eibi-4-manual", connected.copy(eibi = EibiUi(parsed = eibiFile, radio = eibiRadio, manualKhz = dev.lodestone.companion.data.Khz.parse("9600"), manualText = "9600")), Nav(Tab.More, Route.Eibi))
+        add("eibi-2-list", eibiConnected.copy(eibi = EibiUi(parsed = eibiFile, overHttp = true, clockTick = eibiClock)), Nav(Tab.More, Route.Eibi))
+        add("eibi-3-search", eibiConnected.copy(eibi = EibiUi(parsed = eibiFile, query = "Test", clockTick = eibiClock)), Nav(Tab.More, Route.Eibi))
+        add("eibi-4-manual", eibiConnected.copy(eibi = EibiUi(parsed = eibiFile, manualKhz = dev.lodestone.companion.data.Khz.parse("9600"), manualText = "9600", clockTick = eibiClock)), Nav(Tab.More, Route.Eibi))
 
         add("home-status-1", connected, Nav(Tab.More, Route.HomeStatus))
         add("radio-settings-1", connected, Nav(Tab.More, Route.RadioSettings))
