@@ -1543,7 +1543,7 @@ fn snd15_live_switch_touches_only_the_voice_bits() {
     use ferrite_core::msg::AudioFilters;
     let off = chip::rx_voice_off(&AudioFilters { deemph: false, ..AudioFilters::STOCK });
     // Nothing changed: no write at all.
-<longcat_arg_value>    let mut b = bk();
+    let mut b = bk();
     let was = snd15();
     // Nothing changes (`voice_off` already 0): no write at all, even with an unrelated bit in the register.
     b.write(reg::AF_FILTERS, 0x0005);
@@ -1587,7 +1587,6 @@ fn snd15_live_switch_touches_only_the_voice_bits() {
 #[cfg(all(feature = "bench", feature = "tx"))]
 #[test]
 fn snd15_tx_filters_at_key_up_and_the_subtone_guard() {
-    use ferrite_core::msg::AudioFilters;
     let mut b = bk();
     let s = chip::TxSetup { freq: VHF, narrow: false, tone: 0, tone_dev: 4, mic: 8, pre: 34, voice_off: chip::TX_HPF_OFF };
     chip::tx_setup(&mut b, &s);
