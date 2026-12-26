@@ -29,6 +29,8 @@ class MockRadio(
 
     /** The channels the mock holds now, as `READ_MANY` lists them. */
     val channels: List<Channel> get() = channelStore.values.toList()
+    /** Every `MSG_SEND` of ours the app made, in order: the station and the text it asked to send. */
+    val sentMessages = ArrayList<Pair<String, String>>()
     /** Every `WRITE_MANY` of `what::CHANNEL` the app sent, in order: (index, length, the record). */
     val channelWrites = ArrayList<Triple<Int, Int, ByteArray>>()
     /** Settings records the mock holds by `what` (1 SETTINGS, 5 APRS, 14 RADIO), served on READ/WRITE, as long as the
@@ -319,9 +321,26 @@ class MockRadio(
                 val r = Reader(p); val to = r.text(); val text = r.text()
                 if (to.isBlank() || text.isBlank()) listOf(answer(f, Status.BadArg))
                 else {
+                    sentMessages += to to text
                     val m = AprsMessage(false, MessageState.Pending, 1, 0, to, text)
                     messages.add(0, m)
                     listOf(answer(f, Status.Ok, byteArrayOf(1)))
+                }
+            }
+            Msg.MSG_STOP -> {
+                // LINK-49, APRS-13.1: the newest of ours to that station with that text still being tried stops,
+                // kept as cancelled, exactly as the firmware's Stop sending does.
+                val r = Reader(p); val to = r.text(); val text = r.text()
+                val i = messages.indexOfFirst {
+                    !it.inbound && (it.state == MessageState.Pending || it.state == MessageState.Retrying) &&
+                        it.peer.equals(to, ignoreCase = true) && it.text == text
+                }
+                when {
+                    i < 0 -> listOf(answer(f, Status.Invalid, "not being sent".toByteArray(Charsets.US_ASCII)))
+                    else -> {
+                        messages[i] = messages[i].copy(state = MessageState.Cancelled)
+                        listOf(answer(f, Status.Ok))
+                    }
                 }
             }
             Msg.MSG_DELETE -> {
