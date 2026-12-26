@@ -72,11 +72,13 @@ impl Radio {
         self.chips & 1 << n != 0
     }
 
-    /// SND-15.3: the receive voice filters turned off (REG_2B bits) for a chip tuned to `s`: a home slot's own
-    /// receive only, never the crossband repeater's (it passes the received audio on), nor the scope's,
-    /// satellite's, ACARS's or HF mode's.
+<longcat_arg_value><longcat_arg_value>    /// SND-15.3: the receive voice filters turned off (REG_2B bits) for a chip tuned to `s`. Only an ordinary slot
+    /// listen takes them (`ModeLive::Off`, which is what listening to a slot leaves): the band scope, tone search,
+    /// FM broadcast, HF, the crossband repeater and the satellite all have their own REG_2B or pass received audio
+    /// on, so none of them takes a voice filter. That is what keeps the crossband's source chip from getting the
+    /// filters it must not have.
     pub(super) fn voice_rx_off(&self, s: u8) -> u16 {
-        if (s as usize) < SLOTS && !matches!(self.live.mode, ModeLive::Xb(_)) { self.rx_af_off } else { 0 }
+        if matches!(self.live.mode, ModeLive::Off) && (s as usize) < SLOTS { self.rx_af_off } else { 0 }
     }
 
     /// Carry out a path plan, waits included, before anything else reaches the pins (`ferrite_radio::run`,

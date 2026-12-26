@@ -389,8 +389,8 @@ unsafe fn table_save(base: *const u8, dflt: *const u8, t: &[Field], s: &mut dyn 
                 // SND-15: the four menu bools are the truth (each its own field in the table, at its offset); the
                 // byte is folded from them, so a save cannot write one the screen's rows disagree with.
                 K_AUDIO => {
-                    let bit = |o: u16| unsafe { *(base.add(o as usize)) };
-                    let bits = bit(t[i + 1]) & 1 | (bit(t[i + 2]) & 1) << 1 | (bit(t[i + 3]) & 1) << 2 | (bit(t[i + 4]) & 1) << 3;
+                    let bit = |e: &Field| unsafe { *(base.add(e.off as usize)) };
+                    let bits = (bit(&t[i + 1]) & 1) | (bit(&t[i + 2]) & 1) << 1 | (bit(&t[i + 3]) & 1) << 2 | (bit(&t[i + 4]) & 1) << 3;
                     s.put(&[bits]);
                 }
                 K_POS => (&*base.add(off).cast::<crate::data::Pos>()).save(s),

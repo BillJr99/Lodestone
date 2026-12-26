@@ -39,14 +39,16 @@ pub fn rx_af(s: &RxSetup) -> Option<u16> {
     if s.data {
         return Some(DATA_RX_AF);
     }
-    let mut off = s.voice_off & RX_VOICE_BITS;
+    // M3: `rx_voice_off` already keeps only the two voice bits, so this is where the mask belongs.
+    let mut off = s.voice_off;
     if s.rx_tone != 0 || s.rx_tail {
         off &= !RX_HPF_OFF;
     }
     (off != 0).then_some(off)
 }
 
-/// SND-15: 0 8 8 8 and 0 8 8 9 as REG_2B's receive bits to turn off on voice ([`RxSetup::voice_off`]).
+/// SND-15: 0 8 8 8 and 0 8 8 9 as REG_2B's receive bits to turn off on voice ([`RxSetup::voice_off`]): this owns
+/// [`RX_VOICE_BITS`], so a caller's value is masked once here.
 pub fn rx_voice_off(f: &ferrite_core::msg::AudioFilters) -> u16 {
     ((!f.rx_hpf as u16) * RX_HPF_OFF) | ((!f.deemph as u16) * RX_DEEMPH_OFF)
 }
