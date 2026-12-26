@@ -393,7 +393,7 @@ fn nam_is_am_through_the_narrow_filter() {
 fn tune_writes_stocks_receive_level() {
     for (narrow, am, filter) in [(false, false, 0x3028), (true, false, 0x4008), (false, true, 0x3028)] {
         let mut b = bk();
-        chip::tune(&mut b, &RxSetup { freq: if am { mhz(118) + 95_000, voice_off: 0 } else { VHF }, narrow, am, rx_tone: 0, rx_tail: false, data: false });
+        chip::tune(&mut b, &RxSetup { freq: if am { mhz(118) + 95_000 } else { VHF }, narrow, am, rx_tone: 0, rx_tail: false, data: false, voice_off: 0 });
         let bus = b.release();
         assert_eq!(bus.last(reg::AF_GAIN), Some(bk4829::AF_GAIN_RX), "REG_48 (narrow {narrow}, am {am})");
         assert_eq!(bk4829::AF_GAIN_RX, 0xB2BF);
