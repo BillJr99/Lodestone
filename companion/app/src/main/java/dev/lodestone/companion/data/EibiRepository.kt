@@ -19,19 +19,22 @@ interface EibiHttp {
  * the handshake fails against `www.eibispace.de` and the same address is fetched over plain HTTP. Nothing is
  * sent but the request itself, and the file is kept on the phone only.
  */
-class SeasonHttp : EibiHttp {
+class SeasonHttp(
+    private val opener: ((String, String, Long) -> String)? = null,
+) : EibiHttp {
     override fun getText(url: String, userAgent: String, maxBytes: Long): Pair<String, Boolean> {
+        val openWith = opener ?: this::open
         val https = url.startsWith("https://")
         if (https) {
             try {
-                return open(url, userAgent, maxBytes) to false
+                return openWith(url, userAgent, maxBytes) to false
             } catch (e: javax.net.ssl.SSLException) {
                 // Only the certificate failure is the reason to drop to plain HTTP (M2): a
                 // timeout, no network or a 404 is reported as the failure it is.
             }
         }
         val plain = if (https) "http://" + url.removePrefix("https://") else url
-        return open(plain, userAgent, maxBytes) to true
+        return openWith(plain, userAgent, maxBytes) to true
     }
 
     private fun open(url: String, userAgent: String, maxBytes: Long): String {

@@ -86,22 +86,19 @@ class EibiReviewTest {
 
     // M2: the HTTP fallback is only for an SSL failure, not for every IOException.
     @Test fun theFallbackIsOnlyForAnSslFailure() {
-        val ssl = SslHttp()
-        val cache = MemoryEibiCache()
-        val repo = EibiRepository(ssl, cache)
-        assertEquals(true, repo.download().startsWith("2 listings downloaded."))
-        assertEquals(true, repo.state.overHttp)
+        // An SSL failure on https drops to plain HTTP.
+        val ssl = SeasonHttp(opener = { url, _, _ ->
+            if (url.startsWith("https://")) throw javax.net.ssl.SSLException("certificate for another host")
+            "body"
+        })
+        assertEquals("body" to true, ssl.getText("https://www.eibispace.de/dx/sked-B26.csv", "ua", 1000))
 
-        val plain = object : EibiHttp {
-            var calls = 0
-            override fun getText(url: String, userAgent: String, maxBytes: Long): Pair<String, Boolean> {
-                calls++
-                throw java.io.IOException("timeout")
-            }
+        // Any other IOException surfaces; it is not a reason to retry without encryption.
+        val timeout = SeasonHttp(opener = { _, _, _ -> throw java.io.IOException("timeout") })
+        val e = assertFailsWith<java.io.IOException> {
+            timeout.getText("https://www.eibispace.de/dx/sked-B26.csv", "ua", 1000)
         }
-        val repo2 = EibiRepository(plain, MemoryEibiCache())
-        assertTrue(repo2.download().startsWith("Download failed:"))
-        assertEquals(1, plain.calls)
+        assertEquals("timeout", e.message)
     }
 
     // M3: commas split first, then a hyphen is a range inside one part.
@@ -137,15 +134,5 @@ class EibiReviewTest {
         val monday = at("2026-03-30T10:30:00")
         assertEquals(1, Eibi.active(r, Khz.parse("9600")!!, monday).size)
         assertEquals(1, Eibi.active(r, Khz.parse("9610")!!, monday).size)
-    }
-
-    /** An HTTPS attempt that fails on the certificate, then a plain HTTP read. */
-    private class SslHttp : EibiHttp {
-        override fun getText(url: String, userAgent: String, maxBytes: Long): Pair<String, Boolean> {
-            if (url.startsWith("https://")) throw javax.net.ssl.SSLException("certificate for another host")
-            return ("kHz:75;Time(UTC):93;Days:59;ITU:49;Station:201;Lng:49;Target:62;Remarks:135;P:35;Start:60;Stop:60;\n" +
-                "9600;1000-1100;Mo;G;Test Berlin;D;Eu;b;1;;\n" +
-                "9610;1000-1100;Mo;G;Test Other;D;Eu;b;1;;\n") to true
-        }
     }
 }
