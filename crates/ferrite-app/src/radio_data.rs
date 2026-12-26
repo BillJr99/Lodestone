@@ -6,7 +6,7 @@
 
 use crate::aprs::AprsCfg;
 use crate::aprs_live::AprsLive;
-use crate::data::{Beacon, Data, Draft, Fix, Op, Pos, Sat, Station};
+use crate::data::{Beacon, Data, Draft, Fix, Op, PacketState, Pos, Sat, Station};
 use crate::gpsdata::GpsData;
 use core::cell::Cell;
 use ferrite_core::msg::GpsFix;
@@ -22,6 +22,8 @@ pub struct RadioData {
     ver: Cell<u32>,
     /// KISS frames sent and heard since power-on (APRS-17).
     kiss: Cell<(u16, u16)>,
+    /// The connected packet session the APRS task reports (M5 slice 3).
+    pub packet: Cell<PacketState>,
 }
 
 impl Default for RadioData {
@@ -57,6 +59,7 @@ impl RadioData {
                 draft: Cell::new(Draft { to: Buf::new(), text: Buf::new() }),
                 ver: Cell::new(0),
                 kiss: Cell::new((0, 0)),
+                packet: Cell::new(PacketState::default()),
             })
         }
     }
@@ -177,6 +180,17 @@ impl Data for RadioData {
 
     fn beacon_inputs(&self) -> Option<(Option<crate::aprs::LastBeacon>, u32)> {
         Some(self.aprs.beacon_inputs())
+    }
+
+    fn packet(&self) -> Option<PacketState> {
+        Some(self.packet.get())
+    }
+
+    fn set_packet(&self, p: PacketState) {
+        if self.packet.get() != p {
+            self.packet.set(p);
+            self.changed();
+        }
     }
 
     fn phone_position(&self, p: crate::data::PhonePos) {

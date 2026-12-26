@@ -215,6 +215,16 @@ impl App {
                 let _ = uwrite!(right, "{} heard", n);
                 line.set(crate::text::load(txt!("Listening 145.825")).as_bytes());
             }
+            Holder::Packet => {
+                let p = data.packet();
+                right.set(if p.as_ref().is_some_and(|p| p.state == crate::packet::EngineState::Connected) { b"connected" } else { b"dialling" });
+                match p {
+                    Some(p) => {
+                        let _ = uwrite!(line, "To {} \u{b7} try {}/6", Txt(p.theirs.as_bytes()), p.tries.saturating_add(1).min(6));
+                    }
+                    None => line.set(b"No session"),
+                }
+            }
             Holder::Beacon => {
                 right = soon;
                 (countdown, right_warn) = (timed, next_warn);

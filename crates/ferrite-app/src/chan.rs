@@ -216,6 +216,8 @@ pub trait ChannelStore {
     /// The zones the three slots are on now (the App says so every tick): a store that keeps their member lists
     /// (decision 333) builds a list for a zone that hasn't one and lets go of the others.
     fn slot_zones(&self, _zones: [ZoneId; 3]) {}
+    /// M5 slice 3: the App's packet session state, so the APRS task and the screen read one record.
+    fn set_packet(&self, _p: crate::data::PacketState) {}
     /// The i-th channel of a zone, by number.
     fn zone_at(&self, zone: ZoneId, i: u16) -> Option<Channel>;
     /// Channels stored in all.

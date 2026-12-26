@@ -6,11 +6,17 @@ use uaprs::ax25::Address;
 use uaprs::conn::Session;
 
 /// Wire scratch for one serialized frame (2 addresses + 2 digis + control/PID + 64 B info).
-const WIRE_MAX: usize = 128;
-/// Scrollback: one byte ring, oldest bytes overwritten when full. Fixed, never grows.
-pub const SCROLL_BYTES: usize = 1024;
+pub const WIRE_MAX: usize = 128;
 /// Line builder cap: one typed line at a time.
 pub const LINE_MAX: usize = 128;
+/// Scrollback: one byte ring, oldest bytes overwritten when full. Fixed, never grows. The screen's pane fits five
+/// lines and one more of slack, so the copy the App holds is the lines it can draw and the whole session history
+/// stays in the engine's own ring.
+pub const SCROLL_BYTES: usize = 5 * LINE_MAX + LINE_MAX;
+/// The packet terminal's shortcut lines are up to this long (PLAN 2.1.4), and its five remembered targets are
+/// 10 bytes each; the store keeps both in the APRS record, not the settings record.
+pub const SHORTCUT_LEN: usize = 16;
+pub const TARGET_LEN: usize = 10;
 
 /// What the engine last heard or did, for the future screen/adapter to poll.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +30,8 @@ pub enum EngineState {
 /// A uaprs Session plus the text buffers the Packet screen will show.
 pub struct Engine {
     session: Session,
+    /// The peer the session was opened to, kept for the screen's header (the session's own copy is private).
+    theirs: Address,
     scroll: [u8; SCROLL_BYTES],
     scroll_len: usize,
     scroll_head: usize,
@@ -33,17 +41,23 @@ pub struct Engine {
     outbound: [u8; WIRE_MAX],
     outbound_len: usize,
     connected: bool,
+    /// Transcript bytes dropped past the ring's cap, for the screen's counter.
+    dropped: u32,
 }
 
 /// Append bytes to the scrollback ring, overwriting the oldest when full.
-fn push_scroll(scroll: &mut [u8; SCROLL_BYTES], len: &mut usize, head: &mut usize, data: &[u8]) {
+fn push_scroll(scroll: &mut [u8; SCROLL_BYTES], len: &mut usize, head: &mut usize, data: &[u8]) -> u32 {
+    let mut dropped = 0;
     for &b in data {
         scroll[*head] = b;
         *head = (*head + 1) % SCROLL_BYTES;
         if *len < SCROLL_BYTES {
             *len += 1;
+        } else {
+            dropped += 1;
         }
     }
+    dropped
 }
 
 /// Drain pending Session events into the ring and outbound buffer. Returns
@@ -56,6 +70,7 @@ fn drain(
     scroll_head: &mut usize,
     connected: &mut bool,
     outbound: &mut [u8],
+    dropped: &mut u32,
 ) -> Option<usize> {
     loop {
         match session.poll() {
@@ -64,7 +79,7 @@ fn drain(
                 None => continue,
             },
             Some(uaprs::conn::Event::Data(data)) => {
-                push_scroll(scroll, scroll_len, scroll_head, data);
+                *dropped += push_scroll(scroll, scroll_len, scroll_head, data);
             }
             Some(uaprs::conn::Event::Connected) => {
                 *connected = true;
@@ -80,9 +95,19 @@ fn drain(
     }
 }
 
+/// The radio's one engine, as a `&'static mut` out of the App's RAM (the ceiling is 2.3 KB and the engine is about
+/// 2 KB), like `cw` and `tracking`. `None` when one is already open, so a second dial is refused rather than
+/// replaced under the screen. On the radio this is a `cortex_m::singleton!`; the simulator holds it in a `Box`
+/// (same field, two allocators).
+#[cfg(target_os = "none")]
+pub fn singleton(ours: Address, theirs: Address) -> Option<&'static mut Engine> {
+    cortex_m::singleton!(PACKET_ENGINE: Engine = Engine::new(ours, theirs))
+}
+
 impl Engine {
     pub fn new(ours: Address, theirs: Address) -> Self {
         Self {
+            theirs,
             session: Session::new(ours, theirs),
             scroll: [0; SCROLL_BYTES],
             scroll_len: 0,
@@ -93,9 +118,22 @@ impl Engine {
             outbound: [0; WIRE_MAX],
             outbound_len: 0,
             connected: false,
+            dropped: 0,
         }
     }
 
+    /// How many SABM or poll attempts have gone unanswered (the screen shows `try n/6`). The session's own
+    /// `tries_left` counts down from N2, so the tries so far are `MAX_RETRIES - tries_left`.
+    /// The session's peer, as `CALL-SSID` (the screen's header and the App's state both need it).
+    pub fn peer(&self) -> Address {
+        self.theirs
+    }
+
+    pub fn tries(&self) -> u8 {
+        uaprs::conn::MAX_RETRIES.saturating_sub(self.session.tries_left)
+    }
+
+    /// The state as the screen and the store read it.
     pub fn state(&self) -> EngineState {
         match self.session.state() {
             uaprs::conn::State::Disconnected => EngineState::Disconnected,
@@ -152,6 +190,7 @@ impl Engine {
             &mut self.scroll_head,
             &mut self.connected,
             &mut self.outbound,
+            &mut self.dropped,
         )?;
         self.outbound_len = len;
         Some(len)
@@ -176,6 +215,11 @@ impl Engine {
 
     pub fn clear_line(&mut self) {
         self.line_len = 0;
+    }
+
+    /// Transcript bytes dropped past the ring's cap since the session opened.
+    pub fn dropped(&self) -> u32 {
+        self.dropped
     }
 
     pub fn scroll_len(&self) -> usize {
@@ -370,6 +414,7 @@ mod tests {
             &mut eng.scroll_head,
             &mut eng.connected,
             &mut tiny,
+            &mut eng.dropped,
         );
         assert!(first.is_none());
         let mut out = [0u8; 64];

@@ -146,7 +146,29 @@ Verifies BCR-6.1 (upstream `ebb3d1bd` #679 and `a580dc9f` HF-19). Receive only: 
 
 Pass: every step as written. A muted broadcast slot heard under another slot's audio, an off slot still showing an FM receiver in `ui radio`, a broadcast that does not come back with \*, or silent HF AM is a fail; note the step and save the `ui radio` output.
 
-## Transmit timeout at 300 s
+## Packet terminal: dial, send a line and release
+
+Verifies the connected-mode packet terminal (M5 slice 3, screen C3f). The radio dials a peer you run on the
+bench; the test's own `Packet` peer answers. It does not key anything on the air: the peer is another radio or a
+TNC on the bench, and the session is a normal AX.25 connection at 1200 baud on the packet frequency.
+
+1. Set a callsign (MENU 0 1) and turn KISS off (MENU 0 2 7). Put the radio on the packet frequency and open the
+   APRS list (MENU 0 5), then the last row, Packet. Type a peer's callsign as the target and press OK. The
+   header reads `Try 1/6` while it dials.
+2. With the bench peer running, the header reads Connected and the pane shows the peer's frames. Press 1 on the
+   radio: it sends the stored line `L`. The peer answers, and the pane shows both directions.
+3. Press 2, 3 and 4 in turn: each sends its stored line (`R`, `S`, `B`). Press 0 and type a line, then OK: the
+   line goes out and is saved as the free line 0.
+4. Turn the knob and press the up and down keys: the pane scrolls back through the transcript and forward again.
+   Press BACK: the session releases and the APRS list comes back.
+5. Leave the peer down and press OK again: after six tries the header reads Not connected and the radio drops the
+   session, so the screen is usable again.
+
+Pass: every step as written. A peer that never answers and leaves the radio stuck in Try, a stored line that is
+not sent, a transcript that will not scroll, a line 0 that is not kept, or BACK that does not release is a fail;
+note the step and save the transcript.
+
+
 
 Verifies B32. It keys the transmitter: use a dummy load, never an antenna, and watch the heat throughout.
 

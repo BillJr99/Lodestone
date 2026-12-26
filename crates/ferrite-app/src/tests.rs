@@ -829,7 +829,7 @@ fn every_destination_draws() {
     }
     let ids: std::collections::BTreeSet<_> = ALL.iter().map(|d| d.info().2).collect();
     assert_eq!(Dest::TrackB.info().2, "B29");
-    assert_eq!(ids.len(), 68, "one inventory ID per destination (groups and lists share D3; the two value editors share A5; B29 B Tracking: Lodestone M2; B28 CW practice; B25 SSTV: decision 403; B11 FM broadcast: decision 352; B16 weather radio removed: decision 63; C7 sensor reader: decision 75; D18-D20 approvals: decision 104; C5a contacts: decision 226; C3a sent beacons: APRS-53; C3b traffic: APRS-59; C19 FM presets: decision 258; D25 finish the update: decision 333; B22 satellites: chapter 28a; A16b auto reply: APRS-57; C3c ARISS profile: lodestone-ariss-sstv-pd120; C3d car radar: lodestone-aprs-car-radar; C3e APRS schedule: Lodestone M3; B10a band heatmap: Lodestone M13)");
+    assert_eq!(ids.len(), 69, "one inventory ID per destination (groups and lists share D3; the two value editors share A5; B29 B Tracking: Lodestone M2; B28 CW practice; B25 SSTV: decision 403; B11 FM broadcast: decision 352; B16 weather radio removed: decision 63; C7 sensor reader: decision 75; D18-D20 approvals: decision 104; C5a contacts: decision 226; C3a sent beacons: APRS-53; C3b traffic: APRS-59; C19 FM presets: decision 258; D25 finish the update: decision 333; B22 satellites: chapter 28a; A16b auto reply: APRS-57; C3c ARISS profile: lodestone-ariss-sstv-pd120; C3d car radar: lodestone-aprs-car-radar; C3e APRS schedule: Lodestone M3; B10a band heatmap: Lodestone M13; C3f packet terminal: Lodestone M5 slice 3)");
 }
 
 mod group_a;

@@ -1152,6 +1152,14 @@ pub async fn task() {
             if house || aprs.due() {
                 aprs.poll(&mut app, store, &live, &dev, now_ms(), ports.programming_active());
             }
+            // M5 slice 3: the packet terminal's session. Its frames go out through the APRS task's own data path,
+            // so it polls with it; the screen's state is the App's engine, reported into the store by the App.
+            if app.packet_open() {
+                if let Some(frame) = app.packet_outbound() {
+                    let n = app.packet_frame_len();
+                    aprs.packet_frame(&mut app, store, &live, now_ms(), &frame[..n]);
+                }
+            }
             if house {
                 decode.poll(&mut app);
             }

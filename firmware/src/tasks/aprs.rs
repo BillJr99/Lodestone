@@ -197,6 +197,24 @@ impl Aprs {
         self.digi.pending_id != 0
     }
 
+    /// The packet terminal's screen is up and no KISS session owns C (M5 slice 3): the terminal's session holds C.
+    pub fn packet_active(&self, app: &App) -> bool {
+        app.screen_packet() && !app.kiss_on() && !app.low_power()
+    }
+
+    /// The packet session's frame, handed to the APRS task by the App: it waits for a clear channel and keys the
+    /// same data path an APRS frame does (PLAN 3.1), so the region, dry-TX and auto-TX rules apply. The frame is
+    /// plain AX.25: a connected session has no FX.25.
+    pub fn packet_frame(&mut self, app: &mut App, store: &Store, live: &LiveAll, now_ms: u32, frame: &[u8]) {
+        let len = frame.len().min(FRAME_MAX);
+        self.frame = Frame { digi_id: 0, len: len as u16, txdelay_10ms: store.extra.cfg().txdelay_10ms(), txtail_10ms: 0, fx25: 0, level: 1, b: [0; FRAME_MAX] };
+        self.frame.b[..len].copy_from_slice(&frame[..len]);
+        if !transmit::data_key(app, SLOT_C, store.extra.cfg().power, b"Packet") {
+            return; // the checks said no: the App's engine keeps the frame unacked
+        }
+        self.tx = Tx::Keying { at_ms: now_ms, what: "Packet", refusals: live.tx.refusals };
+    }
+
     /// A byte from the KISS port, the cable or Bluetooth (KISS-6; TERM-2's route on the cable). KISS-11: one port,
     /// port 0, frames of 15 to 328 bytes. KISS-12: only data acts; settings change the TNC's parameters, hardware
     /// commands do nothing, and Return (0xFF) leaves KISS mode (taken up in [`Aprs::poll`]). A frame behind a full
@@ -318,6 +336,11 @@ impl Aprs {
                     (d.frame, Some(d.corrected), epoch)
                 }
             };
+            // M5 slice 3: a heard frame goes into the packet session's engine while the terminal is up, so the
+            // session's own flow control and transcript see it.
+            if self.packet_active(app) {
+                app.packet_heard(f);
+            }
             if kiss_on && !ariss_rx {
                 extra.kiss_heard(); // APRS-17.2: the KISS card's count
                 let out = if kiss_cable { &crate::chan::TERM_OUT } else { &crate::chan::BT_OUT };

@@ -540,7 +540,7 @@ pub(crate) const F_MIN: Freq10 = mhz(64);
 pub(crate) const F_MAX: Freq10 = mhz(300);
 
 const LOADED: u8 = 1;
-const DIRTY: u8 = 2;
+pub(crate) const DIRTY: u8 = 2;
 /// A voice transmission ended (APRS-27); the next tick asks for the beacon.
 const AFTER_VOICE: u8 = 4;
 const DIGI_ARMED: u8 = 8;
@@ -562,6 +562,8 @@ pub enum Holder {
     Beacon,
     /// The ARISS profile (APRS > ARISS): C listens on the ISS packet channel, volatile, never persisted.
     Ariss,
+    /// The connected packet terminal (M5 slice 3): C carries the session, volatile, never persisted.
+    Packet,
 }
 
 impl Holder {
@@ -572,6 +574,7 @@ impl Holder {
             Holder::Kiss => "KISS",
             Holder::Beacon => "Tracker",
             Holder::Ariss => "ARISS",
+            Holder::Packet => "Packet",
         }
     }
 
@@ -582,6 +585,7 @@ impl Holder {
             Holder::Kiss => "kiss",
             Holder::Beacon => "beacon", // Tracker (APRS-29.2); the word Console's Live View reads, kept
             Holder::Ariss => "ariss",
+            Holder::Packet => "packet",
         }
     }
 
@@ -592,6 +596,7 @@ impl Holder {
             Some(Holder::Kiss) => 2,
             Some(Holder::Beacon) => 3,
             Some(Holder::Ariss) => 4,
+            Some(Holder::Packet) => 5,
         }) << 4
     }
 }
@@ -635,6 +640,10 @@ impl App {
     pub fn aprs_holder(&self) -> Option<Holder> {
         if self.low_power() {
             None // PWR-24: Low Power Mode holds nothing on C
+        } else if self.screen_packet() {
+            // M5 slice 3: an open packet session owns C, and APRS, KISS, Tracker and ARISS all stand aside. The
+            // terminal's screen alone holds nothing, so a session closed on BACK puts C back at once.
+            Some(Holder::Packet)
         } else if self.set.kiss_on() {
             Some(Holder::Kiss) // KISS-10: first, APRS mode and beacons wait while it is on
         } else if self.set.aprs_mode {

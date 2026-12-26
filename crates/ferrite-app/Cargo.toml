@@ -39,6 +39,8 @@ ferrite-radio = { workspace = true, features = ["tx"] }
 # host builds preempt nothing, so they need no implementation.
 [target.'cfg(target_os = "none")'.dependencies]
 critical-section = "1"
+# M5 slice 3: the packet engine's `&'static mut` singleton (the App's RAM ceiling; see packet.rs).
+cortex-m = "0.7"
 
 [dev-dependencies]
 ferrite-ui = { workspace = true, features = ["std", "clipcheck"] }

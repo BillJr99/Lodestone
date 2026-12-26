@@ -179,6 +179,13 @@ const APRS_RETRIES_V1: usize = APRS_RETRIES + 1;
 /// Position format (0 uncompressed, 1 compressed, 2 Mic-E). Older records read 0, then take Mic-E when their
 /// status is on (`mic_e > 0`), the only format the old setting had.
 const APRS_PAYLOAD: usize = APRS_RETRIES_V1 + 1;
+/// M5 slice 3 (PLAN 2.1.2, 2.1.4): the packet terminal's ten shortcut lines (16 bytes each, an empty one its
+/// default) then its last five targets (10 bytes each), appended after everything above: an older record reads
+/// them as their defaults. The settings record cannot hold them (it is near its 512-byte cap), and the APRS
+/// record is the terminal's own store.
+const APRS_SHORT0: usize = APRS_PAYLOAD;
+const APRS_TARGET0: usize = APRS_SHORT0 + 10 * ferrite_app::packet::SHORTCUT_LEN;
+const APRS_PACKET: usize = APRS_TARGET0 + 5 * ferrite_app::packet::TARGET_LEN;
 const APRS_COPIES: [u32; 2] = [APRS.start, APRS.start + SECTOR];
 const _: () = assert!(APRS.end - APRS.start >= 2 * SECTOR);
 /// APRS-32: the stored messages [`FlashStore::message_heard`] looks through, newest first.
@@ -186,6 +193,16 @@ pub const HEARD_CHECK: u16 = 16;
 /// The store's clock starts here when nothing is stored and no clock is set: about UTC when Ferrite was written
 /// (Sep 2026), so a GPS fix later moves it by a plausible amount rather than decades.
 const TIME0: u32 = 1_790_000_000;
+
+/// Splits a stored table into fixed rows, each zero-padded (an older or shorter record reads empty rows).
+/// `ROWS` rows of `ROW` bytes, from `all` of exactly that length.
+fn split_rows<const ROW: usize, const ROWS: usize>(all: &[u8]) -> [[u8; ROW]; ROWS] {
+    let mut out = [[0u8; ROW]; ROWS];
+    for (i, row) in out.iter_mut().enumerate() {
+        row.copy_from_slice(&all[i * ROW..(i + 1) * ROW]);
+    }
+    out
+}
 
 /// APRS-46.1: words of [`FlashStore::msgs_gone`]: a bit per message slot (the ring holds 16 sectors of 31).
 const MSGS_GONE_WORDS: usize = ((MESSAGES.end - MESSAGES.start) / SECTOR * logs::PER).div_ceil(32) as usize;
@@ -205,6 +222,11 @@ pub struct FlashStore<N: Nor, D: Data> {
     pub(crate) zcache: Cell<[(ZoneId, u16); ZCACHE]>,
     pub(crate) zcache_next: Cell<u8>,
     pub(crate) dirty: Cell<[u32; DIRTY_WORDS]>,
+    /// M5 slice 3: the packet terminal's ten shortcut lines and five remembered targets, held here rather than
+    /// in the App's `AprsCfg` (210 bytes of RAM) or the settings record (near its 512-byte cap). They live in the
+    /// APRS record's tail.
+    pub(crate) packet_short: Cell<[[u8; ferrite_app::packet::SHORTCUT_LEN]; 10]>,
+    pub(crate) packet_targets: Cell<[[u8; ferrite_app::packet::TARGET_LEN]; 5]>,
     pub(crate) counts_at: Cell<Option<u32>>,
     counts_queued: Cell<bool>,
     pub(crate) at_all: Cell<At>,
@@ -374,6 +396,8 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
                 utc: Cell::new(false),
                 boot0: Cell::new(TIME0),
                 sats: crate::sats::SatState::new(),
+                packet_short: Cell::new([[0; ferrite_app::packet::SHORTCUT_LEN]; 10]),
+                packet_targets: Cell::new([[0; ferrite_app::packet::TARGET_LEN]; 5]),
             });
             slot.assume_init_mut()
         }
@@ -470,7 +494,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
         let t = [self.events.newest_time(&self.f), self.msgs.newest_time(&self.f), self.heard.newest_time(&self.f)].into_iter().flatten().max();
         self.time0.set(t.map_or(TIME0, |t| t.saturating_add(1)).max(TIME0));
         self.boot0.set(self.time0.get());
-        if let Some(c) = settings::latest_of(&self.f, APRS_COPIES, APRS_PAYLOAD)? {
+        if let Some(c) = settings::latest_of(&self.f, APRS_COPIES, APRS_PACKET)? {
             let mut b = [0u8; 4];
             self.f.raw_read(c.at, &mut b)?;
             let mut cfg = AprsCfg { f5k: crate::u16_at(&b, 0), beacon: b[2], power: b[3].min(2), ..AprsCfg::DEFAULT };
@@ -487,6 +511,16 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
                 if (x[0] as usize) < ferrite_core::tonegen::CHIMES.len() {
                     cfg.sound = x[0];
                 }
+            }
+            // M5 slice 3: the packet terminal's lines and targets are read straight from this record, not
+            // through `cfg` (`AprsCfg` no longer holds them: the App's own copy would cost 210 bytes of RAM).
+            if c.len as usize >= APRS_PACKET {
+                let mut sh = [0u8; ferrite_app::packet::SHORTCUT_LEN * 10];
+                self.f.raw_read(c.at + APRS_SHORT0 as u32, &mut sh)?;
+                self.packet_short.set(split_rows(&sh));
+                let mut tg = [0u8; ferrite_app::packet::TARGET_LEN * 5];
+                self.f.raw_read(c.at + APRS_TARGET0 as u32, &mut tg)?;
+                self.packet_targets.set(split_rows(&tg));
             }
             if c.len as usize >= APRS_RETRIES_V1 {
                 // APRS-13.6: message retries, only in range
@@ -2219,7 +2253,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
 
     /// Writes the APRS record: the settings from RAM, the quick messages as stored, quick message `q` changed.
     fn aprs_save(&self, q: Option<(u8, Option<Buf<67>>)>) -> Result {
-        let mut p = [0xFFu8; APRS_PAYLOAD];
+        let mut p = [0xFFu8; APRS_PACKET];
         let c = self.aprs.get();
         p[..2].copy_from_slice(&c.f5k.to_le_bytes());
         (p[2], p[3]) = (c.beacon, c.power);
@@ -2246,6 +2280,19 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
                 p[o] = t.len() as u8;
                 p[o + 1..o + 1 + t.len()].copy_from_slice(t.as_bytes());
             }
+        }
+        // M5 slice 3: the packet terminal's lines and targets, empty bytes unused.
+        for (i, line) in self.packet_short.get().iter().enumerate() {
+            let o = APRS_SHORT0 + i * ferrite_app::packet::SHORTCUT_LEN;
+            p[o..o + ferrite_app::packet::SHORTCUT_LEN].fill(0);
+            p[o..o + line.iter().position(|&c| c == 0).unwrap_or(ferrite_app::packet::SHORTCUT_LEN)]
+                .copy_from_slice(&line[..line.iter().position(|&c| c == 0).unwrap_or(ferrite_app::packet::SHORTCUT_LEN)]);
+        }
+        for (i, t) in self.packet_targets.get().iter().enumerate() {
+            let o = APRS_TARGET0 + i * ferrite_app::packet::TARGET_LEN;
+            let n = t.iter().position(|&c| c == 0).unwrap_or(ferrite_app::packet::TARGET_LEN);
+            p[o..o + ferrite_app::packet::TARGET_LEN].fill(0);
+            p[o..o + n].copy_from_slice(&t[..n]);
         }
         settings::save_to(&self.f, APRS_COPIES, &p)
     }
@@ -2535,6 +2582,7 @@ impl Limit<'_> {
 }
 
 impl Source for Limit<'_> {
+
     fn take(&mut self, out: &mut [u8]) -> bool {
         if out.len() as u32 > self.left || !self.inner.take(out) {
             return false;
@@ -2728,6 +2776,41 @@ impl<N: Nor, D: Data> Data for FlashStore<N, D> {
     fn version(&self) -> u32 {
         self.ver.get().wrapping_add(self.extra.version())
     }
+
+    fn packet_short(&self) -> [[u8; ferrite_app::packet::SHORTCUT_LEN]; 10] {
+        self.packet_short.get()
+    }
+
+    fn packet_targets(&self) -> [[u8; ferrite_app::packet::TARGET_LEN]; 5] {
+        self.packet_targets.get()
+    }
+
+    fn put_packet_short(&self, d: u8, line: &[u8]) {
+        let mut rows = self.packet_short.get();
+        let at = d as usize % 10;
+        let mut row = [0u8; ferrite_app::packet::SHORTCUT_LEN];
+        let n = line.len().min(ferrite_app::packet::SHORTCUT_LEN);
+        row[..n].copy_from_slice(&line[..n]);
+        rows[at] = row;
+        self.packet_short.set(rows);
+    }
+
+    fn put_packet_target(&self, to: &[u8]) {
+        let rows = self.packet_targets.get();
+        let mut row = [0u8; ferrite_app::packet::TARGET_LEN];
+        let n = to.len().min(ferrite_app::packet::TARGET_LEN);
+        row[..n].copy_from_slice(&to[..n]);
+        let mut next = [row, [0; ferrite_app::packet::TARGET_LEN], [0; ferrite_app::packet::TARGET_LEN], [0; ferrite_app::packet::TARGET_LEN], [0; ferrite_app::packet::TARGET_LEN]];
+        let mut at = 1;
+        for r in rows {
+            if at == next.len() || r.iter().all(|&c| c == 0) || r == row {
+                continue;
+            }
+            next[at] = r;
+            at += 1;
+        }
+        self.packet_targets.set(next);
+    }
     fn events(&self) -> u16 {
         self.events.len()
     }
@@ -2830,7 +2913,7 @@ impl<N: Nor, D: Data> Data for FlashStore<N, D> {
         if i >= ferrite_app::words::QUICK || !self.ok() {
             return None;
         }
-        let c = settings::latest_of(&self.f, APRS_COPIES, APRS_PAYLOAD).ok()??;
+        let c = settings::latest_of(&self.f, APRS_COPIES, APRS_PACKET).ok()??;
         let mut b = [0u8; QUICK_LEN];
         self.f.read(c.at + 4 + (i * QUICK_LEN) as u32, &mut b).ok()?;
         (b[0] != 0xFF).then(|| Buf::from(&b[1..1 + (b[0] as usize).min(67)]))
@@ -3322,7 +3405,7 @@ mod tests {
         let s = Store::mount(SimFlash::new(), NoData);
         assert!(s.request(Op::AprsCfg(cfg)));
         assert!(block(s.run(Job::AprsSave)));
-        let c = settings::latest_of(&s.f, APRS_COPIES, APRS_PAYLOAD).unwrap().unwrap();
+        let c = settings::latest_of(&s.f, APRS_COPIES, APRS_PACKET).unwrap().unwrap();
         let mut p = vec![0u8; c.len as usize];
         s.f.raw_read(c.at, &mut p).unwrap();
         p
@@ -3342,7 +3425,7 @@ mod tests {
     fn an_older_aprs_record_reads_later_settings_as_defaults() {
         let full = full_cfg();
         let p = aprs_payload(full);
-        assert_eq!(p.len(), APRS_PAYLOAD);
+        assert_eq!(p.len(), APRS_PACKET);
         assert!(mounted_with(&p) == full, "a whole record reads back");
         let d = AprsCfg::DEFAULT;
         for len in [APRS_MORE, APRS_PATH, APRS_FX25, APRS_SOUND, APRS_SYMBOL, APRS_COMMENT, APRS_MIC_E, APRS_REPLY, APRS_RETRIES] {
@@ -3375,7 +3458,7 @@ mod tests {
         c.ambiguity = 0;
         c.position_format = 1;
         let p = aprs_payload(c);
-        assert_eq!(p.len(), APRS_PAYLOAD);
+        assert_eq!(p.len(), APRS_PACKET);
         let got = mounted_with(&p);
         assert_eq!(got.position_format, 1);
         assert_eq!(got.position_format(), 1);
