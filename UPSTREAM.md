@@ -20,6 +20,8 @@ Required Notice: Copyright 2026 Alex Harvey (https://ferritefw.dev)
 
 ## Selected safety fixes
 
+- [Ferrite v0.9.13](https://github.com/FerriteFW/ferrite/tree/8b2aa383) by Alex Harvey and contributors. Lodestone adopted the GPS overflow fix by W4UO ([#534](https://github.com/FerriteFW/ferrite/issues/534)), smaller settings and font tables, clearer refusal messages and the removal of full-screen terminal pages. The individual entries below identify the commits. We skipped the talk permit test because Lodestone lacks that feature. Ferrite reverted the drawing changes within this release. [TODO](TODO.md#ferrite-0913) lists the changes we may revisit.
+
 - Ferrite v0.9.13 by Alex Harvey. Adapted [5d2d3eac](https://github.com/FerriteFW/ferrite/commit/5d2d3eacdf5d7f1eda51a3949ec068d442306c5e) for the plain terminal, [89743802](https://github.com/FerriteFW/ferrite/commit/897438027b653c5ba2f353d498db2b4a8aa2a659) for the saved colour byte and Lodestone’s 0 9 8 menu, and [d6299129](https://github.com/FerriteFW/ferrite/commit/d6299129d815f011f9c44fd63f7ca5fee0b921da) for the Bluetooth scan test.
 
 - Ferrite v0.9.13 [1a302285](https://github.com/FerriteFW/ferrite/commit/1a302285670ca210e8103f80fc630a079adfb625) by Alex Harvey moves flash writes into the main loop (SAFE-8.6, #477). Lodestone also uses the channel queue rules from [ba4dfb36](https://github.com/FerriteFW/ferrite/commit/ba4dfb36595cbbee8ef3ed656d05f763831c6ed4) (CHAN-38). A full queue delays a permitted write. A write to a protected channel is refused.
