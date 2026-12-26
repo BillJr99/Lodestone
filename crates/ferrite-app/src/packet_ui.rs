@@ -4,8 +4,6 @@
 //! task reports is what the screen reads, so this side keeps the engine and that side keeps the radio.
 
 use super::*;
-use crate::packet::SCROLL_BYTES;
-#[cfg(target_os = "none")]
 use crate::packet::WIRE_MAX;
 
 impl App {
@@ -14,14 +12,34 @@ impl App {
         if let Some(why) = super::screens::packet::refusal(self) {
             return self.show_toast(b"Packet", why, false);
         }
-        let Some(engine) = self.packet.as_mut() else {
-            return super::screens::packet::edit_target(self, store);
+        // A session that ended (the peer went away, the tries ran out) is forgotten, so OK opens the peer editor
+        // again instead of redialling the old peer (M7). A release still under way is left to [`Self::packet_tick`],
+        // which drops the engine when the session ends.
+        let dead = match self.packet.as_mut() {
+            None => true,
+            Some(engine) => {
+                if engine.state() == crate::packet::EngineState::Disconnected {
+                    true
+                } else {
+                    engine.connect(self.now);
+                    false
+                }
+            }
         };
-        engine.connect(self.now);
+        if dead {
+            self.packet_ended();
+            return super::screens::packet::edit_target(self, store);
+        }
     }
 
     /// A digit key: its shortcut line goes out as a frame, or the editor opens for a free one (PLAN 2.1.4).
     pub(crate) fn packet_key(&mut self, d: u8, store: &impl ChannelStore) {
+        // 0 is the free line: OK opens the editor and the line is sent once, not stored (M4). 5 to 9 store on
+        // their first OK and send on a later press, as they do; 1 to 4 have defaults, so a press sends and an
+        // empty stored line opens the editor.
+        if d == 0 {
+            return super::screens::packet::edit_shortcut(self, d, store);
+        }
         let mut slot = [0u8; super::screens::packet::SHORTCUT_MAX];
         let line = super::screens::packet::shortcut(&mut slot, store, d);
         let mut buf = Buf::<16>::new();
@@ -33,20 +51,30 @@ impl App {
         self.packet_send(line);
     }
 
-    /// One line out: the engine queues it, and the APRS task keys the frame it builds (PLAN 3.1). A line that
-    /// does not fit is refused rather than sent short.
+    /// One line out: the engine queues it, and the APRS task keys the frame it builds (PLAN 3.1). The CR a
+    /// connected-mode peer expects is added here, so a digit's line and a typed line both end it.
     fn packet_send(&mut self, line: &[u8]) {
-        let Some(engine) = self.packet.as_mut() else {
-            return self.show_toast(b"Packet", b"Not connected", false);
-        };
-        if line.is_empty() || !engine.send_line(line) {
-            self.show_toast(b"Packet", b"Line too long or busy", false);
+        if line.is_empty() {
+            return self.show_toast(b"Packet", b"Line too long or busy", false);
+        }
+        self.packet_send_line(line);
+    }
+
+    /// BACK: ask the session to release and leave the screen (PLAN 2.1.7). The engine is kept until the session
+    /// ends (H5), so the DISC goes out and the peer sees the link go; [`Self::packet_tick`] then drops it.
+    pub(crate) fn packet_release(&mut self) {
+        if let Some(engine) = self.packet.as_mut() {
+            engine.disconnect(self.now);
         }
     }
 
-    /// BACK: release the session and leave the screen (PLAN 2.1.7).
-    pub(crate) fn packet_release(&mut self) {
+    /// The session ended after a release (the peer answered, or the tries ran out): the radio's engine slot is
+    /// free for the next session (H4) and the App drops its engine. [`App::tick`] writes the default to the store
+    /// on its next turn, so the screen stops showing the last state (H6).
+    fn packet_ended(&mut self) {
         self.packet = None;
+        #[cfg(target_os = "none")]
+        crate::packet::engine_free();
     }
 
     /// A packet session is open: it alone holds slot C. The terminal's screen with no session holds nothing,
@@ -62,52 +90,89 @@ impl App {
     }
 
 
-    /// The session's state, for the store the screen and the APRS task read.
+    /// The session's state, for the store the screen and the APRS task read. Without a session it is the default,
+    /// so a released one does not keep the last state on the screen (H6).
     pub(crate) fn packet_state(&mut self) -> crate::data::PacketState {
         let mut out = crate::data::PacketState::default();
         let Some(engine) = self.packet.as_mut() else { return out };
         out.state = engine.state();
         out.tries = engine.tries();
-        // The transcript: the ring's bytes, oldest first, and the lines it dropped past the cap.
-        let mut buf = [0u8; SCROLL_BYTES];
-        let n = engine.scrollback(&mut buf);
-        out.scroll[..n].copy_from_slice(&buf[..n]);
-        out.len = n as u16;
-        out.dropped = engine.dropped().min(u16::MAX as u32) as u16;
+        // The screen reads the engine's transcript directly; the store keeps only the session's state.
+        out.dropped = engine.dropped_lines().min(u16::MAX as u32) as u16;
         if let Some(t) = self.packet_address() {
             out.theirs.set(t.as_bytes());
         }
         out
     }
 
-    /// The engine's turn: its timers and state (PLAN 3.1). Its next frame is handed to the APRS task by
-    /// [`Self::packet_outbound`] once the task polls.
+    /// The engine's turn: its timers and its next frame (PLAN 3.1), and the end of a release. The frame is handed
+    /// to the APRS task by [`Self::packet_take`] once the task polls.
+    ///
+    /// BACK asks the session to release ([`Self::packet_release`]) and leaves the screen, but the engine is kept
+    /// until the session reaches [`crate::packet::EngineState::Disconnected`] (the peer's UA, or the tries running
+    /// out): dropping it at once would lose the DISC, and the peer would stay connected and keep calling (H5).
+    /// A session the peer went away from is dropped the same way, so the screen opens the peer editor again
+    /// instead of redialling the old peer (M7).
     pub(crate) fn packet_tick(&mut self) {
-        if let Some(engine) = self.packet.as_mut() {
-            engine.poll(self.now);
+        let Some(engine) = self.packet.as_mut() else { return };
+        engine.poll(self.now);
+        if engine.state() == crate::packet::EngineState::Disconnected {
+            self.packet_ended();
         }
     }
 
-    /// The engine's next outbound frame, for the APRS task to key (PLAN 3.1). `None` while the engine has nothing.
-    #[cfg(target_os = "none")]
-    pub fn packet_outbound(&mut self) -> Option<[u8; WIRE_MAX]> {
+    /// The engine's next outbound frame, for the APRS task to key (PLAN 3.1). `None` while the engine has
+    /// nothing. The frame stays offered until [`Self::packet_taken`] says the task keyed it, so a task that
+    /// cannot take it (a busy channel, a refusal) finds it again on its next turn.
+    pub fn packet_take(&mut self) -> Option<[u8; WIRE_MAX]> {
         let engine = self.packet.as_mut()?;
         let frame = engine.outbound();
         if frame.is_empty() {
             return None;
         }
         let mut out = [0u8; WIRE_MAX];
-        self.packet_len = frame.len() as u8;
         out[..frame.len()].copy_from_slice(frame);
+        self.packet_len = frame.len() as u8;
         Some(out)
     }
 
+    /// The length of the frame [`Self::packet_take`] last offered.
+    pub fn packet_frame_len(&self) -> usize {
+        self.packet_len as usize
+    }
 
-    /// A frame the APRS task heard, into the engine.
-    #[cfg(target_os = "none")]
-    pub fn packet_heard(&mut self, frame: &[u8]) {
+    /// The radio task keyed the frame [`Self::packet_take`] offered, so the engine may build the next one.
+    pub fn packet_taken(&mut self) {
+        if let Some(engine) = self.packet.as_mut() {
+            engine.take_frame();
+        }
+    }
+
+    /// A frame the radio heard, into the engine (the APRS task's heard path).
+    pub fn packet_heard_frame(&mut self, frame: &[u8]) {
         if let Some(engine) = self.packet.as_mut() {
             engine.on_heard(frame, self.now);
+        }
+    }
+
+    /// The transcript the engine holds, into `out` (the screen's own buffer). The store keeps only the
+    /// session's state, so the screen reads the engine and no second copy of the transcript exists.
+    pub fn packet_transcript(&mut self, out: &mut [u8]) -> usize {
+        let Some(engine) = self.packet.as_mut() else { return 0 };
+        engine.scrollback(out)
+    }
+
+    /// One line out, with the CR a connected-mode peer's line ends with (H7): a BBS waits for CR.
+    pub(crate) fn packet_send_line(&mut self, line: &[u8]) {
+        let Some(engine) = self.packet.as_mut() else {
+            return self.show_toast(b"Packet", b"Not connected", false);
+        };
+        let mut buf = [0u8; crate::packet::LINE_MAX];
+        let n = line.len().min(crate::packet::LINE_MAX - 1);
+        buf[..n].copy_from_slice(&line[..n]);
+        buf[n] = b'\r';
+        if !engine.send_line(&buf[..n + 1]) {
+            self.show_toast(b"Packet", b"Line too long or busy", false);
         }
     }
 
@@ -122,10 +187,4 @@ impl App {
         (!out.is_empty()).then_some(out)
     }
 
-
-    /// The length of the frame [`App::packet_outbound`] last returned.
-    #[cfg(target_os = "none")]
-    pub fn packet_frame_len(&self) -> usize {
-        self.packet_len as usize
-    }
 }

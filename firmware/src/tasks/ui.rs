@@ -1155,9 +1155,13 @@ pub async fn task() {
             // M5 slice 3: the packet terminal's session. Its frames go out through the APRS task's own data path,
             // so it polls with it; the screen's state is the App's engine, reported into the store by the App.
             if app.packet_open() {
-                if let Some(frame) = app.packet_outbound() {
+                // The engine keeps its frame until the APRS task takes it: a busy channel or another frame in
+                // progress leaves it offered for the next turn.
+                if let Some(frame) = app.packet_take() {
                     let n = app.packet_frame_len();
-                    aprs.packet_frame(&mut app, store, &live, now_ms(), &frame[..n]);
+                    if aprs.packet_frame(&mut app, store, &live, now_ms(), &frame[..n]) {
+                        app.packet_taken();
+                    }
                 }
             }
             if house {

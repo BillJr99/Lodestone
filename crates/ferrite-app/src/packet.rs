@@ -4,6 +4,12 @@
 
 use uaprs::ax25::Address;
 use uaprs::conn::Session;
+#[cfg(target_os = "none")]
+use core::cell::UnsafeCell;
+#[cfg(target_os = "none")]
+use core::mem::MaybeUninit;
+#[cfg(target_os = "none")]
+use core::sync::atomic::{AtomicBool, Ordering};
 
 /// Wire scratch for one serialized frame (2 addresses + 2 digis + control/PID + 64 B info).
 pub const WIRE_MAX: usize = 128;
@@ -41,21 +47,27 @@ pub struct Engine {
     outbound: [u8; WIRE_MAX],
     outbound_len: usize,
     connected: bool,
-    /// Transcript bytes dropped past the ring's cap, for the screen's counter.
+    /// Transcript lines dropped past the ring's cap, for the screen's counter.
     dropped: u32,
 }
 
 /// Append bytes to the scrollback ring, overwriting the oldest when full.
 fn push_scroll(scroll: &mut [u8; SCROLL_BYTES], len: &mut usize, head: &mut usize, data: &[u8]) -> u32 {
     let mut dropped = 0;
+    // Count the lines lost, not the bytes: the ring holds whole bytes, and the screen says "N dropped" for
+    // lines the user can no longer read.
+    let mut lost = data.len();
     for &b in data {
         scroll[*head] = b;
         *head = (*head + 1) % SCROLL_BYTES;
         if *len < SCROLL_BYTES {
             *len += 1;
-        } else {
-            dropped += 1;
+            lost -= usize::from(lost > 0);
         }
+    }
+    if lost > 0 {
+        let ends = data.iter().filter(|&&c| c == b'\n' || c == b'\r').count();
+        dropped += ends.max(1) as u32;
     }
     dropped
 }
@@ -96,12 +108,37 @@ fn drain(
 }
 
 /// The radio's one engine, as a `&'static mut` out of the App's RAM (the ceiling is 2.3 KB and the engine is about
-/// 2 KB), like `cw` and `tracking`. `None` when one is already open, so a second dial is refused rather than
-/// replaced under the screen. On the radio this is a `cortex_m::singleton!`; the simulator holds it in a `Box`
-/// (same field, two allocators).
+/// 2 KB), like `cw` and `tracking`.
+///
+/// `cortex_m::singleton!` answers `Some` only once per boot, so a second session after BACK would be refused until
+/// a reset. The engine therefore lives in one static slot and is *reinitialised* for each session:
+/// [`PACKET_SLOT`] is the App's "a session is open" flag (`true` while free), and [`engine_free`] puts the slot
+/// back for the next session. The UI task is the only writer, and it drops the `&'static mut` before freeing.
+#[cfg(target_os = "none")]
+pub static PACKET_SLOT: AtomicBool = AtomicBool::new(true);
+
+/// The engine's storage: written by [`singleton`], read through the `&'static mut` the App holds.
+#[cfg(target_os = "none")]
+static PACKET_ENGINE: UnsafeCell<MaybeUninit<Engine>> = UnsafeCell::new(MaybeUninit::uninit());
+
 #[cfg(target_os = "none")]
 pub fn singleton(ours: Address, theirs: Address) -> Option<&'static mut Engine> {
-    cortex_m::singleton!(PACKET_ENGINE: Engine = Engine::new(ours, theirs))
+    if !PACKET_SLOT.swap(false, Ordering::Relaxed) {
+        return None; // a session is open: refuse rather than replace it under the screen
+    }
+    // SAFETY: PACKET_SLOT says the App holds no engine now, so no other reference to this storage is live; the
+    // write happens-before the reference this returns is published to the App.
+    let at = unsafe { (*PACKET_ENGINE.get()).as_mut_ptr() };
+    unsafe { at.write(Engine::new(ours, theirs)) };
+    // SAFETY: `at` is the address of the static storage, which outlives the boot.
+    Some(unsafe { &mut *at })
+}
+
+/// The radio's engine slot is free again: the session was released and the App dropped its engine. The next
+/// session reinitialises the same storage.
+#[cfg(target_os = "none")]
+pub fn engine_free() {
+    PACKET_SLOT.store(true, Ordering::Relaxed);
 }
 
 impl Engine {
@@ -153,6 +190,14 @@ impl Engine {
         self.session.connect(now_ms);
     }
 
+    /// Release the link (DISC on the wire): the peer stops calling and the session ends. The App keeps the engine
+    /// until the session reaches [`EngineState::Disconnected`], so the DISC is not lost with it, then drops it
+    /// ([`App::packet_tick`](crate::packet_ui::App::packet_tick)) and the next session can open.
+    pub fn disconnect(&mut self, now_ms: u32) {
+        self.now_ms = now_ms;
+        self.session.disconnect(now_ms);
+    }
+
     /// Queue one line for sending. Returns false when disconnected, busy, or too long.
     /// On success the line builder is cleared, so further typing starts a fresh line.
     pub fn send_line(&mut self, bytes: &[u8]) -> bool {
@@ -175,14 +220,16 @@ impl Engine {
     }
 
     /// Drive timers and serialise the next outbound frame, if any.
-    /// A frame that does not fit the wire buffer is dropped and draining
-    /// continues with the next event.
+    ///
+    /// A frame already offered and not yet taken ([`Self::take_frame`]) is left on the wire: clearing it here
+    /// would drop the only copy the radio task has not keyed yet (the screen and the App both poll the engine,
+    /// and so would any second caller).
     pub fn poll(&mut self, now_ms: u32) -> Option<usize> {
         self.now_ms = now_ms;
         self.session.tick(now_ms);
-        // A frame that was not written this turn must not be handed out: clear the length before
-        // draining, so a `None` leaves `outbound()` empty rather than the previous frame.
-        self.outbound_len = 0;
+        if self.outbound_len > 0 {
+            return Some(self.outbound_len);
+        }
         let len = drain(
             &mut self.session,
             &mut self.scroll,
@@ -196,8 +243,14 @@ impl Engine {
         Some(len)
     }
 
+    /// The frame on the wire, until the radio task takes it.
     pub fn outbound(&self) -> &[u8] {
         &self.outbound[..self.outbound_len]
+    }
+
+    /// The radio task keyed the offered frame: the engine may build the next one.
+    pub fn take_frame(&mut self) {
+        self.outbound_len = 0;
     }
 
     /// The line being built (typing appends here; a successful send clears it).
@@ -218,7 +271,7 @@ impl Engine {
     }
 
     /// Transcript bytes dropped past the ring's cap since the session opened.
-    pub fn dropped(&self) -> u32 {
+    pub fn dropped_lines(&self) -> u32 {
         self.dropped
     }
 

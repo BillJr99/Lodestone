@@ -274,21 +274,8 @@ pub struct PacketState {
     pub theirs: Buf<10>,
     /// How many SABM or poll attempts have gone without an answer (the screen shows `try n/6`).
     pub tries: u8,
-    /// Transcript bytes the APRS task read from the session's ring, oldest first.
-    pub scroll: [u8; crate::packet::SCROLL_BYTES],
-    /// How many bytes of `scroll` are in use.
-    pub len: u16,
     /// Transcript lines dropped from the ring since the session opened.
     pub dropped: u16,
-}
-
-impl PacketState {
-    /// The transcript as a slice, into `out` (the screen's own buffer, which is the ring's size).
-    pub fn scroll(&self, out: &mut [u8]) -> usize {
-        let n = (self.len as usize).min(out.len()).min(self.scroll.len());
-        out[..n].copy_from_slice(&self.scroll[..n]);
-        n
-    }
 }
 
 impl Default for PacketState {
@@ -297,8 +284,6 @@ impl Default for PacketState {
             state: crate::packet::EngineState::Disconnected,
             theirs: Buf::new(),
             tries: 0,
-            scroll: [0; crate::packet::SCROLL_BYTES],
-            len: 0,
             dropped: 0,
         }
     }
@@ -306,7 +291,7 @@ impl Default for PacketState {
 
 impl crate::screens::shared::MixIn for PacketState {
     fn mix(&self, m: crate::screens::shared::Mix) -> crate::screens::shared::Mix {
-        m.n(self.state as u32).b(self.theirs.as_bytes()).n(u32::from(self.tries)).b(&self.scroll[..self.len as usize])
+        m.n(self.state as u32).b(self.theirs.as_bytes()).n(u32::from(self.tries)).n(u32::from(self.dropped))
     }
 }
 

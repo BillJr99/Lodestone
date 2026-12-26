@@ -1196,6 +1196,7 @@ mod lode_slim_9_removed;
 /// Group D's screens: setup, PIN, link, FM broadcast, HF mode, alert, the menu's groups.
 #[path = "tests_d.rs"]
 mod d;
+mod packet_app;
 
 
 /// One BACK rule everywhere (KEY-5, MENU-24): short BACK goes back one level, to the screen this one was opened

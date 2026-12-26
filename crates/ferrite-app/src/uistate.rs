@@ -984,10 +984,7 @@ fn body<S: ChannelStore>(app: &App, cx: &Cx<S>, d: &mut Desc) {
                 });
                 kq(l, txtr!("to"), p.theirs.as_bytes());
                 kn(l, txtr!("try"), p.tries as u32);
-                let mut buf = [0u8; crate::packet::SCROLL_BYTES];
-                let n = p.scroll(&mut buf);
-                let last = buf[..n].iter().rposition(|&c| c == b'\n').map_or(0, |i| i + 1);
-                kq(l, txtr!("last"), &buf[last..n]);
+                kn(l, txtr!("dropped"), u32::from(p.dropped));
             }
         }
         _ => {}

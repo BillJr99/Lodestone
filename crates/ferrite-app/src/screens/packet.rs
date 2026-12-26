@@ -18,7 +18,6 @@ use crate::keys::{KeyEvent, Press};
 use crate::packet::{EngineState, SCROLL_BYTES};
 use crate::{App, Screen};
 use ferrite_core::keys::Key;
-use ferrite_core::msg::LiveAll;
 use ferrite_ui::assets::*;
 use ferrite_ui::gfx::*;
 use ferrite_ui::panel::Panel;
@@ -116,7 +115,8 @@ impl View for Packet {
                 app.packet_release();
                 app.back();
             }
-            (Key::Up | Key::Down, Press::Short | Press::Repeat) => self.scroll(app, if e.key == Key::Up { -1 } else { 1 }),
+            // The pane reads oldest at the top, newest at the bottom: UP goes to older lines, DOWN back to newer.
+            (Key::Up | Key::Down, Press::Short | Press::Repeat) => self.scroll(app, if e.key == Key::Up { 1 } else { -1 }),
             (Key::Digit(d), Press::Short) => app.packet_key(d, store),
             (Key::Menu, Press::Short) => app.packet_connect(store),
             _ => {}
@@ -127,9 +127,6 @@ impl View for Packet {
         self.scroll(app, d as i8);
     }
 
-    fn tick(self, app: &mut App, _live: &LiveAll) {
-        app.packet_tick();
-    }
 
     fn render(self, app: &mut App, lcd: &mut impl Panel, cx: &Cx<impl ChannelStore>) {
         let data = cx.store.data();
@@ -153,19 +150,22 @@ impl View for Packet {
             EngineState::Releasing => head.set(b"Releasing"),
         }
         app.list_head(lcd, head.as_bytes(), p.theirs.as_bytes());
-        // The transcript: the ring's last lines, newest last, from the scroll position back.
+        // The transcript: the ring's last lines, oldest at the top of the pane, newest at the bottom, so it reads
+        // like the session. `back` counts lines up from the newest.
         let mut buf = [0u8; SCROLL_BYTES];
-        let n = p.scroll(&mut buf);
+        let n = app.packet_transcript(&mut buf);
         let total = lines(&buf[..n]);
+        let shown = ((LINE_Y - PANE_Y) / PANE_H) as usize;
         let back = self.clamped_back(total) as usize;
-        let from = total.saturating_sub(1 + back);
+        let last = total.saturating_sub(1 + back);
+        let first = last.saturating_sub(shown.saturating_sub(1));
         let mut y = PANE_Y;
-        let mut i = 0;
-        while y + PANE_H <= LINE_Y && i <= from {
-            let (start, end) = line(&buf[..n], from - i);
+        for i in first..=last {
+            let (start, end) = line(&buf[..n], i);
+            // A line wider than the pane is cut by the field itself (a transcript line, not a label): the whole
+            // line is still in the ring, and the scroll reaches it.
             w::field(lcd, 4, 232, y, y + PANE_H, y + 10, &buf[start..end], const { &w::st(&UI_12, TEXT, BG, Align::Left) });
             y += PANE_H;
-            i += 1;
         }
         // The typed line above the hint bar: the App's shared text buffer, which the editor fills.
         if !app.text.is_empty() {
@@ -195,17 +195,68 @@ impl Packet {
 }
 
 /// The transcript's line count.
-fn lines(all: &[u8]) -> usize {
-    all.iter().filter(|&&c| c == b'\n').count() + usize::from(!all.is_empty() && *all.last().unwrap() != b'\n')
+/// Line `i` (0 oldest) without its CR/LF, for a test and the screen's own reads.
+pub(crate) fn line_text(all: &[u8], i: usize) -> &[u8] {
+    let (start, end) = line(all, i);
+    let mut e = end;
+    if e > start && all[e - 1] == b'\n' {
+        e -= 1;
+    }
+    if e > start && all[e - 1] == b'\r' {
+        e -= 1;
+    }
+    &all[start..e]
 }
 
-/// Line `i` (0 oldest) as a `(start, end)` pair, the end past its newline.
+/// A line ends at CR, LF or CRLF (a connected-mode peer sends CR, a forwarded frame may send either).
+pub(crate) fn lines(all: &[u8]) -> usize {
+    let mut n = 0;
+    let mut i = 0;
+    while i < all.len() {
+        if all[i] == b'\r' {
+            n += 1;
+            i += usize::from(all.get(i + 1) == Some(&b'\n')) + 1;
+        } else if all[i] == b'\n' {
+            n += 1;
+            i += 1;
+        } else {
+            i += 1;
+        }
+    }
+    n + usize::from(!all.is_empty() && !matches!(all.last(), Some(b'\r' | b'\n')))
+}
+
+/// Line `i` (0 oldest) as a `(start, end)` pair, the end past its CR, LF or CRLF.
 fn line(all: &[u8], i: usize) -> (usize, usize) {
     let mut start = 0;
     for _ in 0..i {
-        start = all[start..].iter().position(|&c| c == b'\n').map_or(all.len(), |p| start + p + 1);
+        // step over the next line end
+        let mut j = start;
+        while j < all.len() {
+            if all[j] == b'\r' {
+                j += usize::from(all.get(j + 1) == Some(&b'\n')) + 1;
+                break;
+            }
+            if all[j] == b'\n' {
+                j += 1;
+                break;
+            }
+            j += 1;
+        }
+        start = j;
     }
-    let end = all[start..].iter().position(|&c| c == b'\n').map_or(all.len(), |p| start + p + 1);
+    let mut end = start;
+    while end < all.len() {
+        if all[end] == b'\r' {
+            end += usize::from(all.get(end + 1) == Some(&b'\n')) + 1;
+            break;
+        }
+        if all[end] == b'\n' {
+            end += 1;
+            break;
+        }
+        end += 1;
+    }
     (start, end)
 }
 
@@ -218,6 +269,11 @@ pub(crate) fn edit_target(app: &mut App, store: &impl ChannelStore) {
 /// OK on the peer editor: the callsign becomes the terminal's target, the session opens and dials it, and the
 /// terminal comes back (PLAN 2.1.2). A callsign the AX.25 address cannot read is refused, not stored.
 pub(crate) fn keep_target(app: &mut App, store: &impl ChannelStore, t: &[u8]) {
+    // The same refusal the terminal's OK checks (M2): no callsign, KISS on, Low Power, or C held elsewhere.
+    if let Some(why) = refusal(app) {
+        app.show_toast(b"Packet", why, false);
+        return;
+    }
     let Some(theirs) = uaprs::ax25::Address::from_text(t) else {
         app.show_toast(b"Packet", b"Not a callsign", false);
         return;
@@ -228,7 +284,8 @@ pub(crate) fn keep_target(app: &mut App, store: &impl ChannelStore, t: &[u8]) {
     };
     store.data().put_packet_target(t);
     app.aprs_st |= crate::aprs::DIRTY;
-    // A `singleton!` on the radio, a `Box` in the simulator: the same `&'static mut` treatment as `cw` and
+    // A reinitialised static slot on the radio ([`crate::packet::PACKET_ENGINE`], freed by
+    // [`crate::packet::engine_free`]), a `Box` in the simulator: the same `&'static mut` treatment as `cw` and
     // `tracking`, so the engine's ~2 KB stays out of the App (RAM budget). The firmware build has no `alloc`,
     // so only the simulator takes the `Box` arm.
     #[cfg(target_os = "none")]
@@ -241,6 +298,10 @@ pub(crate) fn keep_target(app: &mut App, store: &impl ChannelStore, t: &[u8]) {
     #[cfg(test)]
     let engine = std::boxed::Box::new(crate::packet::Engine::new(ours, theirs));
     app.packet = Some(engine);
+    // Dial at once: OK on the peer editor opens the session and dials it (M1), so a second OK is not needed.
+    if let Some(e) = app.packet.as_mut() {
+        e.connect(app.now);
+    }
     app.packet_tick();
     app.back();
 }
@@ -261,8 +322,14 @@ pub(crate) fn keep_line(app: &mut App, store: &impl ChannelStore, d: u8, t: &[u8
             break;
         }
     }
-    store.data().put_packet_short(d, s.as_bytes());
-    app.aprs_st |= crate::aprs::DIRTY;
+    // 0 is the free line: it is sent once and not stored, so a later 0 opens the editor again (M4).
+    if d != 0 {
+        store.data().put_packet_short(d, s.as_bytes());
+        app.aprs_st |= crate::aprs::DIRTY;
+    }
+    if !s.is_empty() {
+        app.packet_send_line(s.as_bytes());
+    }
     app.back();
 }
 

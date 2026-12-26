@@ -410,7 +410,6 @@ dependencies = [
 name = "ferrite-app"
 version = "0.9.8"
 dependencies = [
- "cortex-m",
  "critical-section",
  "ferrite-core",
  "ferrite-fuzzkit",
