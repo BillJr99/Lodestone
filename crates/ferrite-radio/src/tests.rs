@@ -1526,7 +1526,7 @@ fn snd15_record_bits_round_trip_and_damage_is_stock() {
     // every filter off (the owner's own choice, saved as such).
     assert_eq!(ferrite_core::msg::AudioFilters::from_bits(0xF0), all);
     assert_eq!(ferrite_core::msg::AudioFilters::from_bits(0xFF), all);
-    assert_eq!(ferrite_core::msg::AudioFilters::from_bits(0x00), AudioFilters { tx_hpf: false, preemph: false, rx_hpf: false, deemph: false });
+    assert_eq!(ferrite_core::msg::AudioFilters::from_bits(0x00), ferrite_core::msg::AudioFilters { tx_hpf: false, preemph: false, rx_hpf: false, deemph: false });
     let mut one = all;
     one.tx_hpf = false;
     assert_eq!(ferrite_core::msg::AudioFilters::from_bits(one.bits()), one);
