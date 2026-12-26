@@ -159,13 +159,19 @@ impl View for Packet {
         let back = self.clamped_back(total) as usize;
         let last = total.saturating_sub(1 + back);
         let first = last.saturating_sub(shown.saturating_sub(1));
+        // A line wider than the pane wraps onto the rows below it: the whole transcript line is visible, and the
+        // scroll (by lines) reaches it. `fit` cuts a line that still will not fit the pane's width.
         let mut y = PANE_Y;
         for i in first..=last {
-            let (start, end) = line(&buf[..n], i);
-            // A line wider than the pane is cut by the field itself (a transcript line, not a label): the whole
-            // line is still in the ring, and the scroll reaches it.
-            w::field(lcd, 4, 232, y, y + PANE_H, y + 10, &buf[start..end], const { &w::st(&UI_12, TEXT, BG, Align::Left) });
-            y += PANE_H;
+            let text = line_text(&buf[..n], i);
+            let mut left = text;
+            while !left.is_empty() && y + PANE_H <= LINE_Y {
+                let row = w::fit(left, &UI_12, 232);
+                let row = if row.is_empty() { &left[..1] } else { row };
+                w::field(lcd, 4, 232, y, y + PANE_H, y + 10, row, const { &w::st(&UI_12, TEXT, BG, Align::Left) });
+                y += PANE_H;
+                left = &left[row.len()..];
+            }
         }
         // The typed line above the hint bar: the App's shared text buffer, which the editor fills.
         if !app.text.is_empty() {
