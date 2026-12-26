@@ -49,6 +49,7 @@ class AprsMailTest {
         override val callsign: String = "WLNK-1",
         /** Which try gets the ack; null never answers. 1 is the first transmission. */
         var ackOnTry: Int? = 1,
+        val tries: Int = TRIES,
         /** Extra reply for a message text, or null for none. */
         private val reply: (String) -> String? = { null },
     ) : AprsMailGateway {
@@ -62,7 +63,7 @@ class AprsMailTest {
         val seen = ArrayList<AprsMessage>()
         /** Replies waiting for [nextInbound], in order. */
         private val queued = ArrayDeque<String>()
-        private var number = 1
+        var number = 1
         /** Set by a test to refuse the next send, as a busy radio would. */
         var fail: String? = null
 
@@ -77,7 +78,7 @@ class AprsMailTest {
             fail?.let { fail = null; return SendResult.Failed(it) }
             // The radio takes the message and queues it: a number of its own, its first try now.
             val n = number++
-            val m = Out(n, text, nextAt = now() + RETRY_WAIT_MS.first())
+            val m = Out(n, text, nextAt = now() + waitAfter(1))
             ours.add(m)
             m.tries = 1
             onAir += n to 1
@@ -100,14 +101,17 @@ class AprsMailTest {
         /** Puts a message straight into what [AprsMail.received] and [AprsMail.list] see. */
         fun _push(message: AprsMessage) { seen.add(0, message) }
 
+        private fun waitAfter(attempt: Int) =
+            if (attempt == tries) RETRY_WAIT_MS.last() else RETRY_WAIT_MS[attempt - 1]
+
         override suspend fun nextInbound(timeoutMs: Long): String? {
             // A poll can time out before its delay returns. Check the clock at the next poll.
             val now = now()
             for (m in ours) {
                 if (m.state != MessageState.Pending && m.state != MessageState.Retrying) continue
-                while (now >= m.nextAt && m.tries < TRIES) {
+                while (now >= m.nextAt && m.tries < tries) {
                     m.tries++
-                    m.nextAt += RETRY_WAIT_MS[m.tries - 1]
+                    m.nextAt += waitAfter(m.tries)
                     onAir += m.number to m.tries
                     if (m.tries == ackOnTry) {
                         m.state = MessageState.Acked
@@ -116,7 +120,7 @@ class AprsMailTest {
                     }
                     m.state = MessageState.Retrying
                 }
-                if (m.tries == TRIES && now >= m.nextAt) m.state = MessageState.Failed
+                if (m.tries == tries && now >= m.nextAt) m.state = MessageState.Failed
             }
             if (queued.isEmpty()) delay(timeoutMs)
             return queued.removeFirstOrNull()
@@ -473,20 +477,22 @@ class AprsMailTest {
         val m = mail(g)
         assertTrue(m.begin("sam@example.test", "Hi"))
         g.ackOnTry = null
+        g.number = 42 // Other traffic used the intervening numbers.
         g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "ack1"))
-        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "rej2"))
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "rej42"))
         assertFalse(m.sendLine("first"))
+        assertTrue(m.failure!!.contains("rejected"))
         assertEquals(listOf("WLNK-1" to "first"), g.stopped)
     }
 
     @Test
     fun retryCountBoundsTheWait() = runTest {
-        for (retries in 0..2) {
-            val g = FakeGateway(testScheduler, ackOnTry = null)
+        for (retries in 0..4) {
+            val g = FakeGateway(testScheduler, ackOnTry = null, tries = retries + 1)
             val m = mail(g, retries = retries)
             val start = testScheduler.currentTime
             assertFalse(m.begin("sam@example.test", "Hi"))
-            assertEquals(listOf(30_000L, 60_000L, 120_000L)[retries], testScheduler.currentTime - start)
+            assertEquals(listOf(270_000L, 300_000L, 360_000L, 480_000L, 720_000L)[retries], testScheduler.currentTime - start)
             assertEquals(retries + 1, g.onAir.size)
         }
     }
@@ -510,5 +516,14 @@ class AprsMailTest {
         assertEquals(body, g.sent.joinToString("") { it.second })
         assertTrue(g.sent.none { AprsMail.isCommand(it.second) })
         assertEquals(listOf("x".repeat(67), "x"), AprsMail.wrap("x".repeat(68)))
+    }
+
+    @Test
+    fun aQueuedReadBodyIsDeliveredByTheNextPoll() = runTest {
+        val g = FakeGateway(testScheduler, ackOnTry = null)
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "ack1"))
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "2 parcels arrived"))
+        assertEquals("2 parcels arrived", mail(g).read(5))
+        assertEquals(listOf("WLNK-1" to "R5"), g.sent)
     }
 }

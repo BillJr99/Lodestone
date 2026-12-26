@@ -1,5 +1,7 @@
 # Lodestone downstream changes
 
+- The APRSLink test gateway now models the radio’s 240-second wait after the last try at each retry setting. A separate test checks that a queued read reply reaches the caller.
+
 - Added regression tests for APRSLink list entries, acknowledgement numbers, time limits, cancellation and line wrapping.
 
 - The APRSLink composer recognizes numbered commands such as `R2` and `K1` and keeps them out of the email body.
