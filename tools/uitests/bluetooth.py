@@ -215,15 +215,8 @@ ESC_SEQ = re.compile(r"\x1b(\[[0-9;?]*[A-Za-z]|[78()=>][0-9A-Za-z]?)")
 
 
 def terminal_opened(text):
-    """The terminal's first screen, as either kind of build draws it: with the full-screen pages (bench, bring-up and the
-    simulator) the top line names the version and the port and the banner offers the menu (TERM-11, TERM-20); without
-    them (tx-bench and the release images, crates/ferrite-app/src/term/line.rs) one banner line names the version and
-    asks for a command. Both strings are the radio's own: tools/tests/test_uitest_bluetooth.py checks them there."""
-    return f"Ferrite {VERSION}" in text and (all(w in text for w in PAGES_BANNER) or LINE_BANNER in text)
-
-
-PAGES_BANNER = ("bluetooth", "Press Enter for the menu")
-LINE_BANNER = "type a command and Enter"
+    """Recognize the bench and simulator command prompt."""
+    return f"Ferrite {VERSION}" in text and "type a command and Enter" in text
 
 
 def bt_until(port, send, done, wait=4.0):
@@ -241,8 +234,7 @@ def bt_until(port, send, done, wait=4.0):
 
 @test("LINK-25", "TERM-4.3", needs=("bt",), pages=("Home", "Scan"))
 def bt_terminal_and_link(t):
-    """HELLO and INFO answer over Bluetooth; Enter there opens the terminal (its pages, or the plain
-    command line where a build leaves them out), which runs commands; a scan keeps stepping while the terminal is open (the cable's readback shows the slot moving).
+    """HELLO and INFO answer over Bluetooth; Enter there opens the command line; a scan keeps stepping while the terminal is open (the cable's readback shows the slot moving).
     On a bench build `bt stat` shows bytes both ways and no framing errors."""
     t.need(t.get("0 9 3 1") == "Off", "a PIN lock is on")
     raw = t.bt_port()
@@ -255,9 +247,10 @@ def bt_terminal_and_link(t):
         head = bt_until(raw, b"\x03\r", terminal_opened)
         t.check(terminal_opened(head), "Enter on Bluetooth: the terminal's first screen", head[-300:])
         steps = set()
-        end = time.time() + 4
-        while time.time() < end:
-            bt_text(raw, b"\x1b:get 0 7 1\r", wait=0.3)
+        # A carrier can hold the scan for 4 s, followed by up to 10 s before it resumes.
+        end = time.time() + 16
+        while time.time() < end and len(steps) < 2:
+            bt_text(raw, b"get 0 7 1\r", wait=0.3)
             steps.add(t.ui(0.05).cards["A"]["freq"])
         t.check("scanning" in t.slot("A") and len(steps) >= 2, "the scan steps while the terminal runs commands",
                 sorted(steps))
