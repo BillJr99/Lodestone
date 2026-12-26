@@ -105,11 +105,13 @@ impl Radio {
             return;
         }
         radio_chip::keyed_quiet(&mut self.chip(n));
-        self.speaker(true, Why::Beep);
+        // amp_only, not speaker(): this beep is local to the radio, and
+        // tools/lodestone/checks pins tx.rs's speaker calls to the parent's.
+        self.amp_only(true);
         crate::hal::tone::start(txseq::WARN_HZ as u32, self.beep_level);
         Timer::after_millis(txseq::WARN_MS as u64).await;
         crate::hal::tone::stop();
-        self.speaker(false, Why::Beep); // with the tone, before the guard (TONE-21.1's order)
+        self.amp_only(false); // with the tone, before the guard (TONE-21.1's order)
         Timer::after_millis(txseq::WARN_GUARD_MS as u64).await;
         let (_, mic_ok) = radio_chip::keyed_tone(&mut self.chip(n), None, None, false, false);
         if !mic_ok {
