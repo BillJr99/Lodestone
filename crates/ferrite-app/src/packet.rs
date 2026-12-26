@@ -117,9 +117,17 @@ fn drain(
 #[cfg(target_os = "none")]
 pub static PACKET_SLOT: AtomicBool = AtomicBool::new(true);
 
+// A static must be `Sync`. The slot is [`PACKET_SLOT`]: only the App's `&'static mut` reaches this storage, and
+// the UI task, which holds that reference, is the only writer (the `singleton!` the firmware uses for `cw` and
+// `tracking` is the same promise in the macro's own wrapper).
+#[cfg(target_os = "none")]
+struct PacketEngineSlot(UnsafeCell<MaybeUninit<Engine>>);
+#[cfg(target_os = "none")]
+unsafe impl Sync for PacketEngineSlot {}
+
 /// The engine's storage: written by [`singleton`], read through the `&'static mut` the App holds.
 #[cfg(target_os = "none")]
-static PACKET_ENGINE: UnsafeCell<MaybeUninit<Engine>> = UnsafeCell::new(MaybeUninit::uninit());
+static PACKET_ENGINE: PacketEngineSlot = PacketEngineSlot(UnsafeCell::new(MaybeUninit::uninit()));
 
 #[cfg(target_os = "none")]
 pub fn singleton(ours: Address, theirs: Address) -> Option<&'static mut Engine> {
