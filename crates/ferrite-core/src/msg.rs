@@ -35,7 +35,7 @@ impl AudioFilters {
         (self.tx_hpf as u8) | (self.preemph as u8) << 1 | (self.rx_hpf as u8) << 2 | (self.deemph as u8) << 3
     }
 
-<longcat_arg_value>    /// The filters from a record byte ([`AudioFilters::bits`]). A bit that is not one of this record's four, or is
+    /// The filters from a record byte ([`AudioFilters::bits`]). A bit that is not one of this record's four, or is
     /// set where the record says "on", leaves the filter as stock's: a damaged or foreign byte can only turn a
     /// filter off by clearing its own bit, never switch a stock's one off. So 0xF0 and 0xFF both load stock's.
     pub fn from_bits(v: u8) -> Self {
