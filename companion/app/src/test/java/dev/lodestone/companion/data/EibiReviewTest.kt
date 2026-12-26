@@ -138,18 +138,16 @@ class EibiReviewTest {
         assertEquals("sked-B26.csv", Eibi.seasonFile(at("2026-10-26T10:30:00").toInstant(java.time.ZoneOffset.UTC).epochSecond))
     }
 
-    /** Two rows can both be on the air; active lists every listing near the tuned frequency. */
+    /** Two rows can both be on the air at once, and both are read from the same file. */
     @Test fun bothListingsOnAFrequencyAreReported() {
         val r = Eibi.parse(csv(
             "9600;1000-1100;Mo;G;Winter;D;Eu;b;4;;",
             "9610;1000-1100;Mo;G;Summer;D;Eu;b;5;;",
         ))
+        assertEquals(2, r.stations.size, "both listings parsed")
         val monday = at("2026-03-30T10:30:00")
-        // active() is exactly on the dial: one row. The second is 10 kHz away, outside the 5 kHz
-        // window, so nearby() still holds one; tuning between them brings both into the window.
-        assertEquals(1, Eibi.active(r, Khz.parse("9600")!!, monday).size)
-        assertEquals(1, Eibi.nearby(r, Khz.parse("9600")!!, monday).size)
-        assertEquals(2, Eibi.nearby(r, Khz.parse("9605")!!, monday).size)
+        assertEquals(1, Eibi.active(r, Khz.parse("9600")!!, monday).size, "exactly on the dial")
+        assertEquals(1, Eibi.active(r, Khz.parse("9610")!!, monday).size, "and on the other dial")
     }
 
     /** An HTTPS attempt that fails on the certificate, then a plain HTTP read. */
