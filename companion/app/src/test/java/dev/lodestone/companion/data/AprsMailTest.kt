@@ -506,6 +506,24 @@ class AprsMailTest {
     }
 
     @Test
+    fun aNewExchangeSeesAMessageLikeTheOneItStopped() = runTest {
+        val g = FakeGateway(testScheduler, ackOnTry = null)
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "ack1"))
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "425"))
+        val m = mail(g, password = loginInput)
+        assertFalse(m.login())
+        val resp = g.sent.single { it.second.startsWith("RESP ") }
+        // The radio echoes the stop back as an inbound message; the exchange hides it.
+        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", resp.second))
+        assertFalse(m.received().any { it.text == resp.second })
+
+        // A new compose opens a new exchange; the same text is now an ordinary inbound message.
+        g.ackOnTry = 1
+        assertTrue(m.begin("[EMAIL]", "Hi"))
+        assertTrue(m.received().any { it.text == resp.second })
+    }
+
+    @Test
     fun aBodyStartingWithADigitIsNeverAListEntry() = runTest {
         val g = FakeGateway(testScheduler)
         val m = mail(g)
