@@ -717,6 +717,8 @@ The Channels tab lists the radio's channels (number, name, zone, frequency), wit
 
 ### APRS
 
+The Companion includes an [APRSLink email exchange](docs/lodestone/APRSLINK.md) for tests with a simulated gateway. It waits for an acknowledgement before sending the next line and rejects standalone commands such as `R2` in the body. There is no email screen yet. APRS is public. Anyone can read the email.
+
 The APRS tab has five parts.
 
 - **Stations**: stations the radio has heard, nearest recent first, each with a symbol badge, comment, how long ago, how many times, the path, and the **distance and bearing from your radio's position**.
