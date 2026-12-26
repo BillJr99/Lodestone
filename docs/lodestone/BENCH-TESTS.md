@@ -171,9 +171,9 @@ peer at low power, and keep the session on the packet frequency at 1200 baud.
    rather than keying over the peer.
 
 Pass: every step as written. A peer that never answers and leaves the radio stuck in Try, a stored line that is
-not sent, a transcript that will not scroll, a line 0 that is not kept, BACK that does not release, a second
-session that will not open, or a frame that keys over a busy channel is a fail; note the step and save the
-transcript.
+not sent, a transcript that will not scroll, a line 0 that is stored rather than sent once, BACK that does not
+release, a second session that will not open, or a frame that keys over a busy channel is a fail; note the step
+and save the transcript.
 
 ## Transmit timeout at 300 s
 
