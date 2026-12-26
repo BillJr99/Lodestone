@@ -1,5 +1,7 @@
 # Lodestone downstream changes
 
+- The APRSLink composer recognizes numbered commands such as `R2` and `K1` and keeps them out of the email body.
+
 - The Companion APRSLink tests use the coroutine test clock to model retries. Each command check starts a fresh message so an earlier refusal cannot hide a later failure.
 
 - FT8 transmit slice 2a (`crates/ferrite-core/src/ft8tx.rs`): the sums and the refusal rules, and nothing that keys. The 79 tones, the wanted carrier and the slope measured on the radio become the carrier word and the eight per-level gains, with the worst error against the ideal 6.25 Hz grid; the whole rule list (transmit image, setting on, slope set, US band with the carrier and carrier + 50 Hz inside, not busy, not PIN locked, not CAT, not remote, not Dry TX, start within 1.0 s) is one pure function. Compiled only in the transmit image and the host tests, so the receive image's flash and RAM delta is 0. Host unit tests only; nothing transmitted.

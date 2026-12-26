@@ -407,5 +407,6 @@ Verifies `lodestone/lode-m16-aprs-mail` (Winlink APRSLink, see [APRSLINK.md](APR
 6. Inbox: `L` lists the pending replies; `R#` reads one. A reply whose text is not numbered is shown exactly as it arrived.
 7. Login: the password is typed for the session, never stored, and the RESP carries the three characters the challenge asks for.
 8. Pass: steps 3, 4, 5 and 6 behave as written, and nothing anywhere records the password.
+9. With the simulated gateway, start a fresh compose for each of `R2` and `K1`. Enter the command alone as a body line and verify the gateway receives only the opening `SP`. Confirm that ordinary prose such as `SPRING cleaning` still goes through.
 
 The screen shows this sentence before the first send: APRS is public, anyone can read this email.

@@ -343,7 +343,7 @@ class AprsMail(
         internal fun isCommand(chunk: String): Boolean {
             val up = chunk.trim().uppercase()
             if (up in COMMANDS_ALONE) return true
-            val head = up.takeWhile { it.isLetterOrDigit() || it == '/' }
+            val head = up.takeWhile { it.isLetter() }
             if (head !in COMMANDS_WITH_ARG) return false
             val rest = up.drop(head.length)
             return when (head) {
