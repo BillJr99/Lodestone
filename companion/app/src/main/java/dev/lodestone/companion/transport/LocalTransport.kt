@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.util.concurrent.LinkedBlockingQueue
 
 /**
  * The carrier behind [RadioTransport] for the read-only remote link (M16): a localhost socket carrying terminal
@@ -36,12 +35,6 @@ class LocalTransport(
 
     private val incomingChannel = Channel<ByteArray>(Channel.UNLIMITED)
     override val incoming: Flow<ByteArray> = incomingChannel.receiveAsFlow()
-
-    /** Every line sent, in order: what the tests assert and what the logs show. */
-    val sent = ArrayList<ByteArray>()
-
-    /** Every answer block received, in order: what the tests assert when they check the answer itself. */
-    val received = LinkedBlockingQueue<ByteArray>()
 
     private var socket: Socket? = null
     private var reader: Job? = null
@@ -68,8 +61,8 @@ class LocalTransport(
             s.connect(InetSocketAddress(host, port), 3_000)
             s.soTimeout = 0      // never let a quiet link look unplugged; connect() above is the only timeout
             socket = s
-            reader = scope.launch(Dispatchers.IO) { readLoop(s) }
             _state.value = TransportState(Phase.Connected, connected = Device(deviceId, deviceId, 0))
+            reader = scope.launch(Dispatchers.IO) { readLoop(s) }
         } catch (exc: Exception) {
             disconnect()
             _state.value = TransportState(Phase.Failed, error = exc.message ?: "could not reach $host:$port")
@@ -82,11 +75,7 @@ class LocalTransport(
             while (!Thread.currentThread().isInterrupted) {
                 val n = s.getInputStream().read(buf)
                 if (n < 0) break
-                if (n > 0) {
-                    val block = buf.copyOf(n)
-                    incomingChannel.trySend(block)
-                    received.add(block)
-                }
+                if (n > 0) incomingChannel.trySend(buf.copyOf(n))
             }
         } catch (_: Exception) {
             // unplugged or refused mid-read: the client sees the stream stop and can reconnect
@@ -96,7 +85,6 @@ class LocalTransport(
     }
 
     override suspend fun write(bytes: ByteArray) {
-        sent.add(bytes.copyOf())
         socket?.getOutputStream()?.apply {
             write(bytes)
             flush()
@@ -118,5 +106,5 @@ class LocalTransport(
 
     /** A line the tests and a future UI send: newline-terminated, as lode_remote.py reads it. */
     fun line(command: String): ByteArray = (command + "\r\n").toByteArray(Charsets.US_ASCII)
-
 }
+
