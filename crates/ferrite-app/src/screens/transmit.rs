@@ -269,13 +269,13 @@ pub fn data_key(app: &mut App, slot: u8, power: u8, what: &[u8]) -> bool {
     // drive). Its channel wait and its frame's end are the APRS task's ([`PacketTx`]), which then calls here once
     // the channel is clear.
     if what == b"Packet" {
-        let step = aprs_live::packet_key(
+        let step = crate::aprs_live::packet_key(
             app.screen_packet(),
             app.tx_busy(),
             false,
             false,
             false,
-            aprs_live::Clear::Send,
+            crate::aprs_live::Clear::Send,
             app.auto_tx_paused(),
             app.pin_locked(),
             app.cat_port() != crate::cat::CatPort::Off,
@@ -283,7 +283,7 @@ pub fn data_key(app: &mut App, slot: u8, power: u8, what: &[u8]) -> bool {
             app.radio.batt_cut,
             true,
         );
-        if step != aprs_live::PacketKey::Yes {
+        if step != crate::aprs_live::PacketKey::Yes {
             return false;
         }
         data_begin(app);

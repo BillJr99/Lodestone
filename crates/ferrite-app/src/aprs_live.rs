@@ -263,7 +263,7 @@ pub const CLEAR_WAIT_MS: u32 = 5_000;
 
 /// M5 slice 3: the one frame a packet terminal has waiting, and the key-up it has asked for, so the decision
 /// (idle, clearing, keyed, refused) is pure and the host tests can drive it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PacketTx {
     /// The frame's bytes, without the FCS (plain AX.25: a connected session has no FX.25).
     pub frame: [u8; FRAME_MAX],
@@ -271,6 +271,12 @@ pub struct PacketTx {
     pub len: u16,
     /// Set once the key-up was asked for: the Radio task's refusal or its keyed answer follows.
     pub asked: bool,
+}
+
+impl Default for PacketTx {
+    fn default() -> Self {
+        PacketTx { frame: [0; FRAME_MAX], len: 0, asked: false }
+    }
 }
 
 impl PacketTx {
@@ -361,7 +367,7 @@ pub fn packet_key(
         };
     }
     match channel {
-        Clear::Wait => PacketKey::Waiting,
+        Clear::Wait => return PacketKey::Waiting,
         Clear::Send => {}
         Clear::GiveUp => return PacketKey::ChannelBusy,
     }
