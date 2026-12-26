@@ -766,6 +766,11 @@ mod tests {
             sstv_profile: 3,
             // VOX-15.4: a record from before 0 8 3 2 reads Speaker mic gain's default
             spk_gain: ferrite_core::vox::SPK_DEFAULT,
+            // SND-15: this fixture has no audio-filter byte, so it takes the stock's rows.
+            snd15_tx_hpf: true,
+            snd15_preemph: true,
+            snd15_rx_hpf: true,
+            snd15_deemph: true,
         };
         let mut got = Settings::DEFAULT;
         got.mic_v2 = false; // as the store's load_settings: the record carries it
