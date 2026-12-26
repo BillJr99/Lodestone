@@ -70,6 +70,7 @@ class AprsMail(
         complete = false
         failure = null
         listed = emptyList()
+        stoppedText = null
         val sp = "SP ${addressee(this.to)} ${this.subject}"
         if (sp.length > MAX_CHARS) {
             return stop("The address and subject make an SP line of ${sp.length} characters; " +
@@ -120,7 +121,7 @@ class AprsMail(
      */
     fun list(dedupSeconds: Long = DEDUP_SECONDS): List<AprsMailReply> =
         AprsMessages.dedup(listed, dedupSeconds).map {
-            AprsMailReply(number = replyNumber(it.message.text), raw = it.message.text)
+            AprsMailReply(number = it.number.ifEmpty { replyNumber(it.message.text) }, raw = it.message.text)
         }
 
     private var listed = emptyList<AprsListMessage>()
@@ -153,8 +154,9 @@ class AprsMail(
         return nextContent(clock() + ackTimeoutMs)
     }
 
-    /** Every inbound message the exchange has seen, as it came. */
-    fun received(): List<AprsMessage> = gateway.inbound.toList()
+    /** Every inbound message the exchange has seen, as it came, except a radio echo of the stopped text. */
+    fun received(): List<AprsMessage> =
+        gateway.inbound.filter { it.text != stoppedText }.toList()
 
     // ---- login ----------------------------------------------------------------------------
 
@@ -202,17 +204,23 @@ class AprsMail(
         val number = gateway.send(gateway.callsign, text) ?: return stop("$target was refused")
         pending = text
         val deadline = clock() + scheduleMs()
+        val strays = LinkedHashSet<String>()
         while (!stopped()) {
             val left = deadline - clock()
             if (left <= 0) {
-                halt("$target got no acknowledgement")
+                val stray = if (strays.isEmpty()) "" else
+                    "; " + strays.joinToString(", ") + " arrived while $number was expected"
+                halt("$target got no acknowledgement$stray")
                 return false
             }
             val reply = awaitReply(minOf(left, POLL_MS)) ?: continue
             if (stopped()) return false
             gateway.unread(reply)
             val answer = ACK.matchEntire(reply.trim()) ?: continue
-            if (!answer.groupValues[2].equals(number, ignoreCase = true)) continue
+            if (!answer.groupValues[2].equals(number, ignoreCase = true)) {
+                strays += "${answer.groupValues[1]} ${answer.groupValues[2]}"
+                continue
+            }
             if (answer.groupValues[1].equals("rej", ignoreCase = true)) {
                 halt("$target was rejected")
                 return false
@@ -247,6 +255,7 @@ class AprsMail(
         stop(why)
         val inFlight = pending ?: return
         pending = null
+        stoppedText = inFlight
         gateway.stop(gateway.callsign, inFlight)
     }
 
@@ -262,6 +271,9 @@ class AprsMail(
     private fun stopped() = failure != null
 
     private var pending: String? = null
+
+    /** The text whose sending was stopped, so a radio echo of it is not shown as received. */
+    private var stoppedText: String? = null
 
     companion object {
         /** One APRS message holds at most this many characters (LINK-44, and the radio's own limit). */
@@ -289,7 +301,7 @@ class AprsMail(
         /** How often a wait looks again at the gateway, bounded by the time left. */
         const val POLL_MS = 250L
 
-        /** How many replies login() looks at for the three-digit challenge. */
+        /** A bound on the replies login() scans for the challenge; the deadline, not this, ends the scan. */
         const val CHALLENGE_TRIES = 8
 
         private val ACK = Regex("(ack|rej)([a-z0-9]{1,5})(?:}[a-z0-9]{0,2})?", RegexOption.IGNORE_CASE)

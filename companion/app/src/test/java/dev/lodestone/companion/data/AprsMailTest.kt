@@ -94,7 +94,10 @@ class AprsMailTest {
         override val inbound: List<AprsMessage> get() = seen
 
         override fun queue(message: AprsMessage) {
-            if (message.inbound && message.peer == callsign) queued.addLast(message.text)
+            if (message.inbound && message.peer == callsign) {
+                queued.addLast(message.text)
+                seen.add(0, message)
+            }
         }
 
         override fun unread(text: String): AprsMessage {
@@ -146,7 +149,7 @@ class AprsMailTest {
         companion object {
             const val TRIES = 5
             /** The radio's waits between tries (`RETRY_S`), then the last wait before it gives up. */
-            val RETRY_WAIT_MS = listOf(30_000L, 60_000L, 120_000L, 240_000L, 240_000L)
+            val RETRY_WAIT_MS = AprsMail.RETRY_WAITS_S.map { it * 1000L } + AprsMail.LAST_WAIT_S * 1000L
         }
     }
 
@@ -229,6 +232,18 @@ class AprsMailTest {
     }
 
     @Test
+    fun aStrayAckIsNamedWhenTheLineGetsNoAcknowledgement() = runTest {
+        val g = FakeGateway(testScheduler, ackOnTry = 1)
+        val m = mail(g)
+        assertTrue(m.begin("[EMAIL]", "Hi"))
+        g.ackOnTry = null
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "ack99"))
+        assertFalse(m.sendLine("first"))
+        assertTrue(m.failure!!.contains("ack 99"))
+        assertTrue(m.failure!!.contains("while 2 was expected"))
+    }
+
+    @Test
     fun aRadioRefusalStopsTheExchange() = runTest {
         val g = FakeGateway(testScheduler, ackOnTry = 1)
         val m = mail(g)
@@ -276,8 +291,9 @@ class AprsMailTest {
             val before = g.sent.size
             assertFalse(m.sendLine(bad))
             assertEquals(before, g.sent.size)     // nothing went out
-            m.cancel()                            // the refusal left the exchange stopped
         }
+        // A refusal stops that compose; the next begin() opens a new one.
+        assertTrue(m.begin("[EMAIL]", "Hi"))
     }
 
     @Test
@@ -353,6 +369,14 @@ class AprsMailTest {
         g.listReplies("1 same text", "1 same text")
         assertTrue(m.refreshList())
         assertEquals(1, m.list().size)
+    }
+
+    @Test
+    fun aQueuedReplyIsHeardByReceived() = runTest {
+        val g = FakeGateway(testScheduler, ackOnTry = null)
+        val m = mail(g)
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "2 parcels arrived"))
+        assertTrue(m.received().any { it.text == "2 parcels arrived" })
     }
 
     @Test
@@ -469,6 +493,37 @@ class AprsMailTest {
     }
 
     @Test
+    fun aRadioEchoOfTheStopDoesNotPutTheRespInReceived() = runTest {
+        val g = FakeGateway(testScheduler, ackOnTry = null)
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "ack1"))
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "425"))
+        val m = mail(g, password = loginInput)
+        assertFalse(m.login())
+        val resp = g.sent.single { it.second.startsWith("RESP ") }
+        // The radio echoes the stop back as an inbound message.
+        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", resp.second))
+        assertFalse(m.received().any { it.text == resp.second })
+    }
+
+    @Test
+    fun aNewExchangeSeesAMessageLikeTheOneItStopped() = runTest {
+        val g = FakeGateway(testScheduler, ackOnTry = null)
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "ack1"))
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "425"))
+        val m = mail(g, password = loginInput)
+        assertFalse(m.login())
+        val resp = g.sent.single { it.second.startsWith("RESP ") }
+        // The radio echoes the stop back as an inbound message; the exchange hides it.
+        g._push(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", resp.second))
+        assertFalse(m.received().any { it.text == resp.second })
+
+        // A new compose opens a new exchange; the same text is now an ordinary inbound message.
+        g.ackOnTry = 1
+        assertTrue(m.begin("[EMAIL]", "Hi"))
+        assertTrue(m.received().any { it.text == resp.second })
+    }
+
+    @Test
     fun aBodyStartingWithADigitIsNeverAListEntry() = runTest {
         val g = FakeGateway(testScheduler)
         val m = mail(g)
@@ -554,5 +609,14 @@ class AprsMailTest {
         g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "2 parcels arrived"))
         assertEquals("2 parcels arrived", m.read(5))
         assertEquals(listOf(AprsMailReply("5", "5 Shipping")), m.list())
+    }
+
+    @Test
+    fun aReplyNumberCarriedFromTheListLineBeatsTheBodyText() = runTest {
+        val g = FakeGateway(testScheduler, ackOnTry = null)
+        val m = mail(g)
+        g.listReplies("2 parcels arrived{5")
+        assertTrue(m.refreshList())
+        assertEquals(listOf(AprsMailReply("5", "2 parcels arrived{5")), m.list())
     }
 }

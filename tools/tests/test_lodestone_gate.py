@@ -569,6 +569,13 @@ class DocumentationCoverageTest(unittest.TestCase):
         self.assertEqual(set(triggers), {"push", "workflow_dispatch"})
         self.assertCountEqual(triggers["push"]["branches"], ["lodestone/**", "train/**"])
 
+    def test_gate_failure_grep_keeps_kotlin_error_lines(self):
+        """The failure summary must still match the Kotlin compiler's `e: ` lines."""
+        check = load(os.path.join(ROOT, "tools/ci/check_workflow_triggers.py"), "triggers")
+        doc = check.yaml.safe_load((check.WORKFLOWS / "gate.yml").read_text(encoding="utf-8"))
+        runs = [s["run"] for job in doc["jobs"].values() for s in job.get("steps", []) if isinstance(s.get("run"), str)]
+        self.assertTrue(any("^e: " in r for r in runs), "the failure grep must keep the Kotlin compiler's ^e: lines")
+
     def test_gate_cache_is_readable_by_the_runner_before_save(self):
         """Docker writes the mounted caches as root. tar then exits 2
         (Permission denied) and the next run stays cold."""
