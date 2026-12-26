@@ -534,8 +534,6 @@ pub struct App {
     text: Buf<16>,
     /// The contact whose name is being typed (APRS-37), between its callsign's entry and its name's.
     contact_call: Buf<10>,
-    /// The length of the frame [`App::packet_take`] last offered (the radio keys it; the host tests it).
-    packet_len: u8,
     /// The packet terminal's session (M5 slice 3, PLAN 3.1): the engine owns the link, the scrollback and the
     /// line builder; the APRS task only moves its frames and reports its state. It is a static slot on the radio
     /// ([`packet::PACKET_ENGINE`], reinitialised per session) and a `Box` in the simulator, like `cw` and
@@ -699,7 +697,6 @@ impl App {
             write: None,
             text: Buf::new(),
             contact_call: Buf::new(),
-            packet_len: 0,
             #[cfg(target_os = "none")]
             packet: None,
             #[cfg(not(target_os = "none"))]

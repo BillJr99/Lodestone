@@ -70,6 +70,11 @@ pub struct Aprs {
     tx: Tx,
     /// The frame being sent.
     frame: Frame,
+    /// The App offered a packet frame this task is holding (waiting for a clear channel, or for the Radio task's
+    /// answer): the frame in `frame` is the one the App is waiting on, so a refusal leaves it offered.
+    packet_held: bool,
+    /// The held frame went out on the air this turn: the App's engine may build the next one.
+    packet_keyed: bool,
     /// The KISS TNC (chapter 26): the cable's bytes in, the app's settings, the frames waiting to go (a queue of
     /// 8, each with its 5 s from the moment it is next to go), the drop counts, and its channel access.
     kiss: kiss::Tnc,
@@ -85,7 +90,7 @@ pub struct Aprs {
 impl Aprs {
     pub fn new() -> Self {
         let params = kiss::Params { tx_delay: TXDELAY_10MS, ..kiss::Params::default() };
-        Aprs { on: false, ariss_rx: false, last_s: u32::MAX, tx: Tx::Idle, frame: Frame { digi_id: 0, len: 0, txdelay_10ms: 0, txtail_10ms: 0, fx25: 0, level: 1, b: [0; FRAME_MAX] }, kiss: kiss::Tnc::new(params), now_ms: 0, access: kiss::Access::default(), clear: ClearWait::default(), seed: 0x2545_F491,
+        Aprs { on: false, ariss_rx: false, last_s: u32::MAX, tx: Tx::Idle, frame: Frame { digi_id: 0, len: 0, txdelay_10ms: 0, txtail_10ms: 0, fx25: 0, level: 1, b: [0; FRAME_MAX] }, packet_held: false, packet_keyed: false, kiss: kiss::Tnc::new(params), now_ms: 0, access: kiss::Access::default(), clear: ClearWait::default(), seed: 0x2545_F491,
             #[cfg(all(feature = "tx", feature = "digi-eval"))]
             digi: DigiOwner { context: None, route: 0, pending_id: 0, playing: false, waiting: false, clearing: false },
         }
@@ -202,24 +207,30 @@ impl Aprs {
         app.screen_packet() && !app.kiss_on() && !app.low_power()
     }
 
-    /// The packet session's frame, handed to the APRS task by the App: it waits for a clear channel and keys the
-    /// same data path an APRS frame does (PLAN 3.1), so the region, dry-TX and auto-TX rules apply. The frame is
-    /// plain AX.25: a connected session has no FX.25.
-    /// Takes the terminal's frame, if the channel is free: returns whether the caller may drop it.
-    pub fn packet_frame(&mut self, app: &mut App, store: &Store, live: &LiveAll, now_ms: u32, frame: &[u8]) -> bool {
-        // Another frame is on the air or the channel is busy: wait, like every other frame (APRS-10). The
-        // engine keeps the frame until the task takes it, so a wait never loses it.
-        if !matches!(self.tx, Tx::Idle) || app.tx_busy() {
-            return false;
+    /// True while this task holds a packet frame the App offered: the frame is kept, so a refusal (a busy
+    /// channel, the mode's checks) leaves it offered for the next turn.
+    pub fn packet_wait(&self) -> bool {
+        self.packet_held
+    }
+
+    /// The held frame went out on the air this turn: the App's engine may build the next one.
+    pub fn packet_keyed(&mut self) -> bool {
+        core::mem::take(&mut self.packet_keyed)
+    }
+
+<longcat_arg_value>    /// Take the packet session's next frame from the App's engine, if this task holds none: the frame waits for a
+    /// clear channel and keys the same data path an APRS frame does (PLAN 3.1), so the region, dry-TX and auto-TX
+    /// rules apply. It is plain AX.25: a connected session has no FX.25. The frame is *held* until it is keyed
+    /// ([`Self::packet_keyed`]), so a wait or a refusal leaves the engine's copy offered for the next turn.
+    pub fn packet_take(&mut self, app: &mut App, store: &Store, live: &LiveAll, now_ms: u32) -> bool {
+        if self.packet_held {
+            return false; // the engine's frame is already held: do not offer a second copy
         }
-        let len = frame.len().min(FRAME_MAX);
+        let Some((frame, len)) = app.packet_take() else { return false };
+        let len = len.min(FRAME_MAX);
         self.frame = Frame { digi_id: 0, len: len as u16, txdelay_10ms: store.extra.cfg().txdelay_10ms(), txtail_10ms: 0, fx25: 0, level: 1, b: [0; FRAME_MAX] };
         self.frame.b[..len].copy_from_slice(&frame[..len]);
-        if !transmit::data_key(app, SLOT_C, store.extra.cfg().power, b"Packet") {
-            // the checks said no: the engine keeps the frame unacked and it is offered again
-            self.frame.len = 0;
-            return false;
-        }
+        self.packet_held = true;
         self.clear.start(now_ms);
         self.tx = Tx::Clearing { what: "Packet" };
         let _ = live;
@@ -447,8 +458,14 @@ impl Aprs {
         }
         match &self.tx {
             // APRS-10.1: APRS mode or beacons turned off (or Low Power Mode, or KISS) while it waited: dropped,
-            // never keyed on C's own channel.
-            &Tx::Clearing { what } if !send.may_send(what) => self.tx = Tx::Idle,
+            // never keyed on C's own channel. A packet session's frame is dropped with it: the engine is told
+            // (`packet_keyed`), so it builds the next.
+            &Tx::Clearing { what } if !send.may_send(what) => {
+                if what == "Packet" {
+                    self.packet_keyed = true;
+                }
+                self.tx = Tx::Idle;
+            }
             // TX-51.2: an ack or a digipeat would be stale once the mode ends: dropped
             &Tx::Clearing { what: "Ack" | "Digipeat" } if paused => self.tx = Tx::Idle,
             // TX-24.2: another key-up under way (an SSTV picture, PTT): waited out, not timed against the channel;
@@ -473,6 +490,9 @@ impl Aprs {
                         let w = what.as_bytes();
                         transmit::not_sent(app, w, b"channel busy");
                         store.log(&log_event(app.c_freq(), w, b"not sent: channel busy"));
+                        if what == "Packet" {
+                            self.packet_keyed = true; // the engine is told: it builds the next
+                        }
                         self.tx = Tx::Idle;
                     }
                 }
@@ -491,6 +511,10 @@ impl Aprs {
                     }
                     if what == "KISS" {
                         extra.kiss_sent(); // Count a frame only when the radio confirms key-up.
+                    }
+                    if what == "Packet" {
+                        self.packet_held = false; // the engine is told, so it may build the next frame
+                        self.packet_keyed = true;
                     }
                     self.tx = Tx::Playing { at_ms: now_ms };
                 } else if let Some(refusal) = transmit::data_refused(&live.tx, refusals) {

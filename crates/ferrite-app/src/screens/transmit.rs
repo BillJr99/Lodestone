@@ -264,6 +264,34 @@ pub fn full_digi_unkey(app: &mut App, id: u16) {
 }
 
 pub fn data_key(app: &mut App, slot: u8, power: u8, what: &[u8]) -> bool {
+    // M5 slice 3: the packet session's own frame keys through the same gate as every data frame, minus the APRS
+    // mode's own: the session's screen is the gate ([`aprs_live::packet_key`], the pure decision the host tests
+    // drive). Its channel wait and its frame's end are the APRS task's ([`PacketTx`]), which then calls here once
+    // the channel is clear.
+    if what == b"Packet" {
+        let step = aprs_live::packet_key(
+            app.screen_packet(),
+            app.tx_busy(),
+            false,
+            false,
+            false,
+            aprs_live::Clear::Send,
+            app.auto_tx_paused(),
+            app.pin_locked(),
+            app.cat_port() != crate::cat::CatPort::Off,
+            app.radio.tx_built,
+            app.radio.batt_cut,
+            true,
+        );
+        if step != aprs_live::PacketKey::Yes {
+            return false;
+        }
+        data_begin(app);
+        let region = txplan::Region::ALL.iter().position(|&r| r == app.set.tx_region()).unwrap_or(0) as u8;
+        app.out.push(RadioCmd::TxPlan { tx: tx_freq(app, slot), region, extend: app.set.extend_tx, confirmed: false });
+        app.out.push(RadioCmd::TransmitData { slot, power, on: true });
+        return true;
+    }
     // APRS-10.1: a data frame keys only while APRS mode, KISS or beacons hold C, so it goes on the APRS frequency,
     // never on C's own channel given back meanwhile (refused quietly: the frame was dropped as it was let go).
     // TX-51 (HF-6, SCOPE-13, SAT-14): none while HF mode, the scope, the counter, tone search or the satellite

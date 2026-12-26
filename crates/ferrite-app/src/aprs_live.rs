@@ -261,6 +261,140 @@ impl Sending {
 /// squelch) at most this long, then it isn't sent.
 pub const CLEAR_WAIT_MS: u32 = 5_000;
 
+/// M5 slice 3: the one frame a packet terminal has waiting, and the key-up it has asked for, so the decision
+/// (idle, clearing, keyed, refused) is pure and the host tests can drive it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PacketTx {
+    /// The frame's bytes, without the FCS (plain AX.25: a connected session has no FX.25).
+    pub frame: [u8; FRAME_MAX],
+    /// The frame's length in `frame`.
+    pub len: u16,
+    /// Set once the key-up was asked for: the Radio task's refusal or its keyed answer follows.
+    pub asked: bool,
+}
+
+impl PacketTx {
+    /// A packet frame's turn, as the APRS task's data path decides it: another key-up waits, a clear channel asks
+    /// for the key-up, and the Radio task's answer (keyed or refused) ends it. `busy` is C's squelch, `random` a
+    /// fresh byte for p-persistence, `tx_busy` whether another key-up is under way, `keyed` and `refused` the
+    /// Radio task's answer to this key-up.
+    pub fn step(&mut self, now_ms: u32, clear: &mut ClearWait, busy: bool, random: u8, tx_busy: bool, keyed: bool, refused: bool) -> PacketTxStep {
+        if tx_busy {
+            return PacketTxStep::Wait; // another key-up under way: wait it out, the frame is kept
+        }
+        if self.asked {
+            if keyed {
+                self.asked = false;
+                return PacketTxStep::Keyed;
+            }
+            if refused {
+                self.asked = false;
+                return PacketTxStep::Refused;
+            }
+            return PacketTxStep::Wait; // the Radio task has not answered yet
+        }
+        match clear.poll(now_ms, busy, random) {
+            Clear::Wait => PacketTxStep::Wait,
+            Clear::Send => {
+                self.asked = true;
+                PacketTxStep::Keying
+            }
+            Clear::GiveUp => PacketTxStep::Busy,
+        }
+    }
+}
+
+/// Why a packet session's frame may not key up, as the same checks the data key applies to every other frame
+/// (APRS-10.1, TX-21, TX-24.2, TX-35, TX-51). Pure, so the host tests drive the radio's decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PacketKey {
+    /// The frame may key up.
+    Yes,
+    /// Another key-up is under way (an SSTV picture, PTT): the frame waits.
+    Busy,
+    /// A data key-up is asked for and not yet answered.
+    Waiting,
+    /// The channel stayed busy for the whole window: the frame is dropped.
+    ChannelBusy,
+    /// The session's screen is gone (BACK left it): the frame is dropped with it.
+    NoScreen,
+    /// A mode that pauses automatic transmissions is running (TX-51): the frame waits.
+    Paused,
+    /// The power-on PIN is up (PIN-11): the frame waits.
+    Pin,
+    /// The build cannot transmit, or the battery cut the PA: the frame is dropped.
+    NoTx,
+    /// CAT is on, or the automatic transmission's own checks refuse it (TX-35): the frame is dropped.
+    Refused,
+}
+
+/// The packet session's frame key-up decision, as the APRS task's data path makes it: the same gate
+/// [`crate::screens::transmit::data_key`] applies to every data frame, in one pure call the host tests drive.
+#[allow(clippy::too_many_arguments)]
+pub fn packet_key(
+    on_screen: bool,
+    tx_busy: bool,
+    asked: bool,
+    keyed: bool,
+    refused: bool,
+    channel: Clear,
+    paused: bool,
+    pin_locked: bool,
+    cat_on: bool,
+    tx_built: bool,
+    batt_cut: bool,
+    auto_tx_ok: bool,
+) -> PacketKey {
+    if !on_screen {
+        return PacketKey::NoScreen;
+    }
+    if tx_busy {
+        return PacketKey::Busy;
+    }
+    if asked {
+        return if keyed {
+            PacketKey::Yes
+        } else if refused {
+            PacketKey::Refused
+        } else {
+            PacketKey::Waiting
+        };
+    }
+    match channel {
+        Clear::Wait => PacketKey::Waiting,
+        Clear::Send => {}
+        Clear::GiveUp => return PacketKey::ChannelBusy,
+    }
+    if paused {
+        return PacketKey::Paused;
+    }
+    if pin_locked {
+        return PacketKey::Pin;
+    }
+    if !tx_built || batt_cut {
+        return PacketKey::NoTx;
+    }
+    if cat_on || !auto_tx_ok {
+        return PacketKey::Refused;
+    }
+    PacketKey::Yes
+}
+
+/// What [`PacketTx::step`] decided.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PacketTxStep {
+    /// Nothing to do this turn: the frame is kept.
+    Wait,
+    /// The channel is clear: the caller asks for the key-up.
+    Keying,
+    /// The Radio task keyed the frame.
+    Keyed,
+    /// The Radio task refused the key-up: the frame is dropped (the engine is told, it builds the next).
+    Refused,
+    /// The channel stayed busy for the whole window: the frame is dropped.
+    Busy,
+}
+
 /// APRS-10, APRS-29: a frame waiting to go, sent in the first clear moment within [`CLEAR_WAIT_MS`] (the KISS
 /// TNC's p-persistence, `uaprs::kiss::Access`, at its defaults: persistence 63, 100 ms slots).
 #[derive(Clone, Copy, Debug, Default)]
@@ -3780,5 +3914,65 @@ mod tests {
         a.tick(2, Sending::All, true, b"VE3XYZ-7", Some(fix()), &cfg, &mut out);
         let t = a.tick(3, Sending::Ariss, true, b"VE3XYZ-7", Some(fix()), &cfg, &mut out);
         assert_eq!(t.len, 0);
+    }
+
+    /// M5 slice 3: the packet frame's decision. A busy channel waits, another key-up waits, a clear channel asks
+    /// for the key-up, the Radio task's answer ends it, and a channel busy for the whole window drops it.
+    #[test]
+    fn packet_frame_waits_then_keys_then_ends() {
+        let mut p = PacketTx::default();
+        let mut clear = ClearWait::default();
+        clear.start(0);
+        // A busy channel: nothing happens, the frame is kept.
+        assert_eq!(p.step(100, &mut clear, true, 0, false, false, false), PacketTxStep::Wait);
+        // Another key-up under way: wait, the frame is kept.
+        assert_eq!(p.step(200, &mut clear, false, 0, true, false, false), PacketTxStep::Wait);
+        // The channel clears: the key-up is asked for.
+        assert_eq!(p.step(300, &mut clear, false, 255, false, false, false), PacketTxStep::Keying);
+        // The Radio task has not answered yet.
+        assert_eq!(p.step(400, &mut clear, false, 0, false, false, false), PacketTxStep::Wait);
+        // The Radio task refused it: the frame is dropped.
+        assert_eq!(p.step(500, &mut clear, false, 0, false, false, true), PacketTxStep::Refused);
+        // A new frame: the channel cleared once more, and this time the Radio task keyed it.
+        assert_eq!(p.step(600, &mut clear, false, 255, false, false, false), PacketTxStep::Keying);
+        assert_eq!(p.step(700, &mut clear, false, 0, false, true, false), PacketTxStep::Keyed);
+    }
+
+    /// The channel busy for the whole window drops the frame (the engine is told, it builds the next).
+    #[test]
+    fn packet_frame_gives_up_on_a_busy_channel() {
+        let mut p = PacketTx::default();
+        let mut clear = ClearWait::default();
+        clear.start(0);
+        for t in 0..=CLEAR_WAIT_MS / 100 {
+            let at = t * 100;
+            let step = p.step(at, &mut clear, true, 0, false, false, false);
+            if at < CLEAR_WAIT_MS {
+                assert_eq!(step, PacketTxStep::Wait, "{} ms waits", at);
+            } else {
+                assert_eq!(step, PacketTxStep::Busy, "the 5 s window ends");
+            }
+        }
+    }
+
+    /// M5 slice 3: the key-up gate. A session's own screen may key; a busy channel or another key-up waits; a
+    /// mode that pauses automatic transmissions, the PIN, a receive-only build and CAT refuse or wait.
+    #[test]
+    fn packet_key_gate() {
+        let base = (true, false, false, false, false, Clear::Send, false, false, false, true, false, true);
+        assert_eq!(packet_key(base.0, base.1, base.2, base.3, base.4, base.5, base.6, base.7, base.8, base.9, base.10, base.11), PacketKey::Yes);
+        assert_eq!(packet_key(false, false, false, false, false, Clear::Send, false, false, false, true, false, true), PacketKey::NoScreen);
+        assert_eq!(packet_key(true, true, false, false, false, Clear::Send, false, false, false, true, false, true), PacketKey::Busy);
+        assert_eq!(packet_key(true, false, true, false, false, Clear::Send, false, false, false, true, false, true), PacketKey::Waiting);
+        assert_eq!(packet_key(true, false, true, true, false, Clear::Send, false, false, false, true, false, true), PacketKey::Yes);
+        assert_eq!(packet_key(true, false, true, false, true, Clear::Send, false, false, false, true, false, true), PacketKey::Refused);
+        assert_eq!(packet_key(true, false, false, false, false, Clear::Wait, false, false, false, true, false, true), PacketKey::Waiting);
+        assert_eq!(packet_key(true, false, false, false, false, Clear::GiveUp, false, false, false, true, false, true), PacketKey::ChannelBusy);
+        assert_eq!(packet_key(true, false, false, false, false, Clear::Send, true, false, false, true, false, true), PacketKey::Paused);
+        assert_eq!(packet_key(true, false, false, false, false, Clear::Send, false, true, false, true, false, true), PacketKey::Pin);
+        assert_eq!(packet_key(true, false, false, false, false, Clear::Send, false, false, false, false, false, true), PacketKey::NoTx);
+        assert_eq!(packet_key(true, false, false, false, false, Clear::Send, false, false, false, true, true, true), PacketKey::NoTx);
+        assert_eq!(packet_key(true, false, false, false, false, Clear::Send, false, false, true, true, false, true), PacketKey::Refused);
+        assert_eq!(packet_key(true, false, false, false, false, Clear::Send, false, false, false, true, false, false), PacketKey::Refused);
     }
 }

@@ -135,8 +135,8 @@ impl Peer {
 fn wire(app: &mut App, st: &Rec, peer: &mut Peer, now: &mut u32) {
     *now += 100;
     app.tick(*now, &LiveAll::default(), st);
-    while let Some(frame) = app.packet_take() {
-        peer.session.feed(&frame, *now);
+    while let Some((frame, len)) = app.packet_take() {
+        peer.session.feed(&frame[..len], *now);
         peer.session.tick(*now);
         while let Some(ev) = peer.session.poll() {
             match ev {
@@ -207,11 +207,12 @@ fn an_untaken_frame_is_offered_again_and_a_taken_one_is_not() {
     let mut now = 1000u32;
     now += 100;
     app.tick(now, &LiveAll::default(), &st);
-    let first = app.packet_take().expect("the frame is offered").to_vec();
+    let (first, n) = app.packet_take().expect("the frame is offered");
+    let first = first[..n].to_vec();
     now += 100;
     app.tick(now, &LiveAll::default(), &st);
-    let second = app.packet_take().expect("the untaken frame is still offered");
-    assert_eq!(first, second, "the same frame until the radio task takes it");
+    let (second, m) = app.packet_take().expect("the untaken frame is still offered");
+    assert_eq!(&first[..], &second[..m], "the same frame until the radio task takes it");
     app.packet_taken();
     now += 100;
     app.tick(now, &LiveAll::default(), &st);

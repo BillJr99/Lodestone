@@ -723,7 +723,11 @@ impl App {
         if self.pin_locked() {
             return Sending::Nothing;
         }
-        if self.aprs_holder() == Some(Holder::Ariss) {
+        // M5 slice 3: the packet terminal's session sends with APRS mode off, so its frame goes on the APRS
+        // frequency; only its one frame is ever waiting, so `All` is its own gate.
+        if self.aprs_holder() == Some(Holder::Packet) {
+            Sending::All
+        } else if self.aprs_holder() == Some(Holder::Ariss) {
             Sending::Ariss
         } else if self.aprs_on() {
             Sending::All

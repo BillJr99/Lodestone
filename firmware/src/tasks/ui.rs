@@ -1152,16 +1152,14 @@ pub async fn task() {
             if house || aprs.due() {
                 aprs.poll(&mut app, store, &live, &dev, now_ms(), ports.programming_active());
             }
-            // M5 slice 3: the packet terminal's session. Its frames go out through the APRS task's own data path,
+<longcat_arg_value><longcat_arg_value>            // M5 slice 3: the packet terminal's session. Its frames go out through the APRS task's own data path,
             // so it polls with it; the screen's state is the App's engine, reported into the store by the App.
+            // The task holds the engine's frame until it is keyed or dropped, so the App's copy is offered again
+            // while it waits, and the task is told once the frame is on the air or gone.
             if app.packet_open() {
-                // The engine keeps its frame until the APRS task takes it: a busy channel or another frame in
-                // progress leaves it offered for the next turn.
-                if let Some(frame) = app.packet_take() {
-                    let n = app.packet_frame_len();
-                    if aprs.packet_frame(&mut app, store, &live, now_ms(), &frame[..n]) {
-                        app.packet_taken();
-                    }
+                aprs.packet_take(&mut app, store, &live, now_ms());
+                if aprs.packet_keyed() {
+                    app.packet_taken();
                 }
             }
             if house {

@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::packet::WIRE_MAX;
+use crate::screens::packet::Packet;
 
 impl App {
     /// OK on the terminal: connect to the target the screen holds (PLAN 2.1.2).
@@ -121,10 +122,22 @@ impl App {
         }
     }
 
+    /// A new frame going out means the session is live: the view goes back to the newest lines, so the screen
+    /// follows the session instead of holding an old scroll position (the same follow the transcript's own
+    /// growth needs).
+    fn packet_back_to_newest(&mut self) {
+        if let Screen::Packet(p) = self.screen {
+            if p.back != 0 {
+                self.screen = Screen::Packet(Packet { back: 0 });
+            }
+        }
+    }
+
     /// The engine's next outbound frame, for the APRS task to key (PLAN 3.1). `None` while the engine has
     /// nothing. The frame stays offered until [`Self::packet_taken`] says the task keyed it, so a task that
     /// cannot take it (a busy channel, a refusal) finds it again on its next turn.
-    pub fn packet_take(&mut self) -> Option<[u8; WIRE_MAX]> {
+    pub fn packet_take(&mut self) -> Option<([u8; WIRE_MAX], usize)> {
+        self.packet_back_to_newest();
         let engine = self.packet.as_mut()?;
         let frame = engine.outbound();
         if frame.is_empty() {
@@ -132,13 +145,7 @@ impl App {
         }
         let mut out = [0u8; WIRE_MAX];
         out[..frame.len()].copy_from_slice(frame);
-        self.packet_len = frame.len() as u8;
-        Some(out)
-    }
-
-    /// The length of the frame [`Self::packet_take`] last offered.
-    pub fn packet_frame_len(&self) -> usize {
-        self.packet_len as usize
+        Some((out, frame.len()))
     }
 
     /// The radio task keyed the frame [`Self::packet_take`] offered, so the engine may build the next one.
