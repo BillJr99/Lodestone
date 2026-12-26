@@ -70,6 +70,7 @@ class AprsMail(
         complete = false
         failure = null
         listed = emptyList()
+        stoppedText = null
         val sp = "SP ${addressee(this.to)} ${this.subject}"
         if (sp.length > MAX_CHARS) {
             return stop("The address and subject make an SP line of ${sp.length} characters; " +
