@@ -2,7 +2,6 @@ package dev.lodestone.companion.data
 
 import dev.lodestone.companion.protocol.AprsMessage
 import dev.lodestone.companion.protocol.MessageState
-import dev.lodestone.companion.session.SendResult
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -73,9 +72,9 @@ class AprsMailTest {
         /** The test scheduler's clock, which moves when a delay is awaited or time is advanced. */
         private fun now() = testScheduler.currentTime
 
-        override suspend fun send(to: String, text: String): SendResult {
+        override suspend fun send(to: String, text: String): String? {
             sent += to to text
-            fail?.let { fail = null; return SendResult.Failed(it) }
+            fail?.let { fail = null; return null }
             // The radio takes the message and queues it: a number of its own, its first try now.
             val n = number++
             val m = Out(n, text, nextAt = now() + waitAfter(1))
@@ -87,12 +86,14 @@ class AprsMailTest {
                 m.state = MessageState.Acked
             }
             reply(text)?.let { queued.addLast(it) }
-            return SendResult.Queued(goesNow = true)
+            return n.toString()
         }
 
         override val inbound: List<AprsMessage> get() = seen
 
-        override fun queue(message: AprsMessage) { queued.addLast(message.text) }
+        override fun queue(message: AprsMessage) {
+            if (message.inbound && message.peer == callsign) queued.addLast(message.text)
+        }
 
         override fun unread(text: String) {
             seen.add(0, AprsMessage(true, MessageState.Unread, 0, 0, callsign, text))
@@ -261,7 +262,7 @@ class AprsMailTest {
     fun aLineThatIsOnlyACommandIsNotSent() = runTest {
         val g = FakeGateway(testScheduler, ackOnTry = 1)
         val m = mail(g)
-        for (bad in listOf("/EX", "P", "L", "R2", "K1", "AL", "SMS someone hello")) {
+        for (bad in listOf("/EX", "P", "L", "R2", "K1", "r 2", "F3 user", "H", "?X", "AL", "SMS someone hello")) {
             assertTrue(m.begin("sam@example.test", "Hi"))
             val before = g.sent.size
             assertFalse(m.sendLine(bad))
@@ -450,6 +451,7 @@ class AprsMailTest {
         val resp = g.sent.single { it.second.startsWith("RESP ") }
         assertEquals(listOf(resp), g.stopped)
         assertTrue(m.failure!!.contains("no acknowledgement"))
+        assertFalse(m.failure!!.contains("RESP"))
         assertFalse(m.failure!!.contains(resp.second))
         assertFalse(m.received().any { it.text.contains(resp.second) })
     }
@@ -478,6 +480,7 @@ class AprsMailTest {
         assertTrue(m.begin("sam@example.test", "Hi"))
         g.ackOnTry = null
         g.number = 42 // Other traffic used the intervening numbers.
+        g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "N0CALL", "ack42"))
         g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "ack1"))
         g.queue(AprsMessage(true, MessageState.Unread, 0, 0, "WLNK-1", "rej42"))
         assertFalse(m.sendLine("first"))

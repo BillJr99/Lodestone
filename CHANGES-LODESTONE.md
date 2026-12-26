@@ -1,5 +1,7 @@
 # Lodestone downstream changes
 
+- APRSLink waits for the number the radio assigned, honors the selected retry count and stops a pending login response through the same link command as other lines. Wrapping a line no longer drops text that resembles a command.
+
 - The APRSLink test gateway now models the radio’s 240-second wait after the last try at each retry setting. A separate test checks that a queued read reply reaches the caller.
 
 - Added regression tests for APRSLink list entries, acknowledgement numbers, time limits, cancellation and line wrapping.
