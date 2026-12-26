@@ -1558,12 +1558,16 @@ fn snd15_live_switch_touches_only_the_voice_bits() {
     b.write(reg::AF_FILTERS, 0x0005 | off);
     chip::rx_voice_switch(&mut b, &now, 0);
     assert_eq!(b.read(reg::AF_FILTERS), 0x0005, "back on clears the bit");
-    // A side with a receive tone cannot lose the high-pass: asked with a tone, nothing changes.
+    // A side with a receive tone cannot lose the high-pass: the set-up is the same one, so the guard drops that bit
+    // and `rx_af` is None on both sides. Nothing changes, and the register keeps its old bits.
     let mut t = snd15();
     t.rx_tone = 1000 / 10;
-    b.write(reg::AF_FILTERS, 0x0005);
-    chip::rx_voice_switch(&mut b, &t, off);
-    assert_eq!(b.read(reg::AF_FILTERS), 0x0005, "a tone keeps the high-pass");
+    let mut t2 = t;
+    t2.voice_off = off;
+    b.write(reg::AF_FILTERS, 0x0005 | off);
+    chip::rx_voice_switch(&mut b, &t, t2.voice_off);
+    assert_eq!(b.read(reg::AF_FILTERS), 0x0005 | off, "a tone keeps the high-pass");
+    assert_eq!(chip::rx_af(&t2), None);
     // But the same set-up without the tone takes it: that is the guard, not a refusal to write.
     b.write(reg::AF_FILTERS, 0x0005);
     chip::rx_voice_switch(&mut b, &snd15(), off);
