@@ -153,7 +153,7 @@ pub fn retune_changed<B: Bus>(bk: &mut Bk4829<B>, was: &RxSetup, s: &RxSetup, sq
 /// same (FM or AM alike: a watch turn between two AM slots on one chip is as light as between two FM ones, BCR-23.1,
 /// ferrite#179). Anything else takes [`tune_rest_sq`]'s full order.
 pub fn light_ok(was: &RxSetup, next: &RxSetup) -> bool {
-    RxSetup { freq: next.freq, ..*was , voice_off: 0} == *next
+    RxSetup { freq: next.freq, ..*was } == *next
 }
 
 /// APRS-55 (decision 309): REG_2B for the APRS slot's FM receive (1 = off): bit 10 the 300 Hz high-pass and bit 8
