@@ -843,7 +843,8 @@ fn keyed_page(app: &mut App, lcd: &mut impl Panel, p: &Pass, sat: &ferrite_core:
     let secs = app.now.wrapping_sub(app.radio.t0) / 1000;
     let mut tt = Buf::<8>::new();
     crate::screens::activity::mmss(secs, &mut tt);
-    if app.dirty(9, Mix::new().b(tt.as_bytes()).n(pr.power as u32).get()) {
+    let bar_h = Mix::new().b(tt.as_bytes()).n(pr.power as u32).get();
+    if app.dirty(9, bar_h) {
         // the status bar's place: the red bar (the screen draws its own while keyed)
         ferrite_ui::canvas::banded(lcd, 0, 0, 240, w::SBAR_H, RED, |lcd| {
             let mut n = Buf::<20>::new();
@@ -867,8 +868,9 @@ fn keyed_page(app: &mut App, lcd: &mut impl Panel, p: &Pass, sat: &ferrite_core:
             lcd.text4(100, 84, a.as_bytes(), &UI_12, TEXT, BG);
         });
     }
-    // The rule sits inside the plot's band, so the band's clear wipes it: it is redrawn whenever the plot redraws.
-    lcd_rule(app, lcd, 113, plot_h);
+    // The rule's row crosses the plot's band and the red side bars, both of which paint over it: it is redrawn
+    // whenever either of them does.
+    lcd_rule(app, lcd, 113, plot_h ^ bar_h);
     let mut f = Buf::<12>::new();
     mhz(upl, true, &mut f);
     let mut sh = Buf::<24>::new();
