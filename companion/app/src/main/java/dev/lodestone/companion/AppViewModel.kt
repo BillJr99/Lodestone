@@ -416,7 +416,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             repeaterList.value = store.all()
             val loaded = eibiRepo.load()
-            eibiUi.value = eibiUi.value.copy(parsed = loaded.parsed, seasonName = eibiRepo.seasonFile?.let { Eibi.seasonName(it) }, downloadedAt = loaded.downloadedAt)
+            eibiUi.value = eibiUi.value.copy(parsed = loaded.parsed, seasonName = eibiRepo.seasonFile?.let { Eibi.seasonName(it) }, seasonFile = eibiRepo.seasonFile, downloadedAt = loaded.downloadedAt)
         }
         contactJob { }
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { basemap.value = runCatching { readBasemap() }.getOrNull() }
@@ -474,7 +474,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun importEibi(text: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val msg = eibiRepo.import(text)
-            eibiUi.update { it.copy(message = msg, error = msg.startsWith("Import failed:"), parsed = eibiRepo.state.parsed, overHttp = false, seasonName = null, downloadedAt = null) }
+            eibiUi.update { it.copy(message = msg, error = msg.startsWith("Import failed:"), parsed = eibiRepo.state.parsed, overHttp = false, seasonName = null, seasonFile = null, downloadedAt = null) }
         }
     }
 
@@ -1020,11 +1020,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val msg = eibiRepo.download()
                 eibiUi.update {
                     it.copy(busy = false, message = msg, error = msg.startsWith("Download failed:"), parsed = eibiRepo.state.parsed,
-                        overHttp = eibiRepo.overHttp, seasonName = eibiRepo.seasonFile?.let { f -> Eibi.seasonName(f) }, downloadedAt = eibiRepo.state.downloadedAt)
+                        overHttp = eibiRepo.overHttp, seasonName = eibiRepo.seasonFile?.let { f -> Eibi.seasonName(f) }, seasonFile = eibiRepo.seasonFile, downloadedAt = eibiRepo.state.downloadedAt)
                 }
             }
         }
         override fun eibiPickFile() { eibiPicker?.invoke() }
+        override fun eibiRemove() {
+            eibiRepo.clear()
+            eibiUi.update {
+                it.copy(parsed = eibiRepo.state.parsed, seasonName = null, seasonFile = null, downloadedAt = null, overHttp = false,
+                    message = "The season file was removed.", error = false)
+            }
+        }
         override fun eibiSetManual() {
             val text = eibiUi.value.manualText
             val khz = Khz.parse(text) ?: return

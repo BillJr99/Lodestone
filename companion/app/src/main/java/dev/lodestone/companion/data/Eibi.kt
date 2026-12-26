@@ -334,8 +334,9 @@ object Eibi {
     /** True for the date `month`/`day` between `limits` (month and day each), across the year. */
     private fun inDateRange(month: Int, day: Int, limits: Pair<Int, Int>): Boolean {
         val md = month * 100 + day
+        // A range that crosses the year (1 Dec to 15 Jan) is on at both ends.
         return if (limits.first <= limits.second) md >= limits.first && md <= limits.second
-        else md > limits.second && md < limits.first
+        else md >= limits.first || md <= limits.second
     }
 
     /**
@@ -403,13 +404,16 @@ object Eibi {
             val start = s.startMin * 60L
             val today = onNow(s, now, start)
             val tomorrow = onNow(s, now.plusDays(1), start)
+            // A start that already passed today is next tomorrow, at tomorrow's start.
+            val startedToday = today && start > seconds(at)
+            val onTomorrow = !startedToday && tomorrow
             // Seconds from now to the start, on the day it is on.
             val wait = when {
-                today && start > seconds(at) -> start - seconds(at)
-                tomorrow -> start + 86_400L - seconds(at)
+                startedToday -> start - seconds(at)
+                onTomorrow -> start + 86_400L - seconds(at)
                 else -> Long.MAX_VALUE
             }
-            if (wait <= NEXT_MINUTES * 60L) hits.add(EibiHit(s, distance, start + if (tomorrow && !today) 86_400L else 0))
+            if (wait <= NEXT_MINUTES * 60L) hits.add(EibiHit(s, distance, start + if (onTomorrow) 86_400L else 0))
         }
         return hits.sortedWith(compareBy({ it.startsAtSec }, { it.station.station }))
     }
@@ -426,12 +430,8 @@ object Eibi {
             // Same day: the listed day is the clock's day.
             return onDate(s, date.year, date.monthValue, date.dayOfMonth) && sec >= start && sec < end
         }
-        if (end == start) {
-            // A whole day: the listed day is the clock's day, and the next day's hours too.
-            return (onDate(s, date.year, date.monthValue, date.dayOfMonth) && sec >= start) ||
-                (sec < 86_400L && onDate(s, date.minusDays(1).year, date.minusDays(1).monthValue, date.minusDays(1).dayOfMonth))
-        }
-        // Past midnight: the listed day's late hours, or the previous listing day's early hours.
+        // Past midnight (or a whole day written 0000-0000): the listed day's late hours, or the
+        // previous listing day's early hours.
         if (sec >= start) return onDate(s, date.year, date.monthValue, date.dayOfMonth)
         val before = date.minusDays(1)
         return sec < end && onDate(s, before.year, before.monthValue, before.dayOfMonth)

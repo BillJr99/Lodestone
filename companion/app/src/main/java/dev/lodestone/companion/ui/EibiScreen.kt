@@ -66,11 +66,26 @@ fun EibiScreen(ui: EibiUi, a: AppActions) {
             modifier = Modifier.padding(bottom = 8.dp).testTag("eibi-credit"),
         )
 
+        val seasonOver = ui.seasonFile != null && Eibi.seasonFile(ui.clockTick) != ui.seasonFile
         if (file.stations.isNotEmpty()) {
             KeyValue("Listings on the phone", "${file.stations.size}")
             if (file.skipped > 0) KeyValue("Lines skipped", "${file.skipped}")
             ui.seasonName?.let { KeyValue("Season", it) }
             ui.downloadedAt?.let { KeyValue("Downloaded", java.time.Instant.ofEpochSecond(it).atZone(java.time.ZoneOffset.UTC).toLocalDateTime().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")) + " UTC") }
+            if (seasonOver) {
+                Banner(
+                    "This file's season (${ui.seasonName ?: "on the phone"}) is over. Update it for the current season.",
+                    modifier = Modifier.padding(top = 8.dp).testTag("eibi-season-over"),
+                )
+            }
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = a::eibiDownload, enabled = !ui.busy, modifier = Modifier.testTag("eibi-update")) {
+                    Text(if (ui.busy) "Downloading..." else "Update")
+                }
+                OutlinedButton(onClick = a::eibiPickFile, enabled = !ui.busy, modifier = Modifier.testTag("eibi-import")) { Text("Import") }
+                OutlinedButton(onClick = a::eibiRemove, modifier = Modifier.testTag("eibi-remove")) { Text("Remove") }
+            }
+            ui.message?.let { Banner(it, bad = ui.error, modifier = Modifier.padding(top = 8.dp).testTag("eibi-message")) }
         } else {
             Text("No season file on the phone.", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp).testTag("eibi-empty"))
             Text(
@@ -155,9 +170,10 @@ fun EibiScreen(ui: EibiUi, a: AppActions) {
                 item { SectionTitle("Next, within ${Eibi.NEXT_MINUTES} min") }
                 items(next) { hit -> StationRow(hit.station, null, startsInMin(date, hit.startsAtSec)) }
             }
-            if (file.uncertain.isNotEmpty()) {
-                item { SectionTitle("Irregular (${file.uncertain.size})") }
-                items(file.uncertain) { s ->
+            val irregular = file.uncertain.filter { kotlin.math.abs(tuned.distanceFrom(it.khz)) <= Eibi.NEAR_KHZ }
+            if (irregular.isNotEmpty()) {
+                item { SectionTitle("Irregular (${irregular.size})") }
+                items(irregular) { s ->
                     Text(
                         "${s.station}: ${s.dayToken}",
                         style = MaterialTheme.typography.bodySmall,

@@ -153,6 +153,7 @@ open class AppActions {
     open fun openEibi() {}
     open fun eibiDownload() {}
     open fun eibiPickFile() {}
+    open fun eibiRemove() {}
     open fun eibiSetManual() {}
     open fun eibiClearManual() {}
     open fun eibiManualText(text: String) {}
