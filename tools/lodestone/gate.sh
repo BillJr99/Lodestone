@@ -217,10 +217,10 @@ status "check-source rc=$?"
 fi
 
 if [[ "$mode" != size && "$part" != host && "$run_images" = 1 ]]; then
-  # Canonical 6-counter analyzer (tools/lodestone/analyze_tx_stack.py, sha256 9a8bca82...34719a); audit file kept for base-vs-head diff.
+  # Canonical 6-counter analyzer (tools/lodestone/analyze_tx_stack.py, sha256 55f1d693...35c255); audit file kept for base-vs-head diff.
   an=tools/lodestone/analyze_tx_stack.py
   [ -f "$an" ] || echo "gate: $an is missing from the copy" >&2
-  echo "9a8bca82f59ab0dc32a0e6f1734c3a5258df5d2f0358f844c8d4b8d10e34719a  $an" | sha256sum -c - >"$E/analyzer-sha.txt" 2>&1
+  echo "55f1d693f7489ad7d8f924adc44ba20b6853f580b38b8d9833d37ec4ba35c255  $an" | sha256sum -c - >"$E/analyzer-sha.txt" 2>&1
   status "analyzer-sha rc=$?"
   python3 "$an" --audit-file "$E/tx-stack-audit.txt" "$E/tx-stack.elf" >"$E/tx-stack.txt" 2>&1
   status "tx-stack-analyzer rc=$?"
