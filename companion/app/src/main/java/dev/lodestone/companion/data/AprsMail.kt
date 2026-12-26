@@ -69,7 +69,7 @@ class AprsMail(
         lines.clear()
         complete = false
         failure = null
-        listed = emptySet()
+        listed = emptyList()
         val sp = "SP ${addressee(this.to)} ${this.subject}"
         if (sp.length > MAX_CHARS) {
             return stop("The address and subject make an SP line of ${sp.length} characters; " +
@@ -119,7 +119,26 @@ class AprsMail(
      * within [dedupSeconds]. Unnumbered reply text keeps its raw form in [AprsMailReply.raw].
      */
     fun list(dedupSeconds: Long = DEDUP_SECONDS): List<AprsMailReply> =
-        inbox().map { AprsMailReply(number = replyNumber(it.text), raw = it.text) }
+        AprsMessages.dedup(listed, dedupSeconds).map {
+            AprsMailReply(number = replyNumber(it.message.text), raw = it.message.text)
+        }
+
+    private var listed = emptyList<AprsListMessage>()
+
+    /** Collect only the current L replies. A quiet or empty batch clears the previous list. */
+    suspend fun refreshList(): Boolean {
+        listed = emptyList()
+        if (!transmit("L", "the inbox request")) return false
+        val deadline = clock() + ackTimeoutMs
+        val batch = mutableListOf<AprsListMessage>()
+        while (!stopped() && batch.size < 5) {
+            val text = nextContent(deadline) ?: break
+            batch.add(0, AprsListMessage(gateway.unread(text)))
+        }
+        if (stopped()) return false
+        listed = batch
+        return true
+    }
 
     /**
      * The body of reply number [number], as the gateway answers `R#` (APRSLINK.md): the reply's own
@@ -131,27 +150,11 @@ class AprsMail(
         if (!transmit("R$number", "the read of reply $number")) return null
         // The gateway's answer is the reply itself, numbered or not; the first reply after `R#` is
         // it, whatever the text begins with.
-        return awaitBody()
+        return nextContent(clock() + ackTimeoutMs)
     }
 
     /** Every inbound message the exchange has seen, as it came. */
     fun received(): List<AprsMessage> = gateway.inbound.toList()
-
-    /**
-     * Marks what the last `L` answered: only those replies belong to this exchange, so a reply
-     * that arrived earlier is not read as one of this batch.
-     */
-    fun markListed(messages: List<AprsMessage>) {
-        listed = messages.map { it.peer to it.text }.toSet()
-    }
-
-    private var listed: Set<Pair<String, String>> = emptySet()
-
-    private fun inbox(): List<AprsMessage> {
-        val fromGateway = gateway.inbound.filter { it.peer == gateway.callsign || gateway.callsign.isEmpty() }
-        val kept = if (listed.isEmpty()) fromGateway else fromGateway.filter { (it.peer to it.text) in listed }
-        return AprsMessages.dedup(kept.map { AprsListMessage(it) }, DEDUP_SECONDS).map { it.message }
-    }
 
     // ---- login ----------------------------------------------------------------------------
 
@@ -165,16 +168,17 @@ class AprsMail(
         if (stopped()) return false
         if (password.isEmpty()) return stop("no password entered")
         if (!transmit(LOGIN_PROMPT, "the login prompt")) return false
-        // The challenge is the reply that is exactly three digits; an ack that comes first is
-        // not it. The scan stops at the challenge, so it never eats the ack of the RESP that
-        // follows, and it gives up after [CHALLENGE_TRIES] replies.
+        val deadline = clock() + ackTimeoutMs
         var challenge: String? = null
-        for (tryNo in 1..CHALLENGE_TRIES) {
-            if (stopped()) return stop("cancelled")
-            val text = awaitReply()?.trim() ?: continue
-            if (text.length == 3 && text.all { it.isDigit() }) { challenge = text; break }
+        for (attempt in 1..CHALLENGE_TRIES) {
+            val text = nextContent(deadline)?.trim() ?: break
+            if (text.length == 3 && text.all { it in '0'..'9' }) {
+                challenge = text
+                break
+            }
+            gateway.unread(text)
         }
-        val digits = challenge ?: return stop("login: no three-digit challenge")
+        val digits = challenge ?: return stop("login: no three-digit challenge within $ackTimeoutMs ms")
         if (digits.any { it - '0' !in 1..password.length }) {
             return stop("login: the challenge asks for a character past the end of the password")
         }
@@ -225,11 +229,15 @@ class AprsMail(
     private suspend fun awaitReply(timeoutMs: Long = ackTimeoutMs): String? =
         withTimeoutOrNull(timeoutMs) { gateway.nextInbound(timeoutMs) }
 
-    /** The body the gateway answers `R#` with: the first reply that follows it. */
-    private suspend fun awaitBody(): String? {
-        repeat(CHALLENGE_TRIES) {
-            val text = awaitReply() ?: return null
-            if (text.isNotBlank()) return text
+    /** Ignore stray acknowledgements without restarting the reply deadline. */
+    private suspend fun nextContent(deadline: Long): String? {
+        while (!stopped()) {
+            val left = deadline - clock()
+            if (left <= 0) return null
+            val text = awaitReply(left) ?: return null
+            if (stopped()) return null
+            if (text.isNotBlank() && !ACK.matches(text.trim())) return text
+            gateway.unread(text)
         }
         return null
     }
@@ -368,7 +376,7 @@ interface AprsMailGateway {
     fun queue(message: AprsMessage)
 
     /** Puts text back as an inbound message, for a reply that was not ours. */
-    fun unread(text: String)
+    fun unread(text: String): AprsMessage
 
     /** The next inbound message from the gateway, or null after [timeoutMs]. */
     suspend fun nextInbound(timeoutMs: Long): String?

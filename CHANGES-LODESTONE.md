@@ -1,5 +1,7 @@
 # Lodestone downstream changes
 
+- APRSLink keeps only the latest list replies and reads each body by its listed number. The login challenge has one 30-second deadline. Login tests generate temporary input.
+
 - APRSLink waits for the number the radio assigned, honors the selected retry count and stops a pending login response through the same link command as other lines. Wrapping a line no longer drops text that resembles a command.
 
 - The APRSLink test gateway now models the radio’s 240-second wait after the last try at each retry setting. A separate test checks that a queued read reply reaches the caller.

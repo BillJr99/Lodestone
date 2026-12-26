@@ -1,6 +1,7 @@
 # APRSLink (WLNK-1)
 
-How Lodestone talks to Winlink's APRS gateway. Source: <https://winlink.org/APRSLink>,
+The Companion tests this exchange with a simulated gateway. The screen and the radio
+gateway are still pending. Source: <https://winlink.org/APRSLink>,
 read 2026-12-24. What follows is our own summary of that page; the page governs.
 
 ## The service
@@ -76,6 +77,20 @@ The page does not spell out an ack handshake for `SP`; the documented confirmati
 reply to `/EX`. Lodestone therefore treats each line as delivered when the gateway acks it,
 and waits for that ack before sending the next line, as it does for every other APRS
 message.
+
+## How the Companion handles replies
+
+The gateway must return the message number assigned by the radio for each send.
+The Companion accepts an acknowledgement or rejection only for that number from
+the gateway. The radio handles retries. After the last try the radio waits 240 seconds,
+and the Companion allows 30 more seconds for the reply. If the user cancels, the
+radio rejects the message or the wait expires, the Companion asks the radio to stop
+by station and text. The link requires both fields. This local stop request does
+not send another APRS message.
+
+The login challenge has a single 30-second deadline after the prompt acknowledgement.
+Only replies to the latest `L` request supply list numbers. The reply to `R5` remains
+the body of message 5 even if its first character is a different digit.
 
 ## Notifications
 

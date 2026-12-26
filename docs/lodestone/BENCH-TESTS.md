@@ -397,7 +397,10 @@ Pass if GPS gets a fix, both data transfers finish, and the radio responds after
 
 ## APRSLink email over WLNK-1
 
-Verifies `lodestone/lode-m16-aprs-mail` (Winlink APRSLink, see [APRSLINK.md](APRSLINK.md)). It keys the transmitter: dummy load, power set low.
+Run steps 1 through 8 only when the screen and radio gateway are available. These checks
+key the transmitter. Use a dummy load, low power and a simulated [APRSLink](APRSLINK.md)
+gateway on the bench. Keep the setup isolated from the air. Steps 9 through 12 use the
+test gateway alone.
 
 1. APRS on, a beacon sent so APRSLink knows your callsign, and the radio's APRS message retries at their default.
 2. Compose to an invented address, one short body line, and send. The exchange is `SP <address> <subject>`, the line, then `/EX`; each waits for its ack.
@@ -408,5 +411,8 @@ Verifies `lodestone/lode-m16-aprs-mail` (Winlink APRSLink, see [APRSLINK.md](APR
 7. Login: the password is typed for the session, never stored, and the RESP carries the three characters the challenge asks for.
 8. Pass: steps 3, 4, 5 and 6 behave as written, and nothing anywhere records the password.
 9. With the simulated gateway, start a fresh compose for each of `R2` and `K1`. Enter the command alone as a body line and verify the gateway receives only the opening `SP`. Confirm that ordinary prose such as `SPRING cleaning` still goes through.
+10. Let the radio assign number 42 after the opening line. Return a late `ack1`, then `rej42`. Check that the app stops line 1 and that the radio receives one stop request for its peer and text.
+11. Acknowledge the login prompt and withhold the challenge. Check that the app reports a missing challenge after 30 seconds. With a valid challenge, withhold the response acknowledgement and check that the error omits the answer.
+12. Return a numbered list entry for 5 and answer `R5` with a body starting with 2. Check that only 5 appears in the list. Return no entries on the next `L` and check that the list is empty.
 
 The screen shows this sentence before the first send: APRS is public, anyone can read this email.
