@@ -1543,29 +1543,43 @@ fn snd15_live_switch_touches_only_the_voice_bits() {
     use ferrite_core::msg::AudioFilters;
     let off = chip::rx_voice_off(&AudioFilters { deemph: false, ..AudioFilters::STOCK });
     // Nothing changed: no write at all.
-    let mut b = bk();
+<longcat_arg_value>    let mut b = bk();
     let was = snd15();
+    // Nothing changes (`voice_off` already 0): no write at all, even with an unrelated bit in the register.
     b.write(reg::AF_FILTERS, 0x0005);
     chip::rx_voice_switch(&mut b, &was, 0);
     assert_eq!(b.read(reg::AF_FILTERS), 0x0005, "no change, no write");
-    // Voice FM: only the voice bits, the register's other bits kept.
-    let was2 = snd15();
+    // A filter turns off on plain voice: only the voice bits are touched, the register's other bits kept.
     b.write(reg::AF_FILTERS, 0x0005);
-    let now = chip::rx_voice_switch(&mut b, &was2, off);
+    let now = chip::rx_voice_switch(&mut b, &was, off);
     assert_eq!(now.voice_off, off);
-    assert_eq!(b.read(reg::AF_FILTERS), off | 0x0005);
-    // The high-pass guarded by a tone: the bit cannot go, so no write.
+    assert_eq!(b.read(reg::AF_FILTERS), 0x0005 | off);
+    // And back on: the old bit is cleared, so a filter cannot stay off.
+    b.write(reg::AF_FILTERS, 0x0005 | off);
+    chip::rx_voice_switch(&mut b, &now, 0);
+    assert_eq!(b.read(reg::AF_FILTERS), 0x0005, "back on clears the bit");
+    // A side with a receive tone cannot lose the high-pass: asked with a tone, nothing changes.
     let mut t = snd15();
     t.rx_tone = 1000 / 10;
     b.write(reg::AF_FILTERS, 0x0005);
     chip::rx_voice_switch(&mut b, &t, off);
-    assert_eq!(b.read(reg::AF_FILTERS), 0x0005);
+    assert_eq!(b.read(reg::AF_FILTERS), 0x0005, "a tone keeps the high-pass");
+    // But the same set-up without the tone takes it: that is the guard, not a refusal to write.
+    b.write(reg::AF_FILTERS, 0x0005);
+    chip::rx_voice_switch(&mut b, &snd15(), off);
+    assert_eq!(b.read(reg::AF_FILTERS), 0x0005 | off);
     // AM: its REG_2B is mode 6, the voice bits do not belong there, so nothing is written.
     let mut am = snd15();
     am.am = true;
     b.write(reg::AF_FILTERS, 0x0500);
     chip::rx_voice_switch(&mut b, &am, off);
     assert_eq!(b.read(reg::AF_FILTERS), 0x0500);
+    // Nor the APRS data set-up, which has DATA_RX_AF of its own.
+    let mut d = snd15();
+    d.data = true;
+    b.write(reg::AF_FILTERS, chip::DATA_RX_AF);
+    chip::rx_voice_switch(&mut b, &d, off);
+    assert_eq!(b.read(reg::AF_FILTERS), chip::DATA_RX_AF);
 }
 
 /// SND-15 red pair 4: the transmit filters reach the next key-up's REG_2B, and a side with a sub-tone keeps the
