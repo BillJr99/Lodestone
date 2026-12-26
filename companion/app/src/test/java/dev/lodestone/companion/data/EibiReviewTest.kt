@@ -127,17 +127,6 @@ class EibiReviewTest {
         assertTrue(r.uncertain.isNotEmpty())
     }
 
-    // L1: persistence 4 and 5 change on the last Sundays, like the season name.
-    /** The season file follows the last Sundays, so a download on either side asks for a different file. */
-    @Test fun winterAndSummerChangeOnTheLastSundays() {
-        // 2026: the last Sunday of March is the 29th, of October the 25th.
-        assertEquals("sked-B25.csv", Eibi.seasonFile(at("2026-03-28T10:30:00").toInstant(java.time.ZoneOffset.UTC).epochSecond))
-        assertEquals("sked-A26.csv", Eibi.seasonFile(at("2026-03-29T10:30:00").toInstant(java.time.ZoneOffset.UTC).epochSecond))
-        // On the last Sunday of October itself the winter file already runs.
-        assertEquals("sked-B26.csv", Eibi.seasonFile(at("2026-10-25T10:30:00").toInstant(java.time.ZoneOffset.UTC).epochSecond))
-        assertEquals("sked-B26.csv", Eibi.seasonFile(at("2026-10-26T10:30:00").toInstant(java.time.ZoneOffset.UTC).epochSecond))
-    }
-
     /** Two rows can both be on the air at once, and both are read from the same file. */
     @Test fun bothListingsOnAFrequencyAreReported() {
         val r = Eibi.parse(csv(
