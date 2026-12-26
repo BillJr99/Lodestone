@@ -207,12 +207,6 @@ impl Aprs {
         app.screen_packet() && !app.kiss_on() && !app.low_power()
     }
 
-    /// True while this task holds a packet frame the App offered: the frame is kept, so a refusal (a busy
-    /// channel, the mode's checks) leaves it offered for the next turn.
-    pub fn packet_wait(&self) -> bool {
-        self.packet_held
-    }
-
     /// The held frame went out on the air this turn: the App's engine may build the next one.
     pub fn packet_keyed(&mut self) -> bool {
         core::mem::take(&mut self.packet_keyed)

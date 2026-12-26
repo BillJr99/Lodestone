@@ -29,7 +29,7 @@ impl App {
         };
         if dead {
             self.packet_ended();
-            return super::screens::packet::edit_target(self, store);
+            super::screens::packet::edit_target(self, store);
         }
     }
 
