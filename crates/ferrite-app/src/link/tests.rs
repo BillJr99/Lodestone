@@ -388,7 +388,7 @@ fn settings_record_offsets_the_companion_uses() {
     ];
     let want = [
         (71, 1), (72, 1), (73, 1), (80, 1), (81, 4), (85, 1), (86, 1), (87, 2), (93, 1), (94, 1), (95, 1), (96, 1), (251, 1),
-        (306, 1), (307, 1), (308, 30), (345, 1), (375, 1), (389, 1), (392, 1), (397, 1), (402, 1), (436, 1), (399, 1), (440, 0), // spk_gain: one byte more
+        (306, 1), (307, 1), (308, 30), (345, 1), (375, 1), (389, 1), (392, 1), (397, 1), (402, 1), (436, 1), (399, 1), (441, 0), // spk_gain and the voice filters: two bytes more
     ];
     assert_eq!(got, want, "(offset, bytes) in the order above, then the record's length");
     let (mut off, mut on) = (Settings::DEFAULT, Settings::DEFAULT);

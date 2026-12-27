@@ -24,7 +24,7 @@ object SettingsKeep {
     const val VOX_AT = 389
     const val REMOTE_KEYS_AT = 436
     /** The SETTINGS record's length in the firmware this app ships with. */
-    const val SETTINGS_LEN = 439
+    const val SETTINGS_LEN = 441
 
     private val kept = listOf(
         Kept(GeneralSettings.REGION_AT, 1, "region"),

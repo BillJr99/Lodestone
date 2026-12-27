@@ -733,6 +733,10 @@
   | set 0 8 2 3 2 s                   # Tail
   | set 0 8 3 1 8                     # Radio mic
   | set 0 8 3 2 9                     # Speaker mic
+  | set 0 8 8 6 On                    # TX high-pass
+  | set 0 8 8 7 On                    # TX pre-emphasis
+  | set 0 8 8 8 On                    # RX high-pass
+  | set 0 8 8 9 On                    # RX de-emphasis
   | set 0 8 4 Off                     # End tone
   | set 0 8 5 3 100 ms                # Speed
   | set 0 8 5 4 On                    # Sidetone
@@ -998,6 +1002,10 @@
   | set 0 8 2 3 2 s                   # Tail
   | set 0 8 3 1 8                     # Radio mic
   | set 0 8 3 2 9                     # Speaker mic
+  | set 0 8 8 6 On                    # TX high-pass
+  | set 0 8 8 7 On                    # TX pre-emphasis
+  | set 0 8 8 8 On                    # RX high-pass
+  | set 0 8 8 9 On                    # RX de-emphasis
   | set 0 8 4 Off                     # End tone
   | set 0 8 5 3 100 ms                # Speed
   | set 0 8 5 4 On                    # Sidetone

@@ -350,6 +350,10 @@ pub(crate) const SUBS: [((u8, u8), Items); 23] = [
         "Phase|55 Hz|", txtc!("55 Hz or a phase shift."), "\0",
         "Extend TX|", common!("Off"), "|", txtc!("Transmit beyond the amateur bands."), "\0",
         "Dry TX|", common!("Off"), "|", txtc!("Key with no RF out: bench tests."), "\0",
+        "TX high-pass|", common!("On"), "|", txtc!("The transmit 300 Hz high-pass."), "\0",
+        "TX pre-emphasis|", common!("On"), "|", txtc!("The transmit pre-emphasis."), "\0",
+        "RX high-pass|", common!("On"), "|", txtc!("The receive 300 Hz high-pass."), "\0",
+        "RX de-emphasis|", common!("On"), "|", txtc!("The receive de-emphasis."), "\0",
     ))),
     ((9, 1), Items(concat!(
         "Auto lock|", common!("Off"), "|", txtc!("Lock the keys after a time."), "\0",
@@ -2100,7 +2104,11 @@ mod golden_tests {
          Tail removal|Off\n\
          Phase|55 Hz\n\
          Extend TX|Off\n\
-         Dry TX|Off",
+         Dry TX|Off\n\
+         TX high-pass|On\n\
+         TX pre-emphasis|On\n\
+         RX high-pass|On\n\
+         RX de-emphasis|On",
         "Auto lock|Off\n\
          Shortcuts|",
         "Bluetooth|Off\n\
