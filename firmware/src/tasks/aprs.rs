@@ -212,7 +212,7 @@ impl Aprs {
         core::mem::take(&mut self.packet_keyed)
     }
 
-<longcat_arg_value>    /// Take the packet session's next frame from the App's engine, if this task holds none: the frame waits for a
+    /// Take the packet session's next frame from the App's engine, if this task holds none: the frame waits for a
     /// clear channel and keys the same data path an APRS frame does (PLAN 3.1), so the region, dry-TX and auto-TX
     /// rules apply. It is plain AX.25: a connected session has no FX.25. The frame is *held* until it is keyed
     /// ([`Self::packet_keyed`]), so a wait or a refusal leaves the engine's copy offered for the next turn.
