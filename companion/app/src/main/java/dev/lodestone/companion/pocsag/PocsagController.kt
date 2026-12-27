@@ -1,3 +1,5 @@
+// Copyright (c) 2026 William Mongan
+// SPDX-License-Identifier: MIT
 package dev.lodestone.companion.pocsag
 
 import dev.lodestone.companion.ft8.audio.AudioSource

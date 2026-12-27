@@ -1,3 +1,5 @@
+// Copyright (c) 2026 William Mongan
+// SPDX-License-Identifier: MIT
 // Receive-only RAD950 audio decode screen for the Companion app.
 package dev.lodestone.companion.rad950
 

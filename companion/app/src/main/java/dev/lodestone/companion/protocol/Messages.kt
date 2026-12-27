@@ -1,3 +1,5 @@
+// Copyright (c) 2026 William Mongan
+// SPDX-License-Identifier: MIT
 package dev.lodestone.companion.protocol
 
 /** Request types (PC to radio). The numbers are the firmware's published ones. */

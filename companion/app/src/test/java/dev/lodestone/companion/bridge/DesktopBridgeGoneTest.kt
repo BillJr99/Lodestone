@@ -1,3 +1,5 @@
+// Copyright (c) 2026 William Mongan
+// SPDX-License-Identifier: MIT
 package dev.lodestone.companion.bridge
 
 import dev.lodestone.companion.repoFile

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 William Mongan
+// SPDX-License-Identifier: MIT
 package dev.lodestone.companion.protocol
 
 import dev.lodestone.companion.protocol.B2fProposal.Proposal

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 William Mongan
+// SPDX-License-Identifier: MIT
 package dev.lodestone.companion.protocol
 
 /** Wire codec for Winlink B2F message proposals, their block checksum, and proposal answers. */

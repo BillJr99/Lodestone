@@ -871,6 +871,38 @@ val key = keep
         [problem] = check.ft8_credits(self.root)
         self.assertTrue(problem.startswith(port))
 
+    def app_tree(self):
+        repo = Path(check.__file__).resolve().parents[3]
+        self.put("companion/LICENSE.md", (repo / "companion/LICENSE.md").read_text())
+        self.put("NOTICE", (repo / "NOTICE").read_text())
+        self.put("README.md", (repo / "README.md").read_text())
+        self.put("THIRD-PARTY-LICENSES.md", (repo / "THIRD-PARTY-LICENSES.md").read_text())
+        self.put(str(check.APP_MAIN + "ui/Own.kt"),
+                 f"// {check.APP_MIT_COPYRIGHT}\n// SPDX-License-Identifier: MIT\npackage test\n")
+        self.put(str(check.APP_MAIN + "protocol/VtScreen.kt"),
+                 f"// SPDX-License-Identifier: {check.POLYFORM_SPDX}\n// Ported from Ferrite\npackage test\n")
+        self.put(str(check.APP_MAIN + "rad950/Rad950Dsp.kt"),
+                 f"// SPDX-License-Identifier: MIT\n// Copyright (c) 2018 Kārlis Goba\n// {check.URAD950_MIT_COPYRIGHT}\npackage test\n")
+
+    def test_app_licences_accept_matching_headers(self):
+        self.app_tree()
+        self.assertEqual(check.app_licences(self.root), [])
+
+    def test_app_licences_reject_a_wrong_header(self):
+        self.app_tree()
+        own = str(check.APP_MAIN + "ui/Own.kt")
+        self.put(own, f"// SPDX-License-Identifier: {check.POLYFORM_SPDX}\n// Ported from Ferrite\npackage test\n")
+        problems = check.app_licences(self.root)
+        self.assertTrue(problems and all(p.startswith(own) for p in problems), problems)
+
+    def test_app_licences_require_the_exact_non_mit_list(self):
+        self.app_tree()
+        lic = self.root / "companion/LICENSE.md"
+        body = lic.read_text().replace(str(check.APP_MAIN + "ui/SatPointingView.kt") + "\n", "")
+        lic.write_text(body)
+        [problem] = check.app_licences(self.root)
+        self.assertIn("exact list misses", problem)
+
     def test_kotlin_code_only_scans_string_template_expressions(self):
         code = check.kotlin_code_only('val a = "${name ?: "b"} ${PTT}"\nval keep = 1\n')
         self.assertEqual(len('val a = "${name ?: "b"} ${PTT}"\nval keep = 1\n'), len(code))

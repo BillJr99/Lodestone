@@ -1,3 +1,5 @@
+// Copyright (c) 2026 William Mongan
+// SPDX-License-Identifier: MIT
 package dev.lodestone.companion.session
 
 /** Monotonic milliseconds: the clock a [Snapshot]'s age is read on (it ignores wall-clock changes). */

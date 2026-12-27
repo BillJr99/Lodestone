@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2018 Kārlis Goba
+// Copyright (c) 2026 RAD950-Mode Contributors
 // RAD950 64-bit CQ/RX frame codec, ported from the radio's host decoder
 // (digimodes/urad950/src/frame.rs, MIT, Copyright (c) 2018 Kārlis Goba; see THIRD-PARTY-LICENSES.md).
 package dev.lodestone.companion.rad950

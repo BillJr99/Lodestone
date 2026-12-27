@@ -1,3 +1,5 @@
+// Copyright (c) 2026 William Mongan
+// SPDX-License-Identifier: MIT
 package dev.lodestone.companion.protocol
 
 /** CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF), the link frame's checksum. */

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 William Mongan
+# SPDX-License-Identifier: MIT
 """Generate the RAD950 audio fixtures from the Section 7 4-FSK synthesizer.
 
 The tone vectors and expected payloads are the radio host decoder's published golden
