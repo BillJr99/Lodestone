@@ -136,7 +136,7 @@ pub fn singleton(ours: Address, theirs: Address) -> Option<&'static mut Engine> 
     }
     // SAFETY: PACKET_SLOT says the App holds no engine now, so no other reference to this storage is live; the
     // write happens-before the reference this returns is published to the App.
-    let at = unsafe { (*PACKET_ENGINE.get()).as_mut_ptr() };
+    let at = unsafe { (*PACKET_ENGINE.0.get()).as_mut_ptr() };
     unsafe { at.write(Engine::new(ours, theirs)) };
     // SAFETY: `at` is the address of the static storage, which outlives the boot.
     Some(unsafe { &mut *at })
