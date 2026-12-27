@@ -63,14 +63,14 @@ impl Data for Rec {
     fn packet(&self) -> Option<crate::data::PacketState> {
         *self.state.borrow()
     }
-    fn set_packet(&self, p: crate::data::PacketState) {
-        *self.state.borrow_mut() = Some(p);
-    }
 }
 
 impl crate::chan::ChannelStore for Rec {
     fn data(&self) -> &dyn Data {
         self
+    }
+    fn set_packet(&self, p: crate::data::PacketState) {
+        *self.state.borrow_mut() = Some(p);
     }
     fn zones(&self) -> crate::chan::ZoneId {
         self.table.zones()
@@ -134,8 +134,12 @@ impl Peer {
 /// wire turn per call, as the radio's UI task and its APRS task run them.
 fn wire(app: &mut App, st: &Rec, peer: &mut Peer, now: &mut u32) {
     *now += 100;
+    // The radio's order in one pass (`firmware/src/tasks/ui.rs`): the App's tick polls the engine once and
+    // leaves its frame offered, then the APRS task takes that one frame and keys it. The peer answers, and its
+    // frames come back into the engine for the next tick.
     app.tick(*now, &LiveAll::default(), st);
-    while let Some((frame, len)) = app.packet_take() {
+    if let Some((frame, len)) = app.packet_take() {
+        app.packet_taken();
         peer.session.feed(&frame[..len], *now);
         peer.session.tick(*now);
         while let Some(ev) = peer.session.poll() {
@@ -158,9 +162,14 @@ fn a_line_goes_out_with_a_cr_and_the_peer_reads_it_as_a_line() {
     let st = rec();
     let mut app = App::new(set(), alert());
     open_terminal(&mut app, &st, b"K1ABC-2");
-    app.packet_send_line(b"L");
     let mut peer = Peer::new(callsign(b"K1ABC-2"), callsign(b"N0CALL-1"));
     let mut now = 1000u32;
+    // Dial first: a line is only accepted once the session is Connected.
+    for _ in 0..20 {
+        wire(&mut app, &st, &mut peer, &mut now);
+    }
+    assert_eq!(peer.session.state(), uaprs::conn::State::Connected, "the session is up before the line");
+    app.packet_send_line(b"L");
     for _ in 0..20 {
         wire(&mut app, &st, &mut peer, &mut now);
     }
@@ -176,30 +185,21 @@ fn one_poll_per_tick_lets_the_sabm_out() {
     open_terminal(&mut app, &st, b"K1ABC-2");
     let mut peer = Peer::new(callsign(b"K1ABC-2"), callsign(b"N0CALL-1"));
     let mut now = 1000u32;
-    let mut connected = false;
+    // The loopback is `wire` itself: it feeds the engine's frames to the peer and the peer's answers back.
     for _ in 0..40 {
         wire(&mut app, &st, &mut peer, &mut now);
-        while let Some(ev) = peer.session.poll() {
-            match ev {
-                Event::SendBytes(f) => {
-                    let mut buf = [0u8; 128];
-                    let n = f.write(&mut buf).expect("a frame writes");
-                    app.packet_heard_frame(&buf[..n]);
-                }
-                Event::Connected => connected = true,
-                Event::Data(_) | Event::Reset { .. } | Event::Disconnected(_) => {}
-            }
-        }
-        if connected {
+        if peer.session.state() == uaprs::conn::State::Connected {
             break;
         }
     }
-    assert!(connected, "the peer connected, so the SABM went out once and was answered");
+    assert_eq!(peer.session.state(), uaprs::conn::State::Connected,
+        "the peer connected, so the SABM went out once and was answered");
 }
 
-/// A frame the radio task has not taken is still offered on the next tick; a taken one is not repeated.
+/// The engine's frame waits on the wire while the session keeps moving: the peer's data still reaches the
+/// scrollback, and only [`App::packet_taken`] lets the engine replace it.
 #[test]
-fn an_untaken_frame_is_offered_again_and_a_taken_one_is_not() {
+fn a_held_frame_does_not_freeze_the_session_and_a_taken_one_is_replaced() {
     let st = rec();
     let mut app = App::new(set(), alert());
     open_terminal(&mut app, &st, b"K1ABC-2");
@@ -209,10 +209,11 @@ fn an_untaken_frame_is_offered_again_and_a_taken_one_is_not() {
     app.tick(now, &LiveAll::default(), &st);
     let (first, n) = app.packet_take().expect("the frame is offered");
     let first = first[..n].to_vec();
+    // A turn passes with the frame held: the session's own timer runs, and the same frame is still on offer.
     now += 100;
     app.tick(now, &LiveAll::default(), &st);
-    let (second, m) = app.packet_take().expect("the untaken frame is still offered");
-    assert_eq!(&first[..], &second[..m], "the same frame until the radio task takes it");
+    let (again, m) = app.packet_take().expect("an untaken frame is still offered");
+    assert_eq!(&first[..], &again[..m], "the held frame is unchanged until the task takes it");
     app.packet_taken();
     now += 100;
     app.tick(now, &LiveAll::default(), &st);

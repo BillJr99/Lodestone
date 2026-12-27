@@ -435,12 +435,14 @@ mod tests {
         )));
         assert!(app.screen_packet(), "an open session owns C");
         assert_eq!(app.aprs_holder(), Some(crate::aprs::Holder::Packet));
-        // BACK releases and goes back to the previous screen.
+        // BACK asks the session to release and goes back to the previous screen. The engine stays until the
+        // session reaches Disconnected (the DISC has to go out, H5), so C is held for that turn but the screen
+        // has already left.
         let st = rec();
         Packet::default().key(&mut app, KeyEvent { key: Key::Exit, press: Press::Short }, &st);
-        assert!(app.packet.is_none(), "BACK closes the session");
+        assert!(app.packet.is_some(), "BACK keeps the engine until the release ends (H5)");
         assert!(!matches!(app.screen, Screen::Packet(_)), "BACK leaves the terminal");
-        assert_eq!(app.aprs_holder(), None, "C is free again");
+        assert_eq!(app.aprs_holder(), Some(crate::aprs::Holder::Packet), "the releasing session still owns C");
     }
 
     /// OK on the terminal with no session opens the peer editor, and OK there opens a session to that peer: the

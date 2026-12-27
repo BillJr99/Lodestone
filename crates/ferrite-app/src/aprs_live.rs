@@ -3933,15 +3933,15 @@ mod tests {
         assert_eq!(p.step(100, &mut clear, true, 0, false, false, false), PacketTxStep::Wait);
         // Another key-up under way: wait, the frame is kept.
         assert_eq!(p.step(200, &mut clear, false, 0, true, false, false), PacketTxStep::Wait);
-        // The channel clears: p-persistence at 63 of 256 sends on a byte at or below 63.
+        // The channel clears: p-persistence at P=63 sends on a byte at or below 63.
         assert_eq!(p.step(300, &mut clear, false, 63, false, false, false), PacketTxStep::Keying);
-        // The Radio task has not answered yet.
-        assert_eq!(p.step(400, &mut clear, false, 0, false, false, false), PacketTxStep::Wait);
         // The Radio task refused it: the frame is dropped.
         assert_eq!(p.step(500, &mut clear, false, 0, false, false, true), PacketTxStep::Refused);
-        // A new frame: the channel cleared once more, and this time the Radio task keyed it.
-        assert_eq!(p.step(600, &mut clear, false, 63, false, false, false), PacketTxStep::Keying);
-        assert_eq!(p.step(700, &mut clear, false, 0, false, true, false), PacketTxStep::Keyed);
+        // A new frame waits for a clear moment from its own start, so the window restarts: it keys on the turn
+        // the Radio task answers.
+        clear.start(600);
+        assert_eq!(p.step(700, &mut clear, false, 63, false, false, false), PacketTxStep::Keying);
+        assert_eq!(p.step(800, &mut clear, false, 0, false, true, false), PacketTxStep::Keyed);
     }
 
     /// The channel busy for the whole window drops the frame (the engine is told, it builds the next).

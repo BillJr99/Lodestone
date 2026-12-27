@@ -84,6 +84,9 @@ fn drain(
     outbound: &mut [u8],
     dropped: &mut u32,
 ) -> Option<usize> {
+    // The first frame the session offers is written to `outbound` and returned; events before it (received
+    // data, link notices) are handled on the way, so a frame waiting to be keyed never stops the session's
+    // received side from draining.
     loop {
         match session.poll() {
             Some(uaprs::conn::Event::SendBytes(f)) => match f.write(outbound) {
@@ -229,15 +232,14 @@ impl Engine {
 
     /// Drive timers and serialise the next outbound frame, if any.
     ///
-    /// A frame already offered and not yet taken ([`Self::take_frame`]) is left on the wire: clearing it here
-    /// would drop the only copy the radio task has not keyed yet (the screen and the App both poll the engine,
-    /// and so would any second caller).
+    /// The session is drained every turn, including while a frame waits for the radio task
+    /// ([`Self::take_frame`]), so received data still reaches the scrollback and the session's own acks still
+    /// queue: a held frame never freezes the link. `outbound` holds one frame, so a frame the session offers
+    /// later replaces one the caller has not taken yet; the caller takes the frame once, hands it to the radio
+    /// task, and only the task's answer (`Self::take_frame`) frees the slot for the next.
     pub fn poll(&mut self, now_ms: u32) -> Option<usize> {
         self.now_ms = now_ms;
         self.session.tick(now_ms);
-        if self.outbound_len > 0 {
-            return Some(self.outbound_len);
-        }
         let len = drain(
             &mut self.session,
             &mut self.scroll,
@@ -246,9 +248,13 @@ impl Engine {
             &mut self.connected,
             &mut self.outbound,
             &mut self.dropped,
-        )?;
-        self.outbound_len = len;
-        Some(len)
+        );
+        // A new frame replaces the offered one; with none, the offered frame stays on the wire until
+        // [`Self::take_frame`], so a frame never disappears while it waits for the radio task.
+        if let Some(len) = len {
+            self.outbound_len = len;
+        }
+        Some(self.outbound_len).filter(|&n| n > 0)
     }
 
     /// The frame on the wire, until the radio task takes it.
@@ -256,7 +262,7 @@ impl Engine {
         &self.outbound[..self.outbound_len]
     }
 
-    /// The radio task keyed the offered frame: the engine may build the next one.
+    /// The radio task took or dropped the offered frame: the engine builds the next one.
     pub fn take_frame(&mut self) {
         self.outbound_len = 0;
     }
@@ -319,7 +325,9 @@ mod tests {
     fn drive_step(eng: &mut Engine, peer: &mut Session, now: u32, got: &mut Vec<u8>) -> bool {
         let mut moved = false;
         if let Some(len) = eng.poll(now) {
+            // The caller owns the frame once: read it, hand it over, and say it was keyed.
             let buf = eng.outbound().to_vec();
+            eng.take_frame();
             peer.feed(&buf[..len], now);
             moved = true;
         }
@@ -494,9 +502,10 @@ mod tests {
         drive(&mut eng, &mut peer, &mut now, &mut sink, 20);
         assert_eq!(eng.state(), EngineState::Connected);
         assert!(eng.send_line(b"hello"));
-        // One frame out; the wire holds it.
+        // One frame out; the wire holds it until the caller takes it.
         assert_eq!(eng.poll(now).map(|n| n > 0), Some(true));
         assert!(!eng.outbound().is_empty(), "the frame is on the wire");
+        eng.take_frame();
         // Drain the peer's events, then poll with nothing to send: the buffer must be empty.
         for _ in 0..40 {
             now += 10;

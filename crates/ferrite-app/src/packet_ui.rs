@@ -134,21 +134,22 @@ impl App {
     }
 
     /// The engine's next outbound frame, for the APRS task to key (PLAN 3.1). `None` while the engine has
-    /// nothing. The frame stays offered until [`Self::packet_taken`] says the task keyed it, so a task that
-    /// cannot take it (a busy channel, a refusal) finds it again on its next turn.
+    /// nothing new; the frame stays on offer until [`Self::packet_taken`] says the task keyed or dropped it, so a
+    /// task that cannot take it (a busy channel, a refusal) finds it again on its next turn. The task holds one
+    /// frame at a time and never takes a second copy of the same one (`Aprs::packet_held`).
     pub fn packet_take(&mut self) -> Option<([u8; WIRE_MAX], usize)> {
         self.packet_back_to_newest();
         let engine = self.packet.as_mut()?;
-        let frame = engine.outbound();
-        if frame.is_empty() {
+        let len = engine.outbound().len();
+        if len == 0 {
             return None;
         }
         let mut out = [0u8; WIRE_MAX];
-        out[..frame.len()].copy_from_slice(frame);
-        Some((out, frame.len()))
+        out[..len].copy_from_slice(engine.outbound());
+        Some((out, len))
     }
 
-    /// The radio task keyed the frame [`Self::packet_take`] offered, so the engine may build the next one.
+    /// The radio task took the frame [`Self::packet_take`] offered, so the engine may build the next one.
     pub fn packet_taken(&mut self) {
         if let Some(engine) = self.packet.as_mut() {
             engine.take_frame();
