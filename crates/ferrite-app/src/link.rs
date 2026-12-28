@@ -199,6 +199,16 @@ impl Session {
         self.by = if trusted { crate::remote::BY_CABLE } else { crate::remote::BY_BT };
         self.run = Run::Off;
         self.many = None;
+        self.stream = None; // LINK-50: a stream ends with the connection, not the next one's
+        // LINK-28: a record half assembled, or a write session under way, goes with its connection. A
+        // Nearby record is the one exception: it is assembled on the radio's side and can outlive the
+        // cable or Bluetooth changing, so its bytes stay; the write-session counters below are not
+        // Nearby's, so they are cleared either way.
+        if self.asm_key.0 != ASSEMBLING_NEARBY {
+            (self.asm_key, self.asm_len) = ((0, 0, 0), 0);
+        }
+        (self.session, self.total, self.done, self.cancelled) = (false, 0, 0, false);
+        self.last = 0;
         self.lz = false; // LINK-51: the shared block goes back
         self.audio = 0; // LINK-13.5: listening ends with the connection
         self.ssb = None; // LINK-73: a patch half sent is begun again
@@ -452,6 +462,10 @@ impl Session {
             || store.nearby_raw(index).as_ref() != Some(&expected)
         {
             return Status::Refused;
+        }
+        // the payload and its 9-byte pending header share `asm` (RECORD_MAX): a longer one overflows it
+        if p.len() + 9 > RECORD_MAX {
+            return Status::BadArg;
         }
         let token = nearby_token(now, self.by);
         self.asm[..p.len()].copy_from_slice(p);
@@ -1679,7 +1693,11 @@ impl Source for Rd<'_> {
                 self.n += out.len();
                 true
             }
-            None => false,
+            // past the end for good: a record cut between two fields never reads as a whole one
+            None => {
+                self.n = self.b.len() + 1;
+                false
+            }
         }
     }
 }
@@ -2059,11 +2077,17 @@ fn write_room<S: ChannelStore>(app: &App, st: &S, what: u8) -> bool {
 fn apply_settings(app: &mut App, rec: &[u8]) -> Status {
     let old = *app.set;
     let mut new = old;
+    // LINK-5: a record short of a field leaves that field at its old value, so a truncated record would be
+    // partly applied and answered Ok. The whole record is required, as `READ` gives it.
+    if rec.len() != settings_record(app, &mut Window { b: &mut [], from: 0, n: 0 }) {
+        return Status::BadArg;
+    }
     new.load(&mut Rd { b: rec, n: 0 });
     new.sanitize();
     // Remote keys off: a record that arms transmit is refused whole, before the protected fields are copied back.
     // Any region change counts: the regions have no tighter-or-looser order, so a change that only tightens cannot be told
-    // from one that loosens the band plan (plan rule 4, read strictly). Change it on the radio, or turn Remote keys On.
+    // from one that loosens the band plan (plan rule 4, read strictly). The region is protected either way (`keep_protected`);
+    // change it on the radio.
     if !old.remote_keys
         && (new.vox && !old.vox || new.scan_tx && !old.scan_tx || new.extend_tx && !old.extend_tx || new.kiss_port != 0 && old.kiss_port == 0 || new.region != old.region)
     {
@@ -2182,6 +2206,10 @@ fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o:
             c.dwell.load(&mut r);
             0u8.load(&mut r); // reserved
             c.pri.load(&mut r);
+            // a load that runs off the record leaves its field at the default, so a short one is refused whole
+            if r.n != rec.len() {
+                return Status::BadArg;
+            }
             let Some(nm) = name_of::<16>(&name).filter(|n| !n.as_bytes().is_empty()) else { return o.invalid(txt!("name: 1 to 16 printable characters")) };
             if c.resume > 12 {
                 return o.invalid(txt!("resume out of range"));
@@ -2206,6 +2234,10 @@ fn apply<S: ChannelStore>(app: &mut App, st: &S, w: u8, idx: u16, rec: &[u8], o:
             p.mode.load(&mut r);
             p.narrow.load(&mut r);
             p.resume.load(&mut r);
+            // as the zone arm: a short record would leave a field at its default and be answered Ok
+            if r.n != rec.len() {
+                return Status::BadArg;
+            }
             if p.resume > 12 {
                 return o.invalid(txt!("resume out of range"));
             }

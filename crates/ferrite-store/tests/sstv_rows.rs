@@ -17,7 +17,7 @@ use ferrite_app::App;
 use ferrite_core::sstv::{self, ROW_LEN};
 use ferrite_core::usstv;
 use ferrite_store::sim::SimFlash;
-use ferrite_store::{block, FlashStore, Nor, Result};
+use ferrite_store::{FlashStore, Nor, Result};
 use std::cell::Cell;
 
 thread_local! {
@@ -59,12 +59,16 @@ impl Nor for Slow {
     fn busy(&mut self) -> Result<bool> {
         Ok(now() < self.busy_until)
     }
-    async fn pause() {
+    fn pause() {
         NOW.with(|n| n.set(n.get() + 1000));
         if let Some(ui) = UI.with(|u| u.get()) {
             // SAFETY: set and cleared by `picture` around its run, the closure alive meanwhile
             unsafe { (*ui)() };
         }
+    }
+
+    async fn pause_async() {
+        Self::pause();
     }
 }
 
@@ -113,7 +117,7 @@ fn picture(r: &Run, pass: u32) -> (Vec<u16>, u32) {
     let slot = 1;
     assert!(st.data().picture_erase(slot));
     while let Some(j) = st.next_job() {
-        assert!(block(st.run(j)));
+        assert!(st.run(j));
     }
     let t0 = now();
     let rows = robot36();
@@ -146,7 +150,7 @@ fn picture(r: &Run, pass: u32) -> (Vec<u16>, u32) {
             Some(j) => {
                 let saving = matches!(j, ferrite_store::store::Job::Save { .. });
                 let e = ERASES.with(|e| e.get());
-                block(st.run(j));
+                st.run(j);
                 erasing_saves += (saving && ERASES.with(|e| e.get()) > e) as u32;
             }
             None => NOW.with(|n| n.set(n.get() + 1000)),

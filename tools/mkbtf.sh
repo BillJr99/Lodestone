@@ -18,10 +18,10 @@
 #
 # The bench commands are the `bench-core` cargo feature (decision 151, TERM-38): the firmware's `bringup` turns it
 # on, and so do `bench` and `tx-bench` (firmware/Cargo.toml). The receive and tx images leave
-# them out; their terminal says "not in this build: a bench build has it".
+# them out. Enter points to Lodestone Companion.
 #
-# Each Ferrite build also packs target/NAME.ffw (decision 335): the .btf and its SPI parts (text pack, logo, terminal
-# templates), unsigned. Flash with: python3 tools/flash.py PORT target/ferrite-tx.ffw --backup flash.bin --dev-unsigned
+# Each Ferrite build also packs target/NAME.ffw (decision 335): the .btf and its SPI parts (text pack, logo, dictionary,
+# channel-name fonts), unsigned. Flash with: python3 tools/flash.py PORT target/ferrite-tx.ffw --backup flash.bin --dev-unsigned
 set -e
 cd "$(dirname "$0")/.."
 tools/target-trim.sh # the host build cache, capped (it grew to 211 GB)
@@ -35,20 +35,13 @@ case "$1" in
     tx-bench) name=ferrite-txbench build="fw --features tx-bench" ;; # tx + the bench commands, Dry TX on at power-on
     reader) name=ferrite-reader build="fw-reader" elf=ferrite-reader ;;
     restorer) name=ferrite-restorer build="fw-restorer" elf=ferrite-restorer ;; # Back to stock without Ferrite (BACKUP-13)
-    *) echo "usage: $0 [bringup | tx | tx-bench | reader | restorer] [clock-24 | clock-48 | clock-96 | clock-144 | clock-192 | clock-240 | no-vt100]" >&2; exit 2 ;;
+    *) echo "usage: $0 [bringup | tx | tx-bench | reader | restorer] [clock-24 | clock-48 | clock-96 | clock-144 | clock-192 | clock-240]" >&2; exit 2 ;;
 esac
 case "$2" in
     "") ;;
     clock-24|clock-48|clock-96|clock-144|clock-192|clock-240)
         name="$name-${2#clock-}"
         case "$build" in *--features*) build="$build,$2" ;; *) build="$build --features $2" ;; esac ;;
-    no-vt100)
-        # decision 342: without the terminal's full-screen pages (the command line stays), to compare sizes
-        # The bench commands bring the pages back (bench-core): that image would be named novt100 and still have them.
-        # tx-bench never has them (its slim-image feature), so there is nothing to compare.
-        case "$1" in tx-bench|bringup) echo "no-vt100 is for the receive and tx builds: it changes nothing in $1" >&2; exit 2 ;; esac
-        name="$name-novt100"
-        build="$build --no-default-features" ;;
     *) echo "unknown clock or variant: $2" >&2; exit 2 ;;
 esac
 [ "$elf" != ferrite ] && [ -n "$2" ] && { echo "the reader and the restorer have no clock builds" >&2; exit 2; }
@@ -72,6 +65,10 @@ if [ "$elf" != ferrite ]; then
     echo "$elf RAM: $used static, $left stack"
 fi
 "$bin/llvm-objcopy" -O binary "target/thumbv7em-none-eabihf/release/$elf" "target/$name.bin"
+if [ "$elf" = ferrite ] && ! grep -q "Lodestone terminal" "target/$name.bin"; then
+    echo "Missing Lodestone terminal marker for the backup check" >&2
+    exit 1
+fi
 python3 tools/btf.py pack "target/$name.bin" "target/$name.btf"
 if [ "$elf" = ferrite-reader ]; then
     PYTHONPATH=tools python3 tools/lodestone/restorable_backup.py "target/$name.btf"

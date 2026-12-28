@@ -11,7 +11,6 @@ pub mod radio;
 pub mod restore;
 pub mod sstv;
 mod sstv_queue;
-pub mod storage;
 pub mod ui;
 
 use crate::chan::EVENTS;

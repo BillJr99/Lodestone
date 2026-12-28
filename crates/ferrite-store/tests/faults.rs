@@ -13,7 +13,7 @@ use ferrite_app::slot::DEFAULT_CFG;
 use ferrite_app::App;
 use ferrite_store::sim::SimFlash;
 use ferrite_store::store::{Job, Mounted};
-use ferrite_store::{block, FlashStore, Nor, NorError};
+use ferrite_store::{FlashStore, Nor, NorError};
 use ferrite_ui::text::Buf;
 
 /// [`SimFlash`] behind a bus that fails every call once `fail_at` calls have gone through.
@@ -64,7 +64,8 @@ impl Nor for Flaky {
         }
         self.f.busy()
     }
-    async fn pause() {}
+    fn pause() {}
+    async fn pause_async() {}
 }
 
 /// What other tasks keep: a callsign, a fix, one heard station with a position.
@@ -209,14 +210,14 @@ fn mount_with_the_chip_gone_at_every_call() {
     let mut failed = 0;
     for k in 0..calls {
         let s = FlashStore::new(Flaky { f: f.clone(), calls: 0, fail_at: Some(k), writes: vec![] }, Tasks);
-        block(s.mount_async());
+        s.mount_now();
         if s.mounted() == Mounted::Failed {
             failed += 1;
             // nothing is read or written while failed
             assert!(s.get(0).is_none() && s.dtmf(3).is_none() && s.dtmf_name(3).is_empty() && s.quick(1).is_none() && s.preset(0).is_none());
             assert!(!s.apply(ChanWrite::Delete(0)) && !s.log(&ev(9)) && !s.save(&app()) && !s.request(Op::Read(0)));
             assert!(!s.heard_row(&station(b"N0CALL")) && !s.message_in(true, b"A", b"B", 0) && !s.add_waypoint(&want.wps[0]));
-            assert!(!block(s.run(Job::AprsSave)));
+            assert!(!s.run(Job::AprsSave));
         }
         let again = mount(unmount(s));
         assert_eq!(again.mounted(), Mounted::Ok, "call {k}");
@@ -233,7 +234,7 @@ fn a_dead_chip_mounts_as_failed() {
     let s = FlashStore::mount(f, Tasks);
     assert_eq!(s.mounted(), Mounted::Failed);
     assert!(!s.first_boot());
-    assert_eq!(block(s.check_cal()), ferrite_core::txcal::CalCrc::Unknown);
+    assert_eq!(s.check_cal(), ferrite_core::txcal::CalCrc::Unknown);
     let mut set = Settings::DEFAULT;
     assert!(!s.load_settings(&mut set));
     let mut a = app();
@@ -351,7 +352,7 @@ fn log_and_aprs_changes_with_the_chip_gone() {
     sweep("contact", true, &|s| s.request(Op::SaveContact(Contact { call: Buf::from(b"VA3AAA"), name: Buf::from(b"Al") })));
     sweep("delete contact", true, &|s| s.request(Op::DeleteContact(Buf::from(b"VE3KPW-9"))));
     sweep("quick", true, &|s| s.request(Op::Quick(0, Some(Buf::from(b"CQ")))));
-    sweep("aprs settings", true, &|s| s.request(Op::AprsCfg(AprsCfg { beacon: 1, ..s.aprs_cfg() })) && block(s.run(Job::AprsSave)));
+    sweep("aprs settings", true, &|s| s.request(Op::AprsCfg(AprsCfg { beacon: 1, ..s.aprs_cfg() })) && s.run(Job::AprsSave));
     sweep("wipe", true, &|s| s.request(Op::Wipe));
 }
 
@@ -380,7 +381,7 @@ fn a_format_with_the_chip_gone() {
     let writes = s.nor().writes.clone();
     for at in points(&writes, 0, calls) {
         let s = FlashStore::new(Flaky { f: f.clone(), calls: 0, fail_at: Some(at), writes: vec![] }, Tasks);
-        block(s.mount_async());
+        s.mount_now();
         assert_eq!(s.mounted(), Mounted::Failed, "call {at}");
         let again = mount(unmount(s));
         assert_eq!((again.mounted(), again.count(), again.events()), (Mounted::FirstBoot, 0, 0), "call {at}");
@@ -395,16 +396,16 @@ fn the_calibration_check_with_the_chip_gone() {
     let f = populated();
     let s = mount(f.clone());
     let n0 = s.nor().calls;
-    assert_eq!(block(s.check_cal()), CalCrc::Recorded);
+    assert_eq!(s.check_cal(), CalCrc::Recorded);
     let calls = s.nor().calls - n0;
-    assert_eq!(block(s.check_cal()), CalCrc::Same);
+    assert_eq!(s.check_cal(), CalCrc::Same);
     for k in 0..calls {
         let s = mount(f.clone());
         let at = s.nor().calls + k;
         s.nor().fail_at = Some(at);
-        assert_eq!(block(s.check_cal()), CalCrc::Unknown, "call {k}");
+        assert_eq!(s.check_cal(), CalCrc::Unknown, "call {k}");
         let s = mount(unmount(s));
-        assert!(matches!(block(s.check_cal()), CalCrc::Recorded | CalCrc::Same), "call {k}");
+        assert!(matches!(s.check_cal(), CalCrc::Recorded | CalCrc::Same), "call {k}");
     }
 }
 
@@ -424,7 +425,7 @@ fn ssb_patch_with_the_chip_gone() {
     let base = unmount(mount(SimFlash::new()));
     let s = mount(base.clone());
     let n0 = s.nor().calls;
-    assert_eq!(block(s.ssb_install(p, &patch, 1)), Ok(true));
+    assert_eq!(s.ssb_install(p, &patch, 1), Ok(true));
     let calls = s.nor().calls - n0;
     let writes = s.nor().writes.clone();
     let good = unmount(s);
@@ -432,11 +433,11 @@ fn ssb_patch_with_the_chip_gone() {
         let s = mount(base.clone());
         let at = s.nor().calls + k;
         s.nor().fail_at = Some(at);
-        assert!(block(s.ssb_install(p, &patch, 1)).is_err(), "call {k}");
+        assert!(s.ssb_install(p, &patch, 1).is_err(), "call {k}");
         let s = mount(unmount(s));
         let c = s.ssb_check().unwrap();
         assert!(c.is_none() || c == Some(p), "call {k}: a half patch never checks");
-        assert!(block(s.ssb_install(p, &patch, 1)).is_ok());
+        assert!(s.ssb_install(p, &patch, 1).is_ok());
         assert_eq!(s.ssb_check(), Ok(Some(p)), "call {k}: the next install completes");
     }
     for (off, v) in [(0, 0x16), (8 * 100, 0x00)] {
@@ -461,42 +462,42 @@ fn accepting_a_changed_calibration() {
     let good = sector([0x81, 0x87, 0x8E, 0x93, 0x98, 0xA0, 0xBB]);
     put(&mut f, &good);
     let s = mount(f);
-    assert_eq!(block(s.check_cal()), CalCrc::Recorded);
+    assert_eq!(s.check_cal(), CalCrc::Recorded);
     // another firmware rewrote a byte (a valid sector still)
     let mut f = unmount(s);
     let mut changed = good;
     changed[0x10] = changed[0x10].wrapping_add(1);
     put(&mut f, &changed);
     let s = mount(f);
-    assert_eq!(block(s.check_cal()), CalCrc::Changed);
+    assert_eq!(s.check_cal(), CalCrc::Changed);
     assert_eq!(s.take_cal_accepted(), None);
     assert!(s.request(Op::AcceptCal));
     assert_eq!(s.take_cal_accepted(), Some(true), "the firmware reads it again");
-    assert_eq!(block(s.check_cal()), CalCrc::Same);
+    assert_eq!(s.check_cal(), CalCrc::Same);
     let s = mount(unmount(s));
-    assert_eq!(block(s.check_cal()), CalCrc::Same, "kept across a restart");
+    assert_eq!(s.check_cal(), CalCrc::Same, "kept across a restart");
     // a sector that fails CAL-6 (a sub-tone gain over 0x7F; a curve fault locks its band only, CAL-6.1) stays locked
     let mut f = unmount(s);
     let mut bad = changed;
     bad[0x211] = 0x90;
     put(&mut f, &bad);
     let s = mount(f);
-    assert_eq!(block(s.check_cal()), CalCrc::Changed);
-    assert!(!block(s.accept_cal()));
+    assert_eq!(s.check_cal(), CalCrc::Changed);
+    assert!(!s.accept_cal());
     assert_eq!(s.take_cal_accepted(), Some(false), "the firmware says it is invalid");
-    assert_eq!(block(s.check_cal()), CalCrc::Changed);
+    assert_eq!(s.check_cal(), CalCrc::Changed);
     // changed again, accepted again: the newest entry counts
     let mut f = unmount(s);
     let mut again = good;
     again[0x20] = again[0x20].wrapping_add(1);
     put(&mut f, &again);
     let s = mount(f);
-    assert_eq!(block(s.check_cal()), CalCrc::Changed);
-    assert!(block(s.accept_cal()));
-    assert_eq!(block(s.check_cal()), CalCrc::Same);
+    assert_eq!(s.check_cal(), CalCrc::Changed);
+    assert!(s.accept_cal());
+    assert_eq!(s.check_cal(), CalCrc::Same);
     // the original sector again: changed from the accepted one
     let mut f = unmount(s);
     put(&mut f, &good);
     let s = mount(f);
-    assert_eq!(block(s.check_cal()), CalCrc::Changed);
+    assert_eq!(s.check_cal(), CalCrc::Changed);
 }

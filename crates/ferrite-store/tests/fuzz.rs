@@ -19,7 +19,7 @@ use ferrite_app::App;
 use ferrite_fuzzkit::{Fuzz, Rng};
 use ferrite_store::sim::{SimFlash, HIGH, LOW, PARTS};
 use ferrite_store::store::Mounted;
-use ferrite_store::{block, FlashStore};
+use ferrite_store::FlashStore;
 use ferrite_ui::text::Buf;
 use std::sync::OnceLock;
 
@@ -91,7 +91,7 @@ fn populated() -> &'static SimFlash {
         assert!(s.request(Op::AprsCfg(cfg)));
         assert!(s.request(Op::Quick(1, Some(Buf::from(b"QRT")))));
         while let Some(j) = s.next_job() {
-            block(s.run(j));
+            s.run(j);
         }
         for n in 0..5u32 {
             let e = Event { src: Src::Aprs, ago_s: 0, freq: 14_439_000, slot: 0, unread: n.is_multiple_of(2), id: n, x: 0, y: 0, pos: None, name: Buf::from(b"VE3KPW-9"), text: Buf::from(b"QSL?") };
@@ -104,7 +104,7 @@ fn populated() -> &'static SimFlash {
         assert!(s.add_waypoint(&Waypoint { name: Buf::from(b"Camp"), pos: Pos { lat: 1, lon: 2 }, src: WpSrc::Link }));
         assert!(s.request(Op::SaveContact(Contact { call: Buf::from(b"VE3KPW-9"), name: Buf::from(b"Pat") })));
         while let Some(j) = s.next_job() {
-            block(s.run(j));
+            s.run(j);
         }
         assert!(s.save(&a));
         let mut f = s.into_parts().0;
@@ -307,7 +307,7 @@ fn edit(f: &mut SimFlash, e: &[u8]) {
 fn drain(s: &Store) {
     let mut n = 0;
     while let Some(j) = s.next_job() {
-        block(s.run(j));
+        s.run(j);
         n += 1;
         assert!(n < 2_000, "the store's jobs never end");
     }

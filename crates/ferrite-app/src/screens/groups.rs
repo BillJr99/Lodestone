@@ -221,7 +221,7 @@ const G9: Items = Items(concat!(
     "Squelch|Chip|", txtc!("Decided by the chip as stock, or in software."), "\0",
     "SSB patch||", txtc!("USB, LSB and CW in HF mode."), "\0",
     "Setup and reset||", txtc!("Run setup again, reset settings."), "\0",
-    "Advanced||", txtc!("Squelch, calibration, terminal colour, MCU clock."), "\0",
+    "Advanced||", txtc!("Squelch, calibration, MCU clock."), "\0",
 ));
 /// The nine groups' items (MENU 0 1 to MENU 0 9).
 pub(crate) const GROUP_ITEMS: [Items; 9] = [G1, G2, G3, G4, G5, G6, G7, G8, G9];
@@ -369,7 +369,6 @@ pub(crate) const SUBS: [((u8, u8), Items); 22] = [
     ((9, 8), Items(concat!(
         "Advanced squelch||", txtc!("Thresholds per band."), "\0",
         "Calibration||", txtc!("The factory calibration, read only."), "\0",
-        "Terminal colour|", common!("Off"), "|", txtc!("ANSI colour on the cable terminal."), "\0",
         "MCU clock|Dynamic|", txtc!("Fast only while needed, or always."), "\0",
         // TERM-28: the cable log is in bench builds only; last, so the items above keep their numbers.
         log_row!(),
@@ -602,7 +601,7 @@ pub(crate) fn all_values() -> std::vec::Vec<([u8; 3], std::vec::Vec<std::string:
 /// that change only on the radio: PIN, region, Extend TX), and for most of them all the menu needs. A new
 /// setting is one row here (and its field, default and place in `persist.rs`).
 #[cfg_attr(target_os = "none", link_section = ".slow_rodata")]
-static SETTINGS: [Setting; 102 + cfg!(feature = "bench") as usize - BRINGUP as usize] = [
+static SETTINGS: [Setting; 101 + cfg!(feature = "bench") as usize - BRINGUP as usize] = [
     field!([1, 1, 0], special),
     field!([1, 2, 0], special),
     field!([1, 3, 0], scan_prio: u8, Kind::Round(SCAN_PRIOS, prio_text), Nothing),
@@ -707,10 +706,9 @@ static SETTINGS: [Setting; 102 + cfg!(feature = "bench") as usize - BRINGUP as u
     field!([9, 2, 1], bt: bool, Kind::Flip(&ON_OFF), Nothing),
     field!([9, 2, 3], cable_port: u8, pick!(CABLE_PORTS), Nothing),
     field!([9, 5, 0], sq_soft: bool, Kind::Flip(&["Chip", "Software"]), Nothing), // SQL-18.3, SQL-18.7: Chip first, the default
-    field!([9, 8, 3], term_colour: bool, Kind::Flip(&ON_OFF), Nothing),
-    field!([9, 8, 4], mcu_fixed: bool, Kind::Flip(&["Dynamic", "Fixed"]), Nothing), // PWR-26.5
+    field!([9, 8, 3], mcu_fixed: bool, Kind::Flip(&["Dynamic", "Fixed"]), Nothing), // PWR-26.5
     #[cfg(feature = "bench")]
-    field!([9, 8, 5], cable_log: bool, Kind::Flip(&ON_OFF), Nothing), // TERM-28: bench builds only
+    field!([9, 8, 4], cable_log: bool, Kind::Flip(&ON_OFF), Nothing), // TERM-28: bench builds only
 ];
 
 fn row(p: &[u8]) -> Option<&'static Setting> {
@@ -2098,7 +2096,6 @@ mod golden_tests {
          Reset|",
         "Advanced squelch|\n\
          Calibration|\n\
-         Terminal colour|Off\n\
          MCU clock|Dynamic",
     ];
 

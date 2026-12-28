@@ -879,6 +879,12 @@ impl App {
         self.write.take()
     }
 
+    /// Return the write just taken by the store when its queue has no room yet.
+    pub fn keep_write(&mut self, w: ChanWrite) {
+        debug_assert!(self.write.is_none());
+        self.write = Some(w);
+    }
+
     /// Queues a write; a later write of the same channel replaces it (keeping where it came from).
     pub(crate) fn write(&mut self, w: ChanWrite) {
         if let (Some(ChanWrite::Put { ch: c, from: f }), ChanWrite::Put { ch, from }) = (self.write, w) {
@@ -935,22 +941,6 @@ impl App {
                     self.send_slot(i as u8);
                 }
             }
-        }
-    }
-
-    /// A channel given another number by the terminal (TERM-14): the record moves, and slots on it and the home
-    /// channel go with it (CHAN-18), as the radio's editor does (EDIT-5).
-    #[cfg_attr(not(pages), allow(dead_code))] // the terminal pages' renumbering
-    pub(crate) fn renumber_channel(&mut self, c: chan::Channel, to: u16) {
-        let n = chan::Channel { num: to, ..c };
-        self.write(ChanWrite::Put { ch: n, from: Some(c.num) });
-        for s in self.slots.iter_mut() {
-            if s.ch.is_some_and(|o| o.num == c.num) {
-                s.ch = Some(n);
-            }
-        }
-        if self.set.home_ch == Some(c.num) {
-            self.set.home_ch = Some(to);
         }
     }
 

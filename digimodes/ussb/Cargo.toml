@@ -1,0 +1,14 @@
+[package]
+name = "ussb"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+repository.workspace = true
+description = "SSB transmit for microcontrollers: a Polar EER modulator and a CESSB envelope compressor, no_std, no alloc"
+keywords = ["ssb", "ham-radio", "no-std"]
+categories = ["embedded", "no-std"]
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -278,7 +278,7 @@ Verifies `lode-ferrite-0916-s2` (Ferrite's APRS fix `3a4a74b3`). ADC1's control 
 
 Receive:
 
-1. Set the MCU clock to Dynamic (MENU 0 9 8 4); on Fixed the run hardly tests this change. Set slot C to 144.390 with APRS decoding on, GPS on and set to switch off around received signals, key beeps on and VOX off. Leave it on a busy channel, or a signal generator sending a packet every 30 seconds, for at least 8 hours. Press keys now and then so beeps fall near packets.
+1. Set the MCU clock to Dynamic (MENU 0 9 8 3); on Fixed the run hardly tests this change. Set slot C to 144.390 with APRS decoding on, GPS on and set to switch off around received signals, key beeps on and VOX off. Leave it on a busy channel, or a signal generator sending a packet every 30 seconds, for at least 8 hours. Press keys now and then so beeps fall near packets.
 2. Read `ui radio` at the start, every hour and at the end. On the `decode` line, `frames` keeps rising as packets come in; on a bench build `captures` rises each time the squelch opens. Packets are still decoded in the last hour, with no restart.
 3. In the same run the battery level and the MCU temperature in the `ui radio` readback stay believable (no drop to 0), and the GPS gets its fix back after each time it was switched off.
 
@@ -318,7 +318,7 @@ Pass: every step as written. The simulator cannot check any of this, because the
 
 ## DAC control changes hold interrupts off
 
-Verifies `lode-dac-ctrl-shared`. The DAC's control register holds the PA drive (channel 2) and the transmit audio and beeps (channel 1). Each change to it is now made with interrupts off for one read and one write. Nothing should look, sound or transmit differently. Steps 1 and 2 do not key the transmitter. Steps 3 to 8 do: a person keys by hand, into a 50 ohm dummy load, at Low power unless a step says otherwise. Set the MCU clock to Dynamic (MENU 0 9 8 4) for all steps.
+Verifies `lode-dac-ctrl-shared`. The DAC's control register holds the PA drive (channel 2) and the transmit audio and beeps (channel 1). Each change to it is now made with interrupts off for one read and one write. Nothing should look, sound or transmit differently. Steps 1 and 2 do not key the transmitter. Steps 3 to 8 do: a person keys by hand, into a 50 ohm dummy load, at Low power unless a step says otherwise. Set the MCU clock to Dynamic (MENU 0 9 8 3) for all steps.
 
 Beeps:
 
@@ -394,3 +394,25 @@ Check that the GPS, cable and Bluetooth ports still work after the change to bou
 A polled write counts bytes handed to the UART. An asynchronous send counts the buffer when accepted. A busy port that times out rejects the new buffer without adding its length. The counter alone cannot prove delivery.
 
 Pass if GPS gets a fix, both data transfers finish, and the radio responds afterwards without a restart. A hang or a short response fails the check. Record the port and step and save the `ui radio` output.
+
+## APRSLink email over WLNK-1
+
+Run steps 1 through 8 only when the screen and radio gateway are available. These checks
+key the transmitter. Use a dummy load, low power and a simulated [APRSLink](APRSLINK.md)
+gateway on the bench. Keep the setup isolated from the air. Steps 9 through 12 use the
+test gateway alone.
+
+1. APRS on, a beacon sent so APRSLink knows your callsign, and the radio's APRS message retries at their default.
+2. Compose to an invented address, one short body line, and send. The exchange is `SP <address> <subject>`, the line, then `/EX`; each waits for its ack.
+3. Pass: every line goes out once in order and the gateway confirms `/EX`.
+4. Cancel half way: no further line goes out after the cancel, and the report names how many went.
+5. Lost ack: with the radio's retries used up, the exchange stops at the line that failed and does not start again from `/EX`.
+6. Inbox: `L` lists the pending replies; `R#` reads one. A reply whose text is not numbered is shown exactly as it arrived.
+7. Login: the password is typed for the session, never stored, and the RESP carries the three characters the challenge asks for.
+8. Pass: steps 3, 4, 5 and 6 behave as written, and nothing anywhere records the password.
+9. With the simulated gateway, start a fresh compose for each of `R2` and `K1`. Enter the command alone as a body line and verify the gateway receives only the opening `SP`. Confirm that ordinary prose such as `SPRING cleaning` still goes through.
+10. Let the radio assign number 42 after the opening line. Return a late `ack1`, then `rej42`. Check that the app stops line 1 and that the radio receives one stop request for its peer and text.
+11. Acknowledge the login prompt and withhold the challenge. Check that the app reports a missing challenge after 30 seconds. With a valid challenge, withhold the response acknowledgement and check that the error omits the answer.
+12. Return a numbered list entry for 5 and answer `R5` with a body starting with 2. Check that only 5 appears in the list. Return no entries on the next `L` and check that the list is empty.
+
+The screen shows this sentence before the first send: APRS is public, anyone can read this email.

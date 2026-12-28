@@ -1,3 +1,5 @@
+// Copyright (c) 2026 billjr99
+// SPDX-License-Identifier: MIT
 package dev.lodestone.companion.ui
 
 import androidx.compose.foundation.layout.*
@@ -197,10 +199,11 @@ fun MessageRow(m: AprsMessage, a: AppActions) {
                 Text(m.text, style = MaterialTheme.typography.bodyLarge)
                 val state = when (m.state) {
                     MessageState.Pending -> "sending"; MessageState.Retrying -> "retrying (try ${m.tries})"; MessageState.Acked -> "delivered"
-                    MessageState.Failed -> "failed after ${m.tries} tries"; MessageState.Unread -> "new"; MessageState.Read -> "read"
+                    MessageState.Failed -> "failed after ${m.tries} tries"; MessageState.Rejected -> "refused by the station"
+                    MessageState.Cancelled -> "stopped, not sent"; MessageState.Unread -> "new"; MessageState.Read -> "read"
                 }
                 Text("${Format.ago(m.agoSeconds)}   $state", style = MaterialTheme.typography.bodySmall,
-                    color = if (m.state == MessageState.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    color = if (m.state == MessageState.Failed || m.state == MessageState.Rejected) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -211,7 +214,7 @@ fun ComposeScreen(result: SendResult?, a: AppActions, initialTo: String = "", in
     var to by remember { mutableStateOf(initialTo) }
     var text by remember { mutableStateOf(initialText) }
     Column(Modifier.verticalScroll(rememberScrollState()).testTag("screen-compose")) {
-        OutlinedTextField(to, { to = it.uppercase().take(9); a.clearSendResult() }, label = { Text("To (callsign, e.g. W3ABC-9)") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+        OutlinedTextField(to, { to = it.uppercase().take(9); a.clearSendResult() }, label = { Text("To (callsign, e.g. N0CALL-9)") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
         OutlinedTextField(text, { text = it.take(80); a.clearSendResult() }, label = { Text("Message") }, minLines = 3, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             supportingText = { Text("${text.length} / 67", color = if (text.length > 67) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) })
         Button(onClick = { a.send(to, text) }, enabled = to.isNotBlank() && text.isNotBlank(), modifier = Modifier.padding(top = 8.dp).testTag("send")) { Icon(Icons.Filled.Send, null); Spacer(Modifier.width(8.dp)); Text("Send") }

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 billjr99
+// SPDX-License-Identifier: MIT
 package dev.lodestone.companion.ui
 
 import android.graphics.Bitmap
@@ -76,8 +78,8 @@ class ScreenshotTest {
         screenLines = MockRadio().screenText().split('\n'), kiss = KissUi(), sstv = demoSstvUi(), repeaters = repeaters())
 
     private fun demoSstvUi() = SstvUi(
-        listOf(SstvItem(1, "W3ABC-9", SstvMode.Robot36, 1, "W3ABC-9", 420, 1), SstvItem(2, "Net check-in", SstvMode.MartinM1, 2, "K3DEF", 3_600, 2),
-            SstvItem(3, "Summit view", SstvMode.PD90, 3, "KB3HT-7", 86_400, 3), SstvItem(4, "My test card", SstvMode.Robot36, null, null, 7_200, 4)), available = true)
+        listOf(SstvItem(1, "N0CALL-9", SstvMode.Robot36, 1, "N0CALL-9", 420, 1), SstvItem(2, "Net check-in", SstvMode.MartinM1, 2, "N0CALL-1", 3_600, 2),
+            SstvItem(3, "Summit view", SstvMode.PD90, 3, "N0CALL-2", 86_400, 3), SstvItem(4, "My test card", SstvMode.Robot36, null, null, 7_200, 4)), available = true)
 
     private fun repeaters(import: ImportStatus = ImportStatus.Idle, send: String? = null, params: SubsetParams = SubsetParams(radiusKm = 60.0, maxCount = 5, byteBudget = 1024), r: RadioState? = radio) =
         buildRepeaterUi(chirp.repeaters, r, params, import, send, canSend = true)
@@ -144,6 +146,13 @@ class ScreenshotTest {
         add("import-3-no-positions", connected.copy(repeaters = repeaters(ImportStatus.Parsed("chirp-export.csv", 8, 0, 2, 6, listOf("Line 4: no usable frequency (\"abc\")."))).copy()), Nav(Tab.More, Route.Import))
         add("import-4-error", connected.copy(repeaters = repeaters(ImportStatus.Error("No Frequency column: this is not a CHIRP CSV."))), Nav(Tab.More, Route.Import))
 
+        val eibiFile = dev.lodestone.companion.data.Eibi.parse(dev.lodestone.companion.data.sampleEibiCsv())
+        val eibiRadio = radio.copy(activeSlot = 2, slots = radio.slots.mapIndexed { i, s -> if (i == 2) s.copy(freq10Hz = 96_000_000, mode = 2, name = "40M BC") else s })
+        add("eibi-1-empty", connected, Nav(Tab.More, Route.Eibi))
+        add("eibi-2-list", connected.copy(eibi = EibiUi(parsed = eibiFile, radio = eibiRadio, overHttp = true)), Nav(Tab.More, Route.Eibi))
+        add("eibi-3-search", connected.copy(eibi = EibiUi(parsed = eibiFile, radio = eibiRadio, query = "Night owl")), Nav(Tab.More, Route.Eibi))
+        add("eibi-4-manual", connected.copy(eibi = EibiUi(parsed = eibiFile, radio = eibiRadio, manualKhz = dev.lodestone.companion.data.Khz.parse("9600"), manualText = "9600")), Nav(Tab.More, Route.Eibi))
+
         add("home-status-1", connected, Nav(Tab.More, Route.HomeStatus))
         add("radio-settings-1", connected, Nav(Tab.More, Route.RadioSettings))
         val wizard = SetupWizardUi(loading = false, callsign = "N0CALL", region = 1, regionName = "United States", loadedDeviceId = devices[0].id)
@@ -169,8 +178,8 @@ class ScreenshotTest {
         val kissConn = ready.copy(mode = LinkMode.Kiss, hello = null, info = null)
         add("kiss-2-idle", connected.copy(connection = kissConn, radio = null, kiss = KissUi(active = true)), Nav(Tab.More, Route.Kiss))
         add("kiss-3-active", connected.copy(connection = kissConn, radio = null, kiss = KissUi(true, 7, 2, 1, 250, 63, 100, listOf(
-            HeardFrame("N0CALL-7>APLDST,WIDE1-1", ">Lodestone Companion test", true), HeardFrame("W3ABC-9>APRS,WIDE2-1", "!4012.60N/07522.20W>Mobile", false),
-            HeardFrame("W3DIG-1>APRS", "!4009.00N/07515.00W#Hill digipeater", false)))), Nav(Tab.More, Route.Kiss))
+            HeardFrame("N0CALL-7>APLDST,WIDE1-1", ">Lodestone Companion test", true), HeardFrame("N0CALL-9>APRS,WIDE2-1", "!3800.00N/12300.00W>Mobile", false),
+            HeardFrame("N0CALL-1>APRS", "!3801.00N/12301.00W#North hill digipeater", false)))), Nav(Tab.More, Route.Kiss))
         add("backups-1", connected, Nav(Tab.More, Route.Backups))
         add("firmware-1", connected, Nav(Tab.More, Route.Firmware))
         add("more-1-menu", connected, Nav(Tab.More))
@@ -233,7 +242,7 @@ class ScreenshotTest {
     private val SHOT_NOW = 1_000_000L
 
     /** Long screens are drawn in a tall window so nothing is cut off; the rest at a normal phone height. */
-    private val tall = setOf("radio-1-receiving", "radio-2-transmitting", "radio-4-slot-b-active", "radio-5-vfo-slot-c", "connect-4-connected", "settings-1",
+    private val tall = setOf("eibi-2-list", "eibi-3-search", "eibi-4-manual", "radio-1-receiving", "radio-2-transmitting", "radio-4-slot-b-active", "radio-5-vfo-slot-c", "connect-4-connected", "settings-1",
         "settings-2-token-saved", "repeaters-2-list-and-subset", "kiss-3-active", "backups-1", "firmware-1", "sstv-4-prepare", "sstv-5-prepared", "update-4-available",
         "report-1-default", "report-2-all", "liveview-3-pages", "net-control-active")
 

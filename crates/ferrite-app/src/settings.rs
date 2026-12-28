@@ -246,8 +246,8 @@ pub struct Settings {
     pub scope_line: u8,
     pub scope_wf: bool,
     pub scope_mode: u8,
-    /// 0 9 8 3: the cable terminal in ANSI colour (TERM-18); off, reverse video and bold only.
-    pub term_colour: bool,
+    /// Preserve the former terminal colour byte for settings written by earlier builds.
+    pub spare_colour: bool,
     /// 0 5 3: APRS mode, slot C as the APRS slot (APRS-15 – APRS-22; the takeover itself comes in milestone 5).
     pub aprs_mode: bool,
     /// Message text is typed predictively (TEXT-10); hold \* switches, and the choice is kept for the next one.
@@ -278,7 +278,7 @@ pub struct Settings {
     pub show_hidden: bool,
     /// 0 9 3 2: channel-only mode (PIN-5): no V/M, MENU 0 or editing; hold # leaves it.
     pub chan_only: bool,
-    /// Cable log (0 9 8 5, TERM-28): the plain log on the cable in the normal build, until a byte arrives. Its
+    /// Cable log (0 9 8 4, TERM-28): the plain log on the cable in the normal build, until a byte arrives. Its
     /// bit was Follow's (0 1 6 2 then, dropped in decision 81), so the saved flag bits after it keep their places.
     pub cable_log: bool,
     /// 0 5 5 4: APRS beacons send the fixed position even with a GPS fix (APRS-31; the bit was Follow return's,
@@ -334,7 +334,7 @@ pub struct Settings {
     pub scan_return_hit: bool,
     /// 0 7 5 6: the message sound's own volume (`tonegen::CHIME_LEVELS`; APRS-6.2).
     pub msg_vol: u8,
-    /// 0 9 8 4: the MCU clock (PWR-26.5): false Dynamic (24 MHz at rest, the build's speed while something needs
+    /// 0 9 8 3: the MCU clock (PWR-26.5): false Dynamic (24 MHz at rest, the build's speed while something needs
     /// it), true Fixed (always the build's speed, as before the governor).
     pub mcu_fixed: bool,
     /// 0 9 5: who decides the squelch: false the chip's own with stock's debounce (the default since SQL-18.7),
@@ -587,7 +587,7 @@ impl Settings {
         scope_line: 0,
         scope_wf: false,
         scope_mode: 0,
-        term_colour: false,
+        spare_colour: false,
         aprs_mode: false,
         predictive: true,
         lpm: 2, // PWR-24.1: Auto by default (Alex, Oct 21, 2026)

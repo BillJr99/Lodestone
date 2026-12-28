@@ -218,6 +218,12 @@ impl Session {
                 let sig = heard_sig(d);
                 if sig != self.sub.heard {
                     if let Some(s) = d.station(0) {
+                        // the record and its 2-byte header share one frame: a station too long for it is not
+                        // sent (the `HEARD` request path stops at the same bound), and is not retried forever
+                        if 2 + station_len(&s) > MAX_PAYLOAD {
+                            self.sub.heard = sig;
+                            return;
+                        }
                         let mut o = Out { a: &mut p, n: 0 };
                         o.put(&[ev::HEARD, d.stations().min(255) as u8]);
                         station(&mut o, &s);

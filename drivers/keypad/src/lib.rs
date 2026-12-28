@@ -27,16 +27,19 @@ pub struct Matrix<O: OutPin, I: InPin, P: InPin, const R: usize, const C: usize,
     codes: [[u8; C]; R],
     direct_codes: [u8; D],
     settle_us: u32,
+    release_us: u32,
 }
 
 impl<O: OutPin, I: InPin, P: InPin, const R: usize, const C: usize, const D: usize> Matrix<O, I, P, R, C, D> {
-    /// `settle_us`: wait after driving a row, for the pull-ups' RC (20 us on the RT-950 Pro). Rows are released
-    /// (high) here.
-    pub fn new(mut rows: [O; R], cols: [I; C], direct: [P; D], ground: Option<[u8; C]>, codes: [[u8; C]; R], direct_codes: [u8; D], settle_us: u32) -> Self {
+    /// `settle_us`: wait after driving a row, for the pull-ups' RC (20 us on the RT-950 Pro). `release_us`: wait
+    /// after releasing a row, for the row line to come back up through the column pull-up (5-8 us measured on the
+    /// RT-950 Pro; PocketFox keypad-scan). Without it the next row can still see the row just released and read a
+    /// ghost key in the same column. Rows are released (high) here.
+    pub fn new(mut rows: [O; R], cols: [I; C], direct: [P; D], ground: Option<[u8; C]>, codes: [[u8; C]; R], direct_codes: [u8; D], settle_us: u32, release_us: u32) -> Self {
         for r in rows.iter_mut() {
             r.set(true);
         }
-        Matrix { rows, cols, direct, ground, codes, direct_codes, settle_us }
+        Matrix { rows, cols, direct, ground, codes, direct_codes, settle_us, release_us }
     }
 
     fn cols_low(&mut self) -> u32 {
@@ -65,6 +68,7 @@ impl<O: OutPin, I: InPin, P: InPin, const R: usize, const C: usize, const D: usi
             delay.delay_us(self.settle_us);
             let low = self.cols_low() & !grounded;
             self.rows[r].set(true);
+            delay.delay_us(self.release_us);
             for c in 0..C {
                 if low & 1 << c != 0 {
                     set(self.codes[r][c]);

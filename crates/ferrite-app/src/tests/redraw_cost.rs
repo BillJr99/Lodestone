@@ -96,6 +96,26 @@ fn a_still_home_frame_costs_nothing() {
     }
 }
 
+/// HOME-13: the knob's rest window is a few hundred milliseconds, not half the clock's range. A step that old must
+/// not hold home's heavier redraws back (the old signed comparison read it as a few milliseconds).
+#[test]
+fn a_knob_step_half_a_clock_away_is_not_busy() {
+    let (mut t, _) = home();
+    t.knob(1);
+    t.wait(400);
+    assert!(!t.app.knob_busy(), "the rest window has run");
+    t.knob(1);
+    t.wait(crate::screens::shared::KNOB_REST_MS + 200);
+    assert!(!t.app.knob_busy(), "past the window");
+    // a step a little ahead of the clock (a carry from an earlier tick) still counts as recent
+    t.app.knob_at = Some(t.t + 100);
+    assert!(t.app.knob_busy(), "just ahead: recent");
+    // but a step half the u32 range in the past is not: the old `as i32` made it look recent forever
+    t.app.knob_at = Some(t.t.wrapping_sub(0x8000_0000));
+    assert!(!t.app.knob_busy(), "24.8 days old: the redraws are not held");
+    assert!(!t.app.redraw_deferred(), "home draws what it held");
+}
+
 /// DISP-29: SLOT draws the new large card first, runs each card's drawing once (not once per band), writes each
 /// pixel at most once, and ends in the same picture as before (each card drawn once per band, `lcd paint old`).
 #[test]

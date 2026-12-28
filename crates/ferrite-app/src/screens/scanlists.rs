@@ -123,9 +123,11 @@ impl View for ScanLists {
             // SCAN-27 (ferrite#83): SIDE2 scans the selected preset on the active slot
             (Key::Side(2), Short, Page::Presets) if n > 0 => return super::scan::preset(app, self.cur.sel as u8, store),
             (Key::Hash, Short, Page::Presets) => {
-                if d.presets() < PRESETS_MAX && d.request(Op::NewPreset) {
-                    let n = d.presets() as u16;
-                    s.cur = Cursor { sel: n - 1, top: self.cur.top }.shown(n, ROWS2, &ALL);
+                // The request is queued, so `d.presets()` is still the count before it: the new preset lands at
+                // index `n`, and the cursor goes there with the count after it for the scroll.
+                let n = d.presets() as u16;
+                if n < PRESETS_MAX as u16 && d.request(Op::NewPreset) {
+                    s.cur = Cursor { sel: n, top: self.cur.top }.shown(n + 1, ROWS2, &ALL);
                     s.page = Page::Edit(0);
                 } else {
                     app.toast_r(txtr!("16 presets"), txt!("delete one first"));

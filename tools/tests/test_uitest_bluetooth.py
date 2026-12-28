@@ -22,12 +22,11 @@ class TerminalOpenedTest(unittest.TestCase):
         tail = re.search(r'"(\): type a command.*?)\\r\\n"', src)[1]
         return head + bluetooth.VERSION + tail
 
-    def test_the_plain_command_line_is_taken(self):  # tx-bench and the release images
+    def test_the_plain_command_line_is_taken(self):
         self.assertTrue(bluetooth.terminal_opened(self.line_banner()))
 
-    def test_the_pages_are_taken(self):  # bench, bring-up and the simulator
-        self.assertIn('"Press Enter" " for the menu', read("crates/ferrite-app/src/term/pages.vt"))
-        self.assertTrue(bluetooth.terminal_opened(f"Lodestone (Ferrite {bluetooth.VERSION}) bluetooth\n  Press Enter for the menu, ? for help"))
+    def test_the_old_page_banner_is_rejected(self):
+        self.assertFalse(bluetooth.terminal_opened(f"Lodestone (Ferrite {bluetooth.VERSION}) bluetooth\n  Press Enter for the menu"))
 
     def test_anything_else_is_not(self):
         for text in ("", "> ", f"Ferrite {bluetooth.VERSION}", "type a command and Enter", "bluetooth Press Enter for the menu",

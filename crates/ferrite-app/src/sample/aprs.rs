@@ -25,13 +25,13 @@ const AUTO_GAP_S: u32 = 30;
 
 // call, symbol, position, comment
 const NEW: [(&str, Sym, Option<Pos>, &str); 4] = [
-    ("VE3OCB-7", Sym::Ht, Some(Pos { lat: 454_252_000, lon: -756_901_000 }), "Walking the canal"),
-    ("VA3MBK-9", Sym::Car, Some(Pos { lat: 453_901_000, lon: -757_552_000 }), "Mobile, 146.520"),
-    ("VE3BTV", Sym::Home, None, "Barrhaven"),
-    ("VE3OTW-10", Sym::IGate, Some(Pos { lat: 454_401_000, lon: -756_310_000 }), "Ottawa iGate"),
+    ("N0CALL-15", Sym::Ht, Some(Pos { lat: 380_050_000, lon: -1_230_020_000 }), "Walking"),
+    ("N0CALL-16", Sym::Car, Some(Pos { lat: 379_950_000, lon: -1_230_030_000 }), "Mobile, 146.520"),
+    ("N0CALL-14", Sym::Home, None, "Inland"),
+    ("N0CALL-12", Sym::IGate, Some(Pos { lat: 380_100_000, lon: -1_229_900_000 }), "Open water iGate"),
 ];
 
-const INBOUND: [(&str, &str); 3] = [("VE3KPW-9", "Are you on the net tonight?"), ("VE3OCB-7", "QSL, see you at the shack"), ("VA3RTX", "Repeater is back up, 73")];
+const INBOUND: [(&str, &str); 3] = [("N0CALL-11", "Are you on the net tonight?"), ("N0CALL-15", "QSL, see you at the shack"), ("N0CALL-1", "Repeater is back up, 73")];
 
 #[derive(Clone, Copy)]
 struct Live {
@@ -269,7 +269,7 @@ impl AprsSim {
         // APRS-53.1: the last beacon heard back through the iGate
         if self.echo_s.get().is_some_and(|t| now_s >= t) {
             self.echo_s.set(None);
-            news.changed |= self.sent.heard_by(b"VE3OTW-10");
+            news.changed |= self.sent.heard_by(b"N0CALL-12");
         }
         if !on {
             self.on_since.set(None);
@@ -293,7 +293,7 @@ impl AprsSim {
         let k = self.inbound.get();
         if up >= IN_FIRST_S + k as u32 * IN_EVERY_S {
             let (from, text) = INBOUND[k as usize % INBOUND.len()];
-            self.traffic.push(crate::aprs_traffic::Kind::Message, true, from.as_bytes(), b"VA7FER-9", text.as_bytes());
+            self.traffic.push(crate::aprs_traffic::Kind::Message, true, from.as_bytes(), b"N0CALL-9", text.as_bytes());
             let msg = Message { inbound: true, peer: Buf::from(from.as_bytes()), text: Buf::from(text.as_bytes()), ago_s: 0, state: MsgState::Unread, to: Buf::new() };
             self.push(Live { msg, at_s: now_s, tries: 0, next_s: 0, ack_s: None });
             self.inbound.set(k + 1);
@@ -365,7 +365,7 @@ impl AprsSim {
 /// digipeaters, one not heard back, one through one.
 fn sample_sent() -> SentLog {
     let l = SentLog::new();
-    for (ago, by) in [(31 * 60, &[&b"VE3RSB-1"[..], b"VE3OTW-10"][..]), (21 * 60, &[]), (11 * 60, &[&b"VE3RSB-1"[..]])] {
+    for (ago, by) in [(31 * 60, &[&b"N0CALL-2"[..], b"N0CALL-12"][..]), (21 * 60, &[]), (11 * 60, &[&b"N0CALL-2"[..]])] {
         l.push(0u32.wrapping_sub(ago));
         for b in by {
             l.heard_by(b);
@@ -384,7 +384,7 @@ mod tests {
     fn age_crossing_counts_with_aprs_off() {
         let a = AprsSim::new();
         a.traffic.set_now(4_000);
-        a.traffic.push(crate::aprs_traffic::Kind::Message, true, b"VE3KPW-9", b"VA7FER-9", b"ack 12");
+        a.traffic.push(crate::aprs_traffic::Kind::Message, true, b"N0CALL-11", b"N0CALL-9", b"ack 12");
         a.tick(4_240, false, false, &|_| false, None); // 4 min
         assert!(a.tick(4_300, false, false, &|_| false, None).changed, "4 min to 5 min");
     }

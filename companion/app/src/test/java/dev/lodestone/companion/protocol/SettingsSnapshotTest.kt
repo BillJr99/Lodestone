@@ -1,3 +1,5 @@
+// Copyright (c) 2026 billjr99
+// SPDX-License-Identifier: MIT
 package dev.lodestone.companion.protocol
 
 import org.junit.Assert.assertEquals
@@ -55,6 +57,14 @@ class SettingsSnapshotTest {
         val parts = SettingsRecords.readPlan(total = 100, maxLen = 60)
         assertEquals(listOf(0 to 60, 60 to 40), parts)
         assertEquals(100, parts.sumOf { it.second })
+    }
+
+    @Test fun writePlanRefusesAFrameThatCannotHoldItsOwnHeader() {
+        for (maxFrame in intArrayOf(0, 7, -1)) {
+            val e = runCatching { SettingsRecords.writePlan(total = 100, maxFrame = maxFrame) }.exceptionOrNull()
+            assertTrue("maxFrame $maxFrame refused", e is IllegalArgumentException)
+        }
+        assertEquals(listOf(0 to 100), SettingsRecords.writePlan(total = 100, maxFrame = 107))
     }
 
     @Test fun writePlanKeepsEveryChunkInsideOneFrame() {

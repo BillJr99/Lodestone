@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Ported from Ferrite; its Required Notice and licence stay in LICENSE.md at the repository root.
 package dev.lodestone.companion.session
 
 import dev.lodestone.companion.protocol.*
@@ -292,11 +294,17 @@ class RadioSession(
     suspend fun refreshChannels() {
         val all = ArrayList<Channel>()
         var from = 0
-        while (from < 1000) {
-            val (next, page) = Channel.parseMany(ask(Msg.READ_MANY, Requests.readMany(Channel.WHAT, from, 5)).requireOk().data)
+        var pages = 0
+        // The store holds ChannelRecord.MAX_CHANNELS (4,000) records; a lower bound here silently dropped the rest. The
+        // radio answers where it stopped, past any gap, so an empty page is no end; the walk ends at MAX_CHANNELS or
+        // when the index does not move.
+        while (from < ChannelRecord.MAX_CHANNELS) {
+            val (next, page) = Channel.parseMany(ask(Msg.READ_MANY, Requests.readMany(Channel.WHAT, from, 64)).requireOk().data)
             all += page
-            if (page.isEmpty() || next <= from) break
+            if (next <= from) break
             from = next
+            pages++
+            if (pages > ChannelRecord.MAX_CHANNELS) break
         }
         _channels.value = all.distinctBy { it.number }
     }
@@ -1232,7 +1240,7 @@ class RadioSession(
     /** Sends an APRS message through the radio. */
     suspend fun sendMessage(to: String, text: String): SendResult {
         val t = to.trim().uppercase()
-        if (t.isEmpty() || t.length > 9) return SendResult.Failed("Enter the station's callsign, up to 9 characters (for example W3ABC-9).")
+        if (t.isEmpty() || t.length > 9) return SendResult.Failed("Enter the station's callsign, up to 9 characters (for example N0CALL-9).")
         if (text.isBlank()) return SendResult.Failed("Type a message first.")
         if (text.length > 67) return SendResult.Failed("An APRS message holds at most 67 characters; this one has ${text.length}.")
         return try {
@@ -1243,6 +1251,19 @@ class RadioSession(
                 SendResult.Queued(a.data.firstOrNull()?.toInt() == 1)
             }
         } catch (e: CancellationException) { throw e } catch (e: Exception) { SendResult.Failed(describe(e)) }
+    }
+
+    /**
+     * Stops the radio trying one of ours (LINK-49, APRS-13.1), as its own Stop sending does. Null when it was not
+     * being tried; a refusal leaves the radio's next report showing the truth.
+     */
+    suspend fun stopSending(to: String, text: String): String? = try {
+        val a = ask(Msg.MSG_STOP, Requests.msgStop(to.trim().uppercase(), text))
+        if (a.ok) null else a.reason()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        describe(e)
     }
 
     suspend fun deleteMessage(m: AprsMessage) {
@@ -1465,7 +1486,7 @@ class RadioSession(
                 off = end
             }
             val back = readSettingRecord(expectedSession, what)
-            if (!SettingsKeep.matches(what, record, back, region)) "The radio's read-back does not match what was sent; nothing else was changed." else null
+            if (!SettingsKeep.matches(what, record, back, region)) "The radio's settings read back does not match what was written. Check them on the radio." else null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) { describe(e) }

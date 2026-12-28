@@ -112,6 +112,11 @@ impl Refusal {
 /// A channel the radio can hold, as any edit leaves it (CHAN-22, CHAN-23, CHAN-26, TX-37). A TX apart from RX
 /// (an offset or split) stays within 64-1000 MHz; a simplex channel above 1000 MHz is receive only (VFO-21).
 pub fn check_edit(c: &Channel) -> Result<(), Refusal> {
+    // CHAN-31, CHAN-5: the name rules the typed path enforces, so a whole-channel write (`ch`, `load`, the
+    // link) cannot carry a byte the editors would refuse. `set_name` maps the rest to '-', as it always did.
+    if c.name().iter().any(|&b| !(0x20..0x7F).contains(&b)) {
+        return Err(Refusal::NameChars);
+    }
     if !rx_ok(c.rx) {
         return Err(Refusal::RxRange);
     }

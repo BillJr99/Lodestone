@@ -274,7 +274,7 @@ pub struct Sent {
 
 crate::screens::shared::mix_fields!(Sent { cur });
 
-/// APRS-53: a Sent row's text: the age ("4 min ago"), who repeated it ("by VE3RSB-1, VE3OTW-10", or "not heard
+/// APRS-53: a Sent row's text: the age ("4 min ago"), who repeated it ("by N0CALL-2, N0CALL-12", or "not heard
 /// back"), and whether anyone did. The screen and the readback both say it this way.
 pub(crate) fn sent_row(e: &SentBeacon) -> (Buf<16>, Buf<32>, bool) {
     let (mut age, mut ago, mut by) = (Buf::<12>::new(), Buf::<16>::new(), Buf::<32>::new());

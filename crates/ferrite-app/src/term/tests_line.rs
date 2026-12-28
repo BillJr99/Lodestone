@@ -1,8 +1,8 @@
-//! TERM-47: the terminal without its pages (decision 342), a plain command line: the build without the `vt100`
-//! feature, or one with it whose template part is missing (UPD-21; `NO_VT` here).
+//! Plain terminal commands and the release build’s Companion pointer.
 #![cfg_attr(not(feature = "line-cmds"), allow(unused))] // helpers for the tests gated on the line commands
 
 use super::*;
+use ferrite_core::msg::{Device, LiveAll};
 use crate::sample::Sample;
 use std::string::String;
 use std::vec::Vec;
@@ -29,7 +29,6 @@ struct Rig {
 
 impl Rig {
     fn new() -> Self {
-        super::NO_VT.with(|v| v.set(true));
         let mut app = App::new(crate::tests::set(), crate::tests::alert());
         while app.pop_cmd().is_some() {}
         Rig { app, store: Sample::new(), term: Term::new(), out: Out(Vec::new()), dev: Device::default(), now: 1000 }
@@ -85,8 +84,7 @@ fn command_line_only() {
     assert!(!r.term.on());
 }
 
-/// The rig disables pages even when the default host build includes VT100 templates.
-/// Run the same help checks when the templates are compiled out.
+/// Help lists the commands in a plain terminal without clearing its scrollback.
 #[cfg(feature = "line-cmds")]
 #[test]
 fn help_lists_plain_commands_without_vt100() {
@@ -156,4 +154,13 @@ fn command_line_edges() {
     r.app.scan_mask = 1;
     let s = r.send(b"slot A\r");
     assert!(s.contains(" scanning"), "{s:?}");
+}
+
+#[cfg(not(feature = "line-cmds"))]
+#[test]
+fn enter_points_to_companion_and_leaves_link_free() {
+    let mut r = Rig::new();
+    assert_eq!(r.send(b"\r"), "Lodestone terminal: use Lodestone Companion.\r\n");
+    assert!(!r.term.on());
+    assert_eq!(r.send(b"help"), "");
 }

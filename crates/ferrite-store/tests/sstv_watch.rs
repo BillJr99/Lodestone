@@ -13,7 +13,7 @@ use ferrite_core::sstv::{self, Header, ERASED_CRC, HEADER_LEN, ROW_LEN, SLOT_LEN
 use ferrite_core::usstv::Mode;
 use ferrite_store::sim::SimFlash;
 use ferrite_store::store::Job;
-use ferrite_store::{block, FlashStore, Nor, NorError, Result, SECTOR};
+use ferrite_store::{FlashStore, Nor, NorError, Result, SECTOR};
 
 const VIS: u8 = 8;
 const FREQ: u32 = 14_230_000;
@@ -69,7 +69,7 @@ fn run_only<N: Nor>(st: &FlashStore<N, NoData>, matches: impl FnOnce(Job) -> boo
     let job = take_job(st);
     assert!(matches(job), "wrong NOR job or address");
     assert!(!st.has_jobs(), "unexpected additional NOR job");
-    assert!(block(st.run(job)), "NOR job failed");
+    assert!(st.run(job), "NOR job failed");
 }
 
 fn start<N: Nor>(st: &FlashStore<N, NoData>, app: &mut App, slot: u8, seq: u32) {
@@ -80,7 +80,7 @@ fn start<N: Nor>(st: &FlashStore<N, NoData>, app: &mut App, slot: u8, seq: u32) 
     assert!(app.sstv_watch_line(st, 0, &ROW));
     let header = take_job(st);
     assert!(matches!(header, Job::WatchHeader(DataWrite::Program { addr, .. }) if addr == sstv::slot_addr(slot)));
-    assert!(block(st.run(header)));
+    assert!(st.run(header));
     assert_eq!(headers(st)[slot as usize], Some(Header::receiving(VIS, 0, FREQ, seq)));
     run_only(st, |job| matches!(job, Job::PicRow { addr, .. } if addr == sstv::row_addr(slot, 0)));
 }
@@ -138,7 +138,7 @@ fn sstv_watch_erases_oldest_at_end_not_during_capture() {
         assert!(!app.toast_up(), "the finish is still queued");
         let finish = take_job(&st);
         assert!(matches!(finish, Job::WatchFinish { slot: 2, vis: VIS, whole: true, .. }));
-        assert!(block(st.run(finish)));
+        assert!(st.run(finish));
         app.sstv_watch_feedback(&st);
         assert_eq!(toast(&app, &st).as_deref(), Some(r#"toast "Picture saved" "Robot 36""#));
         assert_same_screen_and_no_monitor(&mut app, screen);
@@ -255,7 +255,7 @@ fn sstv_watch_aborts_on_first_rejected_row() {
     for _ in 0..count {
         let job = take_job(&st);
         assert!(matches!(job, Job::Pic(w) if w == noop));
-        assert!(block(st.run(job)));
+        assert!(st.run(job));
     }
     assert!(!app.sstv_watch_line(&st, 1, &ROW));
     assert!(!st.has_jobs());
@@ -321,7 +321,8 @@ impl Nor for FaultNor {
         self.flash.busy()
     }
 
-    async fn pause() {}
+    fn pause() {}
+    async fn pause_async() {}
 }
 
 #[test]
@@ -369,19 +370,19 @@ fn sstv_watch_write_failures_preserve_previous_pictures() {
         assert!(app.sstv_watch_start(&st, VIS, FREQ));
         let header = take_job(&st);
         assert!(matches!(header, Job::WatchHeader(_)));
-        assert_eq!(block(st.run(header)), failed_at != new_header);
+        assert_eq!(st.run(header), failed_at != new_header);
         for y in 0..lines {
             assert!(app.sstv_watch_line(&st, y, &ROW));
             let row = take_job(&st);
             assert!(matches!(row, Job::PicRow { addr, .. } if addr == sstv::row_addr(3, y)));
-            let written = block(st.run(row));
+            let written = st.run(row);
             if failed_at == sstv::row_addr(3, y) {
                 assert!(!written);
             }
         }
         app.sstv_hunt_end(&st, true);
         while let Some(job) = st.next_job() {
-            let ok = block(st.run(job));
+            let ok = st.run(job);
             if matches!(job, Job::WatchErase(_)) {
                 assert!(!ok);
             }
@@ -422,7 +423,7 @@ fn sstv_watch_unreadable_oldest_header_prevents_eviction() {
     app.sstv_hunt_end(&st, true);
     while let Some(job) = st.next_job() {
         assert!(!matches!(job, Job::WatchErase(_) | Job::PicErase(_)));
-        assert!(block(st.run(job)));
+        assert!(st.run(job));
     }
     st.nor().fail_read = None;
     let actual = headers(&st);
@@ -466,10 +467,10 @@ fn picture_row_queue_preserves_four_distinct_rows_across_reuse() {
     }
     assert!(!st.data().picture_row(sstv::row_addr(1, 4), &pixels(4)));
     let first = take_job(&st);
-    assert!(block(st.run(first)));
+    assert!(st.run(first));
     assert!(st.data().picture_row(sstv::row_addr(1, 4), &pixels(4)));
     while let Some(job) = st.next_job() {
-        assert!(block(st.run(job)));
+        assert!(st.run(job));
     }
     let (flash, extra) = st.into_parts();
     let restored = FlashStore::mount(flash, extra);

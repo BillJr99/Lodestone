@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Ported from Ferrite; its Required Notice and licence stay in LICENSE.md at the repository root.
 package dev.lodestone.companion.pocsag
 
 /**
@@ -197,7 +199,9 @@ class Receiver(rateHz: Int, n: Int = 256) {
     private val decay = 31 - Integer.numberOfLeadingZeros(rateHz / 8)
     private val ch = Array(3) { i ->
         Channel(
-            len = (rateHz + Decoder.BAUDS[i] / 2) / Decoder.BAUDS[i],
+            // The moving average looks back one bit, so the window cannot exceed the 64-sample ring: at 12 kHz the
+            // three windows are 24, 10 and 5 samples, and a rate that divides faster would read past its start.
+            len = ((rateHz + Decoder.BAUDS[i] / 2) / Decoder.BAUDS[i]).coerceAtMost(64),
             step = ((Decoder.BAUDS[i].toLong() shl 32) + rateHz - 1) / rateHz,
         )
     }

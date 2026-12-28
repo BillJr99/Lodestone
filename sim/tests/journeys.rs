@@ -247,7 +247,7 @@ fn aprs_mode_compose() {
 #[test]
 fn aprs_heard_list() {
     let mut r = Radio::new();
-    r.run("menu 0 5 1; expect screen \"APRS heard\"; expect text \"newest first\"; expect text \"VE3KPW-9\"");
+    r.run("menu 0 5 1; expect screen \"APRS heard\"; expect text \"newest first\"; expect text \"N0CALL-11\"");
 }
 
 /// A message arrives: a toast, the inbox count (unread messages to us, INBOX-3.1) goes up, and with the screen dark
@@ -258,7 +258,7 @@ fn message_and_led_double_flash() {
     assert!(r.sim.readback().contains("inbox=2"), "{}", r.sim.readback()); // a message and a page (DEC-22)
     r.home();
     r.event(Event::Message);
-    r.expect_text("VE3KPW-9");
+    r.expect_text("N0CALL-11");
     assert!(r.sim.readback().contains("inbox=3"), "{}", r.sim.readback());
     r.home();
     r.event(Event::ScreenOff).wait(500);
@@ -517,10 +517,10 @@ fn messages_mark_all_read_and_delete_all() {
     assert!(r.sim.readback().contains("inbox=2"), "{}", r.sim.readback()); // a message and a page (DEC-22)
     r.run("menu 0 5 2; hold OK; expect text \"Mark all read\"; press DOWN; press DOWN; press DOWN; press DOWN; press OK; wait 300ms");
     assert!(r.sim.readback().contains("inbox=0"), "{}", r.sim.readback());
-    r.run("menu 0 5 2; wait 300ms; expect text \"VE3KPW-9\"");
+    r.run("menu 0 5 2; wait 300ms; expect text \"N0CALL-11\"");
     r.run("menu 0 5 2; hold OK; press DOWN; press DOWN; press DOWN; press DOWN; press DOWN; press OK; wait 300ms; press OK; wait 300ms");
     r.run("menu 0 5 2; wait 300ms");
-    r.expect_no_text("VE3KPW-9");
+    r.expect_no_text("N0CALL-11");
 }
 
 /// HOME-3.1: the layout changed while home is up (the terminal's `set 0 7 2`, as on black on Nov 18, 2026, or
