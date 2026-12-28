@@ -206,13 +206,17 @@ test("a name longer than 16 bytes is refused", () => {
   assert.throws(() => fromDump(`ch 1 "${long}" 146.52000 offset=simplex mode=FM tone=off power=low`), /16 bytes/);
 });
 
-test("a multibyte name uses the shared byte limit", () => {
-  const name = "é".repeat(9);
-  assert.ok(new TextEncoder().encode(name).length > LIMITS.maxName);
-  assert.throws(() => toLines({ format: "radio-channels", version: 1, zones: [], channels: [
+test("multibyte names obey the shared byte limit", () => {
+  const make = (name) => ({ format: "radio-channels", version: 1, zones: [], channels: [
     { id: "c1", name, rxHz: 146520000, txHz: null, mode: "FM", rxTone: null, txTone: null,
       power: "low", scan: true, squelch: 4, digital: null, extra: null },
-  ] }), /16 bytes/);
+  ] });
+  assert.doesNotThrow(() => toLines(make("é".repeat(8))));
+  assert.throws(() => toLines(make("é".repeat(9))), /18 bytes, the limit is 16/);
+  assert.throws(() => toLines(make("あ".repeat(10))), /30 bytes, the limit is 16/);
+  const zone = make("ok");
+  zone.zones = [{ name: "é".repeat(9), members: ["c1"], extra: null }];
+  assert.throws(() => toLines(zone), /zone .*name is not within 16 bytes/);
 });
 
 test("judge takes only the terminal's own acceptances", () => {

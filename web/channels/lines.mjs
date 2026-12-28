@@ -634,7 +634,7 @@ export function toLines(file) {
     ...z,
     members: (Array.isArray(z.members) ? z.members : []).filter((m) => analogIds.has(m)),
   }));
-  const problems = check({ format: file.format, version: file.version, zones: zonesForCheck, channels });
+  const problems = check({ format: file.format, version: file.version, zones: zonesForCheck, channels }, LIMITS);
   if (problems.length) {
     throw new Error(problems.map((p) => `${p.channel}.${p.field}: ${p.message}`).join("\n"));
   }
