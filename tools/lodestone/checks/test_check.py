@@ -957,15 +957,21 @@ val key = keep
         self.assertTrue(any("says mit" in p for p in problems), problems)
 
     def test_app_licences_reject_origin_path_escape(self):
-        self.app_tree()
-        outside = self.root.parent / "outside-probe.kt"
-        outside.write_text("// outside\n", encoding="utf-8")
-        self.addCleanup(lambda: outside.unlink(missing_ok=True))
-        table = self.root / check.APP_ORIGINS
-        for bad in ("../outside-probe.kt", str(outside)):
-            table.write_text(f'[[file]]\npath = "{bad}"\nverdict = "mit"\n', encoding="utf-8")
-            problems = check.app_licences(self.root)
-            self.assertTrue(any("outside" in p or "relative" in p for p in problems), (bad, problems))
+        with TemporaryDirectory() as parent:
+            base = Path(parent)
+            self.root = base / "case"
+            self.root.mkdir()
+            self.app_tree()
+            outside = base / "outside-probe.kt"
+            outside.write_text("// outside\n", encoding="utf-8")
+            table = self.root / check.APP_ORIGINS
+            for bad in ("../outside-probe.kt", str(outside), "..\\\\outside-probe.kt"):
+                table.write_text(f'[[file]]\npath = "{bad}"\nverdict = "mit"\n', encoding="utf-8")
+                problems = check.app_licences(self.root)
+                self.assertTrue(
+                    any("must be a relative path inside the repository" in p for p in problems),
+                    (bad, problems),
+                )
 
     def test_origin_path_escape_writes_nothing_in_the_shared_temp_parent(self):
         probe = self.root.parent / "outside-probe.kt"
