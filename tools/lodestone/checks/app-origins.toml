@@ -132,7 +132,7 @@ why = "doubt keeps the shipped PolyForm list"
 [[file]]
 path = "companion/app/src/main/java/dev/lodestone/companion/sonde/RadiosondeDecoder.kt"
 verdict = "polyform"
-why = "header says ported; per claude decision 2"
+why = "header says ported; kept PolyForm per the review decision"
 
 [[file]]
 path = "companion/app/src/main/java/dev/lodestone/companion/transport/MockRadio.kt"
@@ -233,3 +233,8 @@ why = "app session cases"
 path = "companion/app/src/test/java/dev/lodestone/companion/session/SnapshotSessionTest.kt"
 verdict = "mit"
 why = "snapshot merge cases written here"
+
+[[file]]
+path = "companion/app/src/test/resources/rad950/gen_fixtures.py"
+verdict = "mit"
+why = "fixture generator; cites the radio host decoder's published interoperability vectors"

@@ -1247,13 +1247,57 @@ def app_licence_class(rel):
     return "mit"
 
 
+def app_origins(root):
+    """Every companion code file that cites a crates/ or digimodes/ path has a reviewed table row.
+
+    The row's verdict must agree with the file's SPDX header and the shipped companion/LICENSE.md
+    list. A new port that cites an upstream path and claims MIT without a row fails here, so a
+    silent licence change cannot pass (card lode-app-mit-1227).
+    """
+    table_path = root / APP_ORIGINS
+    if not table_path.is_file():
+        return [f"{APP_ORIGINS}: missing"]
+    try:
+        rows = tomllib.loads(table_path.read_text(encoding="utf-8")).get("file", [])
+    except tomllib.TOMLDecodeError as error:
+        return [f"{APP_ORIGINS}: {error}"]
+    table = {}
+    issues = []
+    for row in rows:
+        rel = row.get("path")
+        if not isinstance(rel, str) or not rel:
+            issues.append(f"{APP_ORIGINS}: a file row has no path")
+            continue
+        if rel in table:
+            issues.append(f"{APP_ORIGINS}: duplicate row for {rel}")
+            continue
+        table[rel] = row.get("verdict")
+        path = root / rel
+        if not path.is_file():
+            issues.append(f"{APP_ORIGINS}: {rel} is not in the tree")
+        elif row.get("verdict") != app_licence_class(rel):
+            issues.append(f"{APP_ORIGINS}: {rel} says {row.get('verdict')}, "
+                          f"the header and list say {app_licence_class(rel)}")
+    companion = root / "companion"
+    if companion.is_dir():
+        for path in sorted(companion.rglob("*")):
+            if not path.is_file() or "build" in path.parts or path.suffix not in APP_CODE_SUFFIXES:
+                continue
+            rel = path.relative_to(root).as_posix()
+            if rel in table:
+                continue
+            if UPSTREAM_REF.search(path.read_text(encoding="utf-8", errors="replace")):
+                issues.append(f"{rel}: cites an upstream path but has no {APP_ORIGINS} row")
+    return issues
+
+
 def app_licences(root):
     """Every companion code file carries the SPDX line its origin earns, and the licence texts agree.
 
     Own code is MIT; files ported from Ferrite stay PolyForm Noncommercial; the ft8 and urad950 ports
     keep their upstream notices. A file whose header disagrees with this table fails here.
     """
-    issues = []
+    issues = app_origins(root)
     lic = root / "companion" / "LICENSE.md"
     if not lic.is_file():
         return ["companion/LICENSE.md: missing"]
