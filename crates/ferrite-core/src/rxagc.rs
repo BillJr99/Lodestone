@@ -16,6 +16,15 @@ pub const VOL_NOMINAL: u8 = 56;
 /// over instead of making the audio quieter still.
 pub const VOL_MIN: u8 = 44;
 
+/// What the chip needs written back when the leveler restarts, after a tune or a gain change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reset {
+    /// The trimmed `RX_VOLUME` must be written back to [`VOL_NOMINAL`].
+    pub volume: bool,
+    /// Attenuation was held, so the chip's AGC setting must be applied again.
+    pub atten: bool,
+}
+
 /// Samples at the rail in one poll that drop the volume fast.
 const CLIP_FAST: u32 = 8;
 /// Any clipping at all trims a little.
@@ -87,6 +96,14 @@ impl RxAgc {
         let trimmed = self.vol != VOL_NOMINAL;
         *self = Self::new();
         trimmed
+    }
+
+    /// Restart the run after a tune or a gain change (Lodestone item 3, fix round 2): the trimmed volume
+    /// and held attenuation belong to the old run, so it starts over. Returns what the chip needs put
+    /// back, so the firmware can restore `RX_VOLUME` and the AGC setting in one place.
+    pub fn restart_run(&mut self) -> Reset {
+        // RED STUB: the fix reports the trimmed volume and the held attenuation.
+        Reset::default()
     }
 
     /// Advance by `dt_ms` with the DSP task's cumulative clip count, the last audio peak
@@ -290,10 +307,9 @@ mod tests {
         let mut agc = primed();
         let (_, vol) = agc.step(250, CLIP_FAST, 4_000, 30);
         assert_eq!(vol, Some(VOL_NOMINAL - 3));
-        assert!(
-            agc.reset_for_gain_change(),
-            "the chip's trimmed RX_VOLUME must be written back"
-        );
+        let r = agc.restart_run();
+        assert!(r.volume, "the chip's trimmed RX_VOLUME must be written back");
+        assert!(!r.atten, "no attenuation was held");
         assert_eq!(agc.vol(), VOL_NOMINAL);
     }
 
@@ -302,7 +318,9 @@ mod tests {
         let mut agc = primed();
         let (rf, _) = agc.step(250, 0, 4_000, RSSI_STRONG);
         assert_eq!(rf, Some(Some(6)));
-        assert!(!agc.reset_for_gain_change(), "a nominal volume needs no write");
+        let r = agc.restart_run();
+        assert!(r.atten, "the chip's held attenuation must be cleared");
+        assert!(!r.volume, "a nominal volume needs no write");
         assert_eq!(agc.atten(), 0);
         let mut stale_writes = 0;
         for _ in 0..4 {
@@ -311,5 +329,16 @@ mod tests {
             }
         }
         assert_eq!(stale_writes, 0, "a fresh run must not write a stale attenuation");
+    }
+
+    #[test]
+    fn a_restart_reports_both_a_trimmed_volume_and_held_attenuation() {
+        let mut agc = primed();
+        // One loud, clipped poll trims the volume and raises the attenuation together.
+        agc.step(250, CLIP_FAST, 4_000, RSSI_STRONG);
+        let r = agc.restart_run();
+        assert!(r.volume && r.atten, "both restores are needed after a tune or gain change");
+        assert_eq!(agc.vol(), VOL_NOMINAL);
+        assert_eq!(agc.atten(), 0);
     }
 }
