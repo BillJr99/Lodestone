@@ -967,6 +967,12 @@ val key = keep
             problems = check.app_licences(self.root)
             self.assertTrue(any("outside" in p or "relative" in p for p in problems), (bad, problems))
 
+    def test_origin_path_escape_writes_nothing_in_the_shared_temp_parent(self):
+        probe = self.root.parent / "outside-probe.kt"
+        probe.unlink(missing_ok=True)
+        self.test_app_licences_reject_origin_path_escape()
+        self.assertFalse(probe.exists(), "the path-escape test wrote a file in the shared temp parent")
+
     def test_app_licences_reject_a_rad950_header_missing_the_upstream_copyright(self):
         self.app_tree()
         rel = str(check.APP_MAIN + "rad950/Rad950Dsp.kt")
