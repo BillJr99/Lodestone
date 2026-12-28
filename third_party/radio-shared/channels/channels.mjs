@@ -20,12 +20,14 @@ export const VERSION = 1;
 export const MODES = ["FM", "NFM", "AM", "WFM", "USB", "LSB", "CW", "DMR", "P25", "NXDN48", "NXDN96", "YSF", "M17", "DSTAR"];
 export const POWER = ["radio", "low", "mid", "high"];
 
-/// The default limits. A radio supplies its own: name length, channel and zone counts, the modes it has and the
-/// bands it may transmit on. `modes: null` means every mode; `bands: []` allows nothing.
+/// The default limits. A radio supplies its own: name length in characters and in UTF-8 bytes, channel and zone
+/// counts, the modes it has and the bands it may transmit on. `maxNameBytes: 0` means no byte limit, `modes: null`
+/// means every mode and `bands: []` allows nothing.
 export const LIMITS = {
   format: FORMAT,
   version: VERSION,
   maxName: 20,
+  maxNameBytes: 0,
   maxChannels: 2000,
   maxZones: 256,
   modes: MODES,
@@ -43,6 +45,9 @@ const DCS = /^[0-7]{3}$/;
 
 const isObj = (v) => v !== null && typeof v === "object";
 const isHz = (v) => typeof v === "number" && Number.isInteger(v) && v > 0;
+// A name's length in UTF-8 bytes, which is what a radio's fixed-width field holds. TextEncoder is in every browser
+// and in Node, so the module stays plain JavaScript with no package.
+const utf8Bytes = (s) => new TextEncoder().encode(s).length;
 
 /// Whole hertz from a decimal string, without floating point: "146.520000" is 146520000, never 146519999.9999.
 /// A sixth decimal is the finest a hertz can hold, so a seventh is allowed only when it is zero: CHIRP writes six,
@@ -126,6 +131,7 @@ export function check(file, limits = LIMITS) {
     else ids.add(c.id);
     if (typeof c.name !== "string" || !c.name) problems.push({ channel: at, field: "name", message: "name is required" });
     else if (L.maxName && c.name.length > L.maxName) problems.push({ channel: at, field: "name", message: `name is ${c.name.length} characters, the limit is ${L.maxName}` });
+    else if (L.maxNameBytes && utf8Bytes(c.name) > L.maxNameBytes) problems.push({ channel: at, field: "name", message: `name is ${utf8Bytes(c.name)} bytes, the limit is ${L.maxNameBytes}` });
     if (!isHz(c.rxHz)) problems.push({ channel: at, field: "rxHz", message: "rxHz must be whole hertz" });
     if (c.txHz !== null && !isHz(c.txHz)) problems.push({ channel: at, field: "txHz", message: "txHz must be whole hertz or null" });
     if (!MODES.includes(c.mode) || (L.modes && !L.modes.includes(c.mode))) problems.push({ channel: at, field: "mode", message: `mode ${c.mode} is not allowed` });

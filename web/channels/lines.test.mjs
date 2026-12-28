@@ -206,6 +206,15 @@ test("a name longer than 16 bytes is refused", () => {
   assert.throws(() => fromDump(`ch 1 "${long}" 146.52000 offset=simplex mode=FM tone=off power=low`), /16 bytes/);
 });
 
+test("a multibyte name uses the shared byte limit", () => {
+  const name = "é".repeat(9);
+  assert.ok(new TextEncoder().encode(name).length > LIMITS.maxName);
+  assert.throws(() => toLines({ format: "radio-channels", version: 1, zones: [], channels: [
+    { id: "c1", name, rxHz: 146520000, txHz: null, mode: "FM", rxTone: null, txTone: null,
+      power: "low", scan: true, squelch: 4, digital: null, extra: null },
+  ] }), /16 bytes/);
+});
+
 test("judge takes only the terminal's own acceptances", () => {
   assert.equal(judge("ch 1 ...", "Channel 1 saved"), null);
   assert.equal(judge("zone 2 ...", "Zone 2 unchanged"), null);
@@ -218,6 +227,7 @@ test("judge takes only the terminal's own acceptances", () => {
 test("LIMITS names this radio's own bounds", () => {
   assert.equal(LIMITS.format, "radio-channels");
   assert.equal(LIMITS.maxName, 16);
+  assert.equal(LIMITS.maxNameBytes, 16);
   assert.equal(LIMITS.maxChannels, 4000);
   assert.equal(LIMITS.maxZones, 512);
   assert.ok(LIMITS.modes.includes("NAM") === false);

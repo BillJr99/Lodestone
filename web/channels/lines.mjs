@@ -71,6 +71,7 @@ export const LIMITS = {
   format: FORMAT,
   version: VERSION,
   maxName: 16,
+  maxNameBytes: 16,
   maxChannels: 4000,
   maxZones: 512,
   modes: ANALOG.filter((m) => m !== "NAM"),
@@ -302,7 +303,7 @@ function parseCh(line) {
   const number = checkNum(toks[1].text, "a channel number from 1 to 4000", 4000, line);
   const name = toks[2].text;
   cleanName(name, `ch ${number}`);
-  if (bytes(name) > 16) throw new Error(`ch ${number}: the name is ${bytes(name)} bytes, the limit is 16 bytes`);
+  if (bytes(name) > LIMITS.maxNameBytes) throw new Error(`ch ${number}: the name is ${bytes(name)} bytes, the limit is ${LIMITS.maxNameBytes} bytes`);
   const rx10 = freq10(toks[3].text);
   if (rx10 === null) throw new Error(`ch ${number}: ${toks[3].text} is not a frequency in 10 Hz steps`);
   const c = {
@@ -648,8 +649,8 @@ export function toLines(file) {
   const lockedEarly = [];
   for (const c of channels) {
     const at = c.id ?? "-";
-    if (typeof c.name !== "string" || bytes(c.name) > 16) {
-      throw new Error(`${at}: the name is not within 16 bytes`);
+    if (typeof c.name !== "string" || bytes(c.name) > LIMITS.maxNameBytes) {
+      throw new Error(`${at}: the name is not within ${LIMITS.maxNameBytes} bytes`);
     }
     if (!Number.isInteger(c.rxHz) || c.rxHz <= 0 || c.rxHz % 10 !== 0) {
       throw new Error(`${at}: rxHz ${c.rxHz} is not a frequency in 10 Hz steps`);
@@ -692,8 +693,8 @@ export function toLines(file) {
   for (const z of zones) {
     const keep = (z.extra !== null && typeof z.extra === "object" && z.extra.lodestone !== null &&
       typeof z.extra.lodestone === "object" ? z.extra.lodestone : {});
-    if (typeof z.name !== "string" || bytes(z.name) > 16) {
-      throw new Error(`zone ${z.name}: the name is not within 16 bytes`);
+    if (typeof z.name !== "string" || bytes(z.name) > LIMITS.maxNameBytes) {
+      throw new Error(`zone ${z.name}: the name is not within ${LIMITS.maxNameBytes} bytes`);
     }
     cleanName(z.name, `zone ${zoneNum.get(z)}`);
     const words = (Array.isArray(keep.words) ? keep.words : []);

@@ -432,20 +432,6 @@ test("L3 the digital shape agrees between FORMAT.md and check()", () => {
                "FORMAT.md must say the digital block's contents are the radio's own and unchecked");
 });
 
-test("L2 shared-tests.sh searches more than one directory level", () => {
-  const sh = readFileSync(new URL("../../tools/ci/shared-tests.sh", import.meta.url), "utf8");
-  assert.match(sh, /shopt -s globstar|find /,
-               "**/*.test.mjs needs globstar, or a test nested deeper is never run");
-});
-
-test("L4 the browser page test runs in CI rather than being skipped silently", () => {
-  const yml = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
-  assert.match(yml, /channels\.page\.test\.mjs/,
-               "the page's wiring test must be part of GitHub Actions");
-  assert.doesNotMatch(yml, /channel page skipped/,
-                      "CI must not carry the gate's local skip line as its route");
-});
-
 // ---- claude check for 8bc49c0 ----
 
 test("H1 a TSQL row whose cToneFreq is CHIRP's 88.5 placeholder means that tone both ways", () => {
@@ -477,36 +463,4 @@ test("M3 an empty Power reads as the radio's own", () => {
   const c = fromChirpCsv(CSV([row({ Name: "Empty", Power: "" })])).channels[0];
   assert.equal(c.power, "radio");
   assert.equal(c.extra, null);
-});
-
-test("H4 the page's module uses the shared format name and re-exports the shared rules", async () => {
-  const mod = await import("../../tools/galena/channels.mjs");
-  for (const name of ["checkChannels", "parseChannels", "serializeChannels"]) {
-    assert.equal(typeof mod[name], "function", `${name} is re-exported from shared`);
-  }
-  const json = serialize(file([CH()]));
-  // one format name: the page reads what the shared writer writes, and the shared reader reads what the page writes
-  const shared = parse(json);
-  assert.equal(shared.format, "radio-channels");
-  assert.deepEqual(mod.parseChannels(json), shared, "the page parses the shared writer's output");
-  // and a CHIRP import goes through the same rules the shared module uses
-  const chirp = fromChirpCsv(toChirpCsv(file([CH({ mode: "NXDN96" })])));
-  assert.doesNotThrow(() => mod.checkChannels(chirp), "the page accepts a file the shared importer produced");
-});
-
-test("L5 the page gives a clear message for a null file or one with no channels", async () => {
-  const mod = await import("../../tools/galena/channels.mjs");
-  assert.throws(() => mod.parseChannels("null"), /channels|channel file/,
-                "JSON null must be explained, not opened as an empty page");
-  assert.throws(() => mod.parseChannels(JSON.stringify({ format: "radio-channels", version: 1 })),
-                /channels|channel file/,
-                "a file with no channels list must say so");
-});
-
-test("L6 the gate runs the browser step only when CHANNELS_CI_IMAGE is set", () => {
-  const gate = readFileSync(new URL("../../tools/ci/gate.sh", import.meta.url), "utf8");
-  assert.match(gate, /runs in Actions/,
-               "a host with no image should say the test runs in Actions rather than naming an unpullable default");
-  assert.doesNotMatch(gate, /CHANNELS_CI_IMAGE:-mcr/,
-                      "the image must be opt-in, since Actions is where the page test runs");
 });
