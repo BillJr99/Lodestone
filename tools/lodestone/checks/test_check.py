@@ -903,6 +903,13 @@ val key = keep
         [problem] = check.app_licences(self.root)
         self.assertIn("exact list misses", problem)
 
+    def test_app_licences_reject_a_rad950_header_missing_the_upstream_copyright(self):
+        self.app_tree()
+        rel = str(check.APP_MAIN + "rad950/Rad950Dsp.kt")
+        self.put(rel, "// SPDX-License-Identifier: MIT\n// Copyright (c) 2018 Kārlis Goba\npackage test\n")
+        problems = check.app_licences(self.root)
+        self.assertTrue(problems and all(p.startswith(rel) for p in problems), problems)
+
     def test_kotlin_code_only_scans_string_template_expressions(self):
         code = check.kotlin_code_only('val a = "${name ?: "b"} ${PTT}"\nval keep = 1\n')
         self.assertEqual(len('val a = "${name ?: "b"} ${PTT}"\nval keep = 1\n'), len(code))

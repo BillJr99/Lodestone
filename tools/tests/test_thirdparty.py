@@ -115,6 +115,16 @@ class Render(unittest.TestCase):
         self.assertIn("JetBrains Mono", out)
         self.assertIn("## Licence texts", out)
 
+    def test_render_carries_the_companion_app_section(self):
+        with mock.patch.object(tp, "crates", lambda: []):
+            out = tp.render()
+        self.assertIn(tp.COMPANION_APP_SECTION.strip(), out)
+
+    def test_the_committed_file_carries_the_same_companion_app_section(self):
+        with open(os.path.join(tp.ROOT, "THIRD-PARTY-LICENSES.md"), encoding="utf-8") as f:
+            committed = f.read()
+        self.assertIn(tp.COMPANION_APP_SECTION.strip(), committed)
+
 
 if __name__ == "__main__":
     unittest.main()
