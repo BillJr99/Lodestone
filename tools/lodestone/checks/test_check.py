@@ -974,8 +974,8 @@ val key = keep
                 )
 
     def test_origin_path_escape_writes_nothing_in_the_shared_temp_parent(self):
+        self.root = self.root / "case"
         probe = self.root.parent / "outside-probe.kt"
-        probe.unlink(missing_ok=True)
         self.test_app_licences_reject_origin_path_escape()
         self.assertFalse(probe.exists(), "the path-escape test wrote a file in the shared temp parent")
 
