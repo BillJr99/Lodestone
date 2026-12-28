@@ -891,6 +891,20 @@ val key = keep
                  f"// SPDX-License-Identifier: {check.POLYFORM_SPDX}\n// Ported from Ferrite\npackage test\n")
         self.put(str(check.APP_MAIN + "rad950/Rad950Dsp.kt"),
                  f"// SPDX-License-Identifier: MIT\n// Copyright (c) 2018 Kārlis Goba\n// {check.URAD950_MIT_COPYRIGHT}\npackage test\n")
+        self.put(str(check.APP_ORIGINS), "\n".join([
+            "[[file]]",
+            f'path = "{check.APP_MAIN}ui/Own.kt"',
+            'verdict = "mit"',
+            "",
+            "[[file]]",
+            f'path = "{check.APP_MAIN}protocol/VtScreen.kt"',
+            'verdict = "polyform"',
+            "",
+            "[[file]]",
+            f'path = "{check.APP_MAIN}rad950/Rad950Dsp.kt"',
+            'verdict = "rad950"',
+            "",
+        ]))
 
     def test_app_licences_accept_matching_headers(self):
         self.app_tree()
@@ -922,6 +936,25 @@ val key = keep
         lic.write_text(body)
         [problem] = check.app_licences(self.root)
         self.assertIn("unexpected", problem)
+
+    def test_app_licences_reject_a_silent_upstream_port(self):
+        self.app_tree()
+        rel = str(check.APP_MAIN + "protocol/NewPort.kt")
+        self.put(rel, f"// {check.APP_MIT_COPYRIGHT}\n// SPDX-License-Identifier: MIT\n"
+                     "// Mirrors crates/ferrite-core/src/link.rs\npackage test\n")
+        problems = check.app_licences(self.root)
+        self.assertTrue(any("app-origins.toml row" in p for p in problems), problems)
+
+    def test_app_licences_reject_a_table_row_that_disagrees(self):
+        self.app_tree()
+        table = self.root / check.APP_ORIGINS
+        body = table.read_text().replace(
+            f'path = "{check.APP_MAIN}protocol/VtScreen.kt"\nverdict = "polyform"',
+            f'path = "{check.APP_MAIN}protocol/VtScreen.kt"\nverdict = "mit"',
+        )
+        table.write_text(body)
+        problems = check.app_licences(self.root)
+        self.assertTrue(any("says mit" in p for p in problems), problems)
 
     def test_app_licences_reject_a_rad950_header_missing_the_upstream_copyright(self):
         self.app_tree()

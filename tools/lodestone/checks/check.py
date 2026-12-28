@@ -1223,6 +1223,8 @@ APP_POLYFORM_FILES = {
 APP_POLYFORM_TEST_FILES = {"protocol/SettingsWizardLinkTest.kt"}
 APP_RAD950_PORT_FILES = {"Rad950Decoder.kt", "Rad950Dsp.kt", "Rad950Frame.kt", "Rad950Ldpc.kt"}
 APP_FT8_PORT_FILES = FT8_PORT_FILES | {"Ft8Encoder.kt", "LdpcGeneratorFixture.kt"}
+APP_ORIGINS = Path("tools/lodestone/checks/app-origins.toml")
+UPSTREAM_REF = re.compile(r"\b(?:crates|digimodes)/[\w./-]+")
 
 
 def _app_pkg(rel):

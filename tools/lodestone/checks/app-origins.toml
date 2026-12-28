@@ -1,0 +1,235 @@
+# Machine-readable origin table for the Lodestone Companion app (card lode-app-mit-1227).
+# Every companion code file that cites a crates/ or digimodes/ path has a row here, with the
+# verdict the file's SPDX header and companion/LICENSE.md carry. app_licences fails when such a
+# file has no row, or when a row's verdict disagrees with the header and the shipped list.
+# Keep this table and the prose note outputs/lanes/lode-app-mit-1227/side-by-side.md in step.
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/acars/AcarsDecoder.kt"
+verdict = "polyform"
+why = "decoder state machine, frame steps and field decode; comment says ported"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/data/AprsMail.kt"
+verdict = "mit"
+why = "only `RETRIES_DEFAULT`/`RETRY_S` schedule (five tries, 30/60/120/240 s, last wait 240 s); exchange logic is Winlink's protocol, written here"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/pocsag/PocsagDecoder.kt"
+verdict = "polyform"
+why = "BCH/decode/demod pipeline, codeword handling; comment says ported"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/protocol/ChannelPacks.kt"
+verdict = "mit"
+why = "the four US packs are this repo's own data, built from `tools/lodestone/checks/credits.toml`"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/protocol/ChannelRecord.kt"
+verdict = "mit"
+why = "41-byte field order, constants (`NO_ZONE`, `FLAG_RX_ONLY`), limits"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/protocol/Lists.kt"
+verdict = "mit"
+why = "record lengths, bit positions and limits; refusal strings are this file's own wording"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/protocol/LogRecords.kt"
+verdict = "mit"
+why = "source-byte order and record layout; parse errors are this file's own"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/protocol/Messages.kt"
+verdict = "mit"
+why = "opcode numbers and `SATS_MAX`, `ADD_INDEX` constants"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/protocol/SatPointing.kt"
+verdict = "polyform"
+why = "`Observer::sun` formula constant for constant (280.460, 0.9856474, 357.528, 1.915, 0.040, 23.439, 4e-7), same rotation and compass steps"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/protocol/SettingsKeep.kt"
+verdict = "polyform"
+why = "offsets of the fields the radio keeps, the merge rule, LPM guard and arming refusals; function names differ but the rules are the firmware's"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/protocol/SettingsRecords.kt"
+verdict = "polyform"
+why = "`aprs_apply`'s checks and messages (\"custom path: one or two entries like WIDE2-2\", \"message retries: 0-4\"), record field order"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/protocol/SettingsSnapshot.kt"
+verdict = "mit"
+why = "READ/WRITE wire shapes and `what` numbers"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/protocol/SettingsWizard.kt"
+verdict = "polyform"
+why = "doubt keeps the shipped PolyForm list"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/protocol/VtScreen.kt"
+verdict = "polyform"
+why = "same model fields (`cells`, `rev`, `cur`, `saved`, `attr_rev`), same escape parsing, line/text/reverse handling; comment says mirrors"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/rad950/Rad950Decoder.kt"
+verdict = "rad950"
+why = "ported decoder"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/rad950/Rad950Dsp.kt"
+verdict = "rad950"
+why = "ported DSP"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/rad950/Rad950Frame.kt"
+verdict = "rad950"
+why = "ported frame codec"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/rad950/Rad950Ldpc.kt"
+verdict = "rad950"
+why = "ported LDPC"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/sat/Look.kt"
+verdict = "polyform"
+why = "same `gmst` formula, WGS-84 constants, TEME rotation, azimuth/elevation and Doppler steps; pass search with adaptive step, bisection and golden section"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/sat/SatCatalog.kt"
+verdict = "mit"
+why = "`Kind` codes, arming-tone fact (SO-50 74.4 Hz), OSCAR names"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/sat/SatData.kt"
+verdict = "mit"
+why = "`SATS_MAX`; selection order (pins, then passes) is this app's own rule"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/sat/SatWire.kt"
+verdict = "polyform"
+why = "same constants and encode/decode steps, same refusal strings (\"a satellite record is 152 bytes\", \"5 transponders at most\")"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/sat/Sgp4.kt"
+verdict = "polyform"
+why = "Vallado `sgp4init`/`sgp4` steps with the same variable names (`noKozai`, `x2o3`, `qzms2t`, `con41`, `cc1..cc5`, `t2cof`...)"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/session/Ax25Session.kt"
+verdict = "polyform"
+why = "SABM/UA handshake, I-frame RR acks, N3V retransmissions on T1; comment says mirrors"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/session/RadioSession.kt"
+verdict = "polyform"
+why = "doubt keeps the shipped PolyForm list"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/sonde/RadiosondeDecoder.kt"
+verdict = "polyform"
+why = "header says ported; per claude decision 2"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/transport/MockRadio.kt"
+verdict = "polyform"
+why = "reproduces the firmware's check order and exact refusal strings (\"zone: no such zone\", \"name: printable ASCII only\", \"not being sent\", \"no channel by that number\", \"digipeater changed: use the dedicated record\")"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/ui/SatPointingView.kt"
+verdict = "polyform"
+why = "doubt keeps the shipped PolyForm list"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/data/CwPractice.kt"
+verdict = "mit"
+why = "PARIS timing and dot/dash/gap thresholds from the repo's own firmware file"
+
+[[file]]
+path = "companion/app/src/test/java/dev/lodestone/companion/acars/AcarsDecoderTest.kt"
+verdict = "mit"
+why = "fixtures are `tools/lodestone/tests/acars/*.wav`, made by this repo's gen_fixtures.py; test code original"
+
+[[file]]
+path = "companion/app/src/test/java/dev/lodestone/companion/data/AprsMailTest.kt"
+verdict = "mit"
+why = "retry constants; scripted gateway written here"
+
+[[file]]
+path = "companion/app/src/test/java/dev/lodestone/companion/pocsag/PocsagDecoderTest.kt"
+verdict = "mit"
+why = "pins the same FNV digest of its own synthetic WAV; constant, not copied code"
+
+[[file]]
+path = "companion/app/src/test/java/dev/lodestone/companion/protocol/AprsProtocolTest.kt"
+verdict = "mit"
+why = "message-format constants; original cases"
+
+[[file]]
+path = "companion/app/src/test/java/dev/lodestone/companion/protocol/ChannelPacksTest.kt"
+verdict = "mit"
+why = "tests this repo's own pack data"
+
+[[file]]
+path = "companion/app/src/test/java/dev/lodestone/companion/protocol/SatPointingTest.kt"
+verdict = "mit"
+why = "expected values from Vallado/the sgp4 package; original test code for the ported math"
+
+[[file]]
+path = "companion/app/src/test/java/dev/lodestone/companion/protocol/SettingsRecordsTest.kt"
+verdict = "mit"
+why = "checks the PolyForm record layer; original test code"
+
+[[file]]
+path = "companion/app/src/test/java/dev/lodestone/companion/protocol/SettingsWizardLinkTest.kt"
+verdict = "polyform"
+why = "doubt keeps the shipped PolyForm list"
+
+[[file]]
+path = "companion/app/src/test/java/dev/lodestone/companion/protocol/VtScreenTest.kt"
+verdict = "mit"
+why = "embeds the recorded page stream and expected cells; test code original"
+
+[[file]]
+path = "companion/app/src/test/java/dev/lodestone/companion/rad950/Rad950DecoderTest.kt"
+verdict = "mit"
+why = "uses generated interoperability vectors; original test code"
+
+[[file]]
+path = "companion/app/src/test/java/dev/lodestone/companion/sat/SatParseTest.kt"
+verdict = "mit"
+why = "TLE field parsing; original cases"
+
+[[file]]
+path = "companion/app/src/test/java/dev/lodestone/companion/sat/SatWireTest.kt"
+verdict = "mit"
+why = "exercises the PolyForm wire codec; original cases"
+
+[[file]]
+path = "companion/app/src/test/java/dev/lodestone/companion/session/Ax25SessionTest.kt"
+verdict = "mit"
+why = "mock BBS and cases written here for the PolyForm session"
+
+[[file]]
+path = "companion/app/src/test/java/dev/lodestone/companion/session/SatSyncSessionTest.kt"
+verdict = "mit"
+why = "exercises this app's sync flow against MockRadio"
+
+[[file]]
+path = "companion/app/src/test/java/dev/lodestone/companion/session/SettingsNormalizationRedTest.kt"
+verdict = "mit"
+why = "red test written here for the app's normalization"
+
+[[file]]
+path = "companion/app/src/test/java/dev/lodestone/companion/session/SettingsSessionTest.kt"
+verdict = "mit"
+why = "app session cases"
+
+[[file]]
+path = "companion/app/src/test/java/dev/lodestone/companion/session/SnapshotSessionTest.kt"
+verdict = "mit"
+why = "snapshot merge cases written here"
