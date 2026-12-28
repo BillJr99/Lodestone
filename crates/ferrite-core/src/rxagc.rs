@@ -93,8 +93,78 @@ impl RxAgc {
         peak: u32,
         rssi_dbuv: u8,
     ) -> (Option<Option<u8>>, Option<u8>) {
-        let _ = (dt_ms, total_clips, peak, rssi_dbuv);
-        (None, None)
+        if !self.seeded {
+            self.last_clips = total_clips;
+            self.seeded = true;
+        }
+        let d = total_clips.saturating_sub(self.last_clips);
+        self.last_clips = total_clips;
+
+        // 1. The audio leveler: trim first, floor, then recover one step at a time.
+        let prev_vol = self.vol;
+        let mut next_vol = prev_vol;
+        let mut attacked = false;
+        if d >= CLIP_FAST {
+            next_vol = next_vol.saturating_sub(3).max(VOL_MIN);
+            attacked = true;
+        } else if d >= CLIP_SLOW || peak >= PEAK_HIGH {
+            next_vol = next_vol.saturating_sub(1).max(VOL_MIN);
+            attacked = true;
+        }
+        if attacked {
+            self.vol_wait_ms = HANG_MS;
+            self.vol_recover_ms = 0;
+        } else if next_vol < VOL_NOMINAL {
+            if self.vol_wait_ms > 0 {
+                self.vol_wait_ms = self.vol_wait_ms.saturating_sub(dt_ms);
+            } else if peak <= PEAK_LOW {
+                self.vol_recover_ms = self.vol_recover_ms.saturating_add(dt_ms);
+                let steps = (self.vol_recover_ms / RECOVER_MS) as u8;
+                if steps > 0 {
+                    self.vol_recover_ms %= RECOVER_MS;
+                    next_vol = next_vol.saturating_add(steps).min(VOL_NOMINAL);
+                }
+            } else {
+                self.vol_recover_ms = 0; // hot but not clipping: hold
+            }
+        }
+        self.vol = next_vol;
+        let vol_upd = (next_vol != prev_vol).then_some(next_vol);
+
+        // 2. RF attenuation: a strong front end, or clipping that survives the volume floor.
+        let prev_atten = self.atten;
+        if rssi_dbuv >= RSSI_STRONG {
+            let target = (((rssi_dbuv.saturating_sub(58)) as u16 * 3) / 2).min(ATTEN_MAX as u16) as u8;
+            if target > self.atten {
+                self.atten = target;
+            }
+            self.atten_wait_ms = HANG_MS;
+            self.atten_recover_ms = 0;
+        } else if self.vol == VOL_MIN && d >= CLIP_FAST {
+            self.atten = self.atten.saturating_add(4).min(ATTEN_MAX);
+            self.atten_wait_ms = HANG_MS;
+            self.atten_recover_ms = 0;
+        } else if self.atten > 0 {
+            if rssi_dbuv >= RSSI_HOLD {
+                self.atten_wait_ms = self.atten_wait_ms.max(HANG_MS / 2);
+                self.atten_recover_ms = 0;
+            } else if self.atten_wait_ms > 0 {
+                self.atten_wait_ms = self.atten_wait_ms.saturating_sub(dt_ms);
+            } else if rssi_dbuv < RSSI_LOW {
+                self.atten_recover_ms = self.atten_recover_ms.saturating_add(dt_ms);
+                let steps = (self.atten_recover_ms / ATTEN_RECOVER_MS) as u8;
+                if steps > 0 {
+                    self.atten_recover_ms %= ATTEN_RECOVER_MS;
+                    self.atten = self.atten.saturating_sub(steps);
+                }
+            }
+        }
+        let rf_upd = if self.atten != prev_atten {
+            Some(if self.atten == 0 { None } else { Some(self.atten) })
+        } else {
+            None
+        };
+        (rf_upd, vol_upd)
     }
 }
 
@@ -102,22 +172,29 @@ impl RxAgc {
 mod tests {
     use super::*;
 
-    fn quiet(agc: &mut RxAgc) {
-        let (rf, vol) = agc.step(250, 0, 4_000, 30);
+    fn quiet(agc: &mut RxAgc, clips: u32) {
+        let (rf, vol) = agc.step(250, clips, 4_000, 30);
         assert_eq!((rf, vol), (None, None), "a quiet band must not write the chip");
+    }
+
+    /// A controller whose clip counter is already seeded at zero, as the firmware's first poll does.
+    fn primed() -> RxAgc {
+        let mut agc = RxAgc::new();
+        quiet(&mut agc, 0);
+        agc
     }
 
     #[test]
     fn a_quiet_band_changes_nothing() {
         let mut agc = RxAgc::new();
-        quiet(&mut agc);
+        quiet(&mut agc, 0);
         assert_eq!(agc.atten(), 0);
         assert_eq!(agc.vol(), VOL_NOMINAL);
     }
 
     #[test]
     fn one_clip_trims_the_volume_once() {
-        let mut agc = RxAgc::new();
+        let mut agc = primed();
         let (rf, vol) = agc.step(250, 1, 4_000, 30);
         assert_eq!(rf, None);
         assert_eq!(vol, Some(VOL_NOMINAL - 1));
@@ -126,7 +203,7 @@ mod tests {
 
     #[test]
     fn heavy_clipping_drops_the_volume_faster_and_floors_it() {
-        let mut agc = RxAgc::new();
+        let mut agc = primed();
         let mut clips = 0;
         for _ in 0..20 {
             clips += CLIP_FAST;
@@ -138,28 +215,28 @@ mod tests {
 
     #[test]
     fn a_hot_peak_trims_even_without_a_counted_rail() {
-        let mut agc = RxAgc::new();
+        let mut agc = primed();
         let (_, vol) = agc.step(250, 0, PEAK_HIGH, 30);
         assert_eq!(vol, Some(VOL_NOMINAL - 1));
     }
 
     #[test]
     fn a_strong_signal_adds_attenuation() {
-        let mut agc = RxAgc::new();
+        let mut agc = primed();
         let (rf, _) = agc.step(250, 0, 4_000, RSSI_STRONG);
         assert_eq!(rf, Some(Some(6)), "62 dBuV maps to (62-58)*3/2 = 6 dB");
     }
 
     #[test]
     fn attenuation_is_clamped_at_the_chip_maximum() {
-        let mut agc = RxAgc::new();
+        let mut agc = primed();
         let (rf, _) = agc.step(250, 0, 4_000, 200);
         assert_eq!(rf, Some(Some(ATTEN_MAX)));
     }
 
     #[test]
     fn clipping_at_the_floor_adds_attenuation() {
-        let mut agc = RxAgc::new();
+        let mut agc = primed();
         let mut clips = 0;
         loop {
             clips += CLIP_FAST;
@@ -175,15 +252,16 @@ mod tests {
 
     #[test]
     fn quiet_afterwards_recovers_both() {
-        let mut agc = RxAgc::new();
+        let mut agc = primed();
         let mut clips = 0;
         for _ in 0..20 {
             clips += CLIP_FAST;
             agc.step(250, clips, 4_000, RSSI_STRONG);
         }
         assert!(agc.vol() == VOL_MIN && agc.atten() > 0);
+        // Quiet conditions now drive the slow recovery, so writes are expected until both settle.
         for _ in 0..200 {
-            quiet(&mut agc);
+            agc.step(250, clips, 4_000, 30);
         }
         assert_eq!(agc.vol(), VOL_NOMINAL, "volume returns to nominal");
         assert_eq!(agc.atten(), 0, "attenuation returns to none");
