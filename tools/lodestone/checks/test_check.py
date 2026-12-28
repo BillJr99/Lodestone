@@ -956,6 +956,17 @@ val key = keep
         problems = check.app_licences(self.root)
         self.assertTrue(any("says mit" in p for p in problems), problems)
 
+    def test_app_licences_reject_origin_path_escape(self):
+        self.app_tree()
+        outside = self.root.parent / "outside-probe.kt"
+        outside.write_text("// outside\n", encoding="utf-8")
+        self.addCleanup(lambda: outside.unlink(missing_ok=True))
+        table = self.root / check.APP_ORIGINS
+        for bad in ("../outside-probe.kt", str(outside)):
+            table.write_text(f'[[file]]\npath = "{bad}"\nverdict = "mit"\n', encoding="utf-8")
+            problems = check.app_licences(self.root)
+            self.assertTrue(any("outside" in p or "relative" in p for p in problems), (bad, problems))
+
     def test_app_licences_reject_a_rad950_header_missing_the_upstream_copyright(self):
         self.app_tree()
         rel = str(check.APP_MAIN + "rad950/Rad950Dsp.kt")
