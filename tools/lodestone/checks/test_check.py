@@ -906,7 +906,7 @@ val key = keep
     def test_app_licences_require_the_exact_non_mit_list(self):
         self.app_tree()
         lic = self.root / "companion/LICENSE.md"
-        body = lic.read_text().replace(str(check.APP_MAIN + "ui/SatPointingView.kt") + "\n", "")
+        body = lic.read_text().replace("- " + str(check.APP_MAIN + "ui/SatPointingView.kt") + "\n", "")
         lic.write_text(body)
         [problem] = check.app_licences(self.root)
         self.assertIn("exact list misses", problem)

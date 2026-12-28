@@ -1156,15 +1156,16 @@ def ft8_credits(root):
         issues.append("README.md: missing pinned ft8_lib and kissfft credits")
     if not all(value in license_text for value in (FT8_MIT_COPYRIGHT, FT8_BSD_COPYRIGHT)):
         issues.append("THIRD-PARTY-LICENSES.md: missing FT8 decoder copyrights")
-    for path in (root / COMPANION_PACKAGE / "ft8").rglob("*.kt"):
-        lines = path.read_text(encoding="utf-8").splitlines()
-        port = "Ported from" in "\n".join(lines)
-        if port or path.name in FT8_PORT_FILES:
-            copyright_line = FT8_BSD_COPYRIGHT if path.name == "Fft.kt" else FT8_MIT_COPYRIGHT
-            license_id = "BSD-3-Clause" if path.name == "Fft.kt" else "MIT"
-            if not (len(lines) >= 3 and lines[0] == "// " + copyright_line and lines[1] == "// SPDX-License-Identifier: " + license_id
-                    and "9fec6ca" in lines[2]):
-                issues.append(f"{path.relative_to(root)}: missing pinned port notice")
+    for directory in (root / COMPANION_PACKAGE / "ft8", root / (APP_TEST + "ft8")):
+        for path in directory.rglob("*.kt"):
+            lines = path.read_text(encoding="utf-8").splitlines()
+            port = "Ported from" in "\n".join(lines)
+            if port or path.name in APP_FT8_PORT_FILES:
+                copyright_line = FT8_BSD_COPYRIGHT if path.name == "Fft.kt" else FT8_MIT_COPYRIGHT
+                license_id = "BSD-3-Clause" if path.name == "Fft.kt" else "MIT"
+                if not (len(lines) >= 3 and lines[0] == "// " + copyright_line and lines[1] == "// SPDX-License-Identifier: " + license_id
+                        and "9fec6ca" in lines[2]):
+                    issues.append(f"{path.relative_to(root)}: missing pinned port notice")
     return issues
 
 
@@ -1265,9 +1266,11 @@ def app_licences(root):
     listed += [APP_MAIN + f"rad950/{name}" for name in sorted(APP_RAD950_PORT_FILES)]
     listed += [APP_MAIN + f"ft8/{name}" for name in sorted(APP_FT8_PORT_FILES - {"LdpcGeneratorFixture.kt"})]
     listed += [APP_TEST + "ft8/LdpcGeneratorFixture.kt"]
-    for rel in listed:
-        if rel not in text:
-            issues.append(f"companion/LICENSE.md: exact list misses {rel}")
+    bullets = set(re.findall(r"^- (\S+\.(?:kt|kts|xml|java|py|sh))$", text, re.M))
+    for rel in sorted(set(listed) - bullets):
+        issues.append(f"companion/LICENSE.md: exact list misses {rel}")
+    for rel in sorted(bullets - set(listed)):
+        issues.append(f"companion/LICENSE.md: exact list has unexpected {rel}")
     notice = root / "NOTICE"
     if notice.is_file():
         body = notice.read_text(encoding="utf-8")
