@@ -292,6 +292,20 @@ impl Radio {
         }
     }
 
+    /// Lodestone item 3, fix round 1: the HF gain options changed, so the leveler's trimmed volume and held
+    /// attenuation belong to the old setting. Restart it and put the chip's `RX_VOLUME` back to nominal,
+    /// so a fixed gain sounds as it did before the leveler ran and a return to Auto starts clean.
+    pub(super) fn hf_gain_changed(&mut self) {
+        if !self.hf.as_ref().is_some_and(|h| h.si) {
+            return;
+        }
+        let restore = self.hf_agc.reset_for_gain_change();
+        self.hf_agc_at = 0;
+        if restore && self.si.volume(SI_VOLUME, &mut BusyDelay).is_err() {
+            log(b"hf vol restore FAILED", 0);
+        }
+    }
+
     /// HF-31: the SI4732's own seek from where it is (AM, below 30 MHz), started here and polled by the tick
     /// ([`Radio::seek_poll`]): the task keeps taking commands meanwhile (MODE-7), and the frequency it stops on is
     /// kept. A seek already running is cancelled first. The seek band is HF mode's SI4732 range ([`HF_SEEK_KHZ`];

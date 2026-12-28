@@ -84,8 +84,9 @@ impl RxAgc {
     /// and held attenuation belong to the old gain setting, so the run starts over. Returns whether
     /// the chip's `RX_VOLUME` must be written back to [`VOL_NOMINAL`].
     pub fn reset_for_gain_change(&mut self) -> bool {
-        // RED STUB: the fix restores a trimmed volume and clears the held attenuation.
-        false
+        let trimmed = self.vol != VOL_NOMINAL;
+        *self = Self::new();
+        trimmed
     }
 
     /// Advance by `dt_ms` with the DSP task's cumulative clip count, the last audio peak

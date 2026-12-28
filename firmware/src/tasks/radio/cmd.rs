@@ -304,6 +304,8 @@ impl Radio {
                 // BCR-32, HF-35: kept for the next power-up, and applied now if the SI4732 runs
                 if o != self.si_opts {
                     self.si_opts = o;
+                    // Lodestone item 3, fix round 1: a new gain setting invalidates the leveler's state.
+                    self.hf_gain_changed();
                     if si_apply(&mut self.si, o).is_err() {
                         log(b"si opts FAILED", 0);
                     }
