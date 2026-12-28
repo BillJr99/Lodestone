@@ -871,6 +871,14 @@ val key = keep
         [problem] = check.ft8_credits(self.root)
         self.assertTrue(problem.startswith(port))
 
+    def test_ft8_credits_check_the_test_tree_port(self):
+        self.put("README.md", f"# Credits and licences\nft8_lib {check.FT8_PIN} MIT, kissfft BSD-3-Clause\n")
+        self.put("THIRD-PARTY-LICENSES.md", check.FT8_MIT_COPYRIGHT + "\n" + check.FT8_BSD_COPYRIGHT)
+        fixture = check.APP_TEST + "ft8/LdpcGeneratorFixture.kt"
+        self.put(fixture, "package test\n")
+        [problem] = check.ft8_credits(self.root)
+        self.assertTrue(problem.startswith(fixture))
+
     def app_tree(self):
         repo = Path(check.__file__).resolve().parents[3]
         self.put("companion/LICENSE.md", (repo / "companion/LICENSE.md").read_text())
@@ -902,6 +910,18 @@ val key = keep
         lic.write_text(body)
         [problem] = check.app_licences(self.root)
         self.assertIn("exact list misses", problem)
+
+    def test_app_licences_reject_an_extra_non_mit_path(self):
+        self.app_tree()
+        lic = self.root / "companion/LICENSE.md"
+        body = lic.read_text().replace(
+            "- " + str(check.APP_MAIN + "acars/AcarsDecoder.kt") + "\n",
+            "- " + str(check.APP_MAIN + "acars/AcarsDecoder.kt") + "\n"
+            "- " + str(check.APP_MAIN + "ui/Own.kt") + "\n",
+        )
+        lic.write_text(body)
+        [problem] = check.app_licences(self.root)
+        self.assertIn("unexpected", problem)
 
     def test_app_licences_reject_a_rad950_header_missing_the_upstream_copyright(self):
         self.app_tree()
