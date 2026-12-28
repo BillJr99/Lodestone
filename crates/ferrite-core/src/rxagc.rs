@@ -80,6 +80,14 @@ impl RxAgc {
         self.vol
     }
 
+    /// Restart after the HF gain options change (Lodestone item 3, fix round 1): the trimmed volume
+    /// and held attenuation belong to the old gain setting, so the run starts over. Returns whether
+    /// the chip's `RX_VOLUME` must be written back to [`VOL_NOMINAL`].
+    pub fn reset_for_gain_change(&mut self) -> bool {
+        // RED STUB: the fix restores a trimmed volume and clears the held attenuation.
+        false
+    }
+
     /// Advance by `dt_ms` with the DSP task's cumulative clip count, the last audio peak
     /// (`0..=32767`) and the SI4732's RSSI byte (dBuV at the chip).
     ///
@@ -274,5 +282,33 @@ mod tests {
         // A clip count that was already rising before HF mode opened must not look like a new clip.
         let (rf, vol) = agc.step(250, 500, 4_000, 30);
         assert_eq!((rf, vol), (None, None));
+    }
+
+    #[test]
+    fn a_gain_change_restores_a_trimmed_volume() {
+        let mut agc = primed();
+        let (_, vol) = agc.step(250, CLIP_FAST, 4_000, 30);
+        assert_eq!(vol, Some(VOL_NOMINAL - 3));
+        assert!(
+            agc.reset_for_gain_change(),
+            "the chip's trimmed RX_VOLUME must be written back"
+        );
+        assert_eq!(agc.vol(), VOL_NOMINAL);
+    }
+
+    #[test]
+    fn a_gain_change_drops_the_held_attenuation() {
+        let mut agc = primed();
+        let (rf, _) = agc.step(250, 0, 4_000, RSSI_STRONG);
+        assert_eq!(rf, Some(Some(6)));
+        assert!(!agc.reset_for_gain_change(), "a nominal volume needs no write");
+        assert_eq!(agc.atten(), 0);
+        let mut stale_writes = 0;
+        for _ in 0..4 {
+            if agc.step(250, 0, 4_000, 30).0.is_some() {
+                stale_writes += 1;
+            }
+        }
+        assert_eq!(stale_writes, 0, "a fresh run must not write a stale attenuation");
     }
 }
