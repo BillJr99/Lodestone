@@ -55,6 +55,11 @@ impl Radio {
         // HF-10.1 (decision 446): SSB and CW stay on the SI4732 to 30 MHz (chip 1 has no SSB), an experiment past 18
         let si = freq < mhz(18) || matches!(mode, MODE_USB | MODE_LSB | MODE_CW) && freq < mhz(30);
         let was = self.hf.replace(HfOn { freq, mode, si });
+        // Lodestone item 3: a fresh tune starts from full sensitivity; the leveler learns the band again.
+        // The tuning itself keeps the chip's registers, so on an SI4732 that is already up, restart also puts
+        // the trimmed RX_VOLUME and held attenuation back (H1: without this a loud station's settings survive
+        // every retune in the same mode, up to 37 dB of stuck attenuation plus a floored volume).
+        self.hf_leveler_restart(was.is_some_and(|h| h.si));
         if si && matches!(mode, MODE_USB | MODE_LSB | MODE_CW) && self.si.mode() != Some(SiMode::Ssb) {
             // HF-3, HF-19: a load is coming (the power-up, the patch, the crystal's wait): its progress at 0 now, so
             // the screen shows the load through the power-up, not the tuned screen until the first records go
@@ -236,17 +241,21 @@ impl Radio {
         let Some(h) = self.hf else { return };
         // HF-19: a sideband not tuned did not start (no whole patch, or no answer): the screen says so
         let failed = h.si && matches!(h.mode, MODE_USB | MODE_LSB | MODE_CW) && self.ssb_at.is_none();
-        let (rssi, snr) = if failed {
-            (-127, 0)
+        let (rssi, snr, rssi_raw) = if failed {
+            (-127, 0, 30)
         } else if h.si {
             match self.si.rsq(&mut BusyDelay) {
-                Ok(q) => (q.rssi as i16 - 107 - SI_FRONT_DB, q.snr), // HF-15.1: dBuV at the chip to dBm at the antenna
-                Err(_) => (-127, 0),
+                Ok(q) => (q.rssi as i16 - 107 - SI_FRONT_DB, q.snr, q.rssi), // HF-15.1: dBuV at the chip to dBm at the antenna
+                Err(_) => (-127, 0, 30),
             }
         } else {
-            (self.chip(1).rssi_dbm(), 0)
+            (self.chip(1).rssi_dbm(), 0, 30)
         };
         self.live.mode = ModeLive::Hf { freq: h.freq, rssi, snr, si4732: h.si, loading: if failed { ferrite_core::msg::HF_SSB_FAILED } else { 255 } };
+        // Lodestone item 3: the anti-clip leveler only in Auto gain mode, and never while a sideband failed.
+        if h.si && !failed && self.si_opts.am_agc == 0 {
+            self.hf_agc_tick(rssi_raw);
+        }
         // The cable log (TERM-28): the HF receiver's level once a second.
         static LOGGED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
         let now = now_ms() as u32;
@@ -254,6 +263,54 @@ impl Radio {
             LOGGED.store(now, core::sync::atomic::Ordering::Relaxed);
             log(b"hf rssi -dbm ", (-(rssi as i32)).max(0) as u32);
             log(b"hf snr db ", snr as u32);
+        }
+    }
+
+    /// Lodestone item 3: one anti-clip leveler step. Reads the DSP task's cumulative clip count and last audio
+    /// peak, then applies only what changed, so a steady band writes nothing.
+    fn hf_agc_tick(&mut self, rssi_dbuv: u8) {
+        let now = now_ms() as u32;
+        if self.hf_agc_at == 0 {
+            self.hf_agc_at = now; // seed the first interval, and the controller seeds its clip counter
+            return;
+        }
+        let dt = now.wrapping_sub(self.hf_agc_at).min(1_000) as u16;
+        self.hf_agc_at = now;
+        if dt == 0 {
+            return;
+        }
+        let clips = crate::tasks::dsp::AUDIO_CLIPS.load(core::sync::atomic::Ordering::Relaxed);
+        let peak = crate::tasks::dsp::AUDIO_PEAK.load(core::sync::atomic::Ordering::Relaxed);
+        let (rf, vol) = self.hf_agc.step(dt, clips, peak, rssi_dbuv);
+        if let Some(index) = rf {
+            if self.si.agc(index, &mut BusyDelay).is_err() {
+                log(b"hf agc FAILED", 0);
+            }
+        }
+        if let Some(v) = vol {
+            if self.si.volume(v, &mut BusyDelay).is_err() {
+                log(b"hf vol FAILED", 0);
+            }
+        }
+    }
+
+    /// Lodestone item 3: the leveler has restarted (a tune or a gain change), so its trimmed `RX_VOLUME`
+    /// and held `AM_AGC_OVERRIDE` belong to the old run. While the SI4732 is already up, write them back:
+    /// the volume to [`SI_VOLUME`] when it was trimmed, and the AGC on (`None`, attenuation 0) when any
+    /// was held, which is what a fresh run starts from. `already_up` is false when the chip is about to
+    /// power up, which writes those registers itself.
+    pub(super) fn hf_leveler_restart(&mut self, already_up: bool) {
+        let r = self.hf_agc.restart_run();
+        self.hf_agc_at = 0;
+        if !already_up {
+            return;
+        }
+        let d = &mut BusyDelay;
+        if r.volume && self.si.volume(SI_VOLUME, d).is_err() {
+            log(b"hf vol restore FAILED", 0);
+        }
+        if r.atten && self.si.agc(None, d).is_err() {
+            log(b"hf agc restore FAILED", 0);
         }
     }
 
