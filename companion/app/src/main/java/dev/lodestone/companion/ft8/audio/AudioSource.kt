@@ -1,3 +1,5 @@
+// Copyright (c) 2026 billjr99
+// SPDX-License-Identifier: MIT
 package dev.lodestone.companion.ft8.audio
 
 data class FrameClock(val framePosition: Long, val frameTimeNanos: Long, val nowNanos: Long)

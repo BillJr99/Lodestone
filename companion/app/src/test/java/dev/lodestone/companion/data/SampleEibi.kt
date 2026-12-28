@@ -1,3 +1,5 @@
+// Copyright (c) 2026 billjr99
+// SPDX-License-Identifier: MIT
 package dev.lodestone.companion.data
 
 /** Made-up season lines for the tests: no EiBi record, station or schedule is copied. */

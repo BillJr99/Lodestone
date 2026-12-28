@@ -1,3 +1,5 @@
+// Copyright (c) 2026 billjr99
+// SPDX-License-Identifier: MIT
 package dev.lodestone.companion.calls
 
 /** One 12 kHz receive block. The PCM payload is compared by content, not by array identity. */

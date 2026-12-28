@@ -871,6 +871,121 @@ val key = keep
         [problem] = check.ft8_credits(self.root)
         self.assertTrue(problem.startswith(port))
 
+    def test_ft8_credits_check_the_test_tree_port(self):
+        self.put("README.md", f"# Credits and licences\nft8_lib {check.FT8_PIN} MIT, kissfft BSD-3-Clause\n")
+        self.put("THIRD-PARTY-LICENSES.md", check.FT8_MIT_COPYRIGHT + "\n" + check.FT8_BSD_COPYRIGHT)
+        fixture = check.APP_TEST + "ft8/LdpcGeneratorFixture.kt"
+        self.put(fixture, "package test\n")
+        [problem] = check.ft8_credits(self.root)
+        self.assertTrue(problem.startswith(fixture))
+
+    def app_tree(self):
+        repo = Path(check.__file__).resolve().parents[3]
+        self.put("companion/LICENSE.md", (repo / "companion/LICENSE.md").read_text())
+        self.put("NOTICE", (repo / "NOTICE").read_text())
+        self.put("README.md", (repo / "README.md").read_text())
+        self.put("THIRD-PARTY-LICENSES.md", (repo / "THIRD-PARTY-LICENSES.md").read_text())
+        self.put(str(check.APP_MAIN + "ui/Own.kt"),
+                 f"// {check.APP_MIT_COPYRIGHT}\n// SPDX-License-Identifier: MIT\npackage test\n")
+        self.put(str(check.APP_MAIN + "protocol/VtScreen.kt"),
+                 f"// SPDX-License-Identifier: {check.POLYFORM_SPDX}\n// Ported from Ferrite\npackage test\n")
+        self.put(str(check.APP_MAIN + "rad950/Rad950Dsp.kt"),
+                 f"// SPDX-License-Identifier: MIT\n// Copyright (c) 2018 Kārlis Goba\n// {check.URAD950_MIT_COPYRIGHT}\npackage test\n")
+        self.put(str(check.APP_ORIGINS), "\n".join([
+            "[[file]]",
+            f'path = "{check.APP_MAIN}ui/Own.kt"',
+            'verdict = "mit"',
+            "",
+            "[[file]]",
+            f'path = "{check.APP_MAIN}protocol/VtScreen.kt"',
+            'verdict = "polyform"',
+            "",
+            "[[file]]",
+            f'path = "{check.APP_MAIN}rad950/Rad950Dsp.kt"',
+            'verdict = "rad950"',
+            "",
+        ]))
+
+    def test_app_licences_accept_matching_headers(self):
+        self.app_tree()
+        self.assertEqual(check.app_licences(self.root), [])
+
+    def test_app_licences_reject_a_wrong_header(self):
+        self.app_tree()
+        own = str(check.APP_MAIN + "ui/Own.kt")
+        self.put(own, f"// SPDX-License-Identifier: {check.POLYFORM_SPDX}\n// Ported from Ferrite\npackage test\n")
+        problems = check.app_licences(self.root)
+        self.assertTrue(problems and all(p.startswith(own) for p in problems), problems)
+
+    def test_app_licences_require_the_exact_non_mit_list(self):
+        self.app_tree()
+        lic = self.root / "companion/LICENSE.md"
+        body = lic.read_text().replace("- " + str(check.APP_MAIN + "ui/SatPointingView.kt") + "\n", "")
+        lic.write_text(body)
+        [problem] = check.app_licences(self.root)
+        self.assertIn("exact list misses", problem)
+
+    def test_app_licences_reject_an_extra_non_mit_path(self):
+        self.app_tree()
+        lic = self.root / "companion/LICENSE.md"
+        body = lic.read_text().replace(
+            "- " + str(check.APP_MAIN + "acars/AcarsDecoder.kt") + "\n",
+            "- " + str(check.APP_MAIN + "acars/AcarsDecoder.kt") + "\n"
+            "- " + str(check.APP_MAIN + "ui/Own.kt") + "\n",
+        )
+        lic.write_text(body)
+        [problem] = check.app_licences(self.root)
+        self.assertIn("unexpected", problem)
+
+    def test_app_licences_reject_a_silent_upstream_port(self):
+        self.app_tree()
+        rel = str(check.APP_MAIN + "protocol/NewPort.kt")
+        self.put(rel, f"// {check.APP_MIT_COPYRIGHT}\n// SPDX-License-Identifier: MIT\n"
+                     "// Mirrors crates/ferrite-core/src/link.rs\npackage test\n")
+        problems = check.app_licences(self.root)
+        self.assertTrue(any("app-origins.toml row" in p for p in problems), problems)
+
+    def test_app_licences_reject_a_table_row_that_disagrees(self):
+        self.app_tree()
+        table = self.root / check.APP_ORIGINS
+        body = table.read_text().replace(
+            f'path = "{check.APP_MAIN}protocol/VtScreen.kt"\nverdict = "polyform"',
+            f'path = "{check.APP_MAIN}protocol/VtScreen.kt"\nverdict = "mit"',
+        )
+        table.write_text(body)
+        problems = check.app_licences(self.root)
+        self.assertTrue(any("says mit" in p for p in problems), problems)
+
+    def test_app_licences_reject_origin_path_escape(self):
+        with TemporaryDirectory() as parent:
+            base = Path(parent)
+            self.root = base / "case"
+            self.root.mkdir()
+            self.app_tree()
+            outside = base / "outside-probe.kt"
+            outside.write_text("// outside\n", encoding="utf-8")
+            table = self.root / check.APP_ORIGINS
+            for bad in ("../outside-probe.kt", str(outside), "..\\\\outside-probe.kt"):
+                table.write_text(f'[[file]]\npath = "{bad}"\nverdict = "mit"\n', encoding="utf-8")
+                problems = check.app_licences(self.root)
+                self.assertTrue(
+                    any("must be a relative path inside the repository" in p for p in problems),
+                    (bad, problems),
+                )
+
+    def test_origin_path_escape_writes_nothing_in_the_shared_temp_parent(self):
+        self.root = self.root / "case"
+        probe = self.root.parent / "outside-probe.kt"
+        self.test_app_licences_reject_origin_path_escape()
+        self.assertFalse(probe.exists(), "the path-escape test wrote a file in the shared temp parent")
+
+    def test_app_licences_reject_a_rad950_header_missing_the_upstream_copyright(self):
+        self.app_tree()
+        rel = str(check.APP_MAIN + "rad950/Rad950Dsp.kt")
+        self.put(rel, "// SPDX-License-Identifier: MIT\n// Copyright (c) 2018 Kārlis Goba\npackage test\n")
+        problems = check.app_licences(self.root)
+        self.assertTrue(problems and all(p.startswith(rel) for p in problems), problems)
+
     def test_kotlin_code_only_scans_string_template_expressions(self):
         code = check.kotlin_code_only('val a = "${name ?: "b"} ${PTT}"\nval keep = 1\n')
         self.assertEqual(len('val a = "${name ?: "b"} ${PTT}"\nval keep = 1\n'), len(code))

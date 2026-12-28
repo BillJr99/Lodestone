@@ -1,3 +1,5 @@
+// Copyright (c) 2026 billjr99
+// SPDX-License-Identifier: MIT
 package dev.lodestone.companion.protocol
 
 /** Versioned Nearby commands. The opaque compare token is taken only from a successful READ. */

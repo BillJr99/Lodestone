@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Ported from Ferrite; its Required Notice and licence stay in LICENSE.md at the repository root.
 package dev.lodestone.companion.sat
 
 import kotlin.math.PI

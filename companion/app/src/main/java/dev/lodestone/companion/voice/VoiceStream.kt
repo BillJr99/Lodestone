@@ -1,3 +1,5 @@
+// Copyright (c) 2026 billjr99
+// SPDX-License-Identifier: MIT
 package dev.lodestone.companion.voice
 
 /** Source of already-encoded frames from the phone side. Null means nothing is ready. */

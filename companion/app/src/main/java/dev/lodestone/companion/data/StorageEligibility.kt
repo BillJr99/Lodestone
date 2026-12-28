@@ -1,3 +1,5 @@
+// Copyright (c) 2026 billjr99
+// SPDX-License-Identifier: MIT
 package dev.lodestone.companion.data
 
 /** One measurement of the app's private storage. [availableBytes] is null when the platform will not say. */
