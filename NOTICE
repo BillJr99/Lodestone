@@ -1,6 +1,5 @@
-Lodestone changes Copyright 2026 William Mongan, also offered under the PolyForm Noncommercial License 1.0.0
-(see LICENSE.md, which keeps Ferrite's text and Required Notice lines unchanged). The firmware changes stay under the
-PolyForm Noncommercial License 1.0.0. The Lodestone Companion app's own code is MIT (see companion/LICENSE.md).
-Third-party parts keep their own licenses (see THIRD-PARTY-LICENSES.md). Files ported into the Companion app and bundled
-data keep their own licences.
+Lodestone changes Copyright 2026 billjr99. The firmware changes stay under the PolyForm Noncommercial License 1.0.0
+(see LICENSE.md, which keeps Ferrite's text and Required Notice lines unchanged). The Lodestone Companion app's own code
+is MIT (see companion/LICENSE.md); files ported into it and the bundled data keep their own licences (see
+THIRD-PARTY-LICENSES.md).
 third_party/radio-shared is an exact copy of Galena shared/channels plus shared/LICENSE (MIT, 2026 The Galena contributors; see third_party/radio-shared/SOURCE).
