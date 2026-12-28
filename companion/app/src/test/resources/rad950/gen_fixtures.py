@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (c) 2026 William Mongan
+# Copyright (c) 2026 billjr99
 # SPDX-License-Identifier: MIT
 """Generate the RAD950 audio fixtures from the Section 7 4-FSK synthesizer.
 

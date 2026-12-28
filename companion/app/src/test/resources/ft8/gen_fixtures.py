@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (c) 2026 William Mongan
+# Copyright (c) 2026 billjr99
 # SPDX-License-Identifier: MIT
 """Normalize synthetic reference FT4 to a 0.5 s start and add seeded noise."""
 

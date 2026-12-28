@@ -92,8 +92,8 @@ def licence_text(p, lic):
 # The Companion app's own-code section, emitted near the top of the generated file.
 COMPANION_APP_SECTION = """## Lodestone Companion app
 
-The Companion app's own Kotlin, XML, Gradle and script files are MIT, Copyright (c) 2026 William
-Mongan ([companion/LICENSE.md](companion/LICENSE.md)). These parts of it are not MIT:
+The Companion app's own Kotlin, XML, Gradle and script files are MIT, Copyright (c) 2026 billjr99
+([companion/LICENSE.md](companion/LICENSE.md)). These parts of it are not MIT:
 
 - PolyForm Noncommercial License 1.0.0, ported from Ferrite: `acars/AcarsDecoder.kt`,
   `pocsag/PocsagDecoder.kt`, `protocol/SatPointing.kt`, `sat/Look.kt`, `sat/Sgp4.kt`,

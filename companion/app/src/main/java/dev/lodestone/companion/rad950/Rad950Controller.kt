@@ -1,4 +1,4 @@
-// Copyright (c) 2026 William Mongan
+// Copyright (c) 2026 billjr99
 // SPDX-License-Identifier: MIT
 // Receive-only RAD950 audio capture for the Companion app. The phone hears the radio's speaker
 // through its microphone or a USB-C audio adapter; nothing is recorded or stored.

@@ -1207,7 +1207,7 @@ def ft8_receive_only(root):
     return issues
 
 
-APP_MIT_COPYRIGHT = "Copyright (c) 2026 William Mongan"
+APP_MIT_COPYRIGHT = "Copyright (c) 2026 billjr99"
 POLYFORM_SPDX = "PolyForm-Noncommercial-1.0.0"
 URAD950_MIT_COPYRIGHT = "Copyright (c) 2026 RAD950-Mode Contributors"
 APP_MAIN = "companion/app/src/main/java/dev/lodestone/companion/"

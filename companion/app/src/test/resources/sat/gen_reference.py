@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (c) 2026 William Mongan
+# Copyright (c) 2026 billjr99
 # SPDX-License-Identifier: MIT
 """Reference numbers for the Companion's satellite tests (SatMathTest, SatPassTest).
 

@@ -1,4 +1,4 @@
-Lodestone changes Copyright 2026 William Mongan. The firmware changes stay under the PolyForm Noncommercial License 1.0.0
+Lodestone changes Copyright 2026 billjr99. The firmware changes stay under the PolyForm Noncommercial License 1.0.0
 (see LICENSE.md, which keeps Ferrite's text and Required Notice lines unchanged). The Lodestone Companion app's own code
 is MIT (see companion/LICENSE.md); files ported into it and the bundled data keep their own licences (see
 THIRD-PARTY-LICENSES.md).

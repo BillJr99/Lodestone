@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copyright (c) 2026 William Mongan
+# Copyright (c) 2026 billjr99
 # SPDX-License-Identifier: MIT
 # Run in the pinned GCC container documented in docs/lodestone/ft8/PROVENANCE.md.
 set -euo pipefail

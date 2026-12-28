@@ -1,4 +1,4 @@
-// Copyright (c) 2026 William Mongan
+// Copyright (c) 2026 billjr99
 // SPDX-License-Identifier: MIT
 plugins {
     id("com.android.application") version "8.5.2" apply false
