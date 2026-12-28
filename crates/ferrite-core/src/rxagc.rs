@@ -89,21 +89,13 @@ impl RxAgc {
         self.vol
     }
 
-    /// Restart after the HF gain options change (Lodestone item 3, fix round 1): the trimmed volume
-    /// and held attenuation belong to the old gain setting, so the run starts over. Returns whether
-    /// the chip's `RX_VOLUME` must be written back to [`VOL_NOMINAL`].
-    pub fn reset_for_gain_change(&mut self) -> bool {
-        let trimmed = self.vol != VOL_NOMINAL;
-        *self = Self::new();
-        trimmed
-    }
-
-    /// Restart the run after a tune or a gain change (Lodestone item 3, fix round 2): the trimmed volume
-    /// and held attenuation belong to the old run, so it starts over. Returns what the chip needs put
-    /// back, so the firmware can restore `RX_VOLUME` and the AGC setting in one place.
+    /// Restart the run after a tune or a gain change (Lodestone item 3): the trimmed volume and held
+    /// attenuation belong to the old run, so it starts over. Returns what the chip needs put back, so
+    /// the firmware restores `RX_VOLUME` and the AGC setting in one place.
     pub fn restart_run(&mut self) -> Reset {
-        // RED STUB: the fix reports the trimmed volume and the held attenuation.
-        Reset::default()
+        let out = Reset { volume: self.vol != VOL_NOMINAL, atten: self.atten > 0 };
+        *self = Self::new();
+        out
     }
 
     /// Advance by `dt_ms` with the DSP task's cumulative clip count, the last audio peak

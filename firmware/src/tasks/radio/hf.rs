@@ -56,8 +56,10 @@ impl Radio {
         let si = freq < mhz(18) || matches!(mode, MODE_USB | MODE_LSB | MODE_CW) && freq < mhz(30);
         let was = self.hf.replace(HfOn { freq, mode, si });
         // Lodestone item 3: a fresh tune starts from full sensitivity; the leveler learns the band again.
-        self.hf_agc = ferrite_core::rxagc::RxAgc::new();
-        self.hf_agc_at = 0;
+        // The tuning itself keeps the chip's registers, so on an SI4732 that is already up, restart also puts
+        // the trimmed RX_VOLUME and held attenuation back (H1: without this a loud station's settings survive
+        // every retune in the same mode, up to 37 dB of stuck attenuation plus a floored volume).
+        self.hf_leveler_restart(was.is_some_and(|h| h.si));
         if si && matches!(mode, MODE_USB | MODE_LSB | MODE_CW) && self.si.mode() != Some(SiMode::Ssb) {
             // HF-3, HF-19: a load is coming (the power-up, the patch, the crystal's wait): its progress at 0 now, so
             // the screen shows the load through the power-up, not the tuned screen until the first records go
@@ -292,17 +294,23 @@ impl Radio {
         }
     }
 
-    /// Lodestone item 3, fix round 1: the HF gain options changed, so the leveler's trimmed volume and held
-    /// attenuation belong to the old setting. Restart it and put the chip's `RX_VOLUME` back to nominal,
-    /// so a fixed gain sounds as it did before the leveler ran and a return to Auto starts clean.
-    pub(super) fn hf_gain_changed(&mut self) {
-        if !self.hf.as_ref().is_some_and(|h| h.si) {
+    /// Lodestone item 3: the leveler has restarted (a tune or a gain change), so its trimmed `RX_VOLUME`
+    /// and held `AM_AGC_OVERRIDE` belong to the old run. While the SI4732 is already up, write them back:
+    /// the volume to [`SI_VOLUME`] when it was trimmed, and the AGC on (`None`, attenuation 0) when any
+    /// was held, which is what a fresh run starts from. `already_up` is false when the chip is about to
+    /// power up, which writes those registers itself.
+    pub(super) fn hf_leveler_restart(&mut self, already_up: bool) {
+        let r = self.hf_agc.restart_run();
+        self.hf_agc_at = 0;
+        if !already_up {
             return;
         }
-        let restore = self.hf_agc.reset_for_gain_change();
-        self.hf_agc_at = 0;
-        if restore && self.si.volume(SI_VOLUME, &mut BusyDelay).is_err() {
+        let d = &mut BusyDelay;
+        if r.volume && self.si.volume(SI_VOLUME, d).is_err() {
             log(b"hf vol restore FAILED", 0);
+        }
+        if r.atten && self.si.agc(None, d).is_err() {
+            log(b"hf agc restore FAILED", 0);
         }
     }
 
