@@ -1268,6 +1268,10 @@ def app_origins(root):
         if not isinstance(rel, str) or not rel:
             issues.append(f"{APP_ORIGINS}: a file row has no path")
             continue
+        rel_path = Path(rel)
+        if rel_path.is_absolute() or ".." in rel_path.parts or "\\" in rel:
+            issues.append(f"{APP_ORIGINS}: {rel} must be a relative path inside the repository")
+            continue
         if rel in table:
             issues.append(f"{APP_ORIGINS}: duplicate row for {rel}")
             continue

@@ -2,7 +2,7 @@
 # Every companion code file that cites a crates/ or digimodes/ path has a row here, with the
 # verdict the file's SPDX header and companion/LICENSE.md carry. app_licences fails when such a
 # file has no row, or when a row's verdict disagrees with the header and the shipped list.
-# Keep this table and the prose note outputs/lanes/lode-app-mit-1227/side-by-side.md in step.
+# This table is the single source of truth for per-file verdicts and supersedes earlier prose notes.
 
 [[file]]
 path = "companion/app/src/main/java/dev/lodestone/companion/acars/AcarsDecoder.kt"
