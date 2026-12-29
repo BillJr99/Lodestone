@@ -111,6 +111,45 @@ fn packet_defaults_match_the_digits_on_the_terminal() {
     }
 }
 
+/// Digits send their shortcut lines out of the open session, and digit 0 opens the free-line editor instead:
+/// behavior on top of the label mapping `packet_defaults_match_the_digits_on_the_terminal` already pins.
+#[test]
+fn digit_keys_send_their_shortcut_lines_and_zero_opens_the_editor() {
+    let st = rec();
+    let mut app = App::new(set(), alert());
+    open_terminal(&mut app, &st, b"K1ABC-2");
+    let mut peer = Peer::new(callsign(b"K1ABC-2"), callsign(b"N0CALL-1"));
+    let mut now = 1000u32;
+    use crate::screens::View;
+    let press = |key| KeyEvent { key, press: Press::Short };
+    for _ in 0..20 {
+        wire(&mut app, &st, &mut peer, &mut now);
+    }
+    assert_eq!(peer.session.state(), uaprs::conn::State::Connected);
+    app.screen = Screen::Packet(Packet::default());
+    Packet::default().key(&mut app, press(Key::Digit(1)), &st);
+    for _ in 0..20 {
+        wire(&mut app, &st, &mut peer, &mut now);
+    }
+    assert_eq!(peer.heard.as_slice(), b"L\r");
+
+    Packet::default().key(&mut app, press(Key::Digit(0)), &st);
+    let Screen::Text(editor) = app.screen else { panic!("expected free-line editor") };
+    assert!(app.text.is_empty());
+    for _ in 0..5 {
+        wire(&mut app, &st, &mut peer, &mut now);
+    }
+    assert_eq!(peer.heard.as_slice(), b"L\r", "opening the editor must send nothing");
+    app.text.set(b"HELP");
+    editor.key(&mut app, press(Key::Menu), &st);
+    assert!(matches!(app.screen, Screen::Packet(_)));
+    for _ in 0..20 {
+        wire(&mut app, &st, &mut peer, &mut now);
+    }
+    assert_eq!(peer.heard.as_slice(), b"L\rHELP\r");
+    assert!(st.packet_short()[0].iter().all(|&b| b == 0), "free lines are never stored");
+}
+
 fn callsign(t: &[u8]) -> Address {
     Address::from_text(t).expect("a callsign")
 }
