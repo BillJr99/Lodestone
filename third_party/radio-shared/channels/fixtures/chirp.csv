@@ -1,0 +1,6 @@
+Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq,cToneFreq,DtcsCode,DtcsPolarity,Mode
+1,Made Up A,146.940000,-,0.600000,Tone,100.0,88.5,023,NN,FM
+2,Made Up B,438.200000,-,7.600000,TSQL,77.0,77.0,023,NN,FM
+3,Made Up C,145.712500,-,0.600000,DTCS,88.5,88.5,047,NR,FM
+4,Made Up D,146.520000,off,0.000000,,88.5,88.5,023,NN,NFM
+5,Made Up E,144.200000,,5.000000,,88.5,88.5,023,NN,USB

@@ -1,0 +1,10 @@
+# Invented example channels for the web adapter test, not real people or radios.
+zone 1 "Local repeaters" scan=on shown=on distance=off resume=5s dwell=radio
+zone 2 "Simplex" scan=off shown=on distance=off resume=carrier dwell=3s pri1=4
+ch 1 "Club repeater" 443.47500 offset=+5.00000 mode=NFM tone=100.0 power=low zone=1
+ch 2 "Simplex test" 146.52000 offset=simplex mode=FM txtone=100.0 rxtone=off power=mid zone=2
+ch 3 "Monitor" 145.50000 offset=simplex mode=FM tone=off power=low rxonly
+ch 4 "Split test" 432.12500 offset=split tx=431.12500 mode=NFM tone=D023N power=high zone=1 step=25kHz squelch=7 busy=on endtone=beep tail=on reverse aprs pos=45.4215,-75.6972
+ch 5 "Quoted \"nm\" test" 446.00000 offset=simplex mode=NAM tone=D731I power=low zone=2
+ch 6 "Wide test" 146.40000 offset=simplex mode=WFM tone=off power=low custom=1
+end
