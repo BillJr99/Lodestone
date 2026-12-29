@@ -4,7 +4,7 @@
 // and the reader is `field` in crates/ferrite-app/src/term/cmd.rs). This module converts those
 // lines to and from the shared `radio-channels` file in third_party/radio-shared/channels.mjs,
 // so the web page and the radio read the same channels. Plain JavaScript, no packages, no
-// network, no radio, so Node can test it: `node --test "web/channels/*.test.mjs"`.
+// network, no radio, so Node can test it: `node --test web/channels/*.test.mjs`.
 //
 // Round trip: fromDump reads a dump's `ch` and `zone` lines; toLines writes them back byte for
 // byte. Fields the shared file has no room for (step, squelch words beyond its number, flags,

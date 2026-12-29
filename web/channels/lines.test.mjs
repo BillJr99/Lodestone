@@ -1,5 +1,5 @@
 // Node tests for the Lodestone web channel adapter (web/channels/lines.mjs):
-//   node --test "web/channels/*.test.mjs"
+//   node --test web/channels/*.test.mjs
 // (A bare directory fails the same way for tools/lodestone/webflash on this Node; the glob runs.)
 // No radio, no network, no dependency. The fixtures are invented channels.
 import { readFileSync } from "node:fs";
