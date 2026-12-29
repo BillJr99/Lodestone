@@ -31,6 +31,10 @@ The `App` stand-in mirrors the engine's ownership rule: `packet_take` copies the
 leaves it offered until `packet_taken`, just as `Engine::outbound` stays until `Engine::take_frame`.
 `packet_open` is whether an engine exists. A stale latch can cause a later drain to call `packet_taken` on the new engine and clear its frame.
 
+The radio task handles one frame at a time. The engine marks only the frame that it handed
+to the task. Both replacement tests reuse identical bytes to check that a new session
+cannot inherit a waiting transmission or a late confirmation.
+
 ## Tests
 
 - `waiting_then_keyed_tells_the_engine`: a busy channel delays transmission. After key-up,

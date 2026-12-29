@@ -220,6 +220,26 @@ fn a_held_frame_does_not_freeze_the_session_and_a_taken_one_is_replaced() {
     assert!(app.packet_take().is_none(), "a taken frame is not offered again");
 }
 
+/// A DISC can replace a pending dial before the radio reports its result.
+#[test]
+fn release_does_not_inherit_the_pending_dials_confirmation() {
+    let st = rec();
+    let mut app = App::new(set(), alert());
+    open_terminal(&mut app, &st, b"K1ABC-2");
+    app.tick(1000, &LiveAll::default(), &st);
+    assert!(!app.packet_handed_off());
+    let (dial, n) = app.packet_take().expect("dial");
+    assert!(app.packet_handed_off());
+    app.packet_release();
+    app.tick(1100, &LiveAll::default(), &st);
+    assert!(!app.packet_handed_off(), "the release is a different frame");
+    let (release, m) = app.packet_take().expect("release");
+    assert_ne!(&dial[..n], &release[..m]);
+    assert!(app.packet_handed_off());
+    app.packet_taken();
+    assert!(!app.packet_handed_off());
+}
+
 /// BACK releases the session: the DISC goes out, the peer ends the link, the engine is dropped and a second
 /// session opens afterwards. A `cortex_m::singleton!` alone answers `Some` once per boot, so the second dial is
 /// the regression this catches; and dropping the engine on BACK would lose the DISC (the peer stays connected).

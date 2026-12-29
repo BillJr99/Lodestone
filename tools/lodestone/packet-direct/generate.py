@@ -263,6 +263,7 @@ impl AfskDone {
 
 pub struct App {
     pub engine_open: bool,
+    pub handed_off: bool,
     pub packet_frame: Option<([u8; 128], usize)>,
     pub busy: bool,
     pub key_ok: bool,
@@ -273,9 +274,14 @@ impl App {
     /// Mirrors the engine: `packet_take` copies the offered frame but leaves it offered until
     /// `packet_taken` (`Engine::take_frame`) clears it.
     pub fn packet_take(&mut self) -> Option<([u8; 128], usize)> {
+        self.handed_off = self.packet_frame.is_some();
         self.packet_frame
     }
+    pub fn packet_handed_off(&self) -> bool {
+        self.engine_open && self.handed_off
+    }
     pub fn packet_taken(&mut self) {
+        self.handed_off = false;
         self.packet_frame = None;
     }
     pub fn packet_open(&self) -> bool {

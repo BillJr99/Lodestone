@@ -147,7 +147,13 @@ impl App {
         }
         let mut out = [0u8; WIRE_MAX];
         out[..len].copy_from_slice(engine.outbound());
+        engine.handed_off = true;
         Some((out, len))
+    }
+
+    /// A replacement offer or a new session does not own the previous handoff.
+    pub fn packet_handed_off(&self) -> bool {
+        self.packet.as_ref().is_some_and(|engine| engine.handed_off)
     }
 
     /// The radio task took the frame [`Self::packet_take`] offered, so the engine may build the next one.

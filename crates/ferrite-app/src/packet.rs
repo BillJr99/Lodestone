@@ -46,6 +46,8 @@ pub struct Engine {
     now_ms: u32,
     outbound: [u8; WIRE_MAX],
     outbound_len: usize,
+    /// Only this exact offer can consume the radio task's single pending confirmation.
+    pub(crate) handed_off: bool,
     connected: bool,
     /// Transcript lines dropped past the ring's cap, for the screen's counter.
     dropped: u32,
@@ -165,6 +167,7 @@ impl Engine {
             now_ms: 0,
             outbound: [0; WIRE_MAX],
             outbound_len: 0,
+            handed_off: false,
             connected: false,
             dropped: 0,
         }
@@ -253,6 +256,7 @@ impl Engine {
         // [`Self::take_frame`], so a frame never disappears while it waits for the radio task.
         if let Some(len) = len {
             self.outbound_len = len;
+            self.handed_off = false;
         }
         Some(self.outbound_len).filter(|&n| n > 0)
     }
@@ -265,6 +269,7 @@ impl Engine {
     /// The radio task took or dropped the offered frame: the engine builds the next one.
     pub fn take_frame(&mut self) {
         self.outbound_len = 0;
+        self.handed_off = false;
     }
 
     /// The line being built (typing appends here; a successful send clears it).

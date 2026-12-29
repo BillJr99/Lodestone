@@ -24,7 +24,7 @@ fn frame(bytes: &[u8]) -> Frame {
 fn app_with(bytes: &[u8]) -> App {
     let mut wire = [0u8; 128];
     wire[..bytes.len()].copy_from_slice(bytes);
-    App { engine_open: true, packet_frame: Some((wire, bytes.len())), busy: false, key_ok: true }
+    App { engine_open: true, handed_off: false, packet_frame: Some((wire, bytes.len())), busy: false, key_ok: true }
 }
 
 fn extra() -> Extra {
@@ -179,4 +179,48 @@ fn ui_closed_session_stale_latch_does_not_eat_the_next_session() {
         "the new session's frame must be taken"
     );
     assert!(next.packet_frame.is_some(), "and stay offered until packet_taken");
+}
+
+/// A completion that arrives after the offering engine was replaced is late: the latch belongs to
+/// the old session and must not be drained into the new engine's first offered frame.
+#[test]
+fn late_completion_after_engine_replacement_does_not_eat_the_new_session() {
+    let mut a = Aprs::fresh(0);
+    let mut first = app_with(LINE);
+    let st = store();
+    let mut ex = extra();
+
+    // Session A offers its line and the task starts keying it.
+    assert!(a.packet_take(&mut first, &st, &live(false), 0));
+    drive(&mut a, &mut first, &st, &live(false), &mut ex, 100);
+    assert!(matches!(a.tx, Tx::Keying { what: "Packet", .. }));
+
+    // Rapid close/reopen: A's engine is replaced by B's before the radio answers the key-up.
+    let mut next = app_with(LINE);
+
+    // The answer is late and lands while B is the current engine.
+    drive(&mut a, &mut next, &st, &keyed_on_c(), &mut ex, 200);
+    assert!(matches!(a.tx, Tx::Playing { .. }));
+    assert!(a.packet_keyed, "the old frame's completion raised the latch");
+
+    // Draining it must leave B's offered frame alone; B has not been keyed yet.
+    ui(&mut a, &mut next, &st, live(false), 300, false);
+    assert!(
+        next.packet_frame.is_some(),
+        "a late completion from the previous session must not take the new session's frame"
+    );
+}
+
+#[test]
+fn a_replaced_session_cannot_key_the_previous_offer() {
+    let mut a = Aprs::fresh(0);
+    let mut old = app_with(LINE);
+    let st = store();
+    let mut ex = extra();
+    assert!(a.packet_take(&mut old, &st, &live(false), 0));
+    let mut new = app_with(LINE);
+    drive(&mut a, &mut new, &st, &live(false), &mut ex, 100);
+    assert!(matches!(a.tx, Tx::Idle), "never key a previous session's waiting frame");
+    assert!(new.packet_frame.is_some());
+    assert!(a.packet_take(&mut new, &st, &live(false), 200));
 }

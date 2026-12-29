@@ -1,15 +1,15 @@
 //! The connected-mode packet terminal (M5 slice 3, PLAN section 7): the APRS list's Packet row, inventory C3f.
 //!
 //! The radio's side is the packet engine in the APRS task (`firmware/src/tasks/aprs.rs`): it owns the connected
-//! [`Session`], moves one frame per key-up over the same data path APRS and KISS use, and holds slot C so APRS,
-//! KISS, Tracker and the ARISS profile stand aside while a session is up. This screen is the other half: it reads
+//! [`Session`], moves one frame per key-up over the same data path APRS and KISS use, and holds slot C.
+//! Scheduled APRS frames can still run while the session is open. This screen is the other half: it reads
 //! the state the APRS task reports through the store ([`Data::packet`]) and writes commands for it.
 //!
 //! The states are the plan's: no callsign, idle, dialing (`try n/6`), connected, releasing. Digit keys send the
 //! stored shortcut line (1 list, 2 read, 3 guided send, 4 bye, 5 to 9 free, 0 a free line); the text editor edits
 //! those lines and the target. The transcript is the engine's scrollback ring, RAM only, and the dropped count is
 //! shown. Nothing here keys a transmitter by itself: every frame goes through [`super::transmit::data_key`], so
-//! the region, dry-TX and auto-TX rules apply, and a session pauses automatic transmissions while it runs.
+//! the radio checks the transmission before it starts.
 
 use super::text::{self, TextFor};
 use super::{Cx, HintList, View};

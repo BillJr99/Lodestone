@@ -465,6 +465,10 @@ impl Aprs {
             // TX-51.1: so is HF mode, the scope, the counter, tone search or the satellite screen
             Tx::Clearing { .. } if app.tx_busy() || paused => {}
             &Tx::Clearing { what } => {
+                if what == "Packet" && !app.packet_handed_off() {
+                    self.tx = Tx::Idle;
+                    return;
+                }
                 let busy = live.slots[SLOT_C as usize].carrier; // SQL-13.1
                 let r = self.random();
                 match self.clear.poll(now_ms, busy, r) {

@@ -177,6 +177,9 @@ peer at low power, and keep the session on the packet frequency at 1200 baud.
 10. Press 1 and immediately press BACK while the frame is keying: the session releases and the frame still goes
     out. Open a new session and press 1: the new line goes out, and the previous session's finished handoff
     does not take it.
+11. Repeat with the channel busy and cancel the dial before the channel clears. Verify that the
+    previous dial never starts after release and the peer sees the release frame. Reopen to the
+    same peer. A late confirmation must not consume the first frame of the new session.
 
 Pass: every step as written. A peer that never answers and leaves the radio stuck in Try, a stored line that is
 not sent, a transcript that will not scroll, a line 0 that is stored rather than sent once, BACK that does not
