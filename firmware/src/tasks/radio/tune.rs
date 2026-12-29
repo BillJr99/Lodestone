@@ -78,7 +78,7 @@ impl Radio {
     /// on, so none of them takes a voice filter. That is what keeps the crossband's source chip from getting the
     /// filters it must not have.
     pub(super) fn voice_rx_off(&self, s: u8) -> u16 {
-        if matches!(self.live.mode, ModeLive::Off) && (s as usize) < SLOTS { self.rx_af_off } else { 0 }
+        radio_chip::slot_voice_off(&self.live.mode, s, self.rx_af_off)
     }
 
     /// Carry out a path plan, waits included, before anything else reaches the pins (`ferrite_radio::run`,

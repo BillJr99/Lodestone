@@ -1696,3 +1696,23 @@ fn tx_setup_turns_the_tone_generators_and_the_modem_off() {
     assert_eq!(bus.last(reg::TONE), Some(0), "REG_70 off");
     assert_eq!(bus.last(reg::FSK_MODE), Some(0), "the modem off");
 }
+
+/// A crossband source keeps stock audio even if the same slot disables voice de-emphasis at home.
+#[test]
+fn snd15_crossband_source_chip_keeps_stock_rx_af() {
+    use ferrite_core::msg::{ModeLive, SLOTS, XbLive};
+    let voice = |mode, slot| RxSetup {
+        freq: VHF, narrow: false, am: false, rx_tone: 0, rx_tail: false, data: false,
+        voice_off: chip::slot_voice_off(mode, slot, chip::RX_DEEMPH_OFF),
+    };
+    let xb = ModeLive::Xb(XbLive::default());
+    for slot in 0..SLOTS as u8 {
+        let mut b = bk();
+        chip::tune(&mut b, &voice(&xb, slot));
+        assert_eq!(b.release().last(reg::AF_FILTERS), Some(0));
+        let mut b = bk();
+        chip::tune(&mut b, &voice(&ModeLive::Off, slot));
+        assert_eq!(b.release().last(reg::AF_FILTERS), Some(chip::RX_DEEMPH_OFF));
+    }
+    assert_eq!(voice(&ModeLive::Off, SLOTS as u8).voice_off, 0);
+}

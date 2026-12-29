@@ -47,6 +47,12 @@ pub fn rx_af(s: &RxSetup) -> Option<u16> {
     (off != 0).then_some(off)
 }
 
+/// Only ordinary slot reception uses the selected voice filters. Exclusive modes keep stock audio.
+pub fn slot_voice_off(mode: &ferrite_core::msg::ModeLive, slot: u8, off: u16) -> u16 {
+    use ferrite_core::msg::{ModeLive, SLOTS};
+    if matches!(mode, ModeLive::Off) && (slot as usize) < SLOTS { off } else { 0 }
+}
+
 /// SND-15: 0 8 8 8 and 0 8 8 9 as REG_2B's receive bits to turn off on voice ([`RxSetup::voice_off`]): this owns
 /// [`RX_VOICE_BITS`], so a caller's value is masked once here.
 pub fn rx_voice_off(f: &ferrite_core::msg::AudioFilters) -> u16 {
