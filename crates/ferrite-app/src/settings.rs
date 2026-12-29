@@ -389,9 +389,42 @@ pub struct Settings {
     /// record's end: an older record reads Auto.
     pub sstv_profile: u8,
     /// 0 8 3 2 (VOX-15.4, issue #642): Speaker mic gain 1-12, for a key-up through the speaker mic; 9 the default
-    /// (the old Mic gain + 1 at Mic gain's default 8). Its byte is last in the record: an older one loads 9.
+    /// (the old Mic gain + 1 at Mic gain's default 8).
     pub spk_gain: u8,
+    // SND-15 (0 8 8 6 to 0 8 8 9), ported from Ferrite `41453360`: the BK4829's voice audio filters, each on
+    // (stock's) or off; SND-16 (0 7 5 7) adds the receive noise gate, Lodestone's default off. Five `bool`s, which
+    // is what a menu row's offset points at; the record keeps them as one byte (`K_AUDIO`) at the very end, after
+    // `spk_gain`, so an S6 record still reads its own speaker gain.
+    /// 0 8 8 6: the transmit 300 Hz high-pass, on (stock's) or off.
+    pub snd15_tx_hpf: bool,
+    /// 0 8 8 7: transmit pre-emphasis.
+    pub snd15_preemph: bool,
+    /// 0 8 8 8: the receive 300 Hz high-pass.
+    pub snd15_rx_hpf: bool,
+    /// 0 8 8 9: receive de-emphasis.
+    pub snd15_deemph: bool,
+    /// 0 7 5 7 (SND-16): the BK4829's receive AF noise gate (REG_28 bit 8), off (Lodestone's default) or on
+    /// (stock's). Reuses the `K_AUDIO` byte's bit 4, so the record keeps its length and an older record reads off.
+    pub snd16_rx_gate: bool,
 }
+
+impl Settings {
+    /// SND-15: the saved byte as a live `AudioFilters`, from the five rows (SND-16's gate included).
+    pub fn audio_filters(&self) -> ferrite_core::msg::AudioFilters {
+        ferrite_core::msg::AudioFilters { tx_hpf: self.snd15_tx_hpf, preemph: self.snd15_preemph, rx_hpf: self.snd15_rx_hpf, deemph: self.snd15_deemph, rx_gate: self.snd16_rx_gate }
+    }
+
+    /// SND-15: the five rows from a record byte ([`AudioFilters::from_bits`]), which `K_AUDIO`'s load calls; an S6
+    /// record with no byte keeps the defaults (the stock's filters, the gate off).
+    pub fn set_audio_rows(&mut self, f: ferrite_core::msg::AudioFilters) {
+        self.snd15_tx_hpf = f.tx_hpf;
+        self.snd15_preemph = f.preemph;
+        self.snd15_rx_hpf = f.rx_hpf;
+        self.snd15_deemph = f.deemph;
+        self.snd16_rx_gate = f.rx_gate;
+    }
+}
+
 
 /// 0 7 9's choices, seconds (0 never; MENU-28) and names. 30 s by default.
 pub const MENU_TIMEOUTS_S: [u8; 6] = [0, 10, 20, 30, 45, 60];
@@ -650,6 +683,12 @@ impl Settings {
         roles: false,
         sstv_profile: 0,
         spk_gain: ferrite_core::vox::SPK_DEFAULT,
+        snd15_tx_hpf: true,
+        snd15_preemph: true,
+        snd15_rx_hpf: true,
+        snd15_deemph: true,
+        // SND-16: Lodestone's default is the gate off (stock's would be on); an older record reads this too.
+        snd16_rx_gate: false,
     };
 
     /// Values a stored or linked record may hold out of range, brought back in (load_settings, the link's

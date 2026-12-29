@@ -20,12 +20,12 @@ const HEAD: u32 = 8;
 /// store writer writes straight from it). A record over 532 bytes is refused by firmware from before Oct 7, 2026,
 /// which then starts from defaults: a downgrade only.
 pub const MAX_PAYLOAD: usize = 1024;
-/// ferrite#521: the payload this firmware writes, exactly: the settings and slots (608 bytes) plus the Nearby
+/// ferrite#521: the payload this firmware writes, exactly: the settings and slots (610 bytes) plus the Nearby
 /// ownership trailer a save appends when it owns channels (`nearby::LEN`, 20 bytes). Every field is a fixed width,
 /// so the length never depends on the values. The store's save buffer is this long, not [`MAX_PAYLOAD`], which
 /// stays the most a read accepts (records from other versions; the format is unchanged). A field added to the
 /// settings or the slots fails `save_buffer_fits_the_payload` (store.rs) until this grows with it.
-pub const SAVE_LEN: usize = 629;
+pub const SAVE_LEN: usize = 630;
 const _: () = assert!(SAVE_LEN <= MAX_PAYLOAD);
 /// The same buffer carries a Nearby apply's two channel records (`nearby_apply`).
 const _: () = assert!(SAVE_LEN >= 2 * crate::records::CH_LEN);

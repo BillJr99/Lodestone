@@ -272,6 +272,30 @@ impl Radio {
             }
             #[cfg(feature = "tx")]
             RadioCmd::MicGain(g, s) => (self.tx.mic, self.tx.spk_mic) = (g.clamp(1, ferrite_core::vox::MIC_MAX), s.clamp(1, ferrite_core::vox::MIC_MAX)),
+            RadioCmd::AudioFilters(f) => {
+                #[cfg(feature = "tx")]
+                {
+                    self.tx_af_off = radio_chip::tx_voice_off(&f); // the next key-up's (SND-15.1)
+                }
+                let rx_off = radio_chip::rx_voice_off(&f);
+                if self.rx_af_off != rx_off {
+                    self.rx_af_off = rx_off;
+                    // SND-15.2: each chip receiving now takes only REG_2B's voice bits live (no retune: no click,
+                    // a packet not cut), where they change; a chip asleep or keyed has no receive set-up and takes
+                    // them at its next tune.
+                    for n in 0..2u8 {
+                        // The slot's filter set-up is read before `self.chip`, which borrows this task mutably.
+                        if let (Some(was), Some((s, _))) = (self.rx_set[n as usize], self.tuned[n as usize]) {
+                            let off = self.voice_rx_off(s);
+                            let now = radio_chip::rx_voice_switch(&mut self.chip(n), &was, off);
+                            self.rx_set[n as usize] = Some(now);
+                            // SND-16: a gate-only change leaves REG_2B alone, so the REG_28/REG_73 pair takes this
+                            // same tail as a tune.
+                            self.rx_data_sync(n, &now);
+                        }
+                    }
+                }
+            }
             #[cfg(feature = "tx")]
             RadioCmd::TxTimeout(s) => self.tx.timeout_s = s.clamp(30, 600),
             #[cfg(not(feature = "tx"))]

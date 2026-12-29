@@ -241,9 +241,14 @@ struct Radio {
     /// SQL-17: each chip's squelch open delay as last written (true: 0, for a scan step or the strip's look; false:
     /// stock's 7); None after a sleep or a scope start, so the next look or tick writes it.
     open_fast: [Option<bool>; 2],
-    /// APRS-55 (decision 309): each chip's REG_28 noise gate and REG_73 AFC as last set (true: off, the APRS slot's
-    /// data set-up); None after a sleep, so the next tune writes them.
-    data_rx: [Option<bool>; 2],
+    /// APRS-55 (decision 309), SND-16: each chip's REG_28 noise gate and REG_73 AFC as last set, as
+    /// `rx_data_bits`'s `(gate_off, afc_off)` pair (true = off); None after a sleep, so the next tune writes them.
+    data_rx: [Option<(bool, bool)>; 2],
+    /// SND-15: the voice filters turned off, as REG_2B bits, on transmit ([`tx_voice_off`]; the next key-up's) and
+    /// receive ([`rx_voice_off`]).
+    #[cfg(feature = "tx")]
+    tx_af_off: u16,
+    rx_af_off: u16,
     /// When the battery was last read (PWR-20).
     bat_at: Option<u32>,
     si: Si4732<SiBus>,
@@ -893,6 +898,9 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
         tone_hold: [ferrite_core::softsq::ToneHold::DEFAULT; 2],
         open_fast: [None; 2],
         data_rx: [None; 2],
+        #[cfg(feature = "tx")]
+        tx_af_off: 0,
+        rx_af_off: 0,
         route: RoutePublish::new(),
         watch_sample: ferrite_core::sstv::WatchSample::ABSENT,
         watch_chip: 3,

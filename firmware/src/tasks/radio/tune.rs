@@ -72,6 +72,26 @@ impl Radio {
         self.chips & 1 << n != 0
     }
 
+    /// SND-15.3: the receive voice filters turned off (REG_2B bits) for a chip tuned to `s`. Only an ordinary slot
+    /// listen takes them (`ModeLive::Off`, which is what listening to a slot leaves): the band scope, tone search,
+    /// FM broadcast, HF, the crossband repeater and the satellite all have their own REG_2B or pass received audio
+    /// on, so none of them takes a voice filter. That is what keeps the crossband's source chip from getting the
+    /// filters it must not have.
+    pub(super) fn voice_rx_off(&self, s: u8) -> u16 {
+        radio_chip::slot_voice_off(&self.live.mode, s, self.rx_af_off)
+    }
+
+    /// SND-16 (0 7 5 7): chip `n`'s REG_28 noise gate and REG_73 AFC for the set-up, from [`rx_data_bits`],
+    /// written only when they change. APRS-55's data pair and an ordinary voice receive's gate pair come out of
+    /// the same set-up, so a tune and a live filter change share this tail.
+    pub(super) fn rx_data_sync(&mut self, n: u8, setup: &radio_chip::RxSetup) {
+        let want = radio_chip::rx_data_bits(setup);
+        if self.data_rx[n as usize] != Some(want) {
+            radio_chip::rx_data(&mut self.chip(n), want);
+            self.data_rx[n as usize] = Some(want);
+        }
+    }
+
     /// Carry out a path plan, waits included, before anything else reaches the pins (`ferrite_radio::run`,
     /// host-tested on a recording mock through [`ferrite_radio::Hw`] below).
     pub(super) async fn run(&mut self, steps: &Steps) {
@@ -215,7 +235,10 @@ impl Radio {
         // CAL-12: the chip tunes the word with the factory crystal trim; everything else keeps `f`.
         // APRS-55: the APRS slot's FM receive gets the data set-up; any other tune puts the voice one back.
         let data = (s as usize) < SLOTS && self.aprs_slots & 1 << s != 0 && !slot.am;
-        let setup = RxSetup { freq: self.sqcal.rx_word(f), narrow: slot.narrow, am: slot.am, rx_tone: slot.rx_tone, rx_tail: slot.rx_tail, data };
+        // SND-15: a home slot's voice FM takes 0 8 8 8 and 0 8 8 9 (the chip keeps the high-pass in with a receive
+        // tone or tail elimination, `radio_chip::rx_af`).
+        let voice_off = self.voice_rx_off(s);
+        let setup = RxSetup { freq: self.sqcal.rx_word(f), narrow: slot.narrow, am: slot.am, rx_tone: slot.rx_tone, rx_tail: slot.rx_tail, data, voice_off };
         // SQL-1: stock's thresholds for this frequency and the slot's level (stock writes them at each receive
         // setup); only when they differ from what the chip has; before receive on (SQL-18.9).
         let regs = self.sqcal.regs(f, slot.sq);
@@ -230,10 +253,7 @@ impl Radio {
             _ => radio_chip::tune_rest_sq(&mut self.chip(n), &setup, sq),
         }
         self.rx_set[n as usize] = Some(setup);
-        if self.data_rx[n as usize] != Some(data) {
-            radio_chip::rx_data(&mut self.chip(n), data);
-            self.data_rx[n as usize] = Some(data);
-        }
+        self.rx_data_sync(n, &setup);
         // TERM-42: the bench's receive AF filter override over the FM tune's REG_2B (APRS-55's bits too: it wins).
         #[cfg(feature = "bench-core")]
         if let Some(bits) = self.rxaf.filter(|_| !slot.am) {

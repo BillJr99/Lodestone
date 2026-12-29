@@ -2112,10 +2112,14 @@ fn settings_golden() {
                 // SSTV watch and the SSTV capture profile, chained at the end so older paths keep
                 // their k and the changed-radio seed.
                 let paths = groups::settable();
-                let established = paths.clone().filter(|&p| p != [4, 6] && p != [4, 1]);
+                // SND-15's four voice filters are chained at the end too, so the older paths keep their k and the
+                // changed-radio seed (the golden then gains only the new rows).
+                let is_snd15 = |p: &[u8]| matches!(p, [8, 8, 6] | [8, 8, 7] | [8, 8, 8] | [8, 8, 9]);
+                let established = paths.clone().filter(|&p| p != [4, 6] && p != [4, 1] && !is_snd15(p));
                 let watch = paths.clone().filter(|&p| p == [4, 6]);
-                let profile = paths.filter(|&p| p == [4, 1]);
-                for (k, p) in established.chain(watch).chain(profile).enumerate() {
+                let profile = paths.clone().filter(|&p| p == [4, 1]);
+                let snd15 = paths.filter(|&p| is_snd15(p));
+                for (k, p) in established.chain(watch).chain(profile).chain(snd15).enumerate() {
                     for d in [1, 1, -1, (k % 3) as i32 + 1] {
                         groups::change(&mut r.app, p, d);
                     }
