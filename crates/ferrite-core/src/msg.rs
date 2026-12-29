@@ -11,8 +11,9 @@ use crate::freq::Freq10;
 pub type Chip = u8;
 
 /// To the Radio task: the only one that touches the BK4829s, the SI4732, the RF path and the PA.
-/// SND-15: the BK4829's voice audio filters, each true = on (stock's). Voice FM only: AM, data, the crossband
-/// repeater and the tools keep their own REG_2B. Ported from Ferrite `41453360`.
+/// SND-15: the BK4829's voice audio filters, each true = on (stock's); SND-16 adds the receive noise gate.
+/// Voice FM only: AM, data, the crossband repeater and the tools keep their own REG_2B. Ported from Ferrite
+/// `41453360` and `ea84dc62`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AudioFilters {
     /// 0 8 8 6: the transmit 300 Hz high-pass (in anyway with a CTCSS/DCS).
@@ -23,31 +24,40 @@ pub struct AudioFilters {
     pub rx_hpf: bool,
     /// 0 8 8 9: receive de-emphasis.
     pub deemph: bool,
+    /// 0 7 5 7 (SND-16): the receive AF noise gate (REG_28 bit 8), voice FM on the home slots only. Lodestone
+    /// defaults it off (the record's bit clear); stock's is on.
+    pub rx_gate: bool,
 }
 
 impl AudioFilters {
-    /// Stock's: every filter in, which is what an FM set-up writes today (`Demod::Fm`'s REG_2B 0x0000).
-    pub const STOCK: Self = AudioFilters { tx_hpf: true, preemph: true, rx_hpf: true, deemph: true };
+    /// Stock's: every filter in and the gate on, which is what an FM set-up writes today (`Demod::Fm`'s REG_2B
+    /// 0x0000).
+    pub const STOCK: Self = AudioFilters { tx_hpf: true, preemph: true, rx_hpf: true, deemph: true, rx_gate: true };
 
-    /// SND-15: the four filters as one record byte, bit 0 `tx_hpf` ... bit 3 `deemph`, 1 = on (a stock's record
-    /// reads 0x0F). Only the low four bits are kept, so a damaged record loads as stock's.
+    /// SND-15: the four filters as one record byte, bit 0 `tx_hpf` ... bit 3 `deemph`; SND-16 adds bit 4
+    /// `rx_gate`. 1 = on, so a stock's record reads 0x1F and an SND-15-era record (gate off) reads 0x0F.
     pub fn bits(&self) -> u8 {
         (self.tx_hpf as u8) | (self.preemph as u8) << 1 | (self.rx_hpf as u8) << 2 | (self.deemph as u8) << 3
+            | (self.rx_gate as u8) << 4
     }
 
-    /// The filters from a record byte ([`AudioFilters::bits`]). A bit that is not one of this record's four, or is
-    /// set where the record says "on", leaves the filter as stock's: a damaged or foreign byte can only turn a
-    /// filter off by clearing its own bit, never switch a stock's one off. So 0xF0 and 0xFF both load stock's.
+    /// The filters from a record byte ([`AudioFilters::bits`]). Bits 0-3 are the four filters and bit 4 the gate.
+    /// A bit outside the five leaves the four filters as stock's and the gate off, so a damaged or foreign byte
+    /// cannot turn the gate on; inside them a cleared bit turns that filter off. An SND-15-era record (0x0F)
+    /// reads four filters on, gate off, and 0xF0/0xFF read stock's with the gate off.
     pub fn from_bits(v: u8) -> Self {
-        const STOCK_BITS: u8 = 0x0F;
-        let known = v & STOCK_BITS;
-        // Anything outside the four bits is stock's, and a cleared bit inside them turns that filter off.
-        let mut f = AudioFilters::STOCK;
-        if known & 1 == 0 && v & !STOCK_BITS == 0 { f.tx_hpf = false; }
-        if known & 2 == 0 && v & !STOCK_BITS == 0 { f.preemph = false; }
-        if known & 4 == 0 && v & !STOCK_BITS == 0 { f.rx_hpf = false; }
-        if known & 8 == 0 && v & !STOCK_BITS == 0 { f.deemph = false; }
-        f
+        const BITS: u8 = 0x1F;
+        let known = v & BITS;
+        if v & !BITS != 0 {
+            return AudioFilters { rx_gate: false, ..AudioFilters::STOCK };
+        }
+        AudioFilters {
+            tx_hpf: known & 1 != 0,
+            preemph: known & 2 != 0,
+            rx_hpf: known & 4 != 0,
+            deemph: known & 8 != 0,
+            rx_gate: known & 16 != 0,
+        }
     }
 }
 

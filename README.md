@@ -187,6 +187,8 @@ MENU opens the quick menu for the active slot (squelch, TX power, mode, tones, o
 
 The four voice filters at `0 8 8 6` through `0 8 8 9` start on. Receive filter changes apply to ordinary slot listening. The crossband repeater keeps the stock receive filters on its input channel.
 
+For FM voice, use `0 7 5 7` to switch the receive noise gate on or off. Off is the default, including when loading older settings. It can reduce pumping on weak speech at the cost of more hiss. On restores the stock gate. The change takes effect while listening. AM, APRS data and crossband reception keep their own settings.
+
 Some numbers worth knowing, from the help screen: `0 2 1` channels, `0 2 3` zones, `0 2 5` FM broadcast, `0 3 1 6` band scope, `0 3 2` frequency counter, `0 3 3` HF mode, `0 3 5` tone search, `0 4 1` SSTV capture, `0 5 1` APRS heard, `0 5 2` messages, `0 7 2` home layout, `0 9 2 1` Bluetooth, `0 9 7 1` run setup again.
 
 Lodestone drops five read-only screens that repeated data the phone app already shows: the event log viewer, receive diagnostics (the old Status page's last row), the About page, the key test and the status screen. The log itself stays: a decode or alert still raises a pop-up when Popups are on, still moves the home status bar's unread count, and is still read by the phone's Event log page over Link and shown on the cable terminal's Monitor page. Group 4 lost its Event log row, and group 9 lost its About row, so the menu above is shorter than the base firmware's.

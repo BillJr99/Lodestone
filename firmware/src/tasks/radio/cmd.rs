@@ -287,7 +287,11 @@ impl Radio {
                         // The slot's filter set-up is read before `self.chip`, which borrows this task mutably.
                         if let (Some(was), Some((s, _))) = (self.rx_set[n as usize], self.tuned[n as usize]) {
                             let off = self.voice_rx_off(s);
-                            self.rx_set[n as usize] = Some(radio_chip::rx_voice_switch(&mut self.chip(n), &was, off));
+                            let now = radio_chip::rx_voice_switch(&mut self.chip(n), &was, off);
+                            self.rx_set[n as usize] = Some(now);
+                            // SND-16: a gate-only change leaves REG_2B alone, so the REG_28/REG_73 pair takes this
+                            // same tail as a tune.
+                            self.rx_data_sync(n, &now);
                         }
                     }
                 }

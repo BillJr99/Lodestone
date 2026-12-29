@@ -123,8 +123,8 @@ macro_rules! persist {
             }
         }
     };
-    // SND-15: the four voice filters as one byte at the record's end, the same fold and unfold as the settings
-    // table's K_AUDIO (`AudioFilters::to_bits`/`from_bits`).
+    // SND-15, SND-16: the five voice-filter/gate bools as one byte at the record's end, the same fold and unfold
+    // as the settings table's K_AUDIO (`AudioFilters::bits`/`from_bits`).
     ($t:ty { $($f:ident),* $(,)? } bits { $($b:ident),* $(,)? } then { $($g:ident),* $(,)? } audio { $($a:ident),* $(,)? }) => {
         impl Persist for $t {
             fn save(&self, s: &mut dyn Sink) {
@@ -154,7 +154,9 @@ macro_rules! persist {
                 if r.take(core::slice::from_mut(&mut av)) {
                     let f = ferrite_core::msg::AudioFilters::from_bits(av);
                     let mut _j = 0;
-                    $(self.$a = match _j { 0 => f.tx_hpf, 1 => f.preemph, 2 => f.rx_hpf, _ => f.deemph }; _j += 1;)*
+                    $(self.$a = match _j { 0 => f.tx_hpf, 1 => f.preemph, 2 => f.rx_hpf, 3 => f.deemph, _ => f.rx_gate }; _j += 1;)*
+                } else {
+                    $(self.$a = d.$a;)*
                 }
             }
         }
@@ -269,9 +271,10 @@ macro_rules! settings_fields {
             decode_log, sq_soft, tracker, kiss_via, mic_v2, pocsag_fast, acars_freq_old, resume_tool,
             roles, favourites, theme_hue, sat_doppler, remote_keys, peak_hold, sstv_profile, spk_gain,
         } audio {
-            // SND-15: one record byte for the four voice filters (the menu rows are the truth; `K_AUDIO` folds and
-            // unfolds them). Last in the record, so an S6 record still reads its own spk_gain.
-            snd15_tx_hpf, snd15_preemph, snd15_rx_hpf, snd15_deemph,
+            // SND-15, SND-16: one record byte for the four voice filters and the receive noise gate (the menu
+            // rows are the truth; `K_AUDIO` folds and unfolds them). Last in the record, so an S6 record still
+            // reads its own spk_gain.
+            snd15_tx_hpf, snd15_preemph, snd15_rx_hpf, snd15_deemph, snd16_rx_gate,
         } }
     };
 }
@@ -422,11 +425,13 @@ unsafe fn table_save(base: *const u8, dflt: *const u8, t: &[Field], s: &mut dyn 
         unsafe {
             match f.code >> 5 {
                 K_HF => (&*base.add(off).cast::<HfMem>()).save(s),
-                // SND-15: the four menu bools are the truth (each its own field in the table, at its offset); the
-                // byte is folded from them, so a save cannot write one the screen's rows disagree with.
+                // SND-15, SND-16: the five menu bools are the truth (each its own field in the table, at its
+                // offset); the byte is folded from them, so a save cannot write one the screen's rows disagree
+                // with. Bit 4 is the gate.
                 K_AUDIO => {
                     let bit = |e: &Field| *(base.add(e.off as usize));
-                    let bits = (bit(&t[i + 1]) & 1) | (bit(&t[i + 2]) & 1) << 1 | (bit(&t[i + 3]) & 1) << 2 | (bit(&t[i + 4]) & 1) << 3;
+                    let bits = (bit(&t[i + 1]) & 1) | (bit(&t[i + 2]) & 1) << 1 | (bit(&t[i + 3]) & 1) << 2
+                        | (bit(&t[i + 4]) & 1) << 3 | (bit(&t[i + 5]) & 1) << 4;
                     s.put(&[bits]);
                     i += n;
                 }
@@ -466,8 +471,9 @@ unsafe fn table_load(base: *mut u8, dflt: *const u8, t: &[Field], r: &mut dyn So
             match f.code >> 5 {
                 K_HF => (&mut *base.add(off).cast::<HfMem>()).load(r),
                 K_AUDIO => {
-                    // SND-15: the record's one byte becomes the four menu bools ([`AudioFilters::from_bits`]); a
-                    // record with no byte keeps them at the defaults (stock's), and a damaged one loads stock's.
+                    // SND-15, SND-16: the record's one byte becomes the five menu bools
+                    // ([`AudioFilters::from_bits`]); a record with no byte keeps them at the defaults (stock's
+                    // filters, the gate off), and a damaged one loads stock's filters with the gate off.
                     let bits = &t[i + 1..i + 1 + n];
                     let mut v = 0u8;
                     let f = r.take(core::slice::from_mut(&mut v)).then(|| ferrite_core::msg::AudioFilters::from_bits(v));
@@ -477,7 +483,8 @@ unsafe fn table_load(base: *mut u8, dflt: *const u8, t: &[Field], r: &mut dyn So
                                 0 => f.tx_hpf as u8,
                                 1 => f.preemph as u8,
                                 2 => f.rx_hpf as u8,
-                                _ => f.deemph as u8,
+                                3 => f.deemph as u8,
+                                _ => f.rx_gate as u8,
                             },
                             None => *dflt.add(e.off as usize),
                         };
@@ -808,6 +815,8 @@ mod tests {
             snd15_preemph: true,
             snd15_rx_hpf: true,
             snd15_deemph: true,
+            // SND-16: the same absent byte leaves the gate at its default, off.
+            snd16_rx_gate: false,
         };
         let mut got = Settings::DEFAULT;
         got.mic_v2 = false; // as the store's load_settings: the record carries it
@@ -1048,7 +1057,7 @@ mod tests {
             scope_dwell, scope_trig, scope_line, scope_wf, scope_mode, spare_colour,
             aprs_mode, predictive,
             lpm, lpm_below, spare_tokens, backlight, keypad_light, leds, auto_off, auto_lock, dtmf_sidetone, arrival_tone,
-        } bits { show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, acars_text_old, sstv_watch } then { pon, pon_text, tone_level, scan_resume, scan_prio, tail_mode, tail_phase, end_tone, dtmf_ms, dtmf_delay, cw_id, gps, gps_rxtx, arrival, kiss_port, pocsag_on, pocsag_freq, pocsag_cap, popups, key_beep, beep_vol, alert_tones, vox, vox_level, vox_tail, fm_sleep, brightness, brightness_night, tx_light, wake_on, spare_temp, mic_gain, tx_timeout, menu_timeout, pause_time, spare_lock, busy_default, smeter_dbm, ch_display, scan_down, scan_return_hit, msg_vol, mcu_fixed, sq_chip_old, aprs_mute, dtmf_rx, aprs_share, spare_local, sat_min_el, decode_log, sq_soft, tracker, kiss_via, mic_v2, pocsag_fast, acars_freq_old, resume_tool, roles, favourites, theme_hue, sat_doppler, remote_keys, peak_hold, sstv_profile, spk_gain } audio { snd15_tx_hpf, snd15_preemph, snd15_rx_hpf, snd15_deemph });
+        } bits { show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, acars_text_old, sstv_watch } then { pon, pon_text, tone_level, scan_resume, scan_prio, tail_mode, tail_phase, end_tone, dtmf_ms, dtmf_delay, cw_id, gps, gps_rxtx, arrival, kiss_port, pocsag_on, pocsag_freq, pocsag_cap, popups, key_beep, beep_vol, alert_tones, vox, vox_level, vox_tail, fm_sleep, brightness, brightness_night, tx_light, wake_on, spare_temp, mic_gain, tx_timeout, menu_timeout, pause_time, spare_lock, busy_default, smeter_dbm, ch_display, scan_down, scan_return_hit, msg_vol, mcu_fixed, sq_chip_old, aprs_mute, dtmf_rx, aprs_share, spare_local, sat_min_el, decode_log, sq_soft, tracker, kiss_via, mic_v2, pocsag_fast, acars_freq_old, resume_tool, roles, favourites, theme_hue, sat_doppler, remote_keys, peak_hold, sstv_profile, spk_gain } audio { snd15_tx_hpf, snd15_preemph, snd15_rx_hpf, snd15_deemph, snd16_rx_gate });
     }
 
     fn saved(p: &dyn Persist) -> std::vec::Vec<u8> {
@@ -1131,6 +1140,49 @@ mod tests {
         let mut back = Settings::DEFAULT;
         back.load(&mut SliceSource(&v.0));
         assert_eq!(back, want, "round-trips");
+    }
+
+    /// SND-16: the gate shares the audio byte (bit 4), so the record stays 441 bytes; the default and every
+    /// legacy or damaged byte reads it off, only 0x1F reads it on, and a record truncated by the audio byte keeps
+    /// the stock's filters with the gate off.
+    #[test]
+    fn snd_16_gate_bit_keeps_the_record_and_reads_off_for_legacy() {
+        let mut s = Settings::DEFAULT;
+        assert!(!s.snd16_rx_gate, "the gate defaults off");
+        let base = saved(&s);
+        assert_eq!(base.len(), 441, "the record keeps its length");
+        assert_eq!(base[base.len() - 1], 0x0F, "an SND-15-era default byte");
+        s.snd16_rx_gate = true;
+        let on = saved(&s);
+        assert_eq!(on.len(), 441, "still one byte for the five bools");
+        assert_eq!(on[on.len() - 1], 0x1F, "stock's: four filters and the gate");
+        let mut back = Settings::DEFAULT;
+        back.load(&mut SliceSource(&on));
+        assert!(back.snd16_rx_gate, "kept across a save and load");
+
+        // A record from before the audio byte never turns the gate on.
+        let mut cut = Settings::DEFAULT;
+        cut.load(&mut SliceSource(&on[..on.len() - AUDIO_BYTES]));
+        assert_eq!(
+            cut.audio_filters(),
+            ferrite_core::msg::AudioFilters { rx_gate: false, ..ferrite_core::msg::AudioFilters::STOCK },
+            "truncated by the audio byte"
+        );
+        for (byte, want) in [
+            (0x0F, ferrite_core::msg::AudioFilters { rx_gate: false, ..ferrite_core::msg::AudioFilters::STOCK }),
+            (0x1F, ferrite_core::msg::AudioFilters { rx_gate: true, ..ferrite_core::msg::AudioFilters::STOCK }),
+            (0x00, ferrite_core::msg::AudioFilters { rx_gate: false, tx_hpf: false, preemph: false, rx_hpf: false, deemph: false }),
+            (0x10, ferrite_core::msg::AudioFilters { rx_gate: true, tx_hpf: false, preemph: false, rx_hpf: false, deemph: false }),
+            (0xF0, ferrite_core::msg::AudioFilters { rx_gate: false, ..ferrite_core::msg::AudioFilters::STOCK }),
+            (0xFF, ferrite_core::msg::AudioFilters { rx_gate: false, ..ferrite_core::msg::AudioFilters::STOCK }),
+        ] {
+            let mut r = on.clone();
+            let n = r.len();
+            r[n - 1] = byte;
+            let mut got = Settings::DEFAULT;
+            got.load(&mut SliceSource(&r));
+            assert_eq!(got.audio_filters(), want, "audio byte {byte:#04X}");
+        }
     }
 
     /// The v0.1.0 settings encoder (commit 4ba3dc9b), kept as a test-only reference. It writes the same field

@@ -23,7 +23,8 @@ pub struct RxSetup {
     /// REG_28's noise gate and REG_73's AFC are [`rx_data`]'s.
     pub data: bool,
     /// SND-15 (0 8 8 8, 0 8 8 9): the voice receive filters turned off, as REG_2B bits ([`RX_HPF_OFF`],
-    /// [`RX_DEEMPH_OFF`]; 0 stock's, every filter in). [`rx_af`] decides what of it a set-up takes.
+    /// [`RX_DEEMPH_OFF`]; 0 stock's, every filter in). [`rx_af`] decides what of it a set-up takes. SND-16 (0 7 5 7)
+    /// adds [`RX_GATE_OFF`], not a REG_2B bit: REG_28's noise gate off ([`rx_data_bits`]).
     pub voice_off: u16,
 }
 
@@ -39,8 +40,8 @@ pub fn rx_af(s: &RxSetup) -> Option<u16> {
     if s.data {
         return Some(DATA_RX_AF);
     }
-    // M3: `rx_voice_off` already keeps only the two voice bits, so this is where the mask belongs.
-    let mut off = s.voice_off;
+    // The gate flag controls REG_28. Only the two voice filters belong in REG_2B.
+    let mut off = s.voice_off & RX_VOICE_BITS;
     if s.rx_tone != 0 || s.rx_tail {
         off &= !RX_HPF_OFF;
     }
@@ -53,10 +54,10 @@ pub fn slot_voice_off(mode: &ferrite_core::msg::ModeLive, slot: u8, off: u16) ->
     if matches!(mode, ModeLive::Off) && (slot as usize) < SLOTS { off } else { 0 }
 }
 
-/// SND-15: 0 8 8 8 and 0 8 8 9 as REG_2B's receive bits to turn off on voice ([`RxSetup::voice_off`]): this owns
-/// [`RX_VOICE_BITS`], so a caller's value is masked once here.
+/// Encode the voice filter settings and the gate at 0 7 5 7.
+/// [`rx_af`] extracts the REG_2B bits and [`rx_data_bits`] reads the gate flag.
 pub fn rx_voice_off(f: &ferrite_core::msg::AudioFilters) -> u16 {
-    ((!f.rx_hpf as u16) * RX_HPF_OFF) | ((!f.deemph as u16) * RX_DEEMPH_OFF)
+    ((!f.rx_hpf as u16) * RX_HPF_OFF) | ((!f.deemph as u16) * RX_DEEMPH_OFF) | ((!f.rx_gate as u16) * RX_GATE_OFF)
 }
 
 /// SND-15: 0 8 8 6 and 0 8 8 7 as REG_2B's transmit bits to turn off on voice ([`TxSetup::voice_off`]).
@@ -192,15 +193,26 @@ pub const TX_HPF_OFF: u16 = 1 << 2;
 pub const TX_PRE_OFF: u16 = 1;
 /// REG_28<8>: the receive AF noise gate, on from the start-up's 0x0B40; stock's flat mode 8 clears it.
 pub const NOISE_GATE: u16 = 1 << 8;
+/// SND-16 (0 7 5 7 Off): [`RxSetup::voice_off`]'s flag for REG_28's noise gate off on voice. Not a REG_2B bit
+/// ([`rx_af`] takes only [`RX_VOICE_BITS`] of `voice_off`): [`rx_data_bits`] reads it.
+pub const RX_GATE_OFF: u16 = 1 << 15;
 /// REG_73<4>: AFC, 1 = off. Never written otherwise (reset 0x4682: on, at the widest range); stock's flat mode 8
 /// sets it.
 pub const AFC_OFF: u16 = 1 << 4;
 
-/// APRS-55 (decision 309): REG_28's noise gate off and REG_73's AFC off for the APRS slot's receive (`on`), both back
-/// on for any other; each register's other bits kept, and written only when the bit changes. The Radio task calls
-/// it after [`tune_rest`] when the chip's set-up changes kind (and again after the chip has slept).
-pub fn rx_data<B: Bus>(bk: &mut Bk4829<B>, on: bool) {
-    for (r, bit, set) in [(0x28, NOISE_GATE, !on), (0x73, AFC_OFF, on)] {
+/// What [`rx_data`] writes for a receive set-up: (REG_28's noise gate off, REG_73's AFC off). APRS-55 (decision 309):
+/// both off for the APRS slot's data set-up. SND-16 (0 7 5 7 Off): the gate off too for an ordinary home slot's FM
+/// voice ([`RX_GATE_OFF`] in `voice_off`, which only those set-ups carry); AM keeps the gate on, as stock.
+pub fn rx_data_bits(s: &RxSetup) -> (bool, bool) {
+    (!s.am && (s.data || s.voice_off & RX_GATE_OFF != 0), s.data && !s.am)
+}
+
+/// APRS-55 (decision 309), SND-16: REG_28's noise gate off (`gate_off`) and REG_73's AFC off (`afc_off`), as
+/// [`rx_data_bits`] says for the set-up, each back on otherwise; each register's other bits kept, and written only
+/// when the bit changes. The Radio task calls it after [`tune_rest`] when the chip's set-up changes kind (and again
+/// after the chip has slept), and when 0 7 5 7 changes on a chip receiving.
+pub fn rx_data<B: Bus>(bk: &mut Bk4829<B>, (gate_off, afc_off): (bool, bool)) {
+    for (r, bit, set) in [(0x28, NOISE_GATE, !gate_off), (0x73, AFC_OFF, afc_off)] {
         let v = bk.read(r);
         let want = if set { v | bit } else { v & !bit };
         if want != v {

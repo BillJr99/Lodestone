@@ -454,3 +454,12 @@ Verifies SND-15 (Ferrite `41453360`), the BK4829's four voice filters as menu ro
 8. Data: send an APRS burst with the filters Off and confirm it still decodes on a second radio, because APRS data keeps its own REG_2B.
 
 Pass: every row changes only its own filter, the settings survive a power cycle, the tone/sub-tone guards hold on both sides, and neither the crossband repeater nor APRS data changes with them.
+
+## SND-16 receive noise gate
+
+Use a shielded signal source and leave PTT untouched.
+
+1. Load settings saved before SND-16. Check that `0 7 5 7` reads Off and that all four voice filter settings are unchanged.
+2. Listen to weak FM speech on a home slot. Toggle the gate while listening. Check for the stock gate with On and more continuous background hiss with Off. Verify that the receive filter settings stay unchanged.
+3. Save On, restart and check that On persists. Repeat with Off.
+4. Compare AM reception and APRS decoding at both settings with identical input. Neither should change. Check the crossband input selection in the simulator only.

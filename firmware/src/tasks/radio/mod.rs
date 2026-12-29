@@ -241,9 +241,9 @@ struct Radio {
     /// SQL-17: each chip's squelch open delay as last written (true: 0, for a scan step or the strip's look; false:
     /// stock's 7); None after a sleep or a scope start, so the next look or tick writes it.
     open_fast: [Option<bool>; 2],
-    /// APRS-55 (decision 309): each chip's REG_28 noise gate and REG_73 AFC as last set (true: off, the APRS slot's
-    /// data set-up); None after a sleep, so the next tune writes them.
-    data_rx: [Option<bool>; 2],
+    /// APRS-55 (decision 309), SND-16: each chip's REG_28 noise gate and REG_73 AFC as last set, as
+    /// `rx_data_bits`'s `(gate_off, afc_off)` pair (true = off); None after a sleep, so the next tune writes them.
+    data_rx: [Option<(bool, bool)>; 2],
     /// SND-15: the voice filters turned off, as REG_2B bits, on transmit ([`tx_voice_off`]; the next key-up's) and
     /// receive ([`rx_voice_off`]).
     #[cfg(feature = "tx")]

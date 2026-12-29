@@ -81,6 +81,17 @@ impl Radio {
         radio_chip::slot_voice_off(&self.live.mode, s, self.rx_af_off)
     }
 
+    /// SND-16 (0 7 5 7): chip `n`'s REG_28 noise gate and REG_73 AFC for the set-up, from [`rx_data_bits`],
+    /// written only when they change. APRS-55's data pair and an ordinary voice receive's gate pair come out of
+    /// the same set-up, so a tune and a live filter change share this tail.
+    pub(super) fn rx_data_sync(&mut self, n: u8, setup: &radio_chip::RxSetup) {
+        let want = radio_chip::rx_data_bits(setup);
+        if self.data_rx[n as usize] != Some(want) {
+            radio_chip::rx_data(&mut self.chip(n), want);
+            self.data_rx[n as usize] = Some(want);
+        }
+    }
+
     /// Carry out a path plan, waits included, before anything else reaches the pins (`ferrite_radio::run`,
     /// host-tested on a recording mock through [`ferrite_radio::Hw`] below).
     pub(super) async fn run(&mut self, steps: &Steps) {
@@ -242,10 +253,7 @@ impl Radio {
             _ => radio_chip::tune_rest_sq(&mut self.chip(n), &setup, sq),
         }
         self.rx_set[n as usize] = Some(setup);
-        if self.data_rx[n as usize] != Some(data) {
-            radio_chip::rx_data(&mut self.chip(n), data);
-            self.data_rx[n as usize] = Some(data);
-        }
+        self.rx_data_sync(n, &setup);
         // TERM-42: the bench's receive AF filter override over the FM tune's REG_2B (APRS-55's bits too: it wins).
         #[cfg(feature = "bench-core")]
         if let Some(bits) = self.rxaf.filter(|_| !slot.am) {

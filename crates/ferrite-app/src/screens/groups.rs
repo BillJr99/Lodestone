@@ -317,6 +317,9 @@ pub(crate) const SUBS: [((u8, u8), Items); 23] = [
         "Arrival tone|", common!("On"), "|", txtc!("A tone on reaching a waypoint."), "\0",
         "Message sound|Packet|", txtc!("Sound for a message to you."), "\0",
         "Message volume|Max|", txtc!("How loud the message sound is."), "\0",
+        // SND-16: Lodestone's menu code is 0 7 5 7 (this list has no Talk permit or Permit volume rows, so the
+        // item takes position 7); the path's last digit is the item's place.
+        "RX noise gate|", common!("Off"), "|", txtc!("Off: no gate on received FM voice; less pumping, a little more hiss."), "\0",
     ))),
     ((7, 7), Items(concat!(
         "Battery Save|", common!("Level 1"), "|", txtc!("Receiver sleep: longer life, slower."), "\0",
@@ -612,7 +615,7 @@ pub(crate) fn all_values() -> std::vec::Vec<([u8; 3], std::vec::Vec<std::string:
 /// that change only on the radio: PIN, region, Extend TX), and for most of them all the menu needs. A new
 /// setting is one row here (and its field, default and place in `persist.rs`).
 #[cfg_attr(target_os = "none", link_section = ".slow_rodata")]
-static SETTINGS: [Setting; 106 + cfg!(feature = "bench") as usize - BRINGUP as usize] = [
+static SETTINGS: [Setting; 107 + cfg!(feature = "bench") as usize - BRINGUP as usize] = [
     field!([1, 1, 0], special),
     field!([1, 2, 0], special),
     field!([1, 3, 0], scan_prio: u8, Kind::Round(SCAN_PRIOS, prio_text), Nothing),
@@ -691,6 +694,7 @@ static SETTINGS: [Setting; 106 + cfg!(feature = "bench") as usize - BRINGUP as u
     field!([7, 5, 4], arrival_tone: bool, Kind::Flip(&ON_OFF), Nothing),
     field!([7, 5, 5], special), // APRS-6.1
     field!([7, 5, 6], msg_vol: u8, pick!(ferrite_core::tonegen::CHIME_VOLUMES), MsgVol),
+    field!([7, 5, 7], snd16_rx_gate: bool, Kind::Flip(&ON_OFF), AudioFilters), // SND-16,
     field!([7, 6, 0], leds: u8, pick!(LED_MODES), Nothing),
     field!([7, 7, 1], special),
     field!([7, 7, 2], special), // PWR-24: it acts (in or out) as it changes
@@ -2084,7 +2088,8 @@ mod golden_tests {
          Alert tones|On\n\
          Arrival tone|On\n\
          Message sound|Packet\n\
-         Message volume|Max",
+         Message volume|Max\n\
+         RX noise gate|Off",
         "Battery Save|Level 1\n\
          Low Power Mode|Off\n\
          Auto below|20 %",

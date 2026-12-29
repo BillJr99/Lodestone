@@ -1428,19 +1428,19 @@ fn aprs_slot_tune_writes_the_data_rx_setup() {
     let fm = |data| RxSetup { freq: mhz(144) + 39_000, narrow: false, am: false, rx_tone: 0, rx_tail: false, data, voice_off: 0 };
     let mut b = fresh();
     chip::tune(&mut b, &fm(true));
-    chip::rx_data(&mut b, true);
+    chip::rx_data(&mut b, chip::rx_data_bits(&fm(true)));
     let bus = b.release();
     assert_eq!((bus.last(reg::AF_FILTERS), bus.last(0x28), bus.last(0x73)), (Some(0x0500), Some(0x0A40), Some(0x4692)));
     // Back to a voice slot on the same chip: everything as before.
     let mut b = Bk4829::new(bus);
     chip::tune(&mut b, &fm(false));
-    chip::rx_data(&mut b, false);
+    chip::rx_data(&mut b, chip::rx_data_bits(&fm(false)));
     let bus = b.release();
     assert_eq!((bus.last(reg::AF_FILTERS), bus.regs[0x28], bus.regs[0x73]), (Some(0), 0x0B40, 0x4682));
     // A voice tune on a chip already set for voice writes neither REG_28 nor REG_73.
     let mut b = fresh();
     chip::tune(&mut b, &fm(false));
-    chip::rx_data(&mut b, false);
+    chip::rx_data(&mut b, chip::rx_data_bits(&fm(false)));
     let bus = b.release();
     assert_eq!((bus.last(reg::AF_FILTERS), bus.last(0x28), bus.last(0x73)), (Some(0), None, None));
     let mut b = fresh();
@@ -1514,19 +1514,23 @@ fn snd15_rx_af_voice_filters_and_the_tone_guard() {
 #[test]
 fn snd15_record_bits_round_trip_and_damage_is_stock() {
     let all = ferrite_core::msg::AudioFilters::STOCK;
-    assert_eq!(all.bits(), 0x0F);
-    assert_eq!(ferrite_core::msg::AudioFilters::from_bits(0x0F), all);
+    assert_eq!(all.bits(), 0x1F);
+    // An SND-15-era record (0x0F) has no gate bit: Lodestone's gate default is off. 0x1F is every field on.
+    let snd15 = ferrite_core::msg::AudioFilters { rx_gate: false, ..all };
+    assert_eq!(ferrite_core::msg::AudioFilters::from_bits(0x0F), snd15);
+    assert_eq!(ferrite_core::msg::AudioFilters::from_bits(0x1F), all);
     let mut f = all;
     f.tx_hpf = false;
     f.preemph = false;
     f.rx_hpf = false;
     f.deemph = false;
+    f.rx_gate = false;
     assert_eq!(f.bits(), 0x00);
-    // A byte outside the four bits cannot turn a stock's filter off: 0xF0 and 0xFF load stock's, and 0x00 turns
-    // every filter off (the owner's own choice, saved as such).
-    assert_eq!(ferrite_core::msg::AudioFilters::from_bits(0xF0), all);
-    assert_eq!(ferrite_core::msg::AudioFilters::from_bits(0xFF), all);
-    assert_eq!(ferrite_core::msg::AudioFilters::from_bits(0x00), ferrite_core::msg::AudioFilters { tx_hpf: false, preemph: false, rx_hpf: false, deemph: false });
+    // A byte outside the five bits cannot turn a stock's filter on or off: 0xF0 and 0xFF load the four filters
+    // stock's and leave the gate off (Lodestone's default), and 0x00 turns every field off (the owner's own choice).
+    assert_eq!(ferrite_core::msg::AudioFilters::from_bits(0xF0), snd15);
+    assert_eq!(ferrite_core::msg::AudioFilters::from_bits(0xFF), snd15);
+    assert_eq!(ferrite_core::msg::AudioFilters::from_bits(0x00), ferrite_core::msg::AudioFilters { tx_hpf: false, preemph: false, rx_hpf: false, deemph: false, rx_gate: false });
     let mut one = all;
     one.tx_hpf = false;
     assert_eq!(ferrite_core::msg::AudioFilters::from_bits(one.bits()), one);
@@ -1715,4 +1719,42 @@ fn snd15_crossband_source_chip_keeps_stock_rx_af() {
         assert_eq!(b.release().last(reg::AF_FILTERS), Some(chip::RX_DEEMPH_OFF));
     }
     assert_eq!(voice(&ModeLive::Off, SLOTS as u8).voice_off, 0);
+}
+
+/// SND-16 (0 7 5 7): the gate flag rides in `voice_off`, not REG_2B. Lodestone's default is OFF, so a
+/// home-slot FM voice receive clears REG_28<8> (start-up 0x0B40 -> 0x0A40); turning the gate on puts it
+/// back, AM keeps it, and APRS data keeps APRS-55's gate and AFC off.
+#[test]
+fn snd_16_noise_gate_default_off_for_home_voice() {
+    let fresh = || {
+        let mut bus = RecBus::new();
+        (bus.regs[0x28], bus.regs[0x73]) = (0x0B40, 0x4682); // the start-up's REG_28, REG_73's reset value
+        Bk4829::new(bus)
+    };
+    let filters = || ferrite_core::msg::AudioFilters { rx_gate: false, ..ferrite_core::msg::AudioFilters::STOCK };
+    let voice = RxSetup {
+        freq: mhz(145) + 49_500, narrow: false, am: false, rx_tone: 0, rx_tail: false, data: false,
+        voice_off: chip::rx_voice_off(&filters()),
+    };
+    assert_eq!(voice.voice_off, chip::RX_GATE_OFF, "Lodestone's default rows clear the gate");
+    assert_eq!(chip::rx_af(&voice), None, "not a REG_2B bit");
+    assert_eq!(chip::rx_data_bits(&voice), (true, false));
+
+    let mut b = fresh();
+    chip::tune(&mut b, &voice);
+    chip::rx_data(&mut b, chip::rx_data_bits(&voice));
+    let bus = b.release();
+    assert_eq!((bus.last(reg::AF_FILTERS), bus.regs[0x28], bus.last(0x73)), (Some(0), 0x0A40, None),
+               "default Off clears REG_28<8> and leaves REG_73 alone");
+
+    // Gate On (stock): no gate flag, so REG_28 returns to the start-up value.
+    let mut b = Bk4829::new(bus);
+    let on = RxSetup { voice_off: 0, ..voice };
+    assert_eq!(chip::rx_data_bits(&on), (false, false));
+    chip::rx_data(&mut b, chip::rx_data_bits(&on));
+    assert_eq!(b.release().regs[0x28], 0x0B40);
+
+    // AM keeps the gate on; APRS data keeps APRS-55's (gate and AFC off).
+    assert_eq!(chip::rx_data_bits(&RxSetup { am: true, ..voice }), (false, false));
+    assert_eq!(chip::rx_data_bits(&RxSetup { data: true, ..voice }), (true, true));
 }
