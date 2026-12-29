@@ -36,8 +36,6 @@ pub enum EngineState {
 /// A uaprs Session plus the text buffers the Packet screen will show.
 pub struct Engine {
     session: Session,
-    /// The peer the session was opened to, kept for the screen's header (the session's own copy is private).
-    theirs: Address,
     scroll: [u8; SCROLL_BYTES],
     scroll_len: usize,
     scroll_head: usize,
@@ -157,7 +155,6 @@ pub fn engine_free() {
 impl Engine {
     pub fn new(ours: Address, theirs: Address) -> Self {
         Self {
-            theirs,
             session: Session::new(ours, theirs),
             scroll: [0; SCROLL_BYTES],
             scroll_len: 0,
@@ -177,7 +174,7 @@ impl Engine {
     /// `tries_left` counts down from N2, so the tries so far are `MAX_RETRIES - tries_left`.
     /// The session's peer, as `CALL-SSID` (the screen's header and the App's state both need it).
     pub fn peer(&self) -> Address {
-        self.theirs
+        self.session.peer()
     }
 
     pub fn tries(&self) -> u8 {

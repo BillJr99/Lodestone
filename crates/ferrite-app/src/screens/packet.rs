@@ -138,7 +138,10 @@ impl View for Packet {
         let mut buf = [0u8; SCROLL_BYTES];
         let n = app.packet_transcript(&mut buf);
         let typed = app.text;
-        if !app.gate((self, p, typed.as_bytes(), &buf[..n])) {
+        // Scrolling past the oldest line leaves the visible transcript unchanged.
+        let total = lines(&buf[..n]);
+        let back = self.clamped_back(total);
+        if !app.gate((Packet { back }, p, typed.as_bytes(), &buf[..n])) {
             return;
         }
         let mut head = Buf::<24>::new();
@@ -159,10 +162,8 @@ impl View for Packet {
         app.list_head(lcd, head.as_bytes(), peer.as_bytes());
         // The transcript: the ring's last lines, oldest at the top of the pane, newest at the bottom, so it reads
         // like the session. `back` counts lines up from the newest.
-        let total = lines(&buf[..n]);
         let shown = ((LINE_Y - PANE_Y) / PANE_H) as usize;
-        let back = self.clamped_back(total) as usize;
-        let last = total.saturating_sub(1 + back);
+        let last = total.saturating_sub(1 + usize::from(back));
         let first = last.saturating_sub(shown.saturating_sub(1));
         // A line wider than the pane wraps onto the rows below it: the whole transcript line is visible, and the
         // scroll (by lines) reaches it. `fit` cuts a line that still will not fit the pane's width.
