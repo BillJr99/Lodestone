@@ -163,7 +163,7 @@ fn closed_tool_clears_and_old_record_reads_home() {
     let mut v = V(Vec::new());
     s.save(&mut v);
     let mut old = crate::settings::Settings::DEFAULT;
-    old.load(&mut SliceSource(&v.0[..v.0.len() - 3 - s.favourites.len() - 4])); // before the tool, Lodestone's slot roles, favourites, theme_hue, the satellite Doppler mode, Remote keys, the peak hold and the SSTV capture profile
+    old.load(&mut SliceSource(&v.0[..v.0.len() - 3 - s.favourites.len() - 5])); // before the tool, Lodestone's slot roles, favourites, theme_hue, the satellite Doppler mode, Remote keys, the peak hold and the SSTV capture profile
 
     assert_eq!(old.resume_tool, 0);
 }

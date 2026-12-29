@@ -509,6 +509,17 @@ pub fn keyed_tone<B: Bus>(bk: &mut Bk4829<B>, hz: Option<u16>, dtmf: Option<char
     (false, bk.read(0x30) == REG30_TX_MIC)
 }
 
+/// TX-30.6 (decision 582): the keyed chip's microphone off while the timeout's warning beep plays on the speaker:
+/// the generator silent, no sidetone, and REG_30 straight to tone transmit ([`Bk4829::tx_source`], TX-46: never
+/// through stock's 0x0200-or-0 step with the PA biased, ferrite#354). The far end hears a quiet carrier meanwhile.
+/// [`keyed_tone`] with neither a tone nor DTMF puts the microphone back, with its read-back.
+#[cfg(feature = "tx")]
+pub fn keyed_quiet<B: Bus>(bk: &mut Bk4829<B>) {
+    bk.tone_tx(0);
+    bk.sidetone(false);
+    bk.tx_source(bk4829::tx::Source::Tones);
+}
+
 /// The generator's silent lead-in before a keyed tone sequence (TONE-10, TONE-19): the tone off, the tones' REG_40,
 /// then one tone-transmit write (the microphone off). The first tone after entering tone transmit
 /// swells (time constant about 80 ms, 90 % at about 190 ms; measured Oct 13, 2026), so the caller waits
