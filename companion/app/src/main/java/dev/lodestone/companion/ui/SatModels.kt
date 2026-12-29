@@ -1,3 +1,5 @@
+// Copyright (c) 2026 billjr99
+// SPDX-License-Identifier: MIT
 package dev.lodestone.companion.ui
 
 import dev.lodestone.companion.sat.*

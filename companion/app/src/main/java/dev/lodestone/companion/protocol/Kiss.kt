@@ -1,3 +1,5 @@
+// Copyright (c) 2026 billjr99
+// SPDX-License-Identifier: MIT
 package dev.lodestone.companion.protocol
 
 /** KISS framing over the radio's serial bridge (port 0 only): FEND-delimited, FESC-escaped frames. */

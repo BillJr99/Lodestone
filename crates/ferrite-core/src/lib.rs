@@ -24,6 +24,7 @@ pub mod cw_tx;
 pub mod cw_tx_render;
 pub mod mcw;
 pub mod ringcfg;
+pub mod rxagc;
 pub mod screenpwm;
 pub mod sha256;
 pub mod ssb;

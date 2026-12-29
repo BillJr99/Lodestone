@@ -1,0 +1,4 @@
+Galena shared/channels plus shared/LICENSE, exact copy of commit 247ee6aaca0f284cc98971a29d5539f5b0467953 (Galena main, CI green).
+Copied: channels/FORMAT.md channels/channels.mjs channels/channels.test.mjs
+channels/fixtures/chirp.csv LICENSE
+Only MIT files under Galena shared/ are copied; nothing else from Galena.

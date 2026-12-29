@@ -352,6 +352,11 @@ struct Radio {
     /// HF-19 follow-up: the last sideband load failed. While other commands are still queued, another whole
     /// load is not piled ahead of them; the last command in the queue tries again.
     ssb_load_failed: bool,
+    /// Lodestone item 3 (card lode-hiram-source-1223): the HF anti-clip leveler, running only while HF gain is
+    /// on Auto. It reads the DSP task's clip counter and audio peak once a poll.
+    hf_agc: ferrite_core::rxagc::RxAgc,
+    /// The tick the leveler last ran, for its dt (0: not yet run).
+    hf_agc_at: u32,
     /// Satellite mode (SAT-1), while the satellite screen is open.
     sat: Option<sat::SatRun>,
     /// HF-31, BCR-18: an SI4732 seek running (HF mode's or FM broadcast's), polled by the tick (MODE-7: no command
@@ -941,6 +946,8 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
         hf: None,
         hf_resume: false,
         ssb_load_failed: false,
+        hf_agc: ferrite_core::rxagc::RxAgc::new(),
+        hf_agc_at: 0,
         sat: None,
         seek: None,
         counter: None,
