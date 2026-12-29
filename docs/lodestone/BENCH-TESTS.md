@@ -169,11 +169,20 @@ peer at low power, and keep the session on the packet frequency at 1200 baud.
    (a radio that keeps its one session per boot refuses the second).
 7. With the peer keyed (a carrier on the packet frequency), press 1: the frame waits for the channel to clear
    rather than keying over the peer.
+8. Hold the carrier past five seconds: the pane reports the channel busy and the frame is dropped. Drop the
+   carrier and press 1 again: the line goes out with no reboot. While a beacon or another automatic frame is
+   due with the session open, pressing 1 never replaces it: the session frame waits its own turn.
+9. With another transmission owning C (hold the microphone PTT, or start an SSTV picture), press 1: the stored
+   line waits instead of keying. End the other transmission: the line goes out.
+10. Press 1 and immediately press BACK while the frame is keying: the session releases and the frame still goes
+    out. Open a new session and press 1: the new line goes out, and the previous session's finished handoff
+    does not take it.
 
 Pass: every step as written. A peer that never answers and leaves the radio stuck in Try, a stored line that is
 not sent, a transcript that will not scroll, a line 0 that is stored rather than sent once, BACK that does not
-release, a second session that will not open, or a frame that keys over a busy channel is a fail; note the step
-and save the transcript.
+release, a second session that will not open, a frame that keys over a busy channel, a line that never goes
+out after the channel clears, or a line lost when the session changes is a fail; note the step and save the
+transcript.
 
 ## Transmit timeout at 300 s
 

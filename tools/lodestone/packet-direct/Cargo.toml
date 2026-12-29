@@ -1,0 +1,16 @@
+[package]
+name = "lode-m5-packet-direct"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "PolyForm-Noncommercial-1.0.0"
+
+# Own workspace on purpose: cargo test here never joins the Ferrite workspace and never builds the
+# firmware. The production code under test arrives by extraction from the real source file.
+[workspace]
+members = ["."]
+
+[dependencies]
+ferrite-app = { path = "../../../crates/ferrite-app", default-features = false }
+
+[build-dependencies]

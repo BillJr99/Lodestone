@@ -1154,13 +1154,13 @@ pub async fn task() {
             }
             // M5 slice 3: the packet terminal's session. Its frames go out through the APRS task's own data path,
             // so it polls with it; the screen's state is the App's engine, reported into the store by the App.
-            // The task holds the engine's frame until it is keyed or dropped, so the App's copy is offered again
-            // while it waits, and the task is told once the frame is on the air or gone.
+            // Drain each confirmation even after the session closes. Otherwise it could
+            // discard the next session's first frame. packet_taken ignores a missing engine.
             if app.packet_open() {
                 aprs.packet_take(&mut app, store, &live, now_ms());
-                if aprs.packet_keyed() {
-                    app.packet_taken();
-                }
+            }
+            if aprs.packet_keyed() {
+                app.packet_taken();
             }
             if house {
                 decode.poll(&mut app);

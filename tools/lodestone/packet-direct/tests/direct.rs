@@ -1,0 +1,182 @@
+//! Regressions driven through the production text extracted into `lode_m5_packet_direct::real`.
+//!
+//! Every function under test is lifted verbatim from `firmware/src/tasks/aprs.rs` and the UI packet
+//! block from `firmware/src/tasks/ui.rs` by `generate.py` at build time; the assertions here only
+//! supply inputs and read results.
+
+use lode_m5_packet_direct::real::{
+    App, Aprs, CLEAR_WAIT_MS, Cfg, Extra, Frame, FRAME_MAX, LiveAll, Store, Tx,
+};
+
+const LINE: &[u8] = b"HELLO-1>APRS,WIDE1-1:>hi";
+
+fn bytes_of(bytes: &[u8]) -> [u8; FRAME_MAX] {
+    let mut b = [0u8; FRAME_MAX];
+    let len = bytes.len().min(FRAME_MAX);
+    b[..len].copy_from_slice(&bytes[..len]);
+    b
+}
+
+fn frame(bytes: &[u8]) -> Frame {
+    Frame { len: bytes.len().min(FRAME_MAX) as u16, b: bytes_of(bytes), ..Default::default() }
+}
+
+fn app_with(bytes: &[u8]) -> App {
+    let mut wire = [0u8; 128];
+    wire[..bytes.len()].copy_from_slice(bytes);
+    App { engine_open: true, packet_frame: Some((wire, bytes.len())), busy: false, key_ok: true }
+}
+
+fn extra() -> Extra {
+    Extra { cfg: Cfg { power: 1 }, aprs: Default::default() }
+}
+
+fn store() -> Store {
+    Store { extra: extra() }
+}
+
+fn live(carrier: bool) -> LiveAll {
+    let mut l = LiveAll::default();
+    l.slots[2].carrier = carrier;
+    l
+}
+
+fn keyed_on_c() -> LiveAll {
+    let mut l = live(false);
+    l.tx.keyed = true;
+    l.tx.slot = 2;
+    l
+}
+
+/// The real `Aprs::poll` arms.
+fn drive(a: &mut Aprs, app: &mut App, st: &Store, l: &LiveAll, ex: &mut Extra, at: u32) {
+    a.drive(app, st, l, ex, at, at / 1000);
+}
+
+/// The real UI packet block.
+fn ui(a: &mut Aprs, app: &mut App, st: &Store, l: LiveAll, at: u32, house: bool) {
+    lode_m5_packet_direct::real::ui_packet_turn(a, app, st, l, at, house);
+}
+
+#[test]
+fn waiting_then_keyed_tells_the_engine() {
+    let mut a = Aprs::fresh(0);
+    let mut app = app_with(LINE);
+    let st = store();
+    let mut ex = extra();
+    assert!(a.packet_take(&mut app, &st, &live(false), 0));
+
+    drive(&mut a, &mut app, &st, &live(true), &mut ex, 100);
+    assert!(matches!(a.tx, Tx::Clearing { what: "Packet" }));
+    assert_eq!(&a.frame.b[..a.frame.len as usize], &LINE[..]);
+
+    drive(&mut a, &mut app, &st, &live(false), &mut ex, 200);
+    assert!(matches!(a.tx, Tx::Keying { what: "Packet", .. }));
+
+    drive(&mut a, &mut app, &st, &keyed_on_c(), &mut ex, 300);
+    assert!(matches!(a.tx, Tx::Playing { .. }));
+    assert!(a.packet_keyed, "the confirmed key-up must tell the engine");
+    ui(&mut a, &mut app, &st, live(false), 310, false);
+    assert!(!a.packet_keyed());
+    assert!(app.packet_open());
+    assert!(app.packet_frame.is_none());
+}
+
+#[test]
+fn give_up_then_a_fresh_session_takes_its_frame() {
+    let mut a = Aprs::fresh(0x2545_F491);
+    let mut app = app_with(LINE);
+    let st = store();
+    let mut ex = extra();
+    assert!(a.packet_take(&mut app, &st, &live(false), 0));
+
+    drive(&mut a, &mut app, &st, &live(true), &mut ex, 100);
+    drive(&mut a, &mut app, &st, &live(true), &mut ex, CLEAR_WAIT_MS + 1);
+    assert!(matches!(a.tx, Tx::Idle), "GiveUp ends the attempt");
+    assert!(a.packet_keyed, "GiveUp tells the engine the frame is gone");
+    assert!(a.packet_keyed());
+
+    let mut next = app_with(LINE);
+    assert!(a.packet_take(&mut next, &st, &live(false), CLEAR_WAIT_MS + 2));
+}
+
+#[test]
+fn a_refused_key_up_leaves_the_offer_to_retry() {
+    let mut a = Aprs::fresh(0);
+    let mut app = app_with(LINE);
+    let st = store();
+    let mut ex = extra();
+    assert!(a.packet_take(&mut app, &st, &live(false), 0));
+
+    drive(&mut a, &mut app, &st, &live(false), &mut ex, 100);
+    assert!(matches!(a.tx, Tx::Keying { refusals: 0, .. }));
+
+    let mut refused = live(false);
+    refused.tx.refused = true;
+    refused.tx.refusals = 1;
+    drive(&mut a, &mut app, &st, &refused, &mut ex, 200);
+    assert!(matches!(a.tx, Tx::Idle));
+    assert!(!a.packet_keyed, "a refusal does not tell the engine the frame went out");
+
+    let mut next = app_with(LINE);
+    assert!(a.packet_take(&mut next, &st, &live(false), 300));
+}
+
+#[test]
+fn a_take_does_not_clobber_a_frame_in_flight() {
+    let mut a = Aprs::fresh(0);
+    let mut app = app_with(LINE);
+    let st = store();
+    a.tx = Tx::Playing { at_ms: 0 };
+    a.frame = frame(b"BEACON-IN-FLIGHT");
+    assert!(!a.packet_take(&mut app, &st, &live(false), 100));
+    assert_eq!(&a.frame.b[..a.frame.len as usize], b"BEACON-IN-FLIGHT");
+    assert!(matches!(a.tx, Tx::Playing { .. }));
+}
+
+#[test]
+fn a_take_waits_for_a_busy_app() {
+    let mut a = Aprs::fresh(0);
+    let mut app = app_with(LINE);
+    let st = store();
+    app.busy = true;
+    assert!(!a.packet_take(&mut app, &st, &live(false), 100));
+    app.busy = false;
+    assert!(a.packet_take(&mut app, &st, &live(false), 100));
+}
+
+/// Drain a completed handoff even when its engine has closed. Otherwise the next
+/// session can lose its first frame to the previous session's confirmation.
+#[test]
+fn ui_closed_session_stale_latch_does_not_eat_the_next_session() {
+    let mut a = Aprs::fresh(0);
+    let mut app = app_with(LINE);
+    let st = store();
+    let mut ex = extra();
+
+    ui(&mut a, &mut app, &st, live(false), 0, false);
+    assert!(matches!(a.tx, Tx::Clearing { what: "Packet" }));
+
+    drive(&mut a, &mut app, &st, &live(false), &mut ex, 100);
+    assert!(matches!(a.tx, Tx::Keying { what: "Packet", .. }));
+    drive(&mut a, &mut app, &st, &keyed_on_c(), &mut ex, 200);
+    assert!(a.packet_keyed, "the key-up finished with the latch set");
+
+    // The session releases and the engine goes away before the latch is drained.
+    app.engine_open = false;
+    app.packet_frame = None;
+    ui(&mut a, &mut app, &st, live(false), 300, false);
+
+    // Playback ends; the task's transmitter returns to idle.
+    drive(&mut a, &mut app, &st, &live(false), &mut ex, 400);
+    assert!(matches!(a.tx, Tx::Idle));
+
+    // A new session opens with its own offered frame.
+    let mut next = app_with(LINE);
+    ui(&mut a, &mut next, &st, live(false), 500, false);
+    assert!(
+        matches!(a.tx, Tx::Clearing { what: "Packet" }),
+        "the new session's frame must be taken"
+    );
+    assert!(next.packet_frame.is_some(), "and stay offered until packet_taken");
+}
