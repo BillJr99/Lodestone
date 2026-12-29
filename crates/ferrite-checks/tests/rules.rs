@@ -418,14 +418,17 @@ fn tones_never_use_the_dac() {
     };
     let (beep, chime) = (span("async fn beep"), span("async fn chime")); // APRS-6.1: the message sound
     let boot = span("async fn boot_sound"); // BOOT-18.2: the boot sound
+    // TX-30.6: the transmit-timeout warning beep. It is keyed, so `beep()` refuses it (it returns when a path
+    // is keyed); this beep sounds under the key instead, which is what the finding asked for.
+    let tx_warn = span("async fn tx_warn");
     // TERM-54: the bench builds' `dac` command plays the tone on request (debug.rs, `DebugReq::Dac`'s arm).
     let dac = {
         let at = radio.find("DebugReq::Dac {").expect("the dac command's arm");
         let ans = at + radio[at..].find("DebugAns::Dac").expect("its answer");
         (at, ans + radio[ans..].find('\n').expect("the answer's line"))
     };
-    let inside = |i: usize| [beep, chime, boot, dac].iter().any(|s| i > s.0 && i < s.1);
-    assert!(uses.iter().all(|&i| inside(i)), "only the beep, the chime, the boot sound and the bench's dac use the DAC tone");
+    let inside = |i: usize| [beep, chime, boot, tx_warn, dac].iter().any(|s| i > s.0 && i < s.1);
+    assert!(uses.iter().all(|&i| inside(i)), "only the beep, the chime, the boot sound, the transmit warning and the bench's dac use the DAC tone");
 }
 
 /// Decision 290: the DSP task, which preempts every thread-mode task, puts its audio frames into the cable's send

@@ -299,8 +299,13 @@ def propagate_thumb_targets(fa: int, fe: int, insns, funcs, vaddr_to_off, data: 
             if r_idx is not None and i + 1 < n and o is not None:
                 nxt_pc = insns[i + 1][0]
                 step_sz = 1 if base_op == "tbb" else 2
-                pool_limit = min([nxt_pc] + [pa for pa in all_pc_pool_addrs if pa >= table])
                 guard_n = _find_tb_guard_bound(i, r_idx)
+                # The cap is the first DECODED instruction at or after the table, else the
+                # function end: a `nop` delay slot sits between the tbh and its own table (as in
+                # ferrite::store::work's job-kind jump table), so the next instruction is not
+                # always past it. For the [pc, rN] form this equals the old nxt_pc.
+                after = next((a for a, *_ in insns[i + 1:] if a >= table), fe)
+                pool_limit = min([after] + [pa for pa in all_pc_pool_addrs if pa >= table])
                 resolved_tgts = None
 
                 if guard_n is not None and guard_n >= 1:
@@ -331,7 +336,7 @@ def propagate_thumb_targets(fa: int, fe: int, insns, funcs, vaddr_to_off, data: 
                             vals.pop()
                             pad_zeros += 1
                         max_pad = 0
-                        if pool_limit == nxt_pc and step_sz == 1:
+                        if pool_limit == after and step_sz == 1:
                             max_pad = 1
                         elif pool_limit in all_pc_pool_addrs and (pool_limit % 4) == 0:
                             max_pad = 3 if step_sz == 1 else 1

@@ -3004,3 +3004,70 @@ fn channel_scan_ended_on_a_hit_moves_the_slot() {
     t.wait(100);
     assert_eq!(t.app.slot(0).ch.unwrap().num, b.num);
 }
+
+/// VOX-15.4 (issue #642): 0 8 3 2, Speaker mic gain, a setting of its own: 9 by default (as Mic gain + 1 was),
+/// 1-12 on the knob, sent with Mic gain as it changes and with the radio-wide settings; Mic gain leaves it alone.
+/// A record from before it (without its byte at the end) loads 9; a damaged one's out-of-range value goes back to 9.
+#[test]
+fn speaker_mic_gain_is_its_own_setting() {
+    use crate::persist::{Persist, Sink, SliceSource};
+    struct V(Vec<u8>);
+    impl Sink for V {
+        fn put(&mut self, b: &[u8]) {
+            self.0.extend_from_slice(b);
+        }
+    }
+    let mut t = ready();
+    assert_eq!(t.app.set.spk_gain, 9);
+    let mut b = ferrite_ui::text::Buf::<24>::new();
+    crate::screens::groups::wired(&t.app, &Device::default(), &[8, 3, 2], &mut b);
+    assert_eq!(b.as_bytes(), b"9");
+    t.cmds();
+    assert!(crate::screens::groups::change(&mut t.app, &[8, 3, 2], 1));
+    assert!(t.cmds().contains(&RadioCmd::MicGain(8, 10)), "a change tells the Radio task");
+    for _ in 0..5 {
+        crate::screens::groups::change(&mut t.app, &[8, 3, 2], 1);
+    }
+    assert_eq!(t.app.set.spk_gain, ferrite_core::vox::MIC_MAX, "stops at 12");
+    assert!(crate::screens::groups::change(&mut t.app, &[8, 3, 1], -1));
+    assert!(t.cmds().contains(&RadioCmd::MicGain(7, 12)), "Mic gain moves only itself");
+    t.app.send_radio_settings();
+    assert!(t.cmds().contains(&RadioCmd::MicGain(7, 12)));
+    // stored at the record's end; the store's migration and the damaged-value fallback are in
+    // ferrite-store's tests (a_record_from_before_the_removals_mounts_whole, mic_upgrade cases);
+    // here: what the record holds round-trips
+    let mut v = V(Vec::new());
+    t.app.set.save(&mut v);
+    let mut got = crate::settings::Settings::DEFAULT;
+    got.load(&mut SliceSource(&v.0));
+    assert_eq!((got.mic_gain, got.spk_gain), (7, 12));
+    let mut bad = crate::settings::Settings { spk_gain: 0, ..crate::settings::Settings::DEFAULT };
+    bad.sanitize();
+    assert_eq!(bad.spk_gain, 9);
+    bad.spk_gain = 13;
+    bad.sanitize();
+    assert_eq!(bad.spk_gain, 9);
+}
+
+/// The brief's TX proof: for every Mic gain 1 to 12, a speaker-mic key-up on an updated radio
+/// (spk_gain = min(mic_gain+1, MIC_MAX), the migration) writes the same chip registers as before
+/// the update (master's rule: the speaker mic at mic_gain + 1, capped). Sample by sample: REG_7D
+/// and REG_2C, the only registers the TX path writes for the gain.
+#[test]
+fn a_speaker_mic_key_up_matches_master_for_every_mic_gain() {
+    use ferrite_core::vox::{key_up_gain, mic_regs, mic_reg, MIC_MAX, PRE_STOCK};
+    for mic in 1..=MIC_MAX {
+        let migrated = (mic + 1).min(MIC_MAX); // the store's migration from an old record
+        let master = (mic + 1).min(MIC_MAX);  // master's rule, the same
+        assert_eq!(migrated, master, "mic {mic}");
+        let (reg, pre) = mic_regs(key_up_gain(mic, migrated, true));
+        let (m_reg, m_pre) = if master > 9 {
+            (mic_reg(MIC_MAX), [34, 34, 34, 34, 34, 34, 34, 34, 34, 37, 39, 42][(master - 1) as usize])
+        } else {
+            (mic_reg(master), PRE_STOCK)
+        };
+        assert_eq!(reg, m_reg, "mic {mic}: REG_7D");
+        assert_eq!(pre, m_pre, "mic {mic}: REG_2C");
+    }
+}
+

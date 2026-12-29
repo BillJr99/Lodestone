@@ -682,7 +682,7 @@ fn mic_gain_past_9_raises_the_pre_emphasis_gain() {
     chip::tx_setup(&mut b, &setup(VHF, false, 0));
     assert_eq!(b.release().last(0x2C), None, "stock's pre-emphasis gain: not written");
     for (gain, want) in [(10, 0x0025), (11, 0x0027), (12, 0x002A)] {
-        let (mic, pre) = ferrite_core::vox::mic_reg_for(gain, false);
+        let (mic, pre) = ferrite_core::vox::mic_regs(gain);
         let mut b = bk();
         b.write(reg::MIC, 0xE912);
         chip::tx_setup(&mut b, &chip::TxSetup { mic, pre, ..setup(VHF, false, 0) });
@@ -965,6 +965,25 @@ fn keyed_tones_switch_the_source() {
     assert!(powers.all(|w| w.1 == chip::REG30_TX_MIC), "back to the mic in that write: no 0x0200 and no 0");
 }
 
+/// TX-30.6 (decision 582, ferrite#537): for the warning beep while keyed the microphone goes off by one REG_30 write
+/// to tone transmit, the generator silent and no sidetone (never stock's 0x0200-or-0 step, TX-46); after it the
+/// microphone comes back as after a tone burst.
+#[cfg(feature = "tx")]
+#[test]
+fn tx_30_6_keyed_quiet_and_back() {
+    let mut b = bk();
+    chip::keyed_quiet(&mut b);
+    let bus = b.release();
+    let p: Vec<u16> = bus.writes.iter().filter(|w| w.0 == reg::POWER).map(|w| w.1).collect();
+    assert_eq!(p.len(), 1, "one REG_30 write");
+    assert_ne!(p[0], chip::REG30_TX_MIC, "tone transmit: the microphone off");
+    assert_ne!(p[0], 0);
+    assert_eq!(bus.last(reg::TONE), Some(0), "the generator silent");
+    let mut b = Bk4829::new(bus);
+    assert_eq!(chip::keyed_tone(&mut b, None, None, false, false), (false, true));
+    assert_eq!(b.release().last(reg::POWER), Some(chip::REG30_TX_MIC));
+}
+
 /// TONE-6, TONE-8 (tail elimination at the unkey): no tone sends the 55 Hz tail, DCS the 134.4 Hz turn-off code
 /// (REG_52 phase 0), CTCSS the chosen phase shift; on the chip, REG_52 bit 15 with the phase in bits 14:13.
 #[test]
@@ -1005,13 +1024,13 @@ fn gps_pb10_before_the_key_up() {
 }
 
 /// TX-43.1, TX-43.2 (TX audit F9): the cable sends nothing while keyed, except in the `tx-dry` build (the bench reads
-/// the chips over it with the PA drive at 0). SND-14 (decision 535): a speaker mic doesn't hold it, so a cable a radio
-/// takes for one still answers Console (ferrite#421).
+/// the chips over it with the PA drive at 0). SND-14 (decision 578): the hold is now [`crate::cable::Bias`]'s
+/// (`speaker_mic_holds_the_cable`), so this stays TX-43's plain case, no speaker mic in.
 #[test]
 fn cable_held_while_keyed() {
     use crate::cable::may_send;
-    assert!(may_send(false, false) && !may_send(true, false));
-    assert!(may_send(true, true) && may_send(false, true));
+    assert!(may_send(false, false, false) && !may_send(true, false, false));
+    assert!(may_send(true, true, false) && may_send(false, true, false));
 }
 
 /// GPS-1.1, GPS-1.2, GPS-4, GPS-25: powered with 0 6 1; off at once for a signal 0 6 8 covers, and back on only after

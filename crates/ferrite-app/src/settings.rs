@@ -388,6 +388,9 @@ pub struct Settings {
     /// picks), else the mode the receiver waits for, on the SSTV screen and in the watch. Stored at the
     /// record's end: an older record reads Auto.
     pub sstv_profile: u8,
+    /// 0 8 3 2 (VOX-15.4, issue #642): Speaker mic gain 1-12, for a key-up through the speaker mic; 9 the default
+    /// (the old Mic gain + 1 at Mic gain's default 8). Its byte is last in the record: an older one loads 9.
+    pub spk_gain: u8,
 }
 
 /// 0 7 9's choices, seconds (0 never; MENU-28) and names. 30 s by default.
@@ -646,6 +649,7 @@ impl Settings {
         resume_tool: 0,
         roles: false,
         sstv_profile: 0,
+        spk_gain: ferrite_core::vox::SPK_DEFAULT,
     };
 
     /// Values a stored or linked record may hold out of range, brought back in (load_settings, the link's
@@ -696,6 +700,9 @@ impl Settings {
         if !(1..=ferrite_core::vox::MIC_MAX).contains(&self.mic_gain) {
             self.mic_gain = Self::DEFAULT.mic_gain;
         }
+        if !(1..=ferrite_core::vox::MIC_MAX).contains(&self.spk_gain) {
+            self.spk_gain = Self::DEFAULT.spk_gain;
+        }
         if !(1..=20).contains(&self.tx_timeout) {
             self.tx_timeout = Self::DEFAULT.tx_timeout;
         }
@@ -716,6 +723,12 @@ impl Settings {
     /// TX-30: 0 8 1's timeout in seconds, 30-600.
     pub fn tx_timeout_s(&self) -> u32 {
         self.tx_timeout.clamp(1, 20) as u32 * 30
+    }
+
+    /// VOX-15, VOX-15.4: Mic gain (0 8 3 1) and Speaker mic gain (0 8 3 2) for the Radio task, each 1-12.
+    pub fn mic_gains(&self) -> ferrite_core::msg::RadioCmd {
+        use ferrite_core::vox::MIC_MAX;
+        ferrite_core::msg::RadioCmd::MicGain(self.mic_gain.clamp(1, MIC_MAX), self.spk_gain.clamp(1, MIC_MAX))
     }
 
     /// 0 7 4 2: the brightness for the theme in use, 1-10 (DISP-23: night red keeps its own).
