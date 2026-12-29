@@ -26,7 +26,7 @@ use ferrite_ui::widgets as w;
 use ufmt::uwrite;
 
 /// The ten shortcut lines, by digit (PLAN 2.1.4): 1 list, 2 read, 3 send, 4 bye, 5 to 9 free, 0 a free line.
-pub(crate) const SHORTCUTS: [&str; 10] = ["L", "R", "S", "B", "", "", "", "", "", ""];
+pub(crate) const SHORTCUTS: [&str; 10] = ["", "L", "R", "S", "B", "", "", "", "", ""];
 /// The longest shortcut line one holds.
 pub(crate) const SHORTCUT_MAX: usize = 16;
 

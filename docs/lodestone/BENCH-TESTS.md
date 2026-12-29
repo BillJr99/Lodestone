@@ -157,6 +157,8 @@ peer at low power, and keep the session on the packet frequency at 1200 baud.
    header reads `Try 1/6` while it dials.
 2. With the bench peer running, the header reads Connected and the pane shows the peer's frames. Press 1 on the
    radio: it sends the stored line `L`. The peer answers, and the pane shows both directions.
+   With default shortcuts, verify that 0 opens a blank editor. Cancel it and check that 2, 3 and 4 send
+   `R`, `S` and `B` respectively. Reconnect if the peer signs off after `B`.
 3. Press 2, 3 and 4 in turn: each sends its stored line (`R`, `S`, `B`). Press 0 and type a line, then OK: the
    line goes out once and is not stored (a later 0 opens the editor again). Press 5 and type a line, then OK: it
    is stored, and a later 5 sends it.

@@ -646,11 +646,11 @@ ABC        -> =
 V/M        -> =
 STAR       -> =
 HASH       -> =
-0          -> = | toast "Packet" "Not connected"
+0          -> Text entry
 1          -> = | toast "Packet" "Not connected"
 2          -> = | toast "Packet" "Not connected"
 3          -> = | toast "Packet" "Not connected"
-4          -> Text entry
+4          -> = | toast "Packet" "Not connected"
 5          -> Text entry
 6          -> Text entry
 7          -> Text entry

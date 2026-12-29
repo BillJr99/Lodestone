@@ -101,6 +101,16 @@ fn rec() -> Rec {
     }
 }
 
+#[test]
+fn packet_defaults_match_the_digits_on_the_terminal() {
+    let st = rec();
+    let mut buf = [0u8; crate::screens::packet::SHORTCUT_MAX];
+    for (digit, expected) in ["", "L", "R", "S", "B", "", "", "", "", ""].iter().enumerate() {
+        let line = crate::screens::packet::shortcut(&mut buf, &st, digit as u8);
+        assert_eq!(line, expected.as_bytes(), "digit {digit}");
+    }
+}
+
 fn callsign(t: &[u8]) -> Address {
     Address::from_text(t).expect("a callsign")
 }
