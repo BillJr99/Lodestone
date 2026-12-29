@@ -317,6 +317,9 @@ pub(crate) const SUBS: [((u8, u8), Items); 23] = [
         "Arrival tone|", common!("On"), "|", txtc!("A tone on reaching a waypoint."), "\0",
         "Message sound|Packet|", txtc!("Sound for a message to you."), "\0",
         "Message volume|Max|", txtc!("How loud the message sound is."), "\0",
+        // SND-16: Lodestone's menu code is 0 7 5 7 (this list has no Talk permit or Permit volume rows, so the
+        // item takes position 7); the path's last digit is the item's place.
+        "RX noise gate|", common!("Off"), "|", txtc!("Off: no gate on received FM voice; less pumping, a little more hiss."), "\0",
     ))),
     ((7, 7), Items(concat!(
         "Battery Save|", common!("Level 1"), "|", txtc!("Receiver sleep: longer life, slower."), "\0",
@@ -350,6 +353,10 @@ pub(crate) const SUBS: [((u8, u8), Items); 23] = [
         "Phase|55 Hz|", txtc!("55 Hz or a phase shift."), "\0",
         "Extend TX|", common!("Off"), "|", txtc!("Transmit beyond the amateur bands."), "\0",
         "Dry TX|", common!("Off"), "|", txtc!("Key with no RF out: bench tests."), "\0",
+        "TX high-pass|", common!("On"), "|", txtc!("The transmit 300 Hz high-pass."), "\0",
+        "TX pre-emphasis|", common!("On"), "|", txtc!("The transmit pre-emphasis."), "\0",
+        "RX high-pass|", common!("On"), "|", txtc!("The receive 300 Hz high-pass."), "\0",
+        "RX de-emphasis|", common!("On"), "|", txtc!("The receive de-emphasis."), "\0",
     ))),
     ((9, 1), Items(concat!(
         "Auto lock|", common!("Off"), "|", txtc!("Lock the keys after a time."), "\0",
@@ -470,6 +477,8 @@ enum Tell {
     BeepVol,
     Vox,
     MicGain,
+    /// SND-15: the BK4829's voice filters (0 8 8 6 to 0 8 8 9), sent at start-up and when one changes.
+    AudioFilters,
     TxTimeout,
     TxTones,
     SlotTones,
@@ -606,7 +615,7 @@ pub(crate) fn all_values() -> std::vec::Vec<([u8; 3], std::vec::Vec<std::string:
 /// that change only on the radio: PIN, region, Extend TX), and for most of them all the menu needs. A new
 /// setting is one row here (and its field, default and place in `persist.rs`).
 #[cfg_attr(target_os = "none", link_section = ".slow_rodata")]
-static SETTINGS: [Setting; 102 + cfg!(feature = "bench") as usize - BRINGUP as usize] = [
+static SETTINGS: [Setting; 107 + cfg!(feature = "bench") as usize - BRINGUP as usize] = [
     field!([1, 1, 0], special),
     field!([1, 2, 0], special),
     field!([1, 3, 0], scan_prio: u8, Kind::Round(SCAN_PRIOS, prio_text), Nothing),
@@ -685,6 +694,7 @@ static SETTINGS: [Setting; 102 + cfg!(feature = "bench") as usize - BRINGUP as u
     field!([7, 5, 4], arrival_tone: bool, Kind::Flip(&ON_OFF), Nothing),
     field!([7, 5, 5], special), // APRS-6.1
     field!([7, 5, 6], msg_vol: u8, pick!(ferrite_core::tonegen::CHIME_VOLUMES), MsgVol),
+    field!([7, 5, 7], snd16_rx_gate: bool, Kind::Flip(&ON_OFF), AudioFilters), // SND-16,
     field!([7, 6, 0], leds: u8, pick!(LED_MODES), Nothing),
     field!([7, 7, 1], special),
     field!([7, 7, 2], special), // PWR-24: it acts (in or out) as it changes
@@ -697,6 +707,11 @@ static SETTINGS: [Setting; 102 + cfg!(feature = "bench") as usize - BRINGUP as u
     field!([8, 2, 3], vox_tail: u8, Kind::Round(VOX_TAILS.len() as u8, vox_tail_text), Vox),
     field!([8, 3, 1], mic_gain: u8, Kind::Level(1, ferrite_core::vox::MIC_MAX, 1, mic_gain_text), MicGain),
     field!([8, 3, 2], spk_gain: u8, Kind::Level(1, ferrite_core::vox::MIC_MAX, 1, mic_gain_text), MicGain), // VOX-15.4
+    // SND-15, ported from Ferrite `41453360`: each voice filter on (stock's) or off.
+    field!([8, 8, 6], snd15_tx_hpf: bool, Kind::Flip(&ON_OFF), AudioFilters), // SND-15
+    field!([8, 8, 7], snd15_preemph: bool, Kind::Flip(&ON_OFF), AudioFilters),
+    field!([8, 8, 8], snd15_rx_hpf: bool, Kind::Flip(&ON_OFF), AudioFilters),
+    field!([8, 8, 9], snd15_deemph: bool, Kind::Flip(&ON_OFF), AudioFilters),
     field!([8, 4, 0], end_tone: u8, pick!(END_TONE_NAMES), SlotTones),
     // 50-200 ms in 10 ms steps (DTMF-3)
     field!([8, 5, 3], dtmf_ms: u8, Kind::Level(50, 200, 10, dtmf_ms_text), TxTones),
@@ -750,6 +765,7 @@ fn tell(app: &mut App, t: Tell) {
         Tell::BeepVol => app.out.push(RadioCmd::BeepVol(app.set.beep_vol)),
         Tell::Vox => app.send_vox(),
         Tell::MicGain => app.out.push(app.set.mic_gains()),
+        Tell::AudioFilters => app.out.push(RadioCmd::AudioFilters(app.set.audio_filters())),
         Tell::TxTimeout => app.out.push(RadioCmd::TxTimeout(app.set.tx_timeout_s() as u16)),
         Tell::TxTones => app.send_tx_tones(),
         Tell::SlotTones => app.send_slot_tones(),
@@ -2072,7 +2088,8 @@ mod golden_tests {
          Alert tones|On\n\
          Arrival tone|On\n\
          Message sound|Packet\n\
-         Message volume|Max",
+         Message volume|Max\n\
+         RX noise gate|Off",
         "Battery Save|Level 1\n\
          Low Power Mode|Off\n\
          Auto below|20 %",
@@ -2092,7 +2109,11 @@ mod golden_tests {
          Tail removal|Off\n\
          Phase|55 Hz\n\
          Extend TX|Off\n\
-         Dry TX|Off",
+         Dry TX|Off\n\
+         TX high-pass|On\n\
+         TX pre-emphasis|On\n\
+         RX high-pass|On\n\
+         RX de-emphasis|On",
         "Auto lock|Off\n\
          Shortcuts|",
         "Bluetooth|Off\n\

@@ -485,3 +485,27 @@ test gateway alone.
 12. Return a numbered list entry for 5 and answer `R5` with a body starting with 2. Check that only 5 appears in the list. Return no entries on the next `L` and check that the list is empty.
 
 The screen shows this sentence before the first send: APRS is public, anyone can read this email.
+
+## Voice audio filters: transmit and receive
+
+Verifies SND-15 (Ferrite `41453360`), the BK4829's four voice filters as menu rows `0 8 8 6` to `0 8 8 9`. It keys the transmitter for the transmit checks; use a dummy load, low power and an unused frequency.
+
+1. Open `MENU 0 8 8` and confirm four items: TX high-pass, TX pre-emphasis, RX high-pass, RX de-emphasis, each On by default.
+2. Set all four Off. Save and power-cycle the radio: the four read Off again (they are one record byte at the end of the settings).
+3. Receive: tune a slot to a clean FM signal with no CTCSS or DCS. With both RX filters On the received audio is the stock's; turn RX high-pass and de-emphasis Off and compare on the same signal: the sound is duller and hissier. Turn them back On.
+4. Receive with a CTCSS tone: set a slot's RX tone, then turn RX high-pass Off. The tone still opens the squelch, so the high-pass stays in on a side with a tone (the radio does not cut it).
+5. Transmit into a dummy load with the filters On: key up, speak, unkey. Repeat with TX high-pass and TX pre-emphasis Off: a second receiver hears flatter, less clipped speech. Return both to On.
+6. With a sub-tone on the transmit side, turn TX high-pass Off and check on a second receiver that the sub-tone still goes out (the radio keeps the high-pass in on a side with a sub-tone).
+7. Crossband repeater: start the repeater, then turn RX high-pass Off and confirm the repeated audio is unchanged from before, because the repeater does not take a voice filter.
+8. Data: send an APRS burst with the filters Off and confirm it still decodes on a second radio, because APRS data keeps its own REG_2B.
+
+Pass: every row changes only its own filter, the settings survive a power cycle, the tone/sub-tone guards hold on both sides, and neither the crossband repeater nor APRS data changes with them.
+
+## SND-16 receive noise gate
+
+Use a shielded signal source and leave PTT untouched.
+
+1. Load settings saved before SND-16. Check that `0 7 5 7` reads Off and that all four voice filter settings are unchanged.
+2. Listen to weak FM speech on a home slot. Toggle the gate while listening. Check for the stock gate with On and more continuous background hiss with Off. Verify that the receive filter settings stay unchanged.
+3. Save On, restart and check that On persists. Repeat with Off.
+4. Compare AM reception and APRS decoding at both settings with identical input. Neither should change. Check the crossband input selection in the simulator only.

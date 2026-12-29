@@ -32,6 +32,7 @@ pub(crate) fn alert() -> &'static mut crate::screens::alert::AlertInfo {
     std::boxed::Box::leak(std::boxed::Box::new(crate::screens::alert::AlertInfo::NONE))
 }
 
+mod audio_filters;
 /// An app, a clock and a quiet radio.
 mod cw;
 mod sstv_watch;
