@@ -25,7 +25,7 @@ pub const MAX_PAYLOAD: usize = 1024;
 /// so the length never depends on the values. The store's save buffer is this long, not [`MAX_PAYLOAD`], which
 /// stays the most a read accepts (records from other versions; the format is unchanged). A field added to the
 /// settings or the slots fails `save_buffer_fits_the_payload` (store.rs) until this grows with it.
-pub const SAVE_LEN: usize = 628;
+pub const SAVE_LEN: usize = 629;
 const _: () = assert!(SAVE_LEN <= MAX_PAYLOAD);
 /// The same buffer carries a Nearby apply's two channel records (`nearby_apply`).
 const _: () = assert!(SAVE_LEN >= 2 * crate::records::CH_LEN);

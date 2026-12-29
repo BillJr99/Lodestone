@@ -6,6 +6,7 @@ import importlib.util
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -340,11 +341,125 @@ class GateTest(unittest.TestCase):
         code[2] = (4, "addw", "r3, pc, #8")
         self.assertTrue(unsupported([4, 0, 5, 0]))  # wrong base register
 
+    def test_store_halfword_table_guard_with_an_unrelated_branch_before_it(self):
+        """TX image, ferrite::store::work: the guard's cmp sits behind an unrelated b.n.
+
+        LLVM laid the jump table's own block out before an earlier case's tail branch, so
+        walking back from the tbh meets `b.n` before the `cmp`/`bhi` pair. The guard is still
+        a real one; the scan must not give up on it.
+        """
+        analyzer = load(Path(ROOT) / "tools/lodestone/analyze_tx_stack.py", "analyzer")
+        # The function runs 0..48. cmp r2,#52 at 2, bhi to 44 (inside the function), then an
+        # unrelated earlier-tail branch, then addw + tbh at 12.
+        # The exact shape from the TX image (ferrite::store::work's job-kind table at
+        # 0x080bba8e): an earlier case's tail branch first, then this table's own cmp/guard pair,
+        # then a 4-byte addw immediately followed by the tbh, then a 2-byte nop in the delay slot,
+        # then the table itself.
+        code = [(0, "b.n", "40"), (2, "movs", "r0, #0"), (4, "ldr", "r2, [sp, #36]"),
+                (6, "movs", "r0, #0"), (8, "cmp", "r2, #2"), (10, "bhi.w", "40"),
+                (14, "addw", "r1, pc, #12"), (18, "tbh", "[r1, r2, lsl #1]"),
+                (20, "nop", ""), (40, "bx", "lr")]
+        # tbh at 18 -> table = (18 & ~3) + 12 = 28: the code aligns the tbh's own PC.
+        image = bytearray(64)
+        struct.pack_into("<HHH", image, 28, 9, 9, 9)   # halfword v branches to 18 + 4 + 2v = 40
+
+        def unsupported():
+            result = analyzer.propagate_thumb_targets(0, 48, code, {}, lambda pc: pc, bytes(image))
+            return result["unsupported_sites"]
+
+        self.assertFalse(unsupported(), "the guard and bound are still there")
+
+        # Red guards: each of these must stay unsupported.
+        def run(src, img=None):
+            return analyzer.propagate_thumb_targets(0, 48, src, {}, lambda pc: pc,
+                                                    bytes(img if img is not None else image))["unsupported_sites"]
+
+        broken = list(code); broken[4] = (8, "movs", "r0, #1")     # the cmp is gone: no bound
+        self.assertTrue(run(broken), "no cmp: unsupported")
+
+        broken = list(code); broken[4] = (8, "cmp", "r3, #2")      # cmp on another register
+        self.assertTrue(run(broken), "cmp on a different register: unsupported")
+
+        broken = list(code); broken[4] = (8, "beq", "40")          # conditional, but not an out-of-range guard
+        self.assertTrue(run(broken), "guard branch replaced by another conditional: unsupported")
+
+        # A guard whose target stays inside the run is not an out-of-range guard at all.
+        broken = list(code); broken[5] = (10, "beq", "40")
+        self.assertTrue(run(broken), "a conditional that is not the out-of-range guard: unsupported")
+        # And with the guard gone the [rB, rI] form has no fallback: it must stay unsupported.
+        broken = list(code); broken[5] = (10, "b.n", "40")
+        self.assertTrue(run(broken), "no guard and no fallback for the register form: unsupported")
+
+        broken = list(code)
+        broken.insert(7, (20, "nop", ""))            # a harmless instruction after the addw
+        self.assertTrue(run(broken), "base register overwritten before the tbh: unsupported")
+
+        broken = list(code)
+        broken.insert(7, (20, "mov", "r2, r4"))   # index register written after the addw
+        self.assertTrue(run(broken), "index register overwritten before the tbh: unsupported")
+
+        # An entry outside the function stays unsupported.
+        bad = bytearray(image)
+        struct.pack_into("<HHH", bad, 28, 9, 9, 200)               # 18 + 4 + 2*200 = 422
+        self.assertTrue(run(code, bad), "a table entry outside the function: unsupported")
+
+        # A truncated table stays unsupported.
+        self.assertTrue(run(code, bytearray(64)), "truncated table: unsupported")
+
+    def test_decoded_instruction_inside_a_table_range_is_unsupported(self):
+        """The cap is a decoded instruction: a table that runs over one cannot resolve."""
+        analyzer = load(Path(ROOT) / "tools/lodestone/analyze_tx_stack.py", "analyzer")
+        # Table at (18 & ~3) + 12 = 28; the next decoded instruction after it is at 30, so the pool
+        # ends there and even one halfword does not fit.
+        code = [(2, "ldr", "r2, [sp, #36]"), (4, "cmp", "r2, #2"), (6, "bhi.w", "40"),
+                (10, "addw", "r1, pc, #12"), (14, "tbh", "[r1, r2, lsl #1]"), (30, "bx", "lr")]
+        image = bytearray(64)
+        struct.pack_into("<HHH", image, 28, 9, 9, 9)
+        r = analyzer.propagate_thumb_targets(0, 48, code, {}, lambda pc: pc, bytes(image))
+        self.assertTrue(r["unsupported_sites"], "table running into a decoded instruction: unsupported")
+
+    def test_pc_form_without_guard_or_literal_matches_origin_master(self):
+        """No guard and no literal above: origin/master refused it, and this version still must."""
+        analyzer = load(Path(ROOT) / "tools/lodestone/analyze_tx_stack.py", "analyzer")
+        # [pc, r0, lsl #1] takes table = pc + 4; the next decoded instruction right after is the
+        # cap, so there is no room for entries at all.
+        code = [(0, "tbh", "[pc, r0, lsl #1]"), (4, "bx", "lr")]
+        image = bytearray(32)
+        struct.pack_into("<HHH", image, 4, 9, 9, 9)
+        r = analyzer.propagate_thumb_targets(0, 8, code, {}, lambda pc: pc, bytes(image))
+        self.assertTrue(r["unsupported_sites"], "no guard, no literal, next instruction caps: unsupported")
+
+    def test_tbb_tables_are_unaffected_by_the_register_form_fix(self):
+        """A tbb table answers the same way as origin/master did, in both directions.
+
+        The register-form fix only moves the cap for [rB, rI] tables; a [pc, r0] table's cap was
+        `nxt_pc` before and is `after`, which is the same address whenever the next instruction
+        is past the table.
+        """
+        analyzer = load(Path(ROOT) / "tools/lodestone/analyze_tx_stack.py", "analyzer")
+
+        # No room: the next decoded instruction starts where the table would begin.
+        code = [(0, "tbb", "[pc, r0]"), (4, "bx", "lr")]
+        image = bytearray(32)
+        struct.pack_into("<BBBB", image, 4, 1, 0, 0, 0)
+        self.assertTrue(
+            analyzer.propagate_thumb_targets(0, 8, code, {}, lambda pc: pc, bytes(image))["unsupported_sites"],
+            "no room: unsupported, as origin/master")
+
+        # The cap is the next decoded instruction even when a literal sits further on, so the
+        # entry has no room and stays unsupported exactly as origin/master's nxt_pc did.
+        code = [(0, "tbb", "[pc, r0]"), (8, "bx", "lr"), (64, "ldr", "r3, [pc, #0] @ (68)")]
+        image = bytearray(96)
+        struct.pack_into("<BBBB", image, 4, 2, 0, 0, 0)
+        self.assertTrue(
+            analyzer.propagate_thumb_targets(0, 12, code, {}, lambda pc: pc, bytes(image))["unsupported_sites"],
+            "next instruction caps: unsupported, as origin/master")
+
     def test_analyzer_is_in_the_repo(self):  # M2
         import hashlib
         tools = Path(ROOT) / "tools/lodestone"
         h = hashlib.sha256((tools / "analyze_tx_stack.py").read_bytes()).hexdigest()
-        self.assertTrue(h.startswith("addbd0b8"))
+        self.assertEqual(h, "55f1d693f7489ad7d8f924adc44ba20b6853f580b38b8d9833d37ec4ba35c255")
         self.assertIn(h, (tools / "gate.sh").read_text())
 
     def test_public_bound_files_have_no_internal_tool_or_personal_names(self):  # H1
