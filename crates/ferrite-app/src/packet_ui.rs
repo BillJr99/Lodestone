@@ -133,11 +133,9 @@ impl App {
         }
     }
 
-    /// The engine's next outbound frame, for the APRS task to key (PLAN 3.1). `None` while the engine has
-    /// nothing new; the frame stays on offer until [`Self::packet_taken`] says the task keyed or dropped it, so a
-    /// task that cannot take it (a busy channel, a refusal) finds it again on its next turn. The task holds one
-    /// frame at a time and never takes a second copy of the same one (it takes only with no handoff pending,
-    /// its transmitter idle, and the app's free).
+    /// A busy transmitter leaves the frame on offer. Once the task accepts it, only one copy can
+    /// be in flight. Key-up, refusal, timeout or a dropped attempt releases the offer through
+    /// [`Self::packet_taken`]. The AX.25 session decides whether to retry after its T1 timer expires.
     pub fn packet_take(&mut self) -> Option<([u8; WIRE_MAX], usize)> {
         self.packet_back_to_newest();
         let engine = self.packet.as_mut()?;

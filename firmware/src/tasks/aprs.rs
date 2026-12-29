@@ -205,7 +205,7 @@ impl Aprs {
         app.screen_packet() && !app.kiss_on() && !app.low_power()
     }
 
-    /// The held frame went out on the air this turn: the App's engine may build the next one.
+    /// Consume the completion of one offer. Both key-up and a dropped attempt release the offer.
     pub fn packet_keyed(&mut self) -> bool {
         core::mem::take(&mut self.packet_keyed)
     }
@@ -451,8 +451,7 @@ impl Aprs {
         }
         match &self.tx {
             // APRS-10.1: APRS mode or beacons turned off (or Low Power Mode, or KISS) while it waited: dropped,
-            // never keyed on C's own channel. A packet session's frame is dropped with it: the engine is told
-            // (`packet_keyed`), so it builds the next.
+            // never keyed on C's own channel. Release the packet offer and leave retries to AX.25.
             &Tx::Clearing { what } if !send.may_send(what) => {
                 if what == "Packet" {
                     self.packet_keyed = true;
@@ -492,7 +491,7 @@ impl Aprs {
                         transmit::not_sent(app, w, b"channel busy");
                         store.log(&log_event(app.c_freq(), w, b"not sent: channel busy"));
                         if what == "Packet" {
-                            self.packet_keyed = true; // the engine is told: it builds the next
+                            self.packet_keyed = true; // AX.25 handles any retry.
                         }
                         self.tx = Tx::Idle;
                     }
@@ -514,7 +513,7 @@ impl Aprs {
                         extra.kiss_sent(); // Count a frame only when the radio confirms key-up.
                     }
                     if what == "Packet" {
-                        self.packet_keyed = true; // the engine is told, so it may build the next frame
+                        self.packet_keyed = true; // Key-up completes this handoff.
                     }
                     self.tx = Tx::Playing { at_ms: now_ms };
                 } else if let Some(refusal) = transmit::data_refused(&live.tx, refusals) {
