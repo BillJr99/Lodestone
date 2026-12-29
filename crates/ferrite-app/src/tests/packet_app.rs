@@ -11,6 +11,7 @@ use crate::data::Data;
 use crate::keys::{KeyEvent, Press};
 use crate::packet::{EngineState, SCROLL_BYTES};
 use crate::screens::packet::{self, Packet};
+use crate::screens::View;
 use crate::slot::DEFAULT_CFG;
 use crate::tests::{alert, set};
 use ferrite_core::msg::LiveAll;
@@ -120,7 +121,6 @@ fn digit_keys_send_their_shortcut_lines_and_zero_opens_the_editor() {
     open_terminal(&mut app, &st, b"K1ABC-2");
     let mut peer = Peer::new(callsign(b"K1ABC-2"), callsign(b"N0CALL-1"));
     let mut now = 1000u32;
-    use crate::screens::View;
     let press = |key| KeyEvent { key, press: Press::Short };
     for _ in 0..20 {
         wire(&mut app, &st, &mut peer, &mut now);
@@ -148,6 +148,61 @@ fn digit_keys_send_their_shortcut_lines_and_zero_opens_the_editor() {
     }
     assert_eq!(peer.heard.as_slice(), b"L\rHELP\r");
     assert!(st.packet_short()[0].iter().all(|&b| b == 0), "free lines are never stored");
+}
+
+/// A refused target must preserve the last valid peer through dialing, connection and release.
+#[test]
+fn terminal_and_target_editor_hold_up_in_every_packet_state() {
+    let st = rec();
+    let mut app = App::new(set(), alert());
+    app.set.set_callsign(b"N0CALL-1");
+    app.screen = Screen::Packet(Packet::default());
+    let press = |key| KeyEvent { key, press: Press::Short };
+    // Closed: no session. OK asks for a peer; a refused peer stores nothing.
+    Packet::default().key(&mut app, press(Key::Menu), &st);
+    assert!(matches!(app.screen, Screen::Text(_)), "OK with no session asks for a peer");
+    packet::keep_target(&mut app, &st, b"not a call");
+    assert!(app.packet.is_none(), "a refused peer opens nothing");
+    assert_eq!(st.targets.borrow()[0], [0; crate::packet::TARGET_LEN], "nothing stored");
+    // Dialing: a good peer opens the session and is stored at once.
+    packet::keep_target(&mut app, &st, b"K1ABC-2");
+    assert!(app.packet.is_some(), "a peer opens the session");
+    let saved = st.targets.borrow()[0];
+    assert_eq!(&saved[..7], b"K1ABC-2", "the good target is stored");
+    app.screen = Screen::Packet(Packet::default());
+    let mut peer = Peer::new(callsign(b"K1ABC-2"), callsign(b"N0CALL-1"));
+    let mut now = 1000u32;
+    // A digit while dialing sends nothing and keeps the session dialing.
+    Packet::default().key(&mut app, press(Key::Digit(1)), &st);
+    assert!(app.packet.is_some(), "a busy send keeps the session");
+    // A refused peer while dialing keeps the session and the stored target.
+    packet::keep_target(&mut app, &st, b"not a call");
+    assert!(app.packet.is_some(), "a refused peer keeps the dialing session");
+    assert_eq!(st.targets.borrow()[0], saved, "a refused peer keeps the stored target");
+    // OK while dialing redials and stays on the terminal.
+    Packet::default().key(&mut app, press(Key::Menu), &st);
+    assert!(matches!(app.screen, Screen::Packet(_)), "OK while dialing stays on the terminal");
+    assert!(app.packet.is_some(), "a redial keeps the session");
+    // Connected on both ends: twenty turns always settle the handshake.
+    for _ in 0..20 {
+        wire(&mut app, &st, &mut peer, &mut now);
+    }
+    assert_eq!(peer.session.state(), uaprs::conn::State::Connected, "the peer is up");
+    assert_eq!(stored(&st).map(|p| p.state), Some(EngineState::Connected), "our side is up too");
+    app.screen = Screen::Packet(Packet::default());
+    Packet::default().key(&mut app, press(Key::Digit(1)), &st);
+    for _ in 0..20 {
+        wire(&mut app, &st, &mut peer, &mut now);
+    }
+    assert_eq!(peer.heard.as_slice(), b"L\r", "the connected shortcut goes out, and only it");
+    // A refused peer while connected keeps the session and the stored target.
+    packet::keep_target(&mut app, &st, b"not a call");
+    assert!(app.packet.is_some(), "a refused peer keeps the live session");
+    assert_eq!(st.targets.borrow()[0], saved, "a refused peer keeps the stored target");
+    // BACK releases: the screen leaves but the engine stays for the DISC.
+    Packet::default().key(&mut app, press(Key::Exit), &st);
+    assert!(!matches!(app.screen, Screen::Packet(_)), "BACK leaves the terminal");
+    assert!(app.packet.is_some(), "BACK keeps the engine until the release ends");
 }
 
 fn callsign(t: &[u8]) -> Address {
@@ -303,7 +358,6 @@ fn back_releases_the_session_and_a_second_session_opens() {
         wire(&mut app, &st, &mut peer, &mut now);
     }
     assert_eq!(peer.session.state(), uaprs::conn::State::Connected, "the session is up");
-    use crate::screens::View;
     Packet::default().key(&mut app, KeyEvent { key: Key::Exit, press: Press::Short }, &st);
     for _ in 0..80 {
         wire(&mut app, &st, &mut peer, &mut now);
@@ -319,6 +373,61 @@ fn back_releases_the_session_and_a_second_session_opens() {
         wire(&mut app, &st, &mut peer, &mut now2);
     }
     assert_eq!(peer.session.state(), uaprs::conn::State::Connected, "the second session connected");
+}
+
+/// Count writes for one received line and compare the result to a fresh render.
+#[test]
+fn packet_heard_line_redraw_stays_cheap() {
+    let st = rec();
+    let mut app = App::new(set(), alert());
+    open_terminal(&mut app, &st, b"K1ABC-2");
+    let mut peer = Peer::new(callsign(b"K1ABC-2"), callsign(b"N0CALL-1"));
+    let mut now = 1000u32;
+    app.screen = Screen::Packet(Packet::default());
+    for _ in 0..20 {
+        wire(&mut app, &st, &mut peer, &mut now);
+    }
+    assert_eq!(peer.session.state(), uaprs::conn::State::Connected, "up before the peer line");
+    let live = LiveAll::default();
+    let dev = Device { clock_min: Some(14 * 60 + 32), gps: GpsState::Fix, battery_pct: 80, ..Default::default() };
+    let mut fb = FrameBuffer::new();
+    app.render(&mut fb, &live, &dev, &st);
+    assert!(peer.session.send(b"peer line\r", now).is_ok(), "the peer has a line to send");
+    let mut buf = [0u8; 1024];
+    let mut fed = false;
+    while let Some(ev) = peer.session.poll() {
+        if let uaprs::conn::Event::SendBytes(f) = ev {
+            let n = f.write(&mut buf).expect("one I frame fits");
+            app.packet_heard_frame(&buf[..n]);
+            fed = true;
+        }
+    }
+    assert!(fed, "the peer emitted a frame");
+    now += 100;
+    app.tick(now, &LiveAll::default(), &st);
+    let mut transcript = [0; SCROLL_BYTES];
+    let n = app.packet_transcript(&mut transcript);
+    assert!(transcript[..n].windows(9).any(|line| line == b"peer line"));
+    assert!(matches!(app.screen, Screen::Packet(_)));
+    fb.writes.iter_mut().for_each(|w| *w = 0);
+    app.render(&mut fb, &live, &dev, &st);
+    let screens = fb.writes.iter().map(|&w| w as f64).sum::<f64>() / 76_800.0;
+    std::println!("Packet line redraw: {screens:.4} screens");
+    let top = crate::screens::lists::LIST_Y as usize * 240;
+    assert!(fb.writes[..top].iter().all(|&w| w == 0), "the peer line must not overwrite the header");
+    assert!(fb.writes[top..280 * 240].iter().any(|&w| w > 0), "the peer line repainted the transcript");
+    assert!(screens <= 1.0, "{screens:.2} screens for one heard line, at most a full repaint");
+    fb.writes.fill(0);
+    app.render(&mut fb, &live, &dev, &st);
+    assert!(fb.writes.iter().all(|&n| n == 0), "an unchanged terminal stays idle");
+    let mut fresh = FrameBuffer::new();
+    app.redraw_all();
+    app.render(&mut fresh, &live, &dev, &st);
+    for y in 0..320 {
+        for x in 0..240 {
+            assert_eq!(fb.at(x, y), fresh.at(x, y), "stale pixel at {x},{y}");
+        }
+    }
 }
 
 /// The store's transcript splits on CR, LF and CRLF, and counts dropped lines not bytes.
@@ -365,7 +474,6 @@ fn the_store_clears_when_the_session_ends() {
         wire(&mut app, &st, &mut peer, &mut now);
     }
     assert_eq!(stored(&st).map(|p| p.state), Some(EngineState::Connected));
-    use crate::screens::View;
     Packet::default().key(&mut app, KeyEvent { key: Key::Exit, press: Press::Short }, &st);
     for _ in 0..80 {
         wire(&mut app, &st, &mut peer, &mut now);

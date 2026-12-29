@@ -39,7 +39,7 @@ pub(crate) fn shortcut_max(d: u8) -> usize {
 /// Dialing shows `try n/6`: the session's N2 ([`crate::packet::MAX_RETRIES`]).
 pub(crate) const TRY_MAX: u8 = 6;
 /// The transcript pane's top and the height of one line, from the hint bar up.
-const PANE_Y: i32 = w::SBAR_H;
+const PANE_Y: i32 = super::lists::LIST_Y;
 const PANE_H: i32 = 14;
 /// The typed line's box, just above the hint bar.
 const LINE_Y: i32 = w::HINT_Y - 20;
@@ -134,9 +134,11 @@ impl View for Packet {
             app.empty(lcd, b"No packet state", b"The radio has not answered yet");
             return;
         };
-        // The header and the pane change with the state, the target, the typed line and the scroll.
+        // A received line can change the transcript without changing the session state or ring length.
+        let mut buf = [0u8; SCROLL_BYTES];
+        let n = app.packet_transcript(&mut buf);
         let typed = app.text;
-        if !app.gate((self, p, typed.as_bytes(), app.now / 1000)) {
+        if !app.gate((self, p, typed.as_bytes(), &buf[..n])) {
             return;
         }
         let mut head = Buf::<24>::new();
@@ -149,11 +151,14 @@ impl View for Packet {
             EngineState::Connected => head.set(b"Connected"),
             EngineState::Releasing => head.set(b"Releasing"),
         }
-        app.list_head(lcd, head.as_bytes(), p.theirs.as_bytes());
+        let mut peer = Buf::<32>::new();
+        peer.set(p.theirs.as_bytes());
+        if p.dropped > 0 {
+            let _ = uwrite!(peer, "  {} dropped", p.dropped);
+        }
+        app.list_head(lcd, head.as_bytes(), peer.as_bytes());
         // The transcript: the ring's last lines, oldest at the top of the pane, newest at the bottom, so it reads
         // like the session. `back` counts lines up from the newest.
-        let mut buf = [0u8; SCROLL_BYTES];
-        let n = app.packet_transcript(&mut buf);
         let total = lines(&buf[..n]);
         let shown = ((LINE_Y - PANE_Y) / PANE_H) as usize;
         let back = self.clamped_back(total) as usize;
@@ -173,18 +178,20 @@ impl View for Packet {
                 left = &left[row.len()..];
             }
         }
-        // The typed line above the hint bar: the App's shared text buffer, which the editor fills.
+        // Clear rows that disappeared when scrolling back or starting a shorter transcript.
+        // This screen has no scroll cue, so its slot holds the previous bottom pixel boundary.
+        let bottom = &mut app.drawn.hash[super::shared::R_SCROLL];
+        let old = *bottom as i32;
+        if old > y && old <= LINE_Y {
+            lcd.fill(4, y, 232, old - y, BG);
+        }
+        *bottom = y as u32;
+        let mut cur = Buf::<32>::new();
         if !app.text.is_empty() {
-            let mut cur = Buf::<32>::new();
             cur.push(b"> ");
             cur.push(app.text.as_bytes());
-            w::field(lcd, 4, 232, LINE_Y, w::HINT_Y - 3, LINE_Y + 10, cur.as_bytes(), const { &w::st(&UI_12B, TEXT, BG, Align::Left) });
         }
-        if p.dropped > 0 {
-            let mut d = Buf::<24>::new();
-            let _ = uwrite!(d, "{} dropped", p.dropped);
-            w::field(lcd, 168, 68, 24, 41, 37, d.as_bytes(), const { &w::st(&UI_12, SUB, BG, Align::Left) });
-        }
+        w::field(lcd, 4, 232, LINE_Y, w::HINT_Y - 3, LINE_Y + 10, cur.as_bytes(), const { &w::st(&UI_12B, TEXT, BG, Align::Left) });
     }
 
     fn hints(self, _: &App) -> HintList {
