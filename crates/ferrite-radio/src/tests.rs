@@ -1558,12 +1558,19 @@ fn snd15_live_switch_touches_only_the_voice_bits() {
     let now = chip::rx_voice_switch(&mut b, &was, off);
     assert_eq!(now.voice_off, off);
     assert_eq!(b.read(reg::AF_FILTERS), 0x0005 | off);
+    // A gate-only change updates the cached setup without rewriting REG_2B.
+    b.write(reg::AF_FILTERS, 0x0005);
+    let gated = chip::rx_voice_off(&AudioFilters { deemph: false, rx_gate: false, ..AudioFilters::STOCK });
+    assert_ne!(gated, off);
+    assert_eq!(chip::rx_voice_switch(&mut b, &now, gated).voice_off, gated);
+    assert_eq!(b.read(reg::AF_FILTERS), 0x0005);
     // And back on: the old bit is cleared, so a filter cannot stay off.
     b.write(reg::AF_FILTERS, 0x0005 | off);
     chip::rx_voice_switch(&mut b, &now, 0);
     assert_eq!(b.read(reg::AF_FILTERS), 0x0005, "back on clears the bit");
     // A side with a receive tone cannot lose the high-pass: the set-up is the same one, so the guard drops that bit
     // and `rx_af` is None on both sides. Nothing changes, and the register keeps its old bits.
+    let off = chip::rx_voice_off(&AudioFilters { rx_hpf: false, ..AudioFilters::STOCK });
     let mut t = snd15();
     t.rx_tone = 1000 / 10;
     let mut t2 = t;
