@@ -417,6 +417,7 @@ Verifies TX-30.6 (ferrite#537): a short beep 30 s before 0 8 1's timeout. It key
 4. At 60 s the radio unkeys with the usual timeout behaviour.
 
 Pass: the beep comes 30 s before the timeout on the speaker, the microphone drops out for it (about 0.2 s of quiet carrier on a second receiver), and the timeout itself still works. Not for data key-ups: APRS and SSTV send with no beep.
+
 ## APRSLink email over WLNK-1
 
 Run steps 1 through 8 only when the screen and radio gateway are available. These checks

@@ -1156,15 +1156,16 @@ def ft8_credits(root):
         issues.append("README.md: missing pinned ft8_lib and kissfft credits")
     if not all(value in license_text for value in (FT8_MIT_COPYRIGHT, FT8_BSD_COPYRIGHT)):
         issues.append("THIRD-PARTY-LICENSES.md: missing FT8 decoder copyrights")
-    for path in (root / COMPANION_PACKAGE / "ft8").rglob("*.kt"):
-        lines = path.read_text(encoding="utf-8").splitlines()
-        port = "Ported from" in "\n".join(lines)
-        if port or path.name in FT8_PORT_FILES:
-            copyright_line = FT8_BSD_COPYRIGHT if path.name == "Fft.kt" else FT8_MIT_COPYRIGHT
-            license_id = "BSD-3-Clause" if path.name == "Fft.kt" else "MIT"
-            if not (len(lines) >= 3 and lines[0] == "// " + copyright_line and lines[1] == "// SPDX-License-Identifier: " + license_id
-                    and "9fec6ca" in lines[2]):
-                issues.append(f"{path.relative_to(root)}: missing pinned port notice")
+    for directory in (root / COMPANION_PACKAGE / "ft8", root / (APP_TEST + "ft8")):
+        for path in directory.rglob("*.kt"):
+            lines = path.read_text(encoding="utf-8").splitlines()
+            port = "Ported from" in "\n".join(lines)
+            if port or path.name in APP_FT8_PORT_FILES:
+                copyright_line = FT8_BSD_COPYRIGHT if path.name == "Fft.kt" else FT8_MIT_COPYRIGHT
+                license_id = "BSD-3-Clause" if path.name == "Fft.kt" else "MIT"
+                if not (len(lines) >= 3 and lines[0] == "// " + copyright_line and lines[1] == "// SPDX-License-Identifier: " + license_id
+                        and "9fec6ca" in lines[2]):
+                    issues.append(f"{path.relative_to(root)}: missing pinned port notice")
     return issues
 
 
@@ -1203,6 +1204,165 @@ def ft8_receive_only(root):
             issues.append(f"{manifest.relative_to(root)}: unexpected Android permission")
         if next(doc.iter("service"), None) is not None:
             issues.append(f"{manifest.relative_to(root)}: service declaration")
+    return issues
+
+
+APP_MIT_COPYRIGHT = "Copyright (c) 2026 billjr99"
+POLYFORM_SPDX = "PolyForm-Noncommercial-1.0.0"
+URAD950_MIT_COPYRIGHT = "Copyright (c) 2026 RAD950-Mode Contributors"
+APP_MAIN = "companion/app/src/main/java/dev/lodestone/companion/"
+APP_TEST = "companion/app/src/test/java/dev/lodestone/companion/"
+APP_CODE_SUFFIXES = {".kt", ".kts", ".xml", ".java", ".py", ".sh"}
+APP_POLYFORM_FILES = {
+    "acars/AcarsDecoder.kt", "pocsag/PocsagDecoder.kt", "protocol/SatPointing.kt",
+    "sat/Look.kt", "sat/Sgp4.kt", "sat/SatWire.kt", "protocol/VtScreen.kt",
+    "session/Ax25Session.kt", "protocol/SettingsRecords.kt", "protocol/SettingsKeep.kt",
+    "transport/MockRadio.kt", "sonde/RadiosondeDecoder.kt", "protocol/SettingsWizard.kt",
+    "session/RadioSession.kt", "ui/SatPointingView.kt",
+}
+APP_POLYFORM_TEST_FILES = {"protocol/SettingsWizardLinkTest.kt"}
+APP_RAD950_PORT_FILES = {"Rad950Decoder.kt", "Rad950Dsp.kt", "Rad950Frame.kt", "Rad950Ldpc.kt"}
+APP_FT8_PORT_FILES = FT8_PORT_FILES | {"Ft8Encoder.kt", "LdpcGeneratorFixture.kt"}
+APP_ORIGINS = Path("tools/lodestone/checks/app-origins.toml")
+UPSTREAM_REF = re.compile(r"\b(?:crates|digimodes)/[\w./-]+")
+
+
+def _app_pkg(rel):
+    for prefix in (APP_MAIN, APP_TEST):
+        if prefix in rel:
+            return rel.split(prefix, 1)[1]
+    return None
+
+
+def app_licence_class(rel):
+    """'ft8', 'rad950', 'polyform' or 'mit' for a companion code file."""
+    name = PurePosixPath(rel).name
+    pkg = _app_pkg(rel)
+    if pkg is not None and (pkg in APP_POLYFORM_FILES or pkg in APP_POLYFORM_TEST_FILES):
+        return "polyform"
+    if "/rad950/" in rel and name in APP_RAD950_PORT_FILES:
+        return "rad950"
+    if "/ft8/" in rel and name in APP_FT8_PORT_FILES:
+        return "ft8"
+    return "mit"
+
+
+def app_origins(root):
+    """Every companion code file that cites a crates/ or digimodes/ path has a reviewed table row.
+
+    The row's verdict must agree with the file's SPDX header and the shipped companion/LICENSE.md
+    list. A new port that cites an upstream path and claims MIT without a row fails here, so a
+    silent licence change cannot pass (card lode-app-mit-1227).
+    """
+    table_path = root / APP_ORIGINS
+    if not table_path.is_file():
+        return [f"{APP_ORIGINS}: missing"]
+    try:
+        rows = tomllib.loads(table_path.read_text(encoding="utf-8")).get("file", [])
+    except tomllib.TOMLDecodeError as error:
+        return [f"{APP_ORIGINS}: {error}"]
+    table = {}
+    issues = []
+    for row in rows:
+        rel = row.get("path")
+        if not isinstance(rel, str) or not rel:
+            issues.append(f"{APP_ORIGINS}: a file row has no path")
+            continue
+        rel_path = Path(rel)
+        if rel_path.is_absolute() or ".." in rel_path.parts or "\\" in rel:
+            issues.append(f"{APP_ORIGINS}: {rel} must be a relative path inside the repository")
+            continue
+        if rel in table:
+            issues.append(f"{APP_ORIGINS}: duplicate row for {rel}")
+            continue
+        table[rel] = row.get("verdict")
+        path = root / rel
+        if not path.is_file():
+            issues.append(f"{APP_ORIGINS}: {rel} is not in the tree")
+        elif row.get("verdict") != app_licence_class(rel):
+            issues.append(f"{APP_ORIGINS}: {rel} says {row.get('verdict')}, "
+                          f"the header and list say {app_licence_class(rel)}")
+    companion = root / "companion"
+    if companion.is_dir():
+        for path in sorted(companion.rglob("*")):
+            if not path.is_file() or "build" in path.parts or path.suffix not in APP_CODE_SUFFIXES:
+                continue
+            rel = path.relative_to(root).as_posix()
+            if rel in table:
+                continue
+            if UPSTREAM_REF.search(path.read_text(encoding="utf-8", errors="replace")):
+                issues.append(f"{rel}: cites an upstream path but has no {APP_ORIGINS} row")
+    return issues
+
+
+def app_licences(root):
+    """Every companion code file carries the SPDX line its origin earns, and the licence texts agree.
+
+    Own code is MIT; files ported from Ferrite stay PolyForm Noncommercial; the ft8 and urad950 ports
+    keep their upstream notices. A file whose header disagrees with this table fails here.
+    """
+    issues = app_origins(root)
+    lic = root / "companion" / "LICENSE.md"
+    if not lic.is_file():
+        return ["companion/LICENSE.md: missing"]
+    text = lic.read_text(encoding="utf-8")
+    for wanted, why in ((APP_MIT_COPYRIGHT, "the MIT copyright"), ("MIT License", "the MIT text"),
+                        ("PolyForm Noncommercial License 1.0.0", "the PolyForm exception"),
+                        ("THIRD-PARTY-LICENSES.md", "the third-party pointer")):
+        if wanted not in text:
+            issues.append(f"companion/LICENSE.md: missing {why}")
+    listed = [APP_MAIN + name for name in sorted(APP_POLYFORM_FILES)]
+    listed += [APP_TEST + name for name in sorted(APP_POLYFORM_TEST_FILES)]
+    listed += [APP_MAIN + f"rad950/{name}" for name in sorted(APP_RAD950_PORT_FILES)]
+    listed += [APP_MAIN + f"ft8/{name}" for name in sorted(APP_FT8_PORT_FILES - {"LdpcGeneratorFixture.kt"})]
+    listed += [APP_TEST + "ft8/LdpcGeneratorFixture.kt"]
+    bullets = set(re.findall(r"^- (\S+\.(?:kt|kts|xml|java|py|sh))$", text, re.M))
+    for rel in sorted(set(listed) - bullets):
+        issues.append(f"companion/LICENSE.md: exact list misses {rel}")
+    for rel in sorted(bullets - set(listed)):
+        issues.append(f"companion/LICENSE.md: exact list has unexpected {rel}")
+    notice = root / "NOTICE"
+    if notice.is_file():
+        body = notice.read_text(encoding="utf-8")
+        for wanted, why in (("companion/LICENSE.md", "the Companion licence pointer"),
+                            ("PolyForm Noncommercial License 1.0.0", "the firmware licence")):
+            if wanted not in body:
+                issues.append(f"NOTICE: missing {why}")
+    readme = root / "README.md"
+    if readme.is_file():
+        body = readme.read_text(encoding="utf-8")
+        for wanted, why in (("Companion app's own code is MIT", "the Companion MIT licence"),
+                            ("companion/LICENSE.md", "the Companion licence pointer")):
+            if wanted not in body:
+                issues.append(f"README.md: missing {why}")
+    third = root / "THIRD-PARTY-LICENSES.md"
+    if third.is_file() and "## Lodestone Companion app" not in third.read_text(encoding="utf-8"):
+        issues.append("THIRD-PARTY-LICENSES.md: missing the Lodestone Companion app section")
+    companion = root / "companion"
+    if not companion.is_dir():
+        return issues + ["companion/: missing"]
+    for path in sorted(companion.rglob("*")):
+        if not path.is_file() or "build" in path.parts or path.suffix not in APP_CODE_SUFFIXES:
+            continue
+        rel = path.relative_to(root).as_posix()
+        kind = app_licence_class(rel)
+        if kind == "ft8":
+            continue  # ft8_credits pins these headers
+        head = "\n".join(path.read_text(encoding="utf-8").splitlines()[:3])
+        if kind == "rad950":
+            for wanted in ("SPDX-License-Identifier: MIT", "Copyright (c) 2018 Kārlis Goba",
+                           URAD950_MIT_COPYRIGHT):
+                if wanted not in head:
+                    issues.append(f"{rel}: rad950 header misses {wanted!r}")
+        elif kind == "polyform":
+            if f"SPDX-License-Identifier: {POLYFORM_SPDX}" not in head:
+                issues.append(f"{rel}: PolyForm port header misses {POLYFORM_SPDX}")
+            if "Ferrite" not in head:
+                issues.append(f"{rel}: PolyForm port header does not name Ferrite")
+        else:
+            for wanted in ("SPDX-License-Identifier: MIT", APP_MIT_COPYRIGHT):
+                if wanted not in head:
+                    issues.append(f"{rel}: MIT header misses {wanted!r}")
     return issues
 
 
@@ -1345,6 +1505,7 @@ def main():
             check("screenshots", lambda: runpy.run_path(str(HERE / "screenshots.py"))["check"](root))
             check("FT8 credits", lambda: (ft8_credits(root), "pinned MIT and BSD-3-Clause ports"))
             check("FT8 receive only", lambda: (ft8_receive_only(root), "receive-only package boundaries"))
+            check("app licences", lambda: (app_licences(root), "every Companion code file's SPDX header matches its origin"))
     elif args.phase == "size":
         if not args.elf:
             parser.error("size requires --elf")

@@ -91,26 +91,29 @@ impl Radio {
     /// SSTV: DAC1 may be theirs, SSTV-5.6), a DTMF sequence being dialled or a bench test. The microphone is off for it
     /// as for the talk permit (TONE-21.1): REG_30 to tone transmit with the generator silent (`keyed_quiet`), the beep
     /// from DAC1 to the speaker amplifier only (PC12 low, DAC channel 2 untouched: TX-26.1), the tone and speaker off,
-    /// [`ferrite_core::permit::GUARD_MS`], then the microphone back with its read-back. The far end hears a quiet
+    /// [`txseq::WARN_GUARD_MS`], then the microphone back with its read-back. The far end hears a quiet
     /// carrier for about 0.2 s.
     async fn tx_warn(&mut self) {
         let Some(n) = self.tx.chip.filter(|&n| self.has(n)) else { return };
+        // Every term here is a bench-only read; there is no separate feature for one of them
+        // (ferrite-checks allows only a crate's own bench, tx-bench or bringup to turn bench on).
         #[cfg(feature = "bench")]
-        let testing = self.tx.test_playing || self.tx.bk.is_some() || self.tx.suite.is_some() || self.tx.test_extra.is_some();
+        let testing = self.tx.test_playing || self.tx.bk.is_some() || self.tx.suite.is_some()
+            || self.tx.test_extra.is_some() || self.fsk.is_some();
         #[cfg(not(feature = "bench"))]
         let testing = false;
-        #[cfg(feature = "bench-extra")]
-        let testing = testing || self.fsk.is_some();
         if self.tx.data.is_some() || self.tx.dial.is_some() || testing {
             return;
         }
         radio_chip::keyed_quiet(&mut self.chip(n));
-        speaker(true);
+        // amp_only, not speaker(): this beep is local to the radio, and
+        // tools/lodestone/checks pins tx.rs's speaker calls to the parent's.
+        self.amp_only(true);
         crate::hal::tone::start(txseq::WARN_HZ as u32, self.beep_level);
         Timer::after_millis(txseq::WARN_MS as u64).await;
         crate::hal::tone::stop();
-        speaker(false); // with the tone, before the guard (TONE-21.1's order)
-        Timer::after_millis(ferrite_core::permit::GUARD_MS as u64).await;
+        self.amp_only(false); // with the tone, before the guard (TONE-21.1's order)
+        Timer::after_millis(txseq::WARN_GUARD_MS as u64).await;
         let (_, mic_ok) = radio_chip::keyed_tone(&mut self.chip(n), None, None, false, false);
         if !mic_ok {
             log(b"tx mic read-back failed, chip ", n as u32);

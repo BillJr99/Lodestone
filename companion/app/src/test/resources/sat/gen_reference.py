@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 billjr99
+# SPDX-License-Identifier: MIT
 """Reference numbers for the Companion's satellite tests (SatMathTest, SatPassTest).
 
 Regenerate in a throwaway container (never needed for the build; the output is checked in):

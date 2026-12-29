@@ -324,6 +324,10 @@ impl Radio {
                 // BCR-32, HF-35: kept for the next power-up, and applied now if the SI4732 runs
                 if o != self.si_opts {
                     self.si_opts = o;
+                    // Lodestone item 3: a new gain setting restarts the leveler. On an up SI4732 this puts
+                    // the trimmed RX_VOLUME and held attenuation back too; `si_apply` below then sets the
+                    // new options' own AGC index.
+                    self.hf_leveler_restart(self.hf.as_ref().is_some_and(|h| h.si));
                     if si_apply(&mut self.si, o).is_err() {
                         log(b"si opts FAILED", 0);
                     }

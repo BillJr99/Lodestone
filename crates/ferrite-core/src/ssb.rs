@@ -119,6 +119,16 @@ pub fn audio_bw(filter: u8) -> u8 {
     [2, 1, 0, 4][filter as usize % 4]
 }
 
+/// AN332 `SBCUTFLT`: 0 (sharp band-pass skirt) for the narrow CW/data filters (500 Hz = 4, 1.0 kHz = 5,
+/// 1.2 kHz = 0), 1 (low-pass) for wide SSB voice (2.2/3.0/4.0 kHz). PocketFox measured the pass bands on
+/// this radio (agent-docs/si4732-ssb-filters): the band-pass 0.5 and 1.0 kHz sit at 300-850 and 500-1500 Hz.
+pub const fn sideband_cutoff(audio_bw: u8) -> u8 {
+    match audio_bw {
+        0 | 4 | 5 => 0,
+        _ => 1,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,6 +176,12 @@ mod tests {
     #[test]
     fn audio_bw_codes() {
         assert_eq!([0, 1, 2, 3].map(audio_bw), [2, 1, 0, 4]);
+    }
+
+    /// The narrow CW/data filters take the sharp band-pass skirt; wide SSB voice takes the low-pass.
+    #[test]
+    fn sideband_cutoff_follows_the_filter() {
+        assert_eq!([0, 4, 5, 1, 2, 3].map(sideband_cutoff), [0, 0, 0, 1, 1, 1]);
     }
 
     fn fake(n: usize) -> std::vec::Vec<u8> {

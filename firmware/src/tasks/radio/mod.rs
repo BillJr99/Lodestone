@@ -351,6 +351,11 @@ struct Radio {
     /// HF-19 follow-up: the last sideband load failed. While other commands are still queued, another whole
     /// load is not piled ahead of them; the last command in the queue tries again.
     ssb_load_failed: bool,
+    /// Lodestone item 3 (card lode-hiram-source-1223): the HF anti-clip leveler, running only while HF gain is
+    /// on Auto. It reads the DSP task's clip counter and audio peak once a poll.
+    hf_agc: ferrite_core::rxagc::RxAgc,
+    /// The tick the leveler last ran, for its dt (0: not yet run).
+    hf_agc_at: u32,
     /// Satellite mode (SAT-1), while the satellite screen is open.
     sat: Option<sat::SatRun>,
     /// HF-31, BCR-18: an SI4732 seek running (HF mode's or FM broadcast's), polled by the tick (MODE-7: no command
@@ -815,7 +820,8 @@ fn si_apply(si: &mut Si4732<SiBus>, o: SiOpts) -> Result<(), si4732::Error> {
         }
         // HF-19: SSB's bandwidth from the same filter setting; then the AM settings stock also gives SSB
         Some(SiMode::Ssb) => {
-            let cfg = si4732::SsbConfig { audio_bw: ferrite_core::ssb::audio_bw(o.am_filter), sideband_cutoff: 1, avc_divider: 0, avc: true, soft_mute_snr: false, afc_off: true };
+            let audio_bw = ferrite_core::ssb::audio_bw(o.am_filter);
+            let cfg = si4732::SsbConfig { audio_bw, sideband_cutoff: ferrite_core::ssb::sideband_cutoff(audio_bw), avc_divider: 0, avc: true, soft_mute_snr: false, afc_off: true };
             si.set_property(prop::SSB_MODE, cfg.bits(), d)?;
             si.set_property(prop::AM_AVC_MAX_GAIN, 0x7800, d)?;
             si.set_property(prop::AM_SOFT_MUTE_MAX_ATTENUATION, 0, d)?;
@@ -944,6 +950,8 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
         hf: None,
         hf_resume: false,
         ssb_load_failed: false,
+        hf_agc: ferrite_core::rxagc::RxAgc::new(),
+        hf_agc_at: 0,
         sat: None,
         seek: None,
         counter: None,

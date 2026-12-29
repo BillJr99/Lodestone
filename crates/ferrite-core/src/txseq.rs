@@ -86,6 +86,11 @@ pub const WARN_S: u16 = 30;
 /// TX-30.6: the warning beep's pitch (the alert tone's, TX-30.2) and length: short, as the microphone is off for it.
 pub const WARN_HZ: u16 = 1050;
 pub const WARN_MS: u16 = 150;
+/// The silence after the tone and the speaker go off, before the microphone opens
+/// again (the far end hears a quiet carrier for this long during the beep).
+/// Upstream's value is 30 ms (`ea84dc62`); this replaces `permit::GUARD_MS`, which
+/// this tree has no module for.
+pub const WARN_GUARD_MS: u16 = 30;
 
 /// TX-30.6: the sequencer's pre-alert for 0 8 1's timeout `timeout_s` when the sequencer's own timeout is
 /// `seq_timeout_s` (TX-30.4's backstop, a little after it; the sequencer keeps it within 30-600 s): [`WARN_S`] before

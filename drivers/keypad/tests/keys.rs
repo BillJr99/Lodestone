@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use keypad::{Encoder, Event, Keys, Matrix, NONE};
 use uradio_bus::mock::MockDelay;
-use uradio_bus::{InPin, OutPin};
+use uradio_bus::{Delay, InPin, OutPin};
 
 /// A switch matrix: which (row, column) keys are down; row 4 is the ground row.
 #[derive(Default)]
@@ -13,6 +13,10 @@ struct Board {
     down: Vec<(usize, usize)>,
     driven: Option<usize>,
     direct: Vec<bool>,
+    /// The delay clock, and a released row's recovery (PocketFox: 5-8 us to come back up).
+    now: u64,
+    recover_us: u64,
+    recover_until: [u64; 5],
 }
 type B = Rc<RefCell<Board>>;
 struct Row(B, usize);
@@ -24,6 +28,7 @@ impl OutPin for Row {
         if high {
             if b.driven == Some(self.1) {
                 b.driven = None;
+                b.recover_until[self.1] = b.now + b.recover_us;
             }
         } else {
             assert!(b.driven.is_none(), "two rows driven at once");
@@ -34,7 +39,15 @@ impl OutPin for Row {
 impl InPin for Col {
     fn is_high(&mut self) -> bool {
         let b = self.0.borrow();
-        !b.down.iter().any(|&(r, c)| c == self.1 && (r == 4 || Some(r) == b.driven))
+        !b.down.iter().any(|&(r, c)| c == self.1 && (r == 4 || Some(r) == b.driven || b.now < b.recover_until[r]))
+    }
+}
+
+/// A delay that advances the board's clock, so a test can model a row's recovery.
+struct ScanDelay(B);
+impl Delay for ScanDelay {
+    fn delay_us(&mut self, us: u32) {
+        self.0.borrow_mut().now += us as u64;
     }
 }
 impl InPin for Direct {
@@ -56,6 +69,7 @@ fn matrix(b: &B) -> Matrix<Row, Col, Direct, 4, 4, 2> {
         CODES,
         [0, 1],
         20,
+        8,
     )
 }
 
@@ -78,8 +92,8 @@ fn every_key_scans_to_its_code() {
     b.borrow_mut().down = vec![];
     b.borrow_mut().direct = vec![true, true];
     assert_eq!(m.scan(&mut d), 0b11);
-    // 23 scans so far, 4 driven rows each, 20 us settle per row.
-    assert_eq!(d.total_us, 23 * 4 * 20);
+    // 23 scans so far, 4 driven rows each, 20 us settle and 8 us release wait per row.
+    assert_eq!(d.total_us, 23 * 4 * (20 + 8));
     assert!(b.borrow().driven.is_none(), "rows released after the scan");
     let _ = NONE;
 }
@@ -144,6 +158,7 @@ fn no_ground_row_and_unused_positions() {
         [[3, NONE], [40, 31]],
         [],
         5,
+        4,
     );
     let mut d = MockDelay::default();
     b.borrow_mut().down = vec![(0, 0), (0, 1), (1, 0), (1, 1)];
@@ -152,7 +167,7 @@ fn no_ground_row_and_unused_positions() {
     // is still masked in every row.
     b.borrow_mut().down = vec![(4, 0), (1, 1)];
     assert_eq!(m.scan(&mut d), 1 << 31);
-    assert_eq!(d.total_us, 2 * 2 * 5);
+    assert_eq!(d.total_us, 2 * 2 * (5 + 4));
     assert!(b.borrow().driven.is_none());
 }
 
@@ -221,4 +236,27 @@ fn cw_physical_pairs_and_ground_row_masking() {
     assert_eq!(matrix.scan(&mut delay), 1 << 4 | 1 << 5);
     b.borrow_mut().down = vec![(4, 3), (1, 3)];
     assert_eq!(matrix.scan(&mut delay), 1 << 13, "star masks hash in the grounded column");
+}
+
+/// PocketFox keypad-scan: a released row with a key on it is still low for 5-8 us. The scan waits
+/// `release_us` after each row, so the next row does not read a ghost in that column.
+#[test]
+fn the_scan_waits_for_a_released_row_to_recover() {
+    let b: B = Rc::new(RefCell::new(Board { direct: vec![false, false], recover_us: 8, ..Default::default() }));
+    let mut m = matrix(&b);
+    let mut d = ScanDelay(b.clone());
+    b.borrow_mut().down = vec![(0, 0)];
+    assert_eq!(m.scan(&mut d), 1 << CODES[0][0], "no ghost from the row just released");
+    assert_eq!(b.borrow().now, 4 * (20 + 8), "20 us settle and 8 us release wait per row");
+}
+
+/// A row that takes longer to recover than the next row's settle would ghost without the release
+/// wait; the wait plus the next settle covers it (a margin past the measured 5-8 us).
+#[test]
+fn a_slow_row_does_not_ghost_into_the_next_row() {
+    let b: B = Rc::new(RefCell::new(Board { direct: vec![false, false], recover_us: 25, ..Default::default() }));
+    let mut m = matrix(&b);
+    let mut d = ScanDelay(b.clone());
+    b.borrow_mut().down = vec![(0, 0)];
+    assert_eq!(m.scan(&mut d), 1 << CODES[0][0], "no ghost from a slow row");
 }
