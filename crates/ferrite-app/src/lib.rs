@@ -1810,7 +1810,7 @@ impl App {
         self.packet_tick(); // M5 slice 3: the packet engine's timers, its next frame and the end of a release
         // M5 slice 3: the session's state goes into the store, so the APRS task and the screen read one record.
         // A released session writes the default too, so the screen does not keep the last state with no session.
-        store.set_packet(self.packet_state());
+        store.data().set_packet(self.packet_state());
         let mut rx = 0;
         let mut scan = 0;
         let mut relay = 0;

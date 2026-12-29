@@ -128,7 +128,10 @@ impl TextFor {
                 Buf::from(super::packet::shortcut(&mut slot, store, d))
             }
             // The last target the terminal dialled, so the editor starts where the user left off.
-            TextFor::PacketTarget => Buf::from(&store.data().packet_targets()[0]),
+            TextFor::PacketTarget => {
+                let target = store.data().packet_targets()[0];
+                Buf::from(target.split(|&c| c == 0).next().unwrap_or_default())
+            }
             TextFor::ContactCall => Buf::from(app.contact_call.as_bytes()),
             TextFor::ContactName => store.data().contact_of(app.contact_call.as_bytes()).map_or(Buf::new(), |c| Buf::from(c.name.as_bytes())),
         }

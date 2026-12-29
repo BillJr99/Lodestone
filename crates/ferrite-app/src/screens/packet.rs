@@ -275,7 +275,6 @@ fn line(all: &[u8], i: usize) -> (usize, usize) {
 
 /// The text editor's target for the peer: it starts from the last target dialled, so OK opens the session.
 pub(crate) fn edit_target(app: &mut App, store: &impl ChannelStore) {
-    app.text = Buf::from(&store.data().packet_targets()[0]);
     text::open(app, TextFor::PacketTarget, store);
 }
 
@@ -462,11 +461,14 @@ mod tests {
         let st = rec();
         Packet::default().key(&mut app, KeyEvent { key: Key::Menu, press: Press::Short }, &st);
         assert!(matches!(app.screen, Screen::Text(_)), "OK with no session asks for a peer, not {}", app.screen.name());
+        assert!(app.text.is_empty(), "padding leaves room to type a first target");
         keep_target(&mut app, &st, b"K1ABC-2");
         assert!(app.packet.is_some(), "a peer opens the session");
         assert!(app.screen_packet(), "the session is open");
         assert_eq!(app.aprs_holder(), Some(crate::aprs::Holder::Packet), "the session holds C");
         // The peer is remembered, so the next visit to the editor starts there.
+        edit_target(&mut app, &st);
+        assert_eq!(app.text.as_bytes(), b"K1ABC-2");
         assert_eq!(&st.targets.borrow()[0][..7], b"K1ABC-2");
         assert_eq!(&st.data().packet_targets()[0][..7], b"K1ABC-2", "the store reads it back");
     }

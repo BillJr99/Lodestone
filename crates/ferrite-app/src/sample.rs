@@ -707,8 +707,9 @@ impl Data for Sample {
         Some(self.packet.get())
     }
     fn set_packet(&self, p: crate::data::PacketState) {
-        self.packet.set(p);
-        self.bump();
+        if self.packet.replace(p) != p {
+            self.bump();
+        }
     }
     fn sats(&self) -> u8 {
         SATS.len() as u8

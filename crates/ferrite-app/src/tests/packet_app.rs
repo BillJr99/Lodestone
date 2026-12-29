@@ -61,6 +61,9 @@ impl Data for Rec {
         }
         *self.targets.borrow_mut() = next;
     }
+    fn set_packet(&self, p: crate::data::PacketState) {
+        *self.state.borrow_mut() = Some(p);
+    }
     fn packet(&self) -> Option<crate::data::PacketState> {
         *self.state.borrow()
     }
@@ -69,9 +72,6 @@ impl Data for Rec {
 impl crate::chan::ChannelStore for Rec {
     fn data(&self) -> &dyn Data {
         self
-    }
-    fn set_packet(&self, p: crate::data::PacketState) {
-        *self.state.borrow_mut() = Some(p);
     }
     fn zones(&self) -> crate::chan::ZoneId {
         self.table.zones()

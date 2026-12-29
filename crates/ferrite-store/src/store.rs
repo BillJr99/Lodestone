@@ -2781,6 +2781,14 @@ impl<N: Nor, D: Data> Data for FlashStore<N, D> {
         self.ver.get().wrapping_add(self.extra.version())
     }
 
+    fn packet(&self) -> Option<ferrite_app::data::PacketState> {
+        self.extra.packet()
+    }
+
+    fn set_packet(&self, p: ferrite_app::data::PacketState) {
+        self.extra.set_packet(p);
+    }
+
     fn packet_short(&self) -> [[u8; ferrite_app::packet::SHORTCUT_LEN]; 10] {
         self.packet_short.get()
     }
