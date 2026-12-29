@@ -180,6 +180,9 @@ peer at low power, and keep the session on the packet frequency at 1200 baud.
 11. Repeat with the channel busy and cancel the dial before the channel clears. Verify that the
     previous dial never starts after release and the peer sees the release frame. Reopen to the
     same peer. A late confirmation must not consume the first frame of the new session.
+12. In the offline packet simulator, refuse one frame for 2,000 processing turns. Expect one
+    attempt and one refusal log entry. Repeat with key-up blocked and with no reply from the
+    simulated radio. In each case the task releases the frame and accepts a fresh offer.
 
 Pass: every step as written. A peer that never answers and leaves the radio stuck in Try, a stored line that is
 not sent, a transcript that will not scroll, a line 0 that is stored rather than sent once, BACK that does not

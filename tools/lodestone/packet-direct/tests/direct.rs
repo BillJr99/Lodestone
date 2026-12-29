@@ -32,7 +32,7 @@ fn extra() -> Extra {
 }
 
 fn store() -> Store {
-    Store { extra: extra() }
+    Store::new(extra())
 }
 
 fn live(carrier: bool) -> LiveAll {
@@ -101,7 +101,7 @@ fn give_up_then_a_fresh_session_takes_its_frame() {
 }
 
 #[test]
-fn a_refused_key_up_leaves_the_offer_to_retry() {
+fn a_refused_key_up_releases_the_offer_for_a_fresh_frame() {
     let mut a = Aprs::fresh(0);
     let mut app = app_with(LINE);
     let st = store();
@@ -116,7 +116,8 @@ fn a_refused_key_up_leaves_the_offer_to_retry() {
     refused.tx.refusals = 1;
     drive(&mut a, &mut app, &st, &refused, &mut ex, 200);
     assert!(matches!(a.tx, Tx::Idle));
-    assert!(!a.packet_keyed, "a refusal does not tell the engine the frame went out");
+    ui(&mut a, &mut app, &st, live(false), 250, false);
+    assert!(app.packet_frame.is_none());
 
     let mut next = app_with(LINE);
     assert!(a.packet_take(&mut next, &st, &live(false), 300));
@@ -223,4 +224,56 @@ fn a_replaced_session_cannot_key_the_previous_offer() {
     assert!(matches!(a.tx, Tx::Idle), "never key a previous session's waiting frame");
     assert!(new.packet_frame.is_some());
     assert!(a.packet_take(&mut new, &st, &live(false), 200));
+}
+
+#[test]
+fn a_persistent_refusal_does_not_loop_on_the_same_offer() {
+    let mut a = Aprs::fresh(0);
+    let mut app = app_with(LINE);
+    let st = store();
+    let mut ex = extra();
+
+    // No new frame is ever supplied: the same engine and the same offer run through every turn.
+    let mut refusals = 0u32;
+    for step in 0..2000u32 {
+        let at = step * 10;
+        ui(&mut a, &mut app, &st, live(false), at, false);
+        drive(&mut a, &mut app, &st, &live(false), &mut ex, at + 1);
+        if !matches!(a.tx, Tx::Keying { what: "Packet", .. }) {
+            continue;
+        }
+        let mut refused = live(false);
+        refused.tx.refused = true;
+        refused.tx.refusals = 1;
+        drive(&mut a, &mut app, &st, &refused, &mut ex, at + 2);
+        if matches!(a.tx, Tx::Idle) {
+            refusals += 1;
+        }
+    }
+
+    assert_eq!(refusals, 1);
+    assert_eq!(st.logs.get(), 1);
+    assert!(app.packet_frame.is_none());
+    assert!(matches!(a.tx, Tx::Idle));
+}
+
+#[test]
+fn a_blocked_or_timed_out_key_up_releases_the_offer() {
+    for key_ok in [false, true] {
+        let mut a = Aprs::fresh(0);
+        let mut app = app_with(LINE);
+        app.key_ok = key_ok;
+        let st = store();
+        let mut ex = extra();
+        ui(&mut a, &mut app, &st, live(false), 0, false);
+        drive(&mut a, &mut app, &st, &live(false), &mut ex, 100);
+        if key_ok {
+            assert!(matches!(a.tx, Tx::Keying { .. }));
+            drive(&mut a, &mut app, &st, &live(false), &mut ex, 2000);
+        }
+        assert!(matches!(a.tx, Tx::Idle));
+        ui(&mut a, &mut app, &st, live(false), 2100, false);
+        assert!(app.packet_frame.is_none());
+        assert!(!a.packet_keyed);
+    }
 }

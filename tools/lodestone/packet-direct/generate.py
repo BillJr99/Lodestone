@@ -234,10 +234,17 @@ impl Extra {
 
 pub struct Store {
     pub extra: Extra,
+    /// Counts `log` calls, so a test can see that a refusal is logged on every attempt.
+    pub logs: core::cell::Cell<u32>,
 }
 
 impl Store {
-    pub fn log(&self, _event: &Event) {}
+    pub fn new(extra: Extra) -> Self {
+        Store { extra, logs: core::cell::Cell::new(0) }
+    }
+    pub fn log(&self, _event: &Event) {
+        self.logs.set(self.logs.get() + 1);
+    }
 }
 
 pub struct KissStub;

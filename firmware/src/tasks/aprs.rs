@@ -214,7 +214,7 @@ impl Aprs {
     /// frame waits for a clear channel and keys the same data path an APRS frame does (PLAN 3.1), so the region,
     /// dry-TX and auto-TX rules apply. It is plain AX.25: a connected session has no FX.25. The take is refused
     /// while the last frame is still being handed over ([`Self::packet_keyed`]), while this task's transmitter
-    /// is busy, or while the app's is: a wait or a refusal leaves the engine's copy offered for the next turn,
+    /// is busy, or while the app's is. A busy transmitter leaves the offer for the next turn,
     /// and a frame already keying or playing is never overwritten.
     pub fn packet_take(&mut self, app: &mut App, store: &Store, live: &LiveAll, now_ms: u32) -> bool {
         if self.packet_keyed || !matches!(self.tx, Tx::Idle) || app.tx_busy() {
@@ -480,6 +480,10 @@ impl Aprs {
                         } else if transmit::data_key(app, SLOT_C, extra.cfg().power, what.as_bytes()) {
                             self.tx = Tx::Keying { at_ms: now_ms, what, refusals: live.tx.refusals };
                         } else {
+                            if what == "Packet" {
+                                transmit::not_sent(app, b"Packet", b"key-up blocked");
+                                self.packet_keyed = true;
+                            }
                             self.tx = Tx::Idle;
                         }
                     }
@@ -524,12 +528,18 @@ impl Aprs {
                         detail.push(b"not sent: ");
                         detail.push(why.as_bytes());
                         store.log(&log_event(app.aprs_freq(), what.as_bytes(), detail.as_bytes()));
+                        if what == "Packet" {
+                            self.packet_keyed = true; // Drop this offer. AX.25 owns retries.
+                        }
                     }
                     self.tx = Tx::Idle;
                 } else if now_ms.wrapping_sub(at_ms) > KEY_WAIT_MS {
                     transmit::data_unkey(app, SLOT_C);
                     if what == "KISS" {
                         self.kiss.note_refused();
+                    } else if what == "Packet" {
+                        transmit::not_sent(app, b"Packet", b"key-up timeout");
+                        self.packet_keyed = true;
                     }
                     self.tx = Tx::Idle;
                 }

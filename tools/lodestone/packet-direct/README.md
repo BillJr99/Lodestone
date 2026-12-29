@@ -40,7 +40,9 @@ cannot inherit a waiting transmission or a late confirmation.
 - `waiting_then_keyed_tells_the_engine`: a busy channel delays transmission. After key-up,
   the UI clears the confirmed frame and keeps the same engine open.
 - `give_up_then_a_fresh_session_takes_its_frame`: GiveUp sets `packet_keyed`; the engine advances.
-- `a_refused_key_up_leaves_the_offer_to_retry`: a simulated refusal leaves the offer untouched.
+- `a_refused_key_up_releases_the_offer_for_a_fresh_frame` checks that a new frame can follow a refusal.
+- `a_persistent_refusal_does_not_loop_on_the_same_offer` checks for one log entry in 2,000 turns.
+- `a_blocked_or_timed_out_key_up_releases_the_offer` checks both remaining key-up failure paths.
 - `a_take_does_not_clobber_a_frame_in_flight`: a playing frame survives.
 - `a_take_waits_for_a_busy_app`: `app.tx_busy` refuses.
 - `ui_closed_session_stale_latch_does_not_eat_the_next_session`: session A keys up, closes, the
