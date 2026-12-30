@@ -5,6 +5,7 @@ package dev.lodestone.companion.ui
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -209,6 +210,7 @@ class RadioSettingsScreenTest {
         // a SETTINGS group does, which is the refresh this regression is about.
         rule.onNodeWithText("Save GPS and time").performScrollTo().performClick()
         rule.waitForIdle()
+        rule.onNodeWithText("200 kHz").performScrollTo().assertIsSelected()
         rule.onNodeWithText("Save FM broadcast").performScrollTo().performClick()
         rule.waitForIdle()
         val saved = GeneralSettings.parse(radio.written.last().second).record
