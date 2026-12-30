@@ -288,6 +288,27 @@ class Rad950AudioVmTest {
         }
     }
 
+    @Test fun permanentRttyDenialAlsoExplainsWhyFt8CannotListen() {
+        val vm = AppViewModel(ApplicationProvider.getApplicationContext<Application>())
+        vm.audioSourceFactory = { ZeroSource() }
+        try {
+            vm.actions.rttyListen(true)
+            vm.onAudioPermission(false, true)
+            vm.actions.ft8Listen(true)
+            vm.resolveAudioPermission(false) { error("Android already denied access") }
+            await { vm.ui.value.ft8.permissionPermanentlyDenied }
+            assertFalse(vm.ui.value.ft8.listening)
+            // A grant from Android settings must take precedence over the earlier denial.
+            vm.actions.ft8Listen(true)
+            vm.resolveAudioPermission(true) { error("Already granted") }
+            await { vm.ui.value.ft8.listening }
+            assertFalse(vm.ui.value.ft8.permissionPermanentlyDenied)
+        } finally {
+            vm.actions.ft8Listen(false)
+            vm.viewModelScope.cancel()
+        }
+    }
+
     @Test fun pauseThenUserCancelDropsLatePermissionGrant() {
         val vm = AppViewModel(ApplicationProvider.getApplicationContext<Application>())
         vm.audioSourceFactory = { ZeroSource() }

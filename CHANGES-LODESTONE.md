@@ -1,5 +1,7 @@
 # Lodestone downstream changes
 
+- Each receiver explains a microphone denial even when another receiver requested permission first. See `MainActivity.kt`, `AppViewModel.kt` and `Rad950AudioVmTest.kt`. Simulation only.
+
 - Companion now shares the microphone with the receive-only RTTY screen. See `AppViewModel.kt`, `AppContent.kt`, `Models.kt`, `MoreScreens.kt`, `RttyScreen.kt`, `RttyController.kt`, `RttyControllerReviewTest.kt`, `RttyReceiveOnlyTest.kt`, `Rad950AudioVmTest.kt`, `README.md` and `docs/lodestone/BENCH-TESTS.md`. Simulation only.
 
 - Added the receive-only RTTY decoder and capture controller in the Companion `rtty` package. The corresponding test package covers bit timing, interference and synthetic capture. See `README.md`. Simulation only.

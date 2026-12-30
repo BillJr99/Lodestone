@@ -270,9 +270,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         rad950Audio.stopListening()
         stopRadiosonde()
     }
-    fun ft8PermissionPermanentlyDenied() =
-        ft8.state.value.permissionPermanentlyDenied || rad950Audio.state.value.permissionPermanentlyDenied ||
+
+    // Android grants the microphone to the app. Each listener shows its own denial.
+    internal fun resolveAudioPermission(granted: Boolean, request: () -> Unit) {
+        val denied = ft8.state.value.permissionPermanentlyDenied || rad950Audio.state.value.permissionPermanentlyDenied ||
             rtty.state.value.permissionPermanentlyDenied || radiosondePermissionPermanentlyDenied
+        if (granted || denied) onAudioPermission(granted, permanent = !granted)
+        else request()
+    }
 
     override fun onCleared() {
         MessageNotifications.replyHandler = null

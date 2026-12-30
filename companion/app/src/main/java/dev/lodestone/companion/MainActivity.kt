@@ -177,9 +177,8 @@ class MainActivity : ComponentActivity() {
         vm.eibiPicker = { pickEibi.launch(arrayOf("text/*", "text/csv", "application/csv", "application/octet-stream", "*/*")) }
         vm.audioPermissionRequest = {
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !awaitingAudioPermission) {
-                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    vm.onAudioPermission(granted = true, permanent = false)
-                } else if (!vm.ft8PermissionPermanentlyDenied()) {
+                val granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                vm.resolveAudioPermission(granted) {
                     awaitingAudioPermission = true
                     requestAudio.launch(Manifest.permission.RECORD_AUDIO)
                 }
