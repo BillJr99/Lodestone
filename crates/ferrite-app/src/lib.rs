@@ -42,6 +42,7 @@ pub mod lights;
 pub mod lpm;
 pub mod link;
 pub mod packet;
+pub(crate) mod packet_ui;
 pub mod persist;
 pub mod ports;
 pub mod radio_data;
@@ -533,6 +534,15 @@ pub struct App {
     text: Buf<16>,
     /// The contact whose name is being typed (APRS-37), between its callsign's entry and its name's.
     contact_call: Buf<10>,
+    /// The packet terminal's session (M5 slice 3, PLAN 3.1): the engine owns the link, the scrollback and the
+    /// line builder; the APRS task only moves its frames and reports its state. It is a static slot on the radio
+    /// ([`packet::PACKET_ENGINE`], reinitialised per session) and a `Box` in the simulator, like `cw` and
+    /// `tracking`, so the App itself stays under its RAM ceiling: the engine is about 2 KB and the ceiling is
+    /// 2.3 KB.
+    #[cfg(target_os = "none")]
+    pub(crate) packet: Option<&'static mut packet::Engine>,
+    #[cfg(not(target_os = "none"))]
+    pub(crate) packet: Option<alloc::boxed::Box<packet::Engine>>,
     /// Where BACK returns from screens opened with [`App::open`], newest last (MENU-24).
     back: [Option<Screen>; BACK_DEPTH],
     /// APRS-3.1: per-entry callsign saved alongside `back` so nested APRS screens keep their own selection
@@ -687,6 +697,10 @@ impl App {
             write: None,
             text: Buf::new(),
             contact_call: Buf::new(),
+            #[cfg(target_os = "none")]
+            packet: None,
+            #[cfg(not(target_os = "none"))]
+            packet: None,
             back: [None; BACK_DEPTH],
             back_aprs_call: [[0; 10]; BACK_DEPTH],
             near: screens::zones::NearCache::NONE,
@@ -1793,6 +1807,10 @@ impl App {
         if self.screen.local_cw() && !self.locked() {
             self.cw.tick(now);
         }
+        self.packet_tick(); // M5 slice 3: the packet engine's timers, its next frame and the end of a release
+        // M5 slice 3: the session's state goes into the store, so the APRS task and the screen read one record.
+        // A released session writes the default too, so the screen does not keep the last state with no session.
+        store.data().set_packet(self.packet_state());
         let mut rx = 0;
         let mut scan = 0;
         let mut relay = 0;

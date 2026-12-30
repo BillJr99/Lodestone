@@ -395,8 +395,9 @@ fn quick_mute() {
 #[test]
 fn aprs_car_view() {
     let mut r = Radio::new();
-    // The tenth row of the APRS list, so no digit key: the knob wraps back to it.
-    r.run("menu 0 5 1; hold MENU; knob -1; press MENU; expect screen \"APRS car radar\"");
+    // The Car row (the second from the end now that Packet is last): 0 5 1 then the knob down twice
+    // from the top lands on it without a digit key.
+    r.run("menu 0 5 1; hold MENU; knob -2; press MENU; expect screen \"APRS car radar\"");
     // At 10 km: the nearest station big, five on the plot, north up.
     r.expect_text("10 km");
     r.expect_text("North up");
@@ -417,5 +418,5 @@ fn aprs_car_view() {
     r.expect_screen("APRS car radar");
     // BACK leaves it, and the next visit starts at 10 km again.
     r.press(Key::Exit);
-    r.run("hold MENU; knob -1; press MENU; expect text \"10 km\"");
+    r.run("hold MENU; knob -2; press MENU; expect text \"10 km\"");
 }

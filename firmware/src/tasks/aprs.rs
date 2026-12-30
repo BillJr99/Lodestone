@@ -70,6 +70,9 @@ pub struct Aprs {
     tx: Tx,
     /// The frame being sent.
     frame: Frame,
+    /// The frame in `frame` went out on the air this turn, or was dropped with the engine told: the App's
+    /// engine may build the next one. The drive loop consumes it ([`Self::packet_keyed`]).
+    packet_keyed: bool,
     /// The KISS TNC (chapter 26): the cable's bytes in, the app's settings, the frames waiting to go (a queue of
     /// 8, each with its 5 s from the moment it is next to go), the drop counts, and its channel access.
     kiss: kiss::Tnc,
@@ -85,7 +88,7 @@ pub struct Aprs {
 impl Aprs {
     pub fn new() -> Self {
         let params = kiss::Params { tx_delay: TXDELAY_10MS, ..kiss::Params::default() };
-        Aprs { on: false, ariss_rx: false, last_s: u32::MAX, tx: Tx::Idle, frame: Frame { digi_id: 0, len: 0, txdelay_10ms: 0, txtail_10ms: 0, fx25: 0, level: 1, b: [0; FRAME_MAX] }, kiss: kiss::Tnc::new(params), now_ms: 0, access: kiss::Access::default(), clear: ClearWait::default(), seed: 0x2545_F491,
+        Aprs { on: false, ariss_rx: false, last_s: u32::MAX, tx: Tx::Idle, frame: Frame { digi_id: 0, len: 0, txdelay_10ms: 0, txtail_10ms: 0, fx25: 0, level: 1, b: [0; FRAME_MAX] }, packet_keyed: false, kiss: kiss::Tnc::new(params), now_ms: 0, access: kiss::Access::default(), clear: ClearWait::default(), seed: 0x2545_F491,
             #[cfg(all(feature = "tx", feature = "digi-eval"))]
             digi: DigiOwner { context: None, route: 0, pending_id: 0, playing: false, waiting: false, clearing: false },
         }
@@ -195,6 +198,36 @@ impl Aprs {
         }
         self.digi.waiting = aprs.full_digi_pending();
         self.digi.pending_id != 0
+    }
+
+    /// The packet terminal's screen is up and no KISS session owns C (M5 slice 3): the terminal's session holds C.
+    pub fn packet_active(&self, app: &App) -> bool {
+        app.screen_packet() && !app.kiss_on() && !app.low_power()
+    }
+
+    /// Consume the completion of one offer. Both key-up and a dropped attempt release the offer.
+    pub fn packet_keyed(&mut self) -> bool {
+        core::mem::take(&mut self.packet_keyed)
+    }
+
+    /// Take the packet session's next frame from the App's engine, unless one is already on its way out: the
+    /// frame waits for a clear channel and keys the same data path an APRS frame does (PLAN 3.1), so the region,
+    /// dry-TX and auto-TX rules apply. It is plain AX.25: a connected session has no FX.25. The take is refused
+    /// while the last frame is still being handed over ([`Self::packet_keyed`]), while this task's transmitter
+    /// is busy, or while the app's is. A busy transmitter leaves the offer for the next turn,
+    /// and a frame already keying or playing is never overwritten.
+    pub fn packet_take(&mut self, app: &mut App, store: &Store, live: &LiveAll, now_ms: u32) -> bool {
+        if self.packet_keyed || !matches!(self.tx, Tx::Idle) || app.tx_busy() {
+            return false; // handoff pending, ours in flight, or C owned elsewhere: hold, do not re-offer
+        }
+        let Some((frame, len)) = app.packet_take() else { return false };
+        let len = len.min(FRAME_MAX);
+        self.frame = Frame { digi_id: 0, len: len as u16, txdelay_10ms: store.extra.cfg().txdelay_10ms(), txtail_10ms: 0, fx25: 0, level: 1, b: [0; FRAME_MAX] };
+        self.frame.b[..len].copy_from_slice(&frame[..len]);
+        self.clear.start(now_ms);
+        self.tx = Tx::Clearing { what: "Packet" };
+        let _ = live;
+        true
     }
 
     /// A byte from the KISS port, the cable or Bluetooth (KISS-6; TERM-2's route on the cable). KISS-11: one port,
@@ -318,6 +351,11 @@ impl Aprs {
                     (d.frame, Some(d.corrected), epoch)
                 }
             };
+            // M5 slice 3: a heard frame goes into the packet session's engine while the terminal is up, so the
+            // session's own flow control and transcript see it.
+            if self.packet_active(app) {
+                app.packet_heard_frame(f);
+            }
             if kiss_on && !ariss_rx {
                 extra.kiss_heard(); // APRS-17.2: the KISS card's count
                 let out = if kiss_cable { &crate::chan::TERM_OUT } else { &crate::chan::BT_OUT };
@@ -413,14 +451,23 @@ impl Aprs {
         }
         match &self.tx {
             // APRS-10.1: APRS mode or beacons turned off (or Low Power Mode, or KISS) while it waited: dropped,
-            // never keyed on C's own channel.
-            &Tx::Clearing { what } if !send.may_send(what) => self.tx = Tx::Idle,
+            // never keyed on C's own channel. Release the packet offer and leave retries to AX.25.
+            &Tx::Clearing { what } if !send.may_send(what) => {
+                if what == "Packet" {
+                    self.packet_keyed = true;
+                }
+                self.tx = Tx::Idle;
+            }
             // TX-51.2: an ack or a digipeat would be stale once the mode ends: dropped
             &Tx::Clearing { what: "Ack" | "Digipeat" } if paused => self.tx = Tx::Idle,
             // TX-24.2: another key-up under way (an SSTV picture, PTT): waited out, not timed against the channel;
             // TX-51.1: so is HF mode, the scope, the counter, tone search or the satellite screen
             Tx::Clearing { .. } if app.tx_busy() || paused => {}
             &Tx::Clearing { what } => {
+                if what == "Packet" && !app.packet_handed_off() {
+                    self.tx = Tx::Idle;
+                    return;
+                }
                 let busy = live.slots[SLOT_C as usize].carrier; // SQL-13.1
                 let r = self.random();
                 match self.clear.poll(now_ms, busy, r) {
@@ -432,6 +479,10 @@ impl Aprs {
                         } else if transmit::data_key(app, SLOT_C, extra.cfg().power, what.as_bytes()) {
                             self.tx = Tx::Keying { at_ms: now_ms, what, refusals: live.tx.refusals };
                         } else {
+                            if what == "Packet" {
+                                transmit::not_sent(app, b"Packet", b"key-up blocked");
+                                self.packet_keyed = true;
+                            }
                             self.tx = Tx::Idle;
                         }
                     }
@@ -439,6 +490,9 @@ impl Aprs {
                         let w = what.as_bytes();
                         transmit::not_sent(app, w, b"channel busy");
                         store.log(&log_event(app.c_freq(), w, b"not sent: channel busy"));
+                        if what == "Packet" {
+                            self.packet_keyed = true; // AX.25 handles any retry.
+                        }
                         self.tx = Tx::Idle;
                     }
                 }
@@ -458,6 +512,9 @@ impl Aprs {
                     if what == "KISS" {
                         extra.kiss_sent(); // Count a frame only when the radio confirms key-up.
                     }
+                    if what == "Packet" {
+                        self.packet_keyed = true; // Key-up completes this handoff.
+                    }
                     self.tx = Tx::Playing { at_ms: now_ms };
                 } else if let Some(refusal) = transmit::data_refused(&live.tx, refusals) {
                     transmit::data_unkey(app, SLOT_C);
@@ -470,12 +527,18 @@ impl Aprs {
                         detail.push(b"not sent: ");
                         detail.push(why.as_bytes());
                         store.log(&log_event(app.aprs_freq(), what.as_bytes(), detail.as_bytes()));
+                        if what == "Packet" {
+                            self.packet_keyed = true; // Drop this offer. AX.25 owns retries.
+                        }
                     }
                     self.tx = Tx::Idle;
                 } else if now_ms.wrapping_sub(at_ms) > KEY_WAIT_MS {
                     transmit::data_unkey(app, SLOT_C);
                     if what == "KISS" {
                         self.kiss.note_refused();
+                    } else if what == "Packet" {
+                        transmit::not_sent(app, b"Packet", b"key-up timeout");
+                        self.packet_keyed = true;
                     }
                     self.tx = Tx::Idle;
                 }

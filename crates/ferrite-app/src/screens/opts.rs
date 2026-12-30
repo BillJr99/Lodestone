@@ -143,7 +143,7 @@ const SCOPE: [Opt; 1] = [("Scope settings", Act::Open(Dest::Sub(3, 1)), txt!("Ba
 /// row (beacons alone hold C); a digit opens a row that opens a screen (MENU-25), so OK 1 reads the messages.
 pub(crate) const APRS_ROW_HEARD: u8 = 1;
 pub(crate) const APRS_ROW_BEACON_NOW: u8 = 3;
-const APRS: [Opt; 9] = [
+const APRS: [Opt; 10] = [
     ("Messages", Act::Open(Dest::AprsMessages), txt!("Inbox, sent and compose")),
     ("Heard", Act::Open(Dest::AprsHeard), txt!("Stations heard, newest first")),
     ("Sent", Act::Open(Dest::AprsSent), txt!("Your beacons and who repeated them")),
@@ -156,6 +156,8 @@ const APRS: [Opt; 9] = [
     ("ARISS", Act::Open(Dest::Ariss), txt!("Listen on 145.825 MHz, path ARISS")),
     // C3d: after ARISS, last, so the rows before keep their numbers (MENU-6.1)
     ("Car", Act::Open(Dest::AprsCar), txt!("Nearest station and a radar, receive only")),
+    // C3f: last, for the same reason (M5 slice 3).
+    ("Packet", Act::Open(Dest::Packet), txt!("A connected packet terminal, over the cable")),
 ];
 const CHANNELS: [Opt; 1] = [("Show hidden channels", Act::ShowHidden, txt!("Hidden channels stay reachable by number"))];
 const WAYPOINTS: [Opt; 6] = [

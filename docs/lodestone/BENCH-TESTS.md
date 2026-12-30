@@ -146,6 +146,52 @@ Verifies BCR-6.1 (upstream `ebb3d1bd` #679 and `a580dc9f` HF-19). Receive only: 
 
 Pass: every step as written. A muted broadcast slot heard under another slot's audio, an off slot still showing an FM receiver in `ui radio`, a broadcast that does not come back with \*, or silent HF AM is a fail; note the step and save the `ui radio` output.
 
+## Packet terminal: dial, send a line and release
+
+Verifies the connected-mode packet terminal (M5 slice 3, screen C3f). The radio dials a peer you run on the
+bench; the test's own `Packet` peer answers. It keys the transmitter: put a dummy load on both radios, run the
+peer at low power, and keep the session on the packet frequency at 1200 baud.
+
+1. Set a callsign (MENU 0 1) and turn KISS off (MENU 0 2 7). Put the radio on the packet frequency and open the
+   APRS list (MENU 0 5), then the last row, Packet. Type a peer's callsign as the target and press OK. The
+   header reads `Try 1/6` while it dials.
+2. With the bench peer running, the header reads Connected and the pane shows the peer's frames. Press 1 on the
+   radio: it sends the stored line `L`. The peer answers, and the pane shows both directions.
+   With default shortcuts, verify that 0 opens a blank editor. Cancel it and check that 2, 3 and 4 send
+   `R`, `S` and `B` respectively. Reconnect if the peer signs off after `B`.
+3. Press 2, 3 and 4 in turn: each sends its stored line (`R`, `S`, `B`). Press 0 and type a line, then OK: the
+   line goes out once and is not stored (a later 0 opens the editor again). Press 5 and type a line, then OK: it
+   is stored, and a later 5 sends it.
+4. Turn the knob and press the up and down keys: the pane scrolls back through the transcript and forward again.
+   Press BACK: the session releases and the APRS list comes back.
+5. Leave the peer down and press OK again: after six tries the header reads Not connected and the radio drops the
+   session, so the screen is usable again.
+
+6. Press BACK, then OK again: the first session ends with a DISC the peer sees, and a second session opens
+   (a radio that keeps its one session per boot refuses the second).
+7. With the peer keyed (a carrier on the packet frequency), press 1: the frame waits for the channel to clear
+   rather than keying over the peer.
+8. Hold the carrier past five seconds: the pane reports the channel busy and the frame is dropped. Drop the
+   carrier and press 1 again: the line goes out with no reboot. While a beacon or another automatic frame is
+   due with the session open, pressing 1 never replaces it: the session frame waits its own turn.
+9. With another transmission owning C (hold the microphone PTT, or start an SSTV picture), press 1: the stored
+   line waits instead of keying. End the other transmission: the line goes out.
+10. Press 1 and immediately press BACK while the frame is keying: the session releases and the frame still goes
+    out. Open a new session and press 1: the new line goes out, and the previous session's finished handoff
+    does not take it.
+11. Repeat with the channel busy and cancel the dial before the channel clears. Verify that the
+    previous dial never starts after release and the peer sees the release frame. Reopen to the
+    same peer. A late confirmation must not consume the first frame of the new session.
+12. In the offline packet simulator, refuse one frame for 2,000 processing turns. Expect one
+    attempt and one refusal log entry. Repeat with key-up blocked and with no reply from the
+    simulated radio. In each case the task releases the frame and accepts a fresh offer.
+
+Pass: every step as written. A peer that never answers and leaves the radio stuck in Try, a stored line that is
+not sent, a transcript that will not scroll, a line 0 that is stored rather than sent once, BACK that does not
+release, a second session that will not open, a frame that keys over a busy channel, a line that never goes
+out after the channel clears, or a line lost when the session changes is a fail; note the step and save the
+transcript.
+
 ## Transmit timeout at 300 s
 
 Verifies B32. It keys the transmitter: use a dummy load, never an antenna, and watch the heat throughout.

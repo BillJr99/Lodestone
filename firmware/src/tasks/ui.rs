@@ -1153,6 +1153,16 @@ pub async fn task() {
             if house || aprs.due() {
                 aprs.poll(&mut app, store, &live, &dev, now_ms(), ports.programming_active());
             }
+            // M5 slice 3: the packet terminal's session. Its frames go out through the APRS task's own data path,
+            // so it polls with it; the screen's state is the App's engine, reported into the store by the App.
+            // Always drain the latch. Only the offer copied by the task owns this confirmation.
+            // A new engine or a replacement frame starts with no handoff pending.
+            if app.packet_open() {
+                aprs.packet_take(&mut app, store, &live, now_ms());
+            }
+            if aprs.packet_keyed() && app.packet_handed_off() {
+                app.packet_taken();
+            }
             if house {
                 decode.poll(&mut app);
             }

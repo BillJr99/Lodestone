@@ -583,12 +583,12 @@ fn xy(l: &Look, (cx, cy, r): (i32, i32, i32)) -> (i32, i32) {
 /// The sky plot (SAT-7): rings at 0, 30 and 60°, north up, the predicted track dashed, the part flown solid,
 /// the satellite now; before the rise its rise point and direction.
 #[inline(never)]
-fn plot(app: &mut App, lcd: &mut impl Panel, p: &Pass, now: u32, g: (i32, i32, i32), r_dot: i32) {
+fn plot(app: &mut App, lcd: &mut impl Panel, p: &Pass, now: u32, g: (i32, i32, i32), r_dot: i32) -> u32 {
     let (cx, cy, r) = g;
     let up = p.up(now);
     let h = Mix::new().n(p.aos).n(p.dur as u32).n(p.tmax as u32).n(p.sat as u32).n(g.2 as u32).n(if up { now } else { 0 }).get();
     if !app.dirty(1, h) {
-        return;
+        return h;
     }
     let d = app.sat_data();
     let (bx, by, bw, bh) = plot_band(g, r_dot);
@@ -625,6 +625,7 @@ fn plot(app: &mut App, lcd: &mut impl Panel, p: &Pass, now: u32, g: (i32, i32, i
             lcd.fill_r(x - r_dot, y - r_dot, 2 * r_dot + 1, 2 * r_dot + 1, r_dot, AMBER);
         }
     });
+    h
 }
 
 #[inline(never)]
@@ -648,7 +649,7 @@ fn pass_page(app: &mut App, lcd: &mut impl Panel, s: SatScr, live: &LiveAll) {
     if keyed {
         return keyed_page(app, lcd, &p, &sat, &t, &pr, now, &l, (down, upl), live);
     }
-    plot(app, lcd, &p, now, PLOT, 5);
+    let _ = plot(app, lcd, &p, now, PLOT, 5);
     // the right column: the countdown and where it is
     let mut lines: [Buf<24>; 4] = [Buf::new(), Buf::new(), Buf::new(), Buf::new()];
     let mut tm = Buf::<8>::new();
@@ -691,7 +692,7 @@ fn pass_page(app: &mut App, lcd: &mut impl Panel, s: SatScr, live: &LiveAll) {
             }
         });
     }
-    lcd_rule(app, lcd, 146);
+    lcd_rule(app, lcd, 146, 0);
     // ↓ the downlink (large) and its shift; the meter while up; ↑ the uplink, its shift and tone
     let mut f = Buf::<12>::new();
     mhz(down, up, &mut f);
@@ -778,8 +779,8 @@ fn pass_page(app: &mut App, lcd: &mut impl Panel, s: SatScr, live: &LiveAll) {
     timeline(app, lcd, &p, now, 244);
 }
 
-fn lcd_rule(app: &mut App, lcd: &mut impl Panel, y: i32) {
-    if app.dirty(11, Mix::new().n(y as u32).get()) {
+fn lcd_rule(app: &mut App, lcd: &mut impl Panel, y: i32, over: u32) {
+    if app.dirty(11, Mix::new().n(y as u32).n(over).get()) {
         lcd.fill(0, y, 240, 2, LINE);
     }
 }
@@ -842,7 +843,8 @@ fn keyed_page(app: &mut App, lcd: &mut impl Panel, p: &Pass, sat: &ferrite_core:
     let secs = app.now.wrapping_sub(app.radio.t0) / 1000;
     let mut tt = Buf::<8>::new();
     crate::screens::activity::mmss(secs, &mut tt);
-    if app.dirty(9, Mix::new().b(tt.as_bytes()).n(pr.power as u32).get()) {
+    let bar_h = Mix::new().b(tt.as_bytes()).n(pr.power as u32).get();
+    if app.dirty(9, bar_h) {
         // the status bar's place: the red bar (the screen draws its own while keyed)
         ferrite_ui::canvas::banded(lcd, 0, 0, 240, w::SBAR_H, RED, |lcd| {
             let mut n = Buf::<20>::new();
@@ -855,7 +857,7 @@ fn keyed_page(app: &mut App, lcd: &mut impl Panel, p: &Pass, sat: &ferrite_core:
         lcd.fill(0, w::SBAR_H, 2, w::HINT_Y - w::SBAR_H, RED);
         lcd.fill(238, w::SBAR_H, 2, w::HINT_Y - w::SBAR_H, RED);
     }
-    plot(app, lcd, p, now, PLOT_TX, 4);
+    let plot_h = plot(app, lcd, p, now, PLOT_TX, 4);
     let mut a = Buf::<24>::new();
     let _ = uwrite!(a, "Az {}\u{b0} \u{b7} El {}\u{b0}", (l.az + 0.5) as u32 % 360, l.el.max(0.0) as u32);
     let left = p.los().saturating_sub(now);
@@ -866,7 +868,9 @@ fn keyed_page(app: &mut App, lcd: &mut impl Panel, p: &Pass, sat: &ferrite_core:
             lcd.text4(100, 84, a.as_bytes(), &UI_12, TEXT, BG);
         });
     }
-    lcd_rule(app, lcd, 113);
+    // The rule's row crosses the plot's band and the red side bars, both of which paint over it: it is redrawn
+    // whenever either of them does.
+    lcd_rule(app, lcd, 113, plot_h ^ bar_h);
     let mut f = Buf::<12>::new();
     mhz(upl, true, &mut f);
     let mut sh = Buf::<24>::new();

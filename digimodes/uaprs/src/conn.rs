@@ -322,6 +322,11 @@ impl Session {
         true
     }
 
+    /// The remote station selected when the session was opened.
+    pub fn peer(&self) -> Address {
+        self.theirs
+    }
+
     pub fn state(&self) -> State {
         self.state
     }

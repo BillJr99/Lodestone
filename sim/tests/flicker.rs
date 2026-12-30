@@ -267,6 +267,8 @@ const BUDGET: &[(&str, u64)] = &[
     ("C3c ARISS", 10000),
     ("C3d APRS car radar", 174000),
     ("C3e APRS schedule", 17000),
+    // M5 slice 3: the terminal's pane redraws its lines and the header on the session state.
+    ("C3f Packet", 12248),
     ("C4 APRS station", 293000),
     ("C5 APRS messages", 87000),
     ("C5a Contacts", 9300),
