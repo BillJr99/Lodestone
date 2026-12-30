@@ -499,7 +499,7 @@ fn scrolling_past_the_oldest_line_stops_redrawing() {
     // More lines than the pane shows, so there is an oldest line to reach.
     const LINES: u32 = 24;
     for i in 0..LINES {
-        let mut line = [b'L', b'0', b'0', b'\r'];
+        let mut line = *b"L00\r";
         line[1] = b'0' + (i / 10) as u8;
         line[2] = b'0' + (i % 10) as u8;
         assert!(peer.session.send(&line, now).is_ok(), "the peer sends line {i}");
