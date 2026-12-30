@@ -514,7 +514,9 @@ Use a shielded signal source and leave PTT untouched.
 
 Leave the radio disconnected. Run `cargo test -p ussb` and
 `cargo test -p ferrite-core ssbtx`. Check that silence produces zero bias,
-the selected table controls the output and shutdown returns to idle.
+the selected table controls the output and shutdown sets the bias to zero
+before stopping the timer. A late sample must produce no writes and leave
+the bias at zero until the next key-up.
 Record the commit and both test results. These tests cannot establish the
 calibration of a physical radio. Before any later hardware test, the operator
 must confirm the transmit limits, attach a rated dummy load and verify the
