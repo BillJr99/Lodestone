@@ -38,6 +38,8 @@ test *args:
             && echo "drivers: ok" || { echo "drivers: FAILED"; grep -E "FAILED|panicked|^error" $log | tail -n 20; bad=1; }
         {{py}} -m unittest -q tools/test_ffw.py >> $log 2>&1 && {{py}} -m unittest discover -q -s tools/tests >> $log 2>&1 \
             && {{py}} -m unittest discover -q -s tools/lodestone/checks >> $log 2>&1 \
+            && PYTHONPATH=tools:tools/lodestone:tools/lodestone/tests {{py}} -m unittest -q \
+                test_backup test_restorable_backup test_flash_restore >> $log 2>&1 \
             && echo "tools: ok" || { echo "tools: FAILED"; bad=1; }
         node --test web/channels/*.test.mjs >> $log 2>&1 && echo "web-channels: ok" || { echo "web-channels: FAILED"; bad=1; }
     fi
