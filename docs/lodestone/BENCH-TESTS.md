@@ -525,3 +525,12 @@ Record the commit and both test results. These tests cannot establish the
 calibration of a physical radio. Before any later hardware test, the operator
 must confirm the transmit limits, attach a rated dummy load and verify the
 idle bias. Do not transmit over the air for this check.
+
+## B30. RTTY reception in Companion
+
+Use a speaker and a synthetic 45.45 baud ITA2 recording of repeated RYRY TEST lines. No radio connection is needed.
+
+1. Open More > RTTY and turn on Listen. Deny microphone access and check that the screen explains how to allow it. Grant access and listen again.
+2. Play the sample with a 2125 Hz mark and 2295 Hz space. Check that complete lines appear. Stop, enable Reverse and play the same sample with the tones swapped. Listen again and check for the same text.
+3. Leave RTTY and start FT8. Check that the microphone switches to FT8. Return to RTTY and check that listening stays off until you start it again.
+4. While listening, put the app in the background. Check that capture stops. Restart the app with a fresh process and check that the decoded lines are gone.

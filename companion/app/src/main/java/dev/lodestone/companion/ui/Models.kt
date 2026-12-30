@@ -127,6 +127,8 @@ open class AppActions {
     /** Shares the mirror's pages as pictures. */
     open fun screenshot() {}
     open fun ft8Mode(mode: dev.lodestone.companion.ft8.Ft8Mode) {}
+    open fun rttyListen(enabled: Boolean) {}
+    open fun rttyReverse(enabled: Boolean) {}
     open fun ft8Listen(enabled: Boolean) {}
     open fun rad950AudioMode(mode: dev.lodestone.companion.rad950.Rad950Mode) {}
     open fun rad950AudioListen(enabled: Boolean) {}

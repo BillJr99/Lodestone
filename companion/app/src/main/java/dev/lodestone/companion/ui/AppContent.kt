@@ -48,6 +48,7 @@ data class AppUiState(
     val report: ReportSeed = ReportSeed(),
     val basemap: Basemap? = null,
     val sat: SatUi = SatUi(),
+    val rtty: dev.lodestone.companion.rtty.RttyState = dev.lodestone.companion.rtty.RttyState(),
     val ft8: dev.lodestone.companion.ft8.Ft8State = dev.lodestone.companion.ft8.Ft8State(),
     val rad950Audio: dev.lodestone.companion.rad950.Rad950State = dev.lodestone.companion.rad950.Rad950State(),
     val airport: AirportUi = AirportUi(),
@@ -86,7 +87,7 @@ data class Nav(val tab: Tab = Tab.Radio, val route: Route? = null, val aprs: Apr
 
 private fun title(n: Nav) = when (n.route) {
     Route.Repeaters -> "Repeaters"; Route.Import -> "Import repeaters"; Route.Connect -> "Connect"; Route.LiveView -> "Live View"; Route.Terminal -> "Terminal"; Route.Kiss -> "KISS TNC"; Route.Backups -> "Backups"; Route.Firmware -> "Firmware"
-    Route.Settings -> "Settings"; Route.Update -> "Updates"; Route.Compose -> "New message"; Route.SstvSend -> "Prepare and send"; Route.Rad950 -> "RAD950 Calibration"; Route.Rad950Audio -> "RAD950 Audio"; Route.Report -> "Report a problem"; Route.Satellites -> "Satellites"; Route.Outlook -> "HF outlook"; Route.Ft8 -> "FT8 and FT4"; Route.Airports -> "Nearby airports"; Route.ContactLog -> "Contact log"; Route.CounterTone -> "Counter and tone search"
+    Route.Settings -> "Settings"; Route.Update -> "Updates"; Route.Compose -> "New message"; Route.SstvSend -> "Prepare and send"; Route.Rad950 -> "RAD950 Calibration"; Route.Rad950Audio -> "RAD950 Audio"; Route.Report -> "Report a problem"; Route.Satellites -> "Satellites"; Route.Outlook -> "HF outlook"; Route.Ft8 -> "FT8 and FT4"; Route.Rtty -> "RTTY"; Route.Airports -> "Nearby airports"; Route.ContactLog -> "Contact log"; Route.CounterTone -> "Counter and tone search"
     Route.CwPractice -> "Morse practice"
     Route.EventLog -> "Event log"; Route.Diagnostics -> "Receive diagnostics"; Route.About -> "About"; Route.KeyTest -> "Key test"; Route.Status -> "Status"; Route.Bench -> "Bench tests"
     Route.Pocsag -> "POCSAG"
@@ -162,6 +163,7 @@ fun AppContent(ui: AppUiState, nav: Nav, onNav: (Nav) -> Unit, a: AppActions, no
                     context.startActivity(Intent.createChooser(send, "Share bench report"))
                 })
             }
+            Route.Rtty -> RttyScreen(ui.rtty, a)
             Route.Ft8 -> Ft8Screen(ui.ft8, a)
             Route.Airports -> AirportFreqsScreen(ui.airport, ui.connection, a)
             Route.ChannelPacks -> ChannelPacksScreen(ui.channelsUi, ui.connection, a)
