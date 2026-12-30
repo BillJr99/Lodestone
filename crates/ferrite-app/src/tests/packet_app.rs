@@ -482,3 +482,73 @@ fn the_store_clears_when_the_session_ends() {
     assert_eq!(p.state, EngineState::Disconnected, "a released session does not keep the last state");
     assert!(p.theirs.is_empty(), "no peer once the session is over");
 }
+
+/// Scrolling up through a transcript longer than the pane must draw once per new view and then stop: a held
+/// key past the oldest line repaints nothing, and a forced full redraw leaves the same pixels behind.
+#[test]
+fn scrolling_past_the_oldest_line_stops_redrawing() {
+    let st = rec();
+    let mut app = App::new(set(), alert());
+    open_terminal(&mut app, &st, b"K1ABC-2");
+    let mut peer = Peer::new(callsign(b"K1ABC-2"), callsign(b"N0CALL-1"));
+    let mut now = 1000u32;
+    for _ in 0..20 {
+        wire(&mut app, &st, &mut peer, &mut now);
+    }
+    assert_eq!(peer.session.state(), uaprs::conn::State::Connected, "up before the lines");
+    // More lines than the pane shows, so there is an oldest line to reach.
+    const LINES: u32 = 24;
+    for i in 0..LINES {
+        let mut line = *b"L00\r";
+        line[1] = b'0' + (i / 10) as u8;
+        line[2] = b'0' + (i % 10) as u8;
+        assert!(peer.session.send(&line, now).is_ok(), "the peer sends line {i}");
+        let mut buf = [0u8; 128];
+        while let Some(ev) = peer.session.poll() {
+            if let Event::SendBytes(f) = ev {
+                let n = f.write(&mut buf).expect("one I frame fits");
+                app.packet_heard_frame(&buf[..n]);
+            }
+        }
+        // Let the engine answer, so the peer's send window opens again.
+        wire(&mut app, &st, &mut peer, &mut now);
+    }
+    let live = LiveAll::default();
+    let dev = Device { clock_min: Some(14 * 60 + 32), gps: GpsState::Fix, battery_pct: 80, ..Default::default() };
+    let mut fb = FrameBuffer::new();
+    app.screen = Screen::Packet(Packet::default());
+    app.render(&mut fb, &live, &dev, &st);
+    let mut transcript = [0u8; SCROLL_BYTES];
+    let n = app.packet_transcript(&mut transcript);
+    let total = packet::lines(&transcript[..n]) as u32;
+    assert!(total > 17, "the transcript must overflow the pane: {total} lines");
+    // Each press up to the oldest draws once; every press after it draws nothing.
+    fb.writes.fill(0);
+    let mut drew = 0u32;
+    let mut first_idle = None;
+    for i in 0..64 {
+        // Dispatch through the live view, so each press advances the stored scroll.
+        app.screen.key(&mut app, KeyEvent { key: Key::Up, press: Press::Repeat }, &st);
+        fb.writes.fill(0);
+        app.render(&mut fb, &live, &dev, &st);
+        if fb.writes.iter().any(|&w| w > 0) {
+            drew += 1;
+        } else if first_idle.is_none() {
+            first_idle = Some(i);
+        }
+    }
+    assert_eq!(drew, total - 1, "{} draws for {} lines: one per new view", drew, total);
+    assert_eq!(first_idle, Some(total - 1), "the first silent press is the one past the oldest");
+    // At the oldest line the screen is idle, and a forced full redraw matches the incremental pixels.
+    fb.writes.fill(0);
+    app.render(&mut fb, &live, &dev, &st);
+    assert!(fb.writes.iter().all(|&w| w == 0), "the clamped scroll is idle");
+    let mut fresh = FrameBuffer::new();
+    app.redraw_all();
+    app.render(&mut fresh, &live, &dev, &st);
+    for y in 0..320 {
+        for x in 0..240 {
+            assert_eq!(fb.at(x, y), fresh.at(x, y), "stale pixel at {x},{y}");
+        }
+    }
+}
