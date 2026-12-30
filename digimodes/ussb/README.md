@@ -1,14 +1,17 @@
 # ussb: SSB transmit for microcontrollers
 
-`no_std`, no allocation, f32. Two parts, both ported from Ferrite's `js8_psk.rs`.
+`no_std`, no allocation, f32. Three parts ported from Ferrite's `js8_psk.rs`.
 
 - `dsp`: a Polar EER modulator. A 15-tap Hilbert FIR turns 6 kHz microphone PCM into an
   analytic signal; the envelope is `env_q8` for `DAC2`, and the instantaneous frequency is
   `df_hz` for `REG_40`. An optional CESSB stage compresses the complex envelope before it is
   clipped.
 - `df`: the 6 kHz circular phase limiter and the `REG_40` sigma-delta step.
+- `pa` maps the envelope to a simulated bias using Alex Harvey's inverse curve.
+  Tests cover interpolation, a replacement table and a configurable gate.
 
-No firmware uses it yet; slice 1 is the DSP and its host tests.
+The firmware does not use this path. The companion host tests in
+`crates/ferrite-core/src/ssbtx.rs` check how the radio would start and stop.
 
 ## Credit and licence
 
