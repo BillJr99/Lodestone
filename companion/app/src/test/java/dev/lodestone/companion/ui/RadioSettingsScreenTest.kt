@@ -140,6 +140,35 @@ class RadioSettingsScreenTest {
         assertEquals(1, saved[GeneralSettings.FM_STEP_AT].toInt() and 0xFF)
     }
 
+    /**
+     * H1: each field is keyed on its own value, so a save of another SETTINGS group (which refreshes
+     * the merged general record) does not leave an untouched field holding the screen's old value.
+     */
+    @Test fun savingAnotherSettingsGroupDoesNotPutTheRadioSNewFmStepBack() {
+        val radio = object : Radio() {
+            var fmStep = 0
+            override suspend fun readSettingRecord(session: Long, what: Int): ByteArray = when (what) {
+                SettingWhat.SETTINGS -> ByteArray(439).also {
+                    it[GeneralSettings.REGION_AT] = 1
+                    it[GeneralSettings.FM_STEP_AT] = fmStep.toByte()
+                }
+                SettingWhat.APRS -> aprs
+                else -> RadioSettings(1, 1, 0, 0, 0, 0, 0).encode()
+            }
+        }
+        show(radio)
+        radio.fmStep = 2                       // changed on the radio after the screen read it
+        // The watch/battery group writes SettingWhat.RADIO and never refreshes the general record;
+        // a SETTINGS group does, which is the refresh this regression is about.
+        rule.onNodeWithText("Save GPS and time").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("200 kHz").performScrollTo().assertIsSelected()
+        rule.onNodeWithText("Save FM broadcast").performScrollTo().performClick()
+        rule.waitForIdle()
+        val saved = GeneralSettings.parse(radio.written.last().second).record
+        assertEquals(2, saved[GeneralSettings.FM_STEP_AT].toInt() and 0xFF)
+    }
+
     @Test fun aChangedFmFieldIsWrittenAndReadBack() {
         val radio = Radio()
         show(radio)
@@ -171,8 +200,39 @@ class RadioSettingsScreenTest {
         assertEquals(200, saved[GeneralSettings.FM_AGC_AT].toInt() and 0xFF)
     }
 
-    /** L2: a record from an older radio ends before the FM block; group 2 must not throw. */
-    @Test fun aShortGeneralRecordShowsNoFmRows() {
+    /**
+     * Sweep item 5: a save writes the record merged with what the radio says now, and the screen shows that merged
+     * record. The callback used to keep the unmerged object, so a change made on the radio since the screen loaded was
+     * shown as the old value.
+     */
+    @Test fun theScreenShowsTheRecordThatWentOutAfterASave() {
+        val radio = object : Radio() {
+            override suspend fun readSettingRecord(session: Long, what: Int): ByteArray = when (what) {
+                SettingWhat.SETTINGS -> ByteArray(439).also {
+                    it[GeneralSettings.REGION_AT] = 1
+                    it[97] = 20          // the home channel changed on the radio
+                    it[98] = 0
+                }
+                SettingWhat.APRS -> aprs
+                else -> RadioSettings(1, 1, 0, 0, 0, 0, 0).encode()
+            }
+        }
+        show(radio)
+        rule.onNodeWithText("Home channel", substring = true).performScrollTo().assertExists()
+        rule.onNodeWithText("100 kHz").performScrollTo().performClick()
+        rule.onNodeWithText("Save FM broadcast").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(1, radio.written.size)
+        assertEquals(20, radio.written.single().second[97].toInt() and 0xFF)
+        // group 2 now reads the merged record, so the home channel the radio has is what the screen shows
+        rule.onNodeWithText("21").assertExists()
+    }
+
+    /**
+     * Sweep item 6: the shortest record the radio can send (MIN_LEN, 99 bytes) already holds the FM block at 93-95, so
+     * group 2 shows it. Its sleep byte is at 392 and is not there, so the sleep reads unknown instead of throwing.
+     */
+    @Test fun aShortGeneralRecordStillShowsTheFmRowsAndHidesNoSleep() {
         val radio = object : Radio() {
             override suspend fun readSettingRecord(session: Long, what: Int): ByteArray = when (what) {
                 SettingWhat.SETTINGS -> ByteArray(GeneralSettings.MIN_LEN)
@@ -181,39 +241,8 @@ class RadioSettingsScreenTest {
             }
         }
         show(radio)
-        rule.onNodeWithText(
-            "FM broadcast settings need a radio with the newer general settings.",
-            substring = true,
-        ).performScrollTo().assertExists()
-        rule.onNodeWithText("Save FM broadcast").assertDoesNotExist()
+        rule.onNodeWithText("Save FM broadcast").performScrollTo().assertExists()
+        rule.onNodeWithText("FM sleep").performScrollTo().assertExists()
     }
 
-    /**
-     * H1: each field is keyed on its own value, so a save of another SETTINGS group (which refreshes
-     * the merged general record) does not leave an untouched field holding the screen's old value.
-     */
-    @Test fun savingAnotherSettingsGroupDoesNotPutTheRadioSNewFmStepBack() {
-        val radio = object : Radio() {
-            var fmStep = 0
-            override suspend fun readSettingRecord(session: Long, what: Int): ByteArray = when (what) {
-                SettingWhat.SETTINGS -> ByteArray(439).also {
-                    it[GeneralSettings.REGION_AT] = 1
-                    it[GeneralSettings.FM_STEP_AT] = fmStep.toByte()
-                }
-                SettingWhat.APRS -> aprs
-                else -> RadioSettings(1, 1, 0, 0, 0, 0, 0).encode()
-            }
-        }
-        show(radio)
-        radio.fmStep = 2                       // changed on the radio after the screen read it
-        // The watch/battery group writes SettingWhat.RADIO and never refreshes the general record;
-        // a SETTINGS group does, which is the refresh this regression is about.
-        rule.onNodeWithText("Save GPS and time").performScrollTo().performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("200 kHz").performScrollTo().assertIsSelected()
-        rule.onNodeWithText("Save FM broadcast").performScrollTo().performClick()
-        rule.waitForIdle()
-        val saved = GeneralSettings.parse(radio.written.last().second).record
-        assertEquals(2, saved[GeneralSettings.FM_STEP_AT].toInt() and 0xFF)
-    }
 }

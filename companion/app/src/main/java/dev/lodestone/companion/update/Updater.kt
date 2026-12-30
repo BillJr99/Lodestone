@@ -40,6 +40,22 @@ class Updater(
 
     @Volatile private var cancelled = false
     private var job: Job? = null
+
+    /**
+     * Runs [block] as the one job, after cancelling whatever ran before it.
+     *
+     * Sweep item 3: `job` was a single field overwritten by maybeCheckDaily, checkNow, update and continueInstall, so a
+     * second check or download ran beside the first and both deleted and wrote the same folder. Only one runs now.
+     */
+    private fun guarded(block: suspend () -> Unit) {
+        val old = job
+        job = scope.launch {
+            // cancel() alone does not wait, so the job being replaced could still be deleting or
+            // writing the same folder while this one starts.
+            old?.cancelAndJoin()
+            block()
+        }
+    }
     private var offered: ReleaseInfo? = null
     private var pending: File? = null
     private var sums: Map<String, String>? = null
@@ -53,12 +69,12 @@ class Updater(
 
     /** On app start: checks when the switch is on, a day has passed and the network is not metered. */
     fun maybeCheckDaily() {
-        if (_ui.value is UpdateUi.Checking) return
+        if (_ui.value is UpdateUi.Checking || job?.isActive == true) return
         if (!UpdateSchedule.dailyDue(prefs.dailyCheck, platform.now(), prefs.lastCheckAt, prefs.lastAttemptAt) || platform.isMetered()) return
-        job = scope.launch { check(manual = false) }
+        guarded { check(manual = false) }
     }
 
-    fun checkNow() { if (_ui.value !is UpdateUi.Checking) job = scope.launch { check(manual = true) } }
+    fun checkNow() { if (_ui.value !is UpdateUi.Checking) guarded { check(manual = true) } }
 
     suspend fun check(manual: Boolean) {
         val before = _ui.value
@@ -90,7 +106,7 @@ class Updater(
 
     fun update() {
         val r = offered ?: return
-        job = scope.launch { download(r) }
+        guarded { download(r) }
     }
 
     suspend fun download(r: ReleaseInfo) {
@@ -139,7 +155,7 @@ class Updater(
     fun continueInstall() {
         val v = (_ui.value as? UpdateUi.NeedsPermission)?.version ?: return
         if (!platform.canInstall()) return
-        job = scope.launch { install(v) }
+        guarded { install(v) }
     }
 
     fun openInstallSettings() {
