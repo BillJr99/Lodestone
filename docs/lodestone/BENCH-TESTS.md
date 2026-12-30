@@ -509,3 +509,13 @@ Use a shielded signal source and leave PTT untouched.
 2. Listen to weak FM speech on a home slot. Toggle the gate while listening. Check for the stock gate with On and more continuous background hiss with Off. Verify that the receive filter settings stay unchanged.
 3. Save On, restart and check that On persists. Repeat with Off.
 4. Compare AM reception and APRS decoding at both settings with identical input. Neither should change. Check the crossband input selection in the simulator only.
+
+## SSB bias and sequencing on the host
+
+Leave the radio disconnected. Run `cargo test -p ussb` and
+`cargo test -p ferrite-core ssbtx`. Check that silence produces zero bias,
+the selected table controls the output and shutdown returns to idle.
+Record the commit and both test results. These tests cannot establish the
+calibration of a physical radio. Before any later hardware test, the operator
+must confirm the transmit limits, attach a rated dummy load and verify the
+idle bias. Do not transmit over the air for this check.

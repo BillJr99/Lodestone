@@ -161,6 +161,33 @@ pub fn check(f: Freq10, region: Region, extend: bool) -> Result<(), Refusal> {
     }
 }
 
+/// The US phone segments, 47 CFR § 97.305(c), in Hz (u32): read at eCFR on 2026-12-24 (title 47, part 97,
+/// section 97.305(c)). Each pair is `(low, high)`, low included and high excluded, the rule [`check`] uses.
+/// These are where **phone** may go; the FT8 planner's `US_DATA_SEGMENTS` in `crate::ft8tx` is the data table.
+/// A band with no row here has no phone allocation, so a dial there is refused.
+const US_PHONE_SEGMENTS_HZ: &[(u32, u32)] = &[
+    (28_300_000, 29_700_000), // 10 m: (xviii), (xix), (xx).
+    (50_100_000, 54_000_000), // 6 m: (4)(i), (4)(ii).
+    (144_100_000, 148_000_000), // 2 m: (4)(iii).
+    (420_000_000, 450_000_000), // 70 cm: (5)(i), the whole band.
+];
+
+/// One sideband's bandwidth, Hz: a 3 kHz SSB signal.
+pub const SSB_BANDWIDTH_HZ: u32 = 3_000;
+
+/// Whether an SSB carrier at `dial_hz` (Hz) is wholly inside one US phone segment. USB occupies
+/// `dial..dial + 3 kHz`, LSB `dial - 3 kHz..dial`, so the whole-signal test shifts the window by
+/// sideband rather than checking the dial alone. US law only: another region is refused, as
+/// [`ft8tx::us_data_ok`] refuses one.
+pub fn ssb_in_segment(dial_hz: u32, lsb: bool) -> bool {
+    let (lo, hi) = if lsb {
+        (dial_hz.saturating_sub(SSB_BANDWIDTH_HZ), dial_hz)
+    } else {
+        (dial_hz, dial_hz.saturating_add(SSB_BANDWIDTH_HZ))
+    };
+    US_PHONE_SEGMENTS_HZ.iter().any(|&(seg_lo, seg_hi)| lo >= seg_lo && hi <= seg_hi)
+}
+
 /// Managed repeaters are limited to US 2 m or 70 cm FM/NFM with a valid repeater pair.
 pub fn nearby_pair(rx: Freq10, tx: Freq10, mode: u8, region: Region) -> bool {
     let same_band = [(144, 148), (420, 450)].into_iter().any(|(low, high)| {
@@ -267,5 +294,49 @@ mod tests {
         assert_eq!(check(mhz(147), Region::Australia, false), Ok(()));
         assert_eq!(nearest(mhz(1), Region::Other).name, "17 m", "below everything: the lowest band");
         assert_eq!(b("x", 1, 2), TxBand { name: "x", lo: 1, hi: 2 });
+    }
+
+    /// SSB is a phone emission (J3E): the whole signal must sit inside one US phone segment, 47 CFR 97.305(c).
+    /// USB occupies dial to dial + 3 kHz and LSB dial - 3 kHz to dial, so the edges differ by sideband.
+    /// The table is US law; another region is refused.
+    #[test]
+    fn ssb_phone_segments_usb_and_lsb() {
+        // 10 m: 28.300-29.700 MHz. USB's lower edge is the dial itself, LSB's is dial - 3 kHz.
+        assert!(ssb_in_segment(28_300_000, false));
+        assert!(!ssb_in_segment(28_299_999, false), "1 Hz below the 10 m phone bottom");
+        assert!(ssb_in_segment(28_303_000, true));
+        assert!(!ssb_in_segment(28_302_999, true), "LSB needs its 3 kHz below the dial");
+        assert!(ssb_in_segment(29_697_000, false), "USB: dial + 3 kHz reaches 29.700");
+        assert!(!ssb_in_segment(29_697_001, false), "1 Hz past the top edge");
+        assert!(ssb_in_segment(29_700_000, true));
+        assert!(!ssb_in_segment(29_700_001, true));
+        // 6 m: 50.100-54.000.
+        assert!(ssb_in_segment(50_100_000, false));
+        assert!(!ssb_in_segment(50_099_999, false));
+        assert!(ssb_in_segment(50_103_000, true));
+        assert!(ssb_in_segment(53_997_000, false));
+        assert!(!ssb_in_segment(53_997_001, false));
+        assert!(ssb_in_segment(54_000_000, true));
+        assert!(!ssb_in_segment(54_000_001, true));
+        // 2 m: 144.100-148.000.
+        assert!(ssb_in_segment(144_100_000, false));
+        assert!(!ssb_in_segment(144_099_999, false));
+        assert!(ssb_in_segment(144_103_000, true));
+        assert!(ssb_in_segment(147_997_000, false));
+        assert!(!ssb_in_segment(147_997_001, false));
+        // 70 cm: 420.000-450.000.
+        assert!(ssb_in_segment(420_000_000, false));
+        assert!(!ssb_in_segment(419_999_999, false));
+        assert!(ssb_in_segment(420_003_000, true));
+        assert!(ssb_in_segment(449_997_000, false));
+        assert!(!ssb_in_segment(449_997_001, false));
+        // No row in the phone table: RTTY, data, CW and beacon territory is refused.
+        assert!(!ssb_in_segment(28_003_000, false), "28.003 is RTTY/data, not phone");
+        assert!(!ssb_in_segment(144_003_000, false), "144.003 is CW, not phone");
+        assert!(!ssb_in_segment(50_003_000, false), "50.003 is CW and beacon");
+        assert!(!ssb_in_segment(18_068_000, false), "no HF phone row for a US data segment");
+        assert!(ssb_in_segment(146_520_000, false), "the middle of 2 m is phone");
+        assert!(ssb_in_segment(146_520_000, true));
+        assert!(!ssb_in_segment(1_000_000, false), "below every band");
     }
 }
