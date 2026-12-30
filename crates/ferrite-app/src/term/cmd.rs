@@ -1684,6 +1684,8 @@ pub fn writes(line: &[u8]) -> bool {
     // TERM-36: `gps` and `gps query` only read; `gps standby` puts the module to sleep.
     let second = line.split(|b| b.is_ascii_whitespace()).filter(|x| !x.is_empty()).nth(1);
     let reads = reads || same(c, b"gps") && second.is_none_or(|w| same(w, b"query"));
+    // LINK-19: `ui`, `ui keys`, `ui status` and `ui radio` only read the screen state; the remote link reads them.
+    let reads = reads || same(c, b"ui") && (rest == 0 || rest == 1 && second.is_some_and(|w| same(w, b"keys") || same(w, b"status") || same(w, b"radio")));
     let shows = [&b"ch"[..], b"zone", b"preset", b"quick"].iter().any(|r| same(c, r)) && rest <= 1 || [&b"home"[..], b"rx", b"txtest"].iter().any(|r| same(c, r)) && rest == 0;
     // `bk settle` alone only shows the waits (TERM-31).
     let shows = shows || same(c, b"slot") && rest <= 1; // TERM-35: `slot`, `slot A`
