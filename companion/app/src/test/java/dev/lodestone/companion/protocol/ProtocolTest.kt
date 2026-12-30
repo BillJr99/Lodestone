@@ -90,10 +90,69 @@ class ProtocolTest {
         assertEquals(newB, applied.slots[1]); assertEquals(back.slots[0], applied.slots[0])
     }
 
+    @Test fun slotEventsTolerateShortListsAndShortPayloads() {
+        val demo = dev.lodestone.companion.transport.MockRadio.demoState()
+        val full = dev.lodestone.companion.transport.MockRadio.encodeState(demo)
+        // Normal list: slot bits apply in place.
+        val newB = demo.slots[1].copy(freq10Hz = 14_700_000)
+        val one = dev.lodestone.companion.transport.MockRadio.encodeState(demo.copy(slots = listOf(demo.slots[0], newB, demo.slots[2])))
+        val partB = one.copyOfRange(16 + 29, 16 + 58)
+        val applied = RadioState.applyEvent(demo, byteArrayOf(4) + partB)
+        assertEquals(newB, applied.slots[1]); assertEquals(demo.slots[0], applied.slots[0])
+        // Short list: slot C bytes are consumed and dropped; the known row stays.
+        val short = demo.copy(slots = listOf(demo.slots[0]))
+        val partC = full.copyOfRange(16 + 2 * 29, 16 + 3 * 29)
+        val kept = RadioState.applyEvent(short, byteArrayOf(8) + partC)
+        assertEquals(short.slots, kept.slots)
+        // Slot A applies on the same short list while slot C still drops.
+        val newA = demo.slots[0].copy(freq10Hz = 14_700_000)
+        val oneA = dev.lodestone.companion.transport.MockRadio.encodeState(demo.copy(slots = listOf(newA, demo.slots[1], demo.slots[2])))
+        val partA = oneA.copyOfRange(16, 16 + 29)
+        val moved = RadioState.applyEvent(short, byteArrayOf(2 + 8) + partA + partC)
+        assertEquals(newA, moved.slots[0])
+        assertEquals(1, moved.slots.size)
+        // Truncated payload: a short record throws instead of half-applying.
+        assertThrows(IllegalArgumentException::class.java) {
+            RadioState.applyEvent(short, byteArrayOf(8) + partC.copyOfRange(0, 10))
+        }
+    }
+
     @Test fun noPositionIsNull() {
         val s = dev.lodestone.companion.transport.MockRadio.demoState().copy(latitude = null, longitude = null)
         val back = RadioState.parse(dev.lodestone.companion.transport.MockRadio.encodeState(s))
         assertNull(back.latitude)
+    }
+
+    @Test fun unknownProtocolValuesStayUnknown() {
+        // Hello: a build code outside the four named ones has no name, not a blank or a wrong one.
+        val h = Hello.parse(Writer().u8(1).u8(240).u8(1).text("mock").u8(4).u8(4).toBytes())
+        assertEquals("unknown", h.buildName)
+
+        // Info: when the radio sends no unique ID, uid stays null rather than an empty string.
+        val info = Info.parse(Writer().text("mock").u16(10).u16(2).u8(1).u16(0).u8(0).text("N0CALL-7").toBytes())
+        assertNull(info.uid)
+        assertNull(info.remoteKeys)
+
+        // SlotState: unknown mode and power become "?", an absent channel becomes null,
+        // and a slot with no reading becomes a null signal.
+        val odd = SlotState(0, 0xFFFF, 0xFFFF, 14_652_000, 99, 99, null, "")
+        assertEquals("?", odd.modeName)
+        assertEquals("?", odd.powerName)
+        assertNull(odd.channelNumber)
+        assertNull(odd.signalDbm)
+
+        // The same sentinels through the wire: no position and no signal survive as unknown.
+        val demo = dev.lodestone.companion.transport.MockRadio.demoState()
+        val wired = demo.copy(latitude = null, longitude = null, gps = 9, slots = listOf(odd, demo.slots[1], demo.slots[2]))
+        val back = RadioState.parse(dev.lodestone.companion.transport.MockRadio.encodeState(wired))
+        assertNull(back.latitude)
+        assertNull(back.longitude)
+        // gps has no unknown state: any nonzero value, even out of range, reads as "fix".
+        assertEquals("fix", back.gpsName)
+        assertNull(back.slots[0].signalDbm)
+        assertNull(back.slots[0].channelNumber)
+        assertEquals("?", back.slots[0].modeName)
+        assertEquals("FM", back.slots[2].modeName)
     }
 
     @Test fun messagesPageParses() {
