@@ -2368,6 +2368,17 @@ fn quick_messages_in_the_terminal() {
     assert!(!crate::term::cmd::writes(b"quick 3") && crate::term::cmd::writes(b"quick 3 factory"));
 }
 
+/// LINK-19: `ui`, `ui keys`, `ui status` and `ui radio` only read the screen state (the remote link reads
+/// them); an unknown `ui` word is refused and too many words is not a read.
+#[test]
+fn ui_forms_are_reads() {
+    for form in ["ui", "ui keys", "ui status", "ui radio"] {
+        assert!(!super::cmd::writes(form.as_bytes()), "{form} only reads");
+    }
+    assert!(super::cmd::writes(b"ui frob"), "an unknown ui word is refused, not a read");
+    assert!(super::cmd::writes(b"ui status extra"), "too many words is not the status read");
+}
+
 /// TERM-12: every command's answer, byte for byte, kept in `term/golden/` (typical and refused arguments, typed
 /// and in a load), so a rework of the command parser shows any change in what a line says. `UPDATE_GOLDEN=1`
 /// writes the file again (look at the diff).
