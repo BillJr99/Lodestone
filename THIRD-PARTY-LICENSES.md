@@ -71,7 +71,7 @@ The Companion app's own Kotlin, XML, Gradle and script files are MIT, Copyright 
 
 ## Ported code
 
-- Ferrite `digimodes/uft8/src/js8_psk.rs`, commit `6847fb0d4901c955a5369dd0ac9e46ccf0fe1f6c`, by Alex Harvey: the 15-tap Hilbert FIR taps, the CESSB+ LPF and compressor, the `atan2` and `sqrt` approximations, and the Polar EER modulator (`digimodes/ussb/src/dsp.rs`). PolyForm Noncommercial License 1.0.0, the same licence as Ferrite itself; the Required Notice is kept in LICENSE.md and UPSTREAM.md.
+- Ferrite `digimodes/uft8/src/js8_psk.rs`, commit `6847fb0d4901c955a5369dd0ac9e46ccf0fe1f6c`, by Alex Harvey: the 15-tap Hilbert FIR taps, the CESSB+ LPF and compressor, the `atan2` and `sqrt` approximations, and the Polar EER modulator (`digimodes/ussb/src/dsp.rs`). The same source provides the inverse bias table, voice envelope and bias calculation in `digimodes/ussb/src/pa.rs` (`PaBias`). PolyForm Noncommercial License 1.0.0, the same licence as Ferrite itself; the Required Notice is kept in LICENSE.md and UPSTREAM.md.
 
 ## Licence texts
 

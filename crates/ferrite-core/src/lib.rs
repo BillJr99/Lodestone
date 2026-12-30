@@ -86,6 +86,7 @@ pub mod threadloop;
 pub mod tonegen;
 pub mod tonehint;
 pub mod tonesearch;
+pub mod ssbtx;
 pub mod txcal;
 pub mod txeq;
 pub mod txfilters;
