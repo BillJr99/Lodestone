@@ -50,7 +50,7 @@ def terminal_commands():
 
 def refuse_forms():
     """Argument forms the server must refuse even though their first word is an allowed command."""
-    return ["sat del 1", "sat add", "SAT DEL 1", "sat  del 1", "gps standby 60", "gps nmea off",
+    return ["sat del 1", "sat add", "SAT DEL 1", "sat  del 1", "gps standby 60", "gps nmea off", "gps query", "gps nmea on",
             "load", "bench 1", "ui xyz", "help me", "? now"]
 
 
