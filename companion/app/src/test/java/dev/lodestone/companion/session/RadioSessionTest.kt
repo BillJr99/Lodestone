@@ -7,7 +7,14 @@ import dev.lodestone.companion.repoFile
 import dev.lodestone.companion.sat.SatWire
 import dev.lodestone.companion.transport.*
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.net.InetAddress
+import java.net.ServerSocket
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -30,6 +37,38 @@ class RadioSessionTest {
         assertEquals(Stage.Ready, c.stage); assertEquals("N0CALL-7", c.info!!.callsign); assertEquals("Lodestone 0.1.0 (mock)", c.hello!!.version); assertEquals(9600, c.baud)
         assertEquals(3, s.radio.value!!.slots.size); assertEquals(146.52, s.radio.value!!.slots[0].freqMhz, 1e-9)
         assertEquals(4, s.messages.value.size); assertEquals(10, s.channels.value.size); assertEquals(6, s.stations.value.size)
+    }
+
+    // Only this test peer speaks binary frames. The production terminal bridge accepts lines.
+    @Test fun loadsAprsMessagesAndHeardStationsOverLoopback() = runBlocking {
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 5_000
+            launch(Dispatchers.IO) {
+                server.accept().use { socket ->
+                    socket.soTimeout = 5_000
+                    val radio = MockRadio()
+                    val buffer = ByteArray(4096)
+                    while (true) {
+                        val n = socket.getInputStream().read(buffer)
+                        if (n < 0) break
+                        radio.receive(buffer.copyOf(n)).forEach { socket.getOutputStream().write(it) }
+                    }
+                }
+            }
+            val transport = LocalTransport(this, port = server.localPort)
+            val session = RadioSession(transport, this)
+            try {
+                withTimeout(10_000) { session.connect("127.0.0.1:${server.localPort}") }
+                assertEquals(Stage.Ready, session.connection.value.stage)
+                assertTrue(session.messages.value.any {
+                    it.inbound && it.peer == "N0CALL-1" && it.text == "Net starts at 8 on the repeater"
+                })
+                assertTrue(session.stations.value.any { it.call == "N0CALL-2" && it.comment == "Home station" })
+            } finally {
+                session.disconnect()
+                coroutineContext.cancelChildren()
+            }
+        }
     }
 
     @Test fun readsRadioWaypointsOverLink() = runTest(UnconfinedTestDispatcher()) {

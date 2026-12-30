@@ -3,6 +3,12 @@
 The Companion reads a radio today over a cable or a Bluetooth link, and both go through one interface. This page says
 where a network transport fits, which messages are reads, and how the link is kept to localhost.
 
+The Companion test `loadsAprsMessagesAndHeardStationsOverLoopback` connects
+`RadioSession` to a simulated radio on 127.0.0.1 through `LocalTransport`.
+It checks an incoming APRS message and a heard station. Only the test peer
+speaks binary frames over that socket. The production terminal bridge
+accepts text commands and cannot return APRS message traffic.
+
 ## What the Companion sends the radio today
 
 Two transports, one `RadioTransport` (`companion/app/src/main/java/dev/lodestone/companion/transport/`):
