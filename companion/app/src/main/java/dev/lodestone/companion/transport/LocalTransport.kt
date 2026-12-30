@@ -39,6 +39,9 @@ class LocalTransport(
     override val incoming: Flow<ByteArray> = incomingChannel.receiveAsFlow()
 
     @Volatile private var socket: Socket? = null
+    // Only the connecting coroutine closes an in-flight socket. Closing it during
+    // native socket creation can leave the peer connected after disconnect.
+    private var pending: Socket? = null
     private var reader: Job? = null
 
     override fun startScan() {
@@ -61,19 +64,25 @@ class LocalTransport(
             closeSocket()
             // Keep the flow for existing collectors, but never replay a previous session's bytes.
             while (incomingChannel.tryReceive().isSuccess) { }
-            socket = s
+            pending = s
             _state.value = TransportState(Phase.Connecting, connected = Device(deviceId, deviceId, 0))
         }
         try {
             s.connect(InetSocketAddress(host, port), 3_000)
             synchronized(this) {
-                if (socket !== s) return
+                if (pending !== s) {
+                    s.close()
+                    return
+                }
+                pending = null
+                socket = s
                 _state.value = TransportState(Phase.Connected, connected = Device(deviceId, deviceId, 0))
                 reader = scope.launch(Dispatchers.IO) { readLoop(s) }
             }
         } catch (exc: Exception) {
+            runCatching { s.close() }
             synchronized(this) {
-                if (socket !== s) return
+                if (pending !== s && socket !== s) return
                 closeSocket()
                 _state.value = TransportState(Phase.Failed, error = exc.message ?: "could not reach $host:$port")
             }
@@ -117,6 +126,7 @@ class LocalTransport(
     }
 
     private fun closeSocket() {
+        pending = null
         reader?.cancel()
         reader = null
         try {

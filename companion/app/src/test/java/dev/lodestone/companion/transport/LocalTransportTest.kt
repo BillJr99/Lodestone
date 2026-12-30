@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 package dev.lodestone.companion.transport
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -10,6 +11,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.runTest
@@ -26,6 +28,31 @@ import java.util.concurrent.TimeUnit
 /** M16: the localhost carrier fits RadioTransport and carries only lines to lode_remote.py. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class LocalTransportTest {
+    @Test
+    fun overlappingConnectionsCloseEveryPeerOnDisconnect() = runBlocking {
+        ServerSocket(0, 8, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 2000
+            val transport = LocalTransport(this, port = server.localPort)
+            val start = CompletableDeferred<Unit>()
+            val clients = List(4) { id ->
+                launch(Dispatchers.IO) {
+                    start.await()
+                    transport.connect("client-$id")
+                }
+            }
+            start.complete(Unit)
+            clients.joinAll()
+            transport.disconnect()
+            assertEquals(Phase.Disconnected, transport.state.value.phase)
+            repeat(clients.size) {
+                server.accept().use { peer ->
+                    peer.soTimeout = 2000
+                    assertEquals(-1, peer.getInputStream().read())
+                }
+            }
+        }
+    }
+
     @Test
     fun aCommandLineReachesTheServerAndItsAnswerComesBack() = runTest {
         val server = ServerSocket(0)
