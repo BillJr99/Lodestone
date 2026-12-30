@@ -187,6 +187,31 @@ class RadioSettingsScreenTest {
         rule.onNodeWithText("Save FM broadcast").assertDoesNotExist()
     }
 
+    /**
+     * H1: each field is keyed on its own value, so a save of another SETTINGS group (which refreshes
+     * the merged general record) does not leave an untouched field holding the screen's old value.
+     */
+    @Test fun savingAnotherSettingsGroupDoesNotPutTheRadioSNewFmStepBack() {
+        val radio = object : Radio() {
+            var fmStep = 0
+            override suspend fun readSettingRecord(session: Long, what: Int): ByteArray = when (what) {
+                SettingWhat.SETTINGS -> ByteArray(439).also {
+                    it[GeneralSettings.REGION_AT] = 1
+                    it[GeneralSettings.FM_STEP_AT] = fmStep.toByte()
+                }
+                SettingWhat.APRS -> aprs
+                else -> RadioSettings(1, 1, 0, 0, 0, 0, 0).encode()
+            }
+        }
+        show(radio)
+        radio.fmStep = 2                       // changed on the radio after the screen read it
+        // The watch/battery group writes SettingWhat.RADIO and never refreshes the general record;
+        // a SETTINGS group does, which is the refresh this regression is about.
+        rule.onNodeWithText("Save GPS and time").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Save FM broadcast").performScrollTo().performClick()
+        rule.waitForIdle()
+        val saved = GeneralSettings.parse(radio.written.last().second).record
+        assertEquals(2, saved[GeneralSettings.FM_STEP_AT].toInt() and 0xFF)
+    }
 }
-
-
