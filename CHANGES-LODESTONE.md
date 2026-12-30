@@ -1,5 +1,7 @@
 # Lodestone downstream changes
 
+- Git archives now carry the exact reader revision for the backup checks. See `.gitattributes` and `READER-SOURCE-COMMIT.txt`. A checkout still uses Git directly.
+
 - Each receiver explains a microphone denial even when another receiver requested permission first. See `MainActivity.kt`, `AppViewModel.kt` and `Rad950AudioVmTest.kt`. Simulation only.
 
 - Companion now shares the microphone with the receive-only RTTY screen. See `AppViewModel.kt`, `AppContent.kt`, `Models.kt`, `MoreScreens.kt`, `RttyScreen.kt`, `RttyController.kt`, `RttyControllerReviewTest.kt`, `RttyReceiveOnlyTest.kt`, `Rad950AudioVmTest.kt`, `README.md` and `docs/lodestone/BENCH-TESTS.md`. Simulation only.
