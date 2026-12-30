@@ -1,5 +1,13 @@
 # Lodestone downstream changes
 
+- Git archives now carry the exact reader revision for the backup checks. See `.gitattributes` and `READER-SOURCE-COMMIT.txt`. A checkout still uses Git directly.
+
+- Each receiver explains a microphone denial even when another receiver requested permission first. See `MainActivity.kt`, `AppViewModel.kt` and `Rad950AudioVmTest.kt`. Simulation only.
+
+- Companion now shares the microphone with the receive-only RTTY screen. See `AppViewModel.kt`, `AppContent.kt`, `Models.kt`, `MoreScreens.kt`, `RttyScreen.kt`, `RttyController.kt`, `RttyControllerReviewTest.kt`, `RttyReceiveOnlyTest.kt`, `Rad950AudioVmTest.kt`, `README.md` and `docs/lodestone/BENCH-TESTS.md`. Simulation only.
+
+- Added the receive-only RTTY decoder and capture controller in the Companion `rtty` package. The corresponding test package covers bit timing, interference and synthetic capture. See `README.md`. Simulation only.
+
 - The terminal classifies four screen queries as reads. See `crates/ferrite-app/src/term/cmd.rs`, `tests.rs`, `golden/cmds.txt`, `golden/cmds-bench.txt` and `README.md`.
 
 - Companion parses and builds B2F station IDs and separates greeting text from control lines and prompts. Adapted from c9e3f5f9. See `B2fHandshake.kt`, `B2fHandshakeTest.kt`, `B2fEdgeTest.kt` and `README.md`. Synthetic tests only.

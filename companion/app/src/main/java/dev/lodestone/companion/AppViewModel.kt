@@ -16,6 +16,8 @@ import dev.lodestone.companion.guide.ShortwaveGuideUi
 import dev.lodestone.companion.rad950.Rad950Controller
 import dev.lodestone.companion.rad950.Rad950Mode
 import dev.lodestone.companion.rad950.Rad950State
+import dev.lodestone.companion.rtty.RttyController
+import dev.lodestone.companion.rtty.RttyState
 import dev.lodestone.companion.sonde.M10AudioDecoder
 import dev.lodestone.companion.data.*
 import dev.lodestone.companion.protocol.*
@@ -161,11 +163,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var audioPermissionCancel: (() -> Unit)? = null
     /** The microphone source both audio features share; tests substitute a fake. */
     internal var audioSourceFactory: () -> AudioSource = { AudioRecordSource(app) }
+    private val rtty = RttyController({ audioSourceFactory() })
     private val ft8 = Ft8Controller(viewModelScope, { audioSourceFactory() })
     private val rad950Audio = Rad950Controller(viewModelScope, { audioSourceFactory() })
 
     /** Which feature asked for the microphone, so a grant starts only that one. */
-    private enum class AudioRequester { Ft8, Rad950, Radiosonde }
+    private enum class AudioRequester { Ft8, Rad950, Radiosonde, Rtty }
     private var pendingAudioRequester: AudioRequester? = null
     private var audioHandoff: Job? = null
     @Volatile private var handoffGeneration = 0
@@ -178,20 +181,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         audioHandoff = null
     }
 
-    private fun AudioRequester.others() = when (this) {
-        AudioRequester.Ft8 -> listOf(AudioRequester.Rad950, AudioRequester.Radiosonde)
-        AudioRequester.Rad950 -> listOf(AudioRequester.Ft8, AudioRequester.Radiosonde)
-        AudioRequester.Radiosonde -> listOf(AudioRequester.Ft8, AudioRequester.Rad950)
-    }
+    private fun AudioRequester.others() = AudioRequester.entries.filterNot { it == this }
 
     private fun AudioRequester.stopListening() = when (this) {
         AudioRequester.Ft8 -> ft8.stopListening()
+        AudioRequester.Rtty -> rtty.stopListening()
         AudioRequester.Rad950 -> rad950Audio.stopListening()
         AudioRequester.Radiosonde -> stopRadiosonde()
     }
 
     private fun AudioRequester.awaitRelease(timeoutMs: Long): Boolean = when (this) {
         AudioRequester.Ft8 -> ft8.awaitRelease(timeoutMs)
+        AudioRequester.Rtty -> rtty.awaitRelease(timeoutMs)
         AudioRequester.Rad950 -> rad950Audio.awaitRelease(timeoutMs)
         AudioRequester.Radiosonde -> awaitRadiosondeRelease(timeoutMs)
     }
@@ -208,6 +209,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun AudioRequester.failStart(message: String) {
         when (this) {
             AudioRequester.Ft8 -> ft8.failStart(message)
+            AudioRequester.Rtty -> rtty.failStart(message)
             AudioRequester.Rad950 -> rad950Audio.failStart(message)
             AudioRequester.Radiosonde -> radiosondeUi.update { it.copy(error = message) }
         }
@@ -216,6 +218,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun AudioRequester.deliverPermission(granted: Boolean, permanent: Boolean) {
         when (this) {
             AudioRequester.Ft8 -> ft8.onPermission(granted, permanent)
+            AudioRequester.Rtty -> rtty.onPermission(granted, permanent)
             AudioRequester.Rad950 -> rad950Audio.onPermission(granted, permanent)
             AudioRequester.Radiosonde -> {
                 if (!granted) {
@@ -263,18 +266,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // permission dialog is visible, and MainActivity delivers the result on resume.
         cancelAudioHandoff()
         ft8.stopListening()
+        rtty.stopListening()
         rad950Audio.stopListening()
         stopRadiosonde()
     }
-    fun ft8PermissionPermanentlyDenied() =
-        ft8.state.value.permissionPermanentlyDenied || rad950Audio.state.value.permissionPermanentlyDenied ||
-            radiosondePermissionPermanentlyDenied
+
+    // Android grants the microphone to the app. Each listener shows its own denial.
+    internal fun resolveAudioPermission(granted: Boolean, request: () -> Unit) {
+        val denied = ft8.state.value.permissionPermanentlyDenied || rad950Audio.state.value.permissionPermanentlyDenied ||
+            rtty.state.value.permissionPermanentlyDenied || radiosondePermissionPermanentlyDenied
+        if (granted || denied) onAudioPermission(granted, permanent = !granted)
+        else request()
+    }
 
     override fun onCleared() {
         MessageNotifications.replyHandler = null
         cancelAudioHandoff()
         stopRadiosonde()
         ft8.close()
+        rtty.close()
         rad950Audio.close()
         super.onCleared()
     }
@@ -363,6 +373,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             outlookUi,
             eibiUi,
             guideUi,
+            rtty.state,
         ),
     ) { v ->
         @Suppress("UNCHECKED_CAST")
@@ -388,7 +399,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             radioError = v[42] as String?,
             outlook = v[43] as OutlookUi,
             eibi = v[44] as EibiUi,
-            guide = v[45] as ShortwaveGuideUi)
+            guide = v[45] as ShortwaveGuideUi,
+            rtty = v[46] as RttyState)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AppUiState())
 
     init {
@@ -879,6 +891,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 audioPermissionCancel?.invoke()
                 ft8.stopListening()
                 if (pendingAudioRequester == AudioRequester.Ft8) pendingAudioRequester = null
+            }
+        }
+        override fun rttyReverse(enabled: Boolean) { rtty.setReverse(enabled) }
+        override fun rttyListen(enabled: Boolean) {
+            if (enabled) {
+                cancelAudioHandoff()
+                pendingAudioRequester = AudioRequester.Rtty
+                audioPermissionRequest?.invoke()
+            } else {
+                cancelAudioHandoff()
+                audioPermissionCancel?.invoke()
+                rtty.stopListening()
+                if (pendingAudioRequester == AudioRequester.Rtty) pendingAudioRequester = null
             }
         }
         override fun rad950AudioMode(mode: Rad950Mode) { rad950Audio.setMode(mode) }

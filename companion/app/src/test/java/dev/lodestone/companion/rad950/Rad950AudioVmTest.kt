@@ -72,6 +72,30 @@ class Rad950AudioVmTest {
         }
     }
 
+    @Test fun rttyReleasesTheMicrophoneBeforeRad950Starts() {
+        val events = mutableListOf<String>()
+        val lock = Any()
+        val vm = AppViewModel(ApplicationProvider.getApplicationContext<Application>())
+        var id = 0
+        vm.audioSourceFactory = { SlowSource(++id, events, lock) }
+        try {
+            vm.actions.rttyListen(true)
+            vm.onAudioPermission(true, false)
+            await { synchronized(lock) { events.contains("start1") } }
+            vm.actions.rad950AudioListen(true)
+            vm.onAudioPermission(true, false)
+            await { synchronized(lock) { events.contains("start2") } }
+            val snapshot = synchronized(lock) { events.toList() }
+            val closeFirst = snapshot.indexOf("close1")
+            val startSecond = snapshot.indexOf("start2")
+            assertTrue("second source opened before the first released: $snapshot", closeFirst in 0 until startSecond)
+        } finally {
+            vm.actions.rttyListen(false)
+            vm.actions.rad950AudioListen(false)
+            vm.viewModelScope.cancel()
+        }
+    }
+
     @Test fun microphoneHandoffWaitsForRelease() {
         val events = mutableListOf<String>()
         val lock = Any()
@@ -260,6 +284,27 @@ class Rad950AudioVmTest {
         } finally {
             vm.actions.ft8Listen(false)
             vm.actions.rad950AudioListen(false)
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test fun permanentRttyDenialAlsoExplainsWhyFt8CannotListen() {
+        val vm = AppViewModel(ApplicationProvider.getApplicationContext<Application>())
+        vm.audioSourceFactory = { ZeroSource() }
+        try {
+            vm.actions.rttyListen(true)
+            vm.onAudioPermission(false, true)
+            vm.actions.ft8Listen(true)
+            vm.resolveAudioPermission(false) { error("Android already denied access") }
+            await { vm.ui.value.ft8.permissionPermanentlyDenied }
+            assertFalse(vm.ui.value.ft8.listening)
+            // A grant from Android settings must take precedence over the earlier denial.
+            vm.actions.ft8Listen(true)
+            vm.resolveAudioPermission(true) { error("Already granted") }
+            await { vm.ui.value.ft8.listening }
+            assertFalse(vm.ui.value.ft8.permissionPermanentlyDenied)
+        } finally {
+            vm.actions.ft8Listen(false)
             vm.viewModelScope.cancel()
         }
     }
