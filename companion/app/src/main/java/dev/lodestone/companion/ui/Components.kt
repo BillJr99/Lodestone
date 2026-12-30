@@ -45,10 +45,10 @@ fun Banner(text: String, bad: Boolean = false, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun KeyValue(label: String, value: String, modifier: Modifier = Modifier) {
+fun KeyValue(label: String, value: String, modifier: Modifier = Modifier, valueModifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = valueModifier)
     }
 }
 

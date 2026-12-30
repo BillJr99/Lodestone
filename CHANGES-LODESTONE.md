@@ -1,5 +1,7 @@
 # Lodestone downstream changes
 
+- Companion receive diagnostics shows Link and KISS status and whether a radio ID is present. Slot updates tolerate short lists. See `Components.kt`, `RadioPagesScreen.kt`, `Messages.kt`, `RadioPagesScreenTest.kt`, `ProtocolTest.kt` and `README.md`. Simulation only.
+
 - A packet confirmation now applies only to the frame the current session handed to the radio task. See `crates/ferrite-app/src/{packet.rs,packet_ui.rs,screens/packet.rs,tests/packet_app.rs}`, `firmware/src/tasks/{aprs,ui}.rs`, `tools/lodestone/packet-direct/`, `README.md` and `docs/lodestone/BENCH-TESTS.md`. Simulation only.
 
 - The packet terminal leaves retries to AX.25 after a blocked, refused or timed-out key-up, waits for an idle transmitter and discards stale confirmations when a session closes. Simulation only. See `firmware/src/tasks/aprs.rs`, `firmware/src/tasks/ui.rs`, `crates/ferrite-app/src/packet_ui.rs`, `tools/lodestone/packet-direct/`, `docs/lodestone/BENCH-TESTS.md` and `README.md`.
