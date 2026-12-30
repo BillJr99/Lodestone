@@ -7,12 +7,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.Executors
 import java.util.concurrent.CountDownLatch
@@ -141,5 +145,60 @@ class LocalTransportTest {
         assertEquals(Phase.Failed, t.state.value.phase)
         assertTrue((t.state.value.error ?: "").isNotEmpty())
         t.disconnect()
+    }
+
+    @Test fun reconnectClosesPreviousSocket() = runBlocking {
+        ServerSocket(0, 2, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 2000
+            val t = LocalTransport(this, port = server.localPort)
+            try {
+                t.connect("one")
+                server.accept().use { first ->
+                    first.soTimeout = 1000
+                    t.connect("two")
+                    server.accept().use { second ->
+                        second.getOutputStream().write(42)
+                        assertEquals(42, withTimeout(2000) { t.incoming.first().single().toInt() })
+                        assertEquals("first socket should see EOF", -1, first.getInputStream().read())
+                    }
+                }
+            } finally { t.disconnect() }
+        }
+    }
+
+    @Test fun peerEofClosesLocalSocket() = runBlocking {
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 2000
+            val t = LocalTransport(this, port = server.localPort)
+            try {
+                t.connect("one")
+                server.accept().use { peer ->
+                    peer.soTimeout = 1000
+                    peer.shutdownOutput()
+                    withTimeout(2000) { t.state.first { it.phase == Phase.Disconnected } }
+                    assertEquals("peer should see EOF", -1, peer.getInputStream().read())
+                }
+            } finally { t.disconnect() }
+        }
+    }
+
+    @Test fun reconnectDiscardsUnreadBytesFromPreviousSession() = runBlocking {
+        ServerSocket(0, 2, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 2000
+            val t = LocalTransport(this, port = server.localPort)
+            try {
+                t.connect("one")
+                server.accept().use { first ->
+                    first.getOutputStream().write(11)
+                    first.shutdownOutput()
+                    withTimeout(2000) { t.state.first { it.phase == Phase.Disconnected } }
+                }
+                t.connect("two")
+                server.accept().use { second ->
+                    second.getOutputStream().write(22)
+                    assertEquals(22, withTimeout(2000) { t.incoming.first().single().toInt() })
+                }
+            } finally { t.disconnect() }
+        }
     }
 }

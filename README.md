@@ -1174,7 +1174,7 @@ The app is in `companion/`: Kotlin and Jetpack Compose, one Gradle module, minSd
 | Folder (under `companion/app/src/main/java/dev/lodestone/companion/`) | What it holds |
 | --- | --- |
 | `protocol/` | The link frame (COBS, CRC-16), message and state records, KISS and AX.25, station, channel and SSTV helpers. Pure Kotlin, unit-tested. The wire format follows the firmware's `crates/ferrite-core/src/link.rs` and `docs/lodestone/m0/VERIFY-BASE.md`. |
-| `transport/` | `RadioTransport` (the byte pipe), `BleTransport` (the real BT513 bridge: service 0xFFE0, characteristic 0xFFE1 write-without-response and notify, 20 byte writes, the optional 0xFF31 speed unlock), and `MockTransport` with `MockRadio`, a simulated radio that speaks the real protocols. |
+| `transport/` | `RadioTransport` (the byte pipe), `BleTransport` (the real BT513 bridge: service 0xFFE0, characteristic 0xFFE1 write-without-response and notify, 20 byte writes, the optional 0xFF31 speed unlock), and `MockTransport` with `MockRadio`, a simulated radio that speaks the real protocols. The loopback tests use `LocalTransport`. Reconnecting closes the old socket and discards unread bytes from the previous connection. |
 | `session/` | `RadioSession`: the handshake, requests and answers, events, keepalive, the KISS side. |
 | `data/` | Settings, the encrypted token store, the repeater store (SQLite), CHIRP CSV import, the subset selector. |
 | `update/` | The in-app updater: the pure rules (`UpdateCore.kt`), HTTPS, the Android platform, and the state machine. |

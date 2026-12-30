@@ -38,7 +38,7 @@ class LocalTransport(
     private val incomingChannel = Channel<ByteArray>(Channel.UNLIMITED)
     override val incoming: Flow<ByteArray> = incomingChannel.receiveAsFlow()
 
-    private var socket: Socket? = null
+    @Volatile private var socket: Socket? = null
     private var reader: Job? = null
 
     override fun startScan() {
@@ -56,18 +56,27 @@ class LocalTransport(
             _state.value = TransportState(Phase.Failed, error = "LocalTransport connects on this phone only: $host")
             return
         }
-        _state.value = TransportState(Phase.Connecting, connected = Device(deviceId, deviceId, 0))
-        try {
-            val s = Socket()
-            s.soTimeout = 3_000
-            s.connect(InetSocketAddress(host, port), 3_000)
-            s.soTimeout = 0      // never let a quiet link look unplugged; connect() above is the only timeout
+        val s = Socket()
+        synchronized(this) {
+            closeSocket()
+            // Keep the flow for existing collectors, but never replay a previous session's bytes.
+            while (incomingChannel.tryReceive().isSuccess) { }
             socket = s
-            _state.value = TransportState(Phase.Connected, connected = Device(deviceId, deviceId, 0))
-            reader = scope.launch(Dispatchers.IO) { readLoop(s) }
+            _state.value = TransportState(Phase.Connecting, connected = Device(deviceId, deviceId, 0))
+        }
+        try {
+            s.connect(InetSocketAddress(host, port), 3_000)
+            synchronized(this) {
+                if (socket !== s) return
+                _state.value = TransportState(Phase.Connected, connected = Device(deviceId, deviceId, 0))
+                reader = scope.launch(Dispatchers.IO) { readLoop(s) }
+            }
         } catch (exc: Exception) {
-            disconnect()
-            _state.value = TransportState(Phase.Failed, error = exc.message ?: "could not reach $host:$port")
+            synchronized(this) {
+                if (socket !== s) return
+                closeSocket()
+                _state.value = TransportState(Phase.Failed, error = exc.message ?: "could not reach $host:$port")
+            }
         }
     }
 
@@ -77,12 +86,20 @@ class LocalTransport(
             while (!Thread.currentThread().isInterrupted) {
                 val n = s.getInputStream().read(buf)
                 if (n < 0) break
-                if (n > 0) incomingChannel.trySend(buf.copyOf(n))
+                if (n > 0) synchronized(this) {
+                    if (socket !== s) return
+                    incomingChannel.trySend(buf.copyOf(n))
+                }
             }
         } catch (_: Exception) {
             // unplugged or refused mid-read: the client sees the stream stop and can reconnect
         } finally {
-            if (socket === s) _state.value = _state.value.copy(phase = Phase.Disconnected)
+            synchronized(this) {
+                if (socket === s) {
+                    closeSocket()
+                    _state.value = TransportState()
+                }
+            }
         }
     }
 
@@ -93,7 +110,13 @@ class LocalTransport(
         } ?: error("LocalTransport is not connected")
     }
 
+    @Synchronized
     override fun disconnect() {
+        closeSocket()
+        _state.value = TransportState()
+    }
+
+    private fun closeSocket() {
         reader?.cancel()
         reader = null
         try {
@@ -101,7 +124,6 @@ class LocalTransport(
         } catch (_: Exception) {
         }
         socket = null
-        _state.value = TransportState()
     }
 
     override suspend fun unlockFastRate(): Boolean = false      // no BT513 module behind a socket
