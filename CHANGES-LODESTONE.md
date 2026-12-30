@@ -8,6 +8,8 @@
 
 - Added the receive-only RTTY decoder and capture controller in the Companion `rtty` package. The corresponding test package covers bit timing, interference and synthetic capture. See `README.md`. Simulation only.
 
+- The terminal classifies four screen queries as reads. See `crates/ferrite-app/src/term/cmd.rs`, `tests.rs`, `golden/cmds.txt`, `golden/cmds-bench.txt` and `README.md`.
+
 - Companion parses and builds B2F station IDs and separates greeting text from control lines and prompts. Adapted from c9e3f5f9. See `B2fHandshake.kt`, `B2fHandshakeTest.kt`, `B2fEdgeTest.kt` and `README.md`. Synthetic tests only.
 
 - The host SSB simulator tracks session state independently of samples, rejects non-US regions and measures three periods at 6 kHz as 500 microseconds. See `crates/ferrite-core/src/ssbtx.rs` and `docs/lodestone/BENCH-TESTS.md`. No firmware activation.

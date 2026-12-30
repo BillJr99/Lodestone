@@ -811,6 +811,8 @@ Use a CSV you are permitted to use. For this preview, the file must give `Countr
 
 ### Radio pages over Link
 
+The terminal classifies `ui`, `ui keys`, `ui status` and `ui radio` as read-only queries. The classifier treats unknown UI subcommands and extra arguments as writes. This classification does not change Link permissions.
+
 **More, Event log**, **Receive diagnostics**, **About**, **Key test** and **Status** are read-only views of records the radio already sends. Event log reads the same `LOG_READ` records as Report a problem and lists them newest first with their source, age, slot and frequency. Receive diagnostics shows each slot's signal, squelch, scan and flags from the `STATE` record. The Link section shows the protocol version, capability flags, authorisation state and KISS frame counters. It reports whether the radio supplied a unique ID without displaying the ID itself. About shows the firmware and build from `HELLO`, the callsign and counts from `INFO`, and the battery, GPS and position from `STATE`. Key test shows the Remote keys flag from `INFO`, the stock key map the app can send, and the radio's own Key test screen as text through the `UI` read; the seen-key state itself is not in the Link records. Status shows the battery, GPS, position, active slot, transmit and lock flags, and each slot's state. None of these pages writes to the radio.
 
 ### Net control

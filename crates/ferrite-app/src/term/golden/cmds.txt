@@ -543,7 +543,7 @@
   | B* vfo 443.47500 mode=FM power=low tone=off
   | C  vfo 118.95000 mode=AM power=low tone=off
 > ui
-  writes true
+  writes false
   list Ui
   | screen Home "Home" title=""
   | state frame=0 ago=16400 dark=0 locked=0 active=B keyed=- remote=0 mode=off fm=0 leave=0 theme=0
@@ -553,7 +553,7 @@
   | card C active=0 head="VFO · Airband" state="off" freq=118.95000 name="" mode="AM" tone="" shift="" power="No TX" s="+60" meter=20 rx=0 scan=0 kind=slot
   | hints "Hold ABC" "Edit" "OK" "Quick" "<>" "Band"
 > ui keys
-  writes true
+  writes false
   list UiKeys
   | SIDE1 0 PF1
   | SIDE2 1 PF2
@@ -579,7 +579,7 @@
   | HASH 21 #
   | knob +N|-N (1-20 steps; + clockwise)
 > ui status
-  writes true
+  writes false
   list UiStatus
   | st scr=Home act=B keyed=- remote=0 mode=off A=off/20 B=-/20 C=off/20 xb=0
 > ui frob
