@@ -179,27 +179,17 @@ class UpdaterTest {
         assertTrue(File(dir, "updates").listFiles().orEmpty().isEmpty())
     }
 
-    /** M1: the daily check does not start a second check while one is running. */
+    /** A manual check owns the job before its coroutine publishes Checking. */
     @Test fun theDailyCheckDoesNotStartASecondCheckWhileOneRuns() = runTest {
-        val entered = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val io = Executors.newSingleThreadExecutor { r -> Thread(r, "sweep1c-daily") }
-        try {
-            val http = FakeHttp(Result.success(releaseJson()), sums()) { _, _ -> entered.countDown(); release.await() }
-            val p = FakePlatform()
-            val u = Updater(repo, FakePrefs(), MemoryTokenStore("ghp_secret_token_value_123"), http, p, backgroundScope,
-                            createTempDir("upd"), io.asCoroutineDispatcher())
-            u.check(manual = true)
-            repeat(200) { runCurrent() }
-            val started = CompletableFuture.supplyAsync { entered.await(20, TimeUnit.SECONDS) }
-            assertTrue("the manual check never started", started.get())
-            val n = http.calls.size
-            u.maybeCheckDaily()
-            assertEquals("the daily check started a second check", n, http.calls.size)
-        } finally {
-            release.countDown()
-            io.shutdown()
-        }
+        val http = FakeHttp(Result.success(releaseJson()), sums())
+        val u = updater(http, FakePlatform())
+        u.checkNow()
+        // The test dispatcher holds both launches until runCurrent.
+        assertTrue(http.calls.isEmpty())
+        u.maybeCheckDaily()
+        runCurrent()
+        assertEquals(1, http.calls.count { it.url.endsWith("/releases/latest") })
+        assertTrue(u.ui.value is UpdateUi.Available)
     }
 
     /** M2: a replaced job is joined, so it cannot still write the folder the new job uses. */
