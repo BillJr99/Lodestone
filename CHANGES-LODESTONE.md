@@ -1,5 +1,7 @@
 # Lodestone downstream changes
 
+- Added a receive-only weather fax decoder and synthetic JVM tests in Companion. See `WefaxDecoder.kt`, `WefaxDecoderTest.kt` and `README.md`.
+
 - Git archives now carry the exact reader revision for the backup checks. See `.gitattributes` and `READER-SOURCE-COMMIT.txt`. A checkout still uses Git directly.
 
 - Each receiver explains a microphone denial even when another receiver requested permission first. See `MainActivity.kt`, `AppViewModel.kt` and `Rad950AudioVmTest.kt`. Simulation only.
