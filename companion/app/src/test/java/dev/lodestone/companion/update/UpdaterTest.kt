@@ -5,6 +5,11 @@ package dev.lodestone.companion.update
 import dev.lodestone.companion.data.MemoryTokenStore
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
@@ -194,23 +199,28 @@ class UpdaterTest {
 
     /** M2: a replaced job is joined, so it cannot still write the folder the new job uses. */
     @Test fun aReplacedJobIsJoinedBeforeTheNewOneStarts() = runTest {
-        val firstDone = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val io = Executors.newSingleThreadExecutor { r -> Thread(r, "sweep1c-join") }
-        try {
-            val http = FakeHttp(Result.success(releaseJson()), sums()) { _, _ -> release.await(); firstDone.countDown() }
-            val p = FakePlatform(archive = ArchiveFacts("dev.lodestone.companion", 2, setOf("aa")))
-            val u = Updater(repo, FakePrefs(), MemoryTokenStore("ghp_secret_token_value_123"), http, p, backgroundScope,
-                            createTempDir("upd"), io.asCoroutineDispatcher())
-            u.check(manual = true)
-            u.update()
-            repeat(200) { runCurrent() }
-            u.update()
-            assertTrue("the replaced job was joined", firstDone.await(20, TimeUnit.SECONDS))
-        } finally {
-            release.countDown()
-            io.shutdown()
+        val release = CompletableDeferred<Unit>()
+        val first = backgroundScope.launch {
+            try { awaitCancellation() }
+            finally { withContext(NonCancellable) { release.await() } }
         }
+        runCurrent()
+        val http = FakeHttp(Result.success(releaseJson()), sums())
+        val u = updater(http, FakePlatform())
+        u.check(manual = true)
+        val before = http.calls.size
+        Updater::class.java.getDeclaredField("job").apply { isAccessible = true }.set(u, first)
+        try {
+            u.update()
+            runCurrent()
+            assertTrue(first.isCancelled && !first.isCompleted)
+            assertEquals("the replacement must wait for cleanup", before, http.calls.size)
+        } finally {
+            release.complete(Unit)
+        }
+        runCurrent()
+        assertTrue(first.isCompleted)
+        assertTrue("the replacement ran after cleanup", http.calls.size > before)
     }
 
     /**
@@ -237,6 +247,7 @@ class UpdaterTest {
             val first = Updater::class.java.getDeclaredField("job").apply { isAccessible = true }.get(u) as Job
             assertTrue("the first download is running", first.isActive)
             u.update()
+            runCurrent()
             assertFalse("the first download was not cancelled by the second", first.isActive)
             assertEquals("nothing was installed from the cancelled download", 0, p.installed)
         } finally {
