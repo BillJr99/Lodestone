@@ -1161,6 +1161,8 @@ There is also a GitHub workflow, [.github/workflows/lodestone-release.yml](.gith
 
 ## Building the Companion app
 
+The receive-only RTTY decoder and audio controller are under `companion/app/src/main/java/dev/lodestone/companion/rtty`. Their JVM tests use synthetic audio and fake inputs. This change does not add a screen or connect to a radio.
+
 The app is in `companion/`: Kotlin and Jetpack Compose, one Gradle module, minSdk 26, package `dev.lodestone.companion`. The code is split so each part can be tested alone:
 
 | Folder (under `companion/app/src/main/java/dev/lodestone/companion/`) | What it holds |

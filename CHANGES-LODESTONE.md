@@ -1,5 +1,7 @@
 # Lodestone downstream changes
 
+- Added the receive-only RTTY decoder and capture controller in the Companion `rtty` package. The corresponding test package covers bit timing, interference and synthetic capture. See `README.md`. Simulation only.
+
 - Companion receive diagnostics shows Link and KISS status and whether a radio ID is present. Slot updates tolerate short lists. See `Components.kt`, `RadioPagesScreen.kt`, `Messages.kt`, `RadioPagesScreenTest.kt`, `ProtocolTest.kt` and `README.md`. Simulation only.
 
 - A packet confirmation now applies only to the frame the current session handed to the radio task. See `crates/ferrite-app/src/{packet.rs,packet_ui.rs,screens/packet.rs,tests/packet_app.rs}`, `firmware/src/tasks/{aprs,ui}.rs`, `tools/lodestone/packet-direct/`, `README.md` and `docs/lodestone/BENCH-TESTS.md`. Simulation only.
