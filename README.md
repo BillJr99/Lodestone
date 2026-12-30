@@ -1161,7 +1161,7 @@ There is also a GitHub workflow, [.github/workflows/lodestone-release.yml](.gith
 
 ## Building the Companion app
 
-The receive-only RTTY decoder and audio controller are under `companion/app/src/main/java/dev/lodestone/companion/rtty`. Their JVM tests use synthetic audio and fake inputs. This change does not add a screen or connect to a radio.
+In Companion, open **More > RTTY**, turn on **Listen** and allow microphone access. Play receiver audio near the phone. Use 45.45 baud with a 170 Hz shift (2125 Hz mark and 2295 Hz space). If the tones are reversed, stop listening, switch **Reverse** and listen again. The phone keeps up to 100 decoded lines in memory. It does not record the audio or transmit. Leaving the screen stops capture. See the RTTY check in [Bench tests](docs/lodestone/BENCH-TESTS.md).
 
 The app is in `companion/`: Kotlin and Jetpack Compose, one Gradle module, minSdk 26, package `dev.lodestone.companion`. The code is split so each part can be tested alone:
 

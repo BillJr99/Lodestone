@@ -4,6 +4,8 @@ package dev.lodestone.companion.rtty
 
 import dev.lodestone.companion.ft8.audio.AudioSource
 import dev.lodestone.companion.ft8.audio.Resampler
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -25,6 +27,8 @@ data class RttyState(
     val lines: List<RttyLine> = emptyList(),
     val chars: Int = 0,
     val error: String? = null,
+    val permissionDenied: Boolean = false,
+    val permissionPermanentlyDenied: Boolean = false,
 )
 
 /**
@@ -33,12 +37,16 @@ data class RttyState(
  */
 class RttyController(
     private val sourceFactory: () -> AudioSource,
-    private val reverse: () -> Boolean = { false },
+    private val reverse: (() -> Boolean)? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : AutoCloseable {
+    private val lock = Any()
     private val mutableState = MutableStateFlow(RttyState())
     val state = mutableState.asStateFlow()
-    private var capture: Capture? = null
+    @Volatile private var capture: Capture? = null
+
+    /** Set by [close]; a closed controller refuses to start and keeps its decoder dropped. */
+    @Volatile private var closed = false
 
     /** The decoder built for the last listen, and the reverse setting it was built with. */
     @Volatile private var decoder: RttyDecoder? = null
@@ -50,8 +58,8 @@ class RttyController(
      * (the running capture keeps its copy) and no shift carries into the next listen.
      */
     fun decoderForListen(): RttyDecoder {
-        val wanted = reverse()
-        synchronized(this) {
+        val wanted = (reverse?.invoke() ?: mutableState.value.reverse)
+        synchronized(lock) {
             val current = decoder
             if (current == null || decoderReverse != wanted) {
                 val fresh = RttyDecoder(DECODE_RATE, RttyConfig(), wanted)
@@ -63,23 +71,31 @@ class RttyController(
         }
     }
 
+    fun setReverse(enabled: Boolean) = synchronized(lock) {
+        if (!closed && !mutableState.value.listening) mutableState.update { it.copy(reverse = enabled) }
+    }
+
     fun startListening() {
-        synchronized(this) {
-            if (capture?.isAlive == true) return
-            mutableState.update { it.copy(listening = true, error = null) }
+        synchronized(lock) {
+            if (closed || mutableState.value.permissionPermanentlyDenied) return
+            if (capture?.isAlive == true) {
+                mutableState.update { it.copy(error = "Audio input is still stopping.") }
+                return
+            }
+            mutableState.update { it.copy(listening = true, error = null, permissionDenied = false) }
             Capture().also { capture = it; it.start() }
         }
     }
 
     fun stopListening() {
-        val active = synchronized(this) {
+        val active = synchronized(lock) {
             val c = capture ?: return
             c.stopped = true
             c
         }
         active.interruptInput()
         if (Thread.currentThread() != active) active.join(1_000)
-        synchronized(this) {
+        synchronized(lock) {
             if (capture !== active) return
             if (!active.isAlive) capture = null
             // A stopped listen never reuses its decoder: the next start builds fresh in
@@ -90,7 +106,31 @@ class RttyController(
         }
     }
 
-    override fun close() { stopListening() }
+    /** Wait until the stopped capture has really released its audio source. */
+    fun awaitRelease(timeoutMs: Long): Boolean {
+        val active = capture ?: return true
+        return active.releaseLatch.await(timeoutMs, TimeUnit.MILLISECONDS)
+    }
+
+    /** Refuse to start, with a visible message, when the microphone is still held. */
+    fun failStart(message: String) {
+        synchronized(lock) { mutableState.update { it.copy(listening = false, error = message) } }
+    }
+
+    fun onPermission(granted: Boolean, permanent: Boolean) {
+        if (!granted) stopListening()
+        synchronized(lock) {
+            mutableState.update {
+                it.copy(permissionDenied = !granted, permissionPermanentlyDenied = !granted && permanent)
+            }
+        }
+        if (granted) startListening()
+    }
+
+    override fun close() {
+        synchronized(lock) { closed = true }
+        stopListening()
+    }
 
     private fun add(line: RttyLine) {
         mutableState.update { st ->
@@ -101,65 +141,83 @@ class RttyController(
     private inner class Capture : Thread() {
         @Volatile var stopped = false
         @Volatile private var source: AudioSource? = null
+        /** Counts down once the audio source is closed, on success and on every error path. */
+        val releaseLatch = CountDownLatch(1)
 
         init { name = "RTTY audio capture" }
 
         fun interruptInput() { runCatching { source?.stop() } }
 
         override fun run() {
-            val input = try { sourceFactory() } catch (_: Exception) {
-                mutableState.update { it.copy(listening = false, error = "Audio input is unavailable.") }
-                return
-            }
-            source = input
-            val decoder = decoderForListen()
-            val found: (RttyChar) -> Unit = { character ->
-                line.append(character.text)
-                chars++
-                if (character.text == '\n' || line.length >= LINE_MAX) {
-                    val text = line.toString().trimEnd('\r')
-                    line.setLength(0)
-                    add(RttyLine(text, chars, clock()))
-                    chars = 0
-                }
-            }
+            var input: AudioSource? = null
             try {
-                if (stopped) return
-                val rate = try {
-                    input.start(48_000); 48_000
-                } catch (failed: IllegalStateException) {
-                    if (stopped) throw failed
-                    try {
-                        input.start(44_100); 44_100
-                    } catch (rejected: IllegalStateException) {
-                        if (stopped) throw rejected
-                        throw NoSupportedRate()
+                val opened = try {
+                    sourceFactory()
+                } catch (_: SecurityException) {
+                    if (!stopped) mutableState.update {
+                        it.copy(listening = false, permissionDenied = true)
+                    }
+                    return
+                } catch (_: Exception) {
+                    if (!stopped) mutableState.update {
+                        it.copy(listening = false, error = "Audio input is unavailable.")
+                    }
+                    return
+                }
+                input = opened
+                source = opened
+                val decoder = decoderForListen()
+                val found: (RttyChar) -> Unit = { character ->
+                    line.append(character.text)
+                    chars++
+                    if (character.text == '\n' || line.length >= LINE_MAX) {
+                        val text = line.toString().trimEnd('\r')
+                        line.setLength(0)
+                        add(RttyLine(text, chars, clock()))
+                        chars = 0
                     }
                 }
-                mutableState.update { it.copy(inputName = input.routedName(), rateHz = rate, reverse = reverse()) }
-                val buffer = ShortArray(rate / 50)
-                val resampler = Resampler(rate)
-                val decoded = ShortArray(DECODE_RATE / 50)
-                while (!stopped) {
-                    val count = input.read(buffer)
-                    if (stopped) return
-                    if (count < 0) {
-                        if (!stopped) mutableState.update { it.copy(error = "Audio input stopped.") }
-                        return
-                    }
-                    if (count == 0) continue
-                    var at = 0
-                    resampler.feed(buffer, count) { sample ->
-                        decoded[at++] = (sample * 32767f).toInt().coerceIn(-32768, 32767).toShort()
-                    }
-                    if (at > 0) decoder.push(decoded.copyOf(at)) { found(it) }
-                }
-            } catch (e: NoSupportedRate) {
-                if (!stopped) mutableState.update { it.copy(listening = false, error = e.message) }
-            } catch (_: Exception) {
-                if (!stopped) mutableState.update { it.copy(error = "Audio input is unavailable.") }
-            } finally {
                 try {
+                    if (stopped) return
+                    val rate = try {
+                        input.start(48_000); 48_000
+                    } catch (failed: IllegalStateException) {
+                        if (stopped) throw failed
+                        try {
+                            input.start(44_100); 44_100
+                        } catch (rejected: IllegalStateException) {
+                            if (stopped) throw rejected
+                            throw NoSupportedRate()
+                        }
+                    }
+                    mutableState.update { it.copy(inputName = input.routedName(), rateHz = rate, reverse = (reverse?.invoke() ?: mutableState.value.reverse)) }
+                    val buffer = ShortArray(rate / 50)
+                    val resampler = Resampler(rate)
+                    val decoded = ShortArray(DECODE_RATE / 50)
+                    while (!stopped) {
+                        val count = input.read(buffer)
+                        if (stopped) return
+                        if (count < 0) {
+                            if (!stopped) mutableState.update { it.copy(error = "Audio input stopped.") }
+                            return
+                        }
+                        if (count == 0) {
+                            Thread.sleep(5)
+                            continue
+                        }
+                        var at = 0
+                        resampler.feed(buffer, count) { sample ->
+                            decoded[at++] = (sample * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+                        }
+                        if (at > 0) decoder.push(decoded.copyOf(at)) { found(it) }
+                    }
+                } catch (_: SecurityException) {
+                    if (!stopped) mutableState.update { it.copy(permissionDenied = true) }
+                } catch (e: NoSupportedRate) {
+                    if (!stopped) mutableState.update { it.copy(listening = false, error = e.message) }
+                } catch (_: Exception) {
+                    if (!stopped) mutableState.update { it.copy(error = "Audio input is unavailable.") }
+                } finally {
                     decoder.finish { found(it) }
                     if (line.isNotEmpty()) {
                         val text = line.toString().trimEnd('\r')
@@ -167,10 +225,16 @@ class RttyController(
                         add(RttyLine(text, chars, clock()))
                         chars = 0
                     }
-                } finally {
-                    runCatching { input.close() }
-                    source = null
-                    mutableState.update { it.copy(listening = false) }
+                }
+            } finally {
+                runCatching { input?.close() }
+                source = null
+                synchronized(lock) {
+                    decoder = null
+                    decoderReverse = null
+                    mutableState.update { it.copy(listening = false, inputName = null, rateHz = null) }
+                    capture = null
+                    releaseLatch.countDown()
                 }
             }
         }

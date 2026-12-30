@@ -4,7 +4,9 @@ package dev.lodestone.companion.rtty
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -20,6 +22,32 @@ class RttyControllerReviewTest {
         override fun frameClock(framesRead: Long) = dev.lodestone.companion.ft8.audio.FrameClock(framesRead, 0L, 0L)
         override fun stop() {}
         override fun close() {}
+    }
+
+    /** A source that stays open until stopped, so lifecycle and release can be observed. */
+    private class GateSource : dev.lodestone.companion.ft8.audio.AudioSource {
+        val starts = java.util.concurrent.atomic.AtomicInteger()
+        val stops = java.util.concurrent.atomic.AtomicInteger()
+        val closes = java.util.concurrent.atomic.AtomicInteger()
+        @Volatile var refuseStart: String? = null
+
+        override fun routedName() = "gate"
+        override fun start(rateHz: Int) {
+            starts.incrementAndGet()
+            refuseStart?.let { throw IllegalStateException(it) }
+        }
+        override fun read(buffer: ShortArray): Int {
+            Thread.sleep(1)
+            return 0
+        }
+        override fun frameClock(framesRead: Long) = dev.lodestone.companion.ft8.audio.FrameClock(framesRead, 0L, 0L)
+        override fun stop() { stops.incrementAndGet() }
+        override fun close() { closes.incrementAndGet() }
+    }
+
+    private fun awaitState(condition: () -> Boolean) {
+        var guard = 0
+        while (!condition() && guard++ < 500) Thread.sleep(10)
     }
 
     @Test fun aReverseToggleDuringAListenIsSeenByTheDecoder() {
@@ -139,5 +167,108 @@ class RttyControllerReviewTest {
         assertTrue("no wall figure", RttyTiming.wallMillisOf(timing) >= 0)
         assertTrue("no memory figure", timing.heapBytes != null)
         assertNotNull(RttyTiming.heapBytesOf(timing))
+    }
+
+    @Test fun stopReleasesTheSourceAndAwaitReleaseReturns() {
+        val source = GateSource()
+        val controller = RttyController({ source })
+        controller.startListening()
+        awaitState { controller.state.value.rateHz != null }
+        controller.stopListening()
+        assertTrue("the audio source was not released", controller.awaitRelease(2_000))
+        assertEquals(1, source.stops.get())
+        assertEquals(1, source.closes.get())
+        assertFalse(controller.state.value.listening)
+    }
+
+    @Test fun reverseAppliesBeforeStartingButCannotChangeDuringCapture() {
+        val controller = RttyController({ GateSource() })
+        try {
+            controller.setReverse(true)
+            assertTrue(controller.state.value.reverse)
+            controller.startListening()
+            awaitState { controller.state.value.rateHz != null }
+            controller.setReverse(false)
+            assertTrue(controller.state.value.reverse)
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test fun aFactoryFailureStillReleasesAndReports() {
+        val controller = RttyController({ throw IllegalStateException("no microphone") })
+        controller.startListening()
+        awaitState { controller.state.value.error != null }
+        assertTrue("a failed open left the release latch set", controller.awaitRelease(2_000))
+        assertFalse(controller.state.value.listening)
+    }
+
+    @Test fun anUnsupportedRateIsReleasedAndReported() {
+        val source = GateSource()
+        source.refuseStart = "unsupported"
+        val controller = RttyController({ source })
+        controller.startListening()
+        awaitState { controller.state.value.error != null }
+        assertTrue(controller.awaitRelease(2_000))
+        assertEquals(1, source.closes.get())
+    }
+
+    @Test fun aSecurityExceptionIsAPermissionFailureNotAGenericError() {
+        val controller = RttyController({ throw SecurityException("microphone denied") })
+        controller.startListening()
+        awaitState { controller.state.value.permissionDenied }
+        assertTrue(controller.state.value.permissionDenied)
+        assertNull(controller.state.value.error)
+        assertFalse(controller.state.value.listening)
+    }
+
+    @Test fun permissionDenialStopsAndBlocksARestart() {
+        val source = GateSource()
+        val controller = RttyController({ source })
+        controller.onPermission(granted = false, permanent = true)
+        assertTrue(controller.state.value.permissionDenied)
+        assertTrue(controller.state.value.permissionPermanentlyDenied)
+        controller.startListening()
+        assertEquals(0, source.starts.get())
+        assertFalse(controller.state.value.listening)
+    }
+
+    @Test fun aGrantedPermissionStartsTheCapture() {
+        val source = GateSource()
+        val controller = RttyController({ source })
+        controller.onPermission(granted = true, permanent = false)
+        awaitState { controller.state.value.rateHz != null }
+        assertEquals(1, source.starts.get())
+        controller.close()
+        assertTrue(controller.awaitRelease(2_000))
+        assertEquals(1, source.closes.get())
+    }
+
+    @Test fun aClosedControllerRefusesToStart() {
+        val source = GateSource()
+        val controller = RttyController({ source })
+        controller.close()
+        controller.startListening()
+        assertEquals(0, source.starts.get())
+        assertFalse(controller.state.value.listening)
+        assertTrue(controller.awaitRelease(1_000))
+    }
+
+    @Test fun failStartShowsTheMessageAndStaysStopped() {
+        val controller = RttyController({ GateSource() })
+        controller.failStart("The microphone is still in use. Try again.")
+        assertEquals("The microphone is still in use. Try again.", controller.state.value.error)
+        assertFalse(controller.state.value.listening)
+    }
+
+    @Test fun aSecondStartWhileLiveOnlyReportsThatInputIsStopping() {
+        val source = GateSource()
+        val controller = RttyController({ source })
+        controller.startListening()
+        awaitState { controller.state.value.rateHz != null }
+        controller.startListening()
+        assertEquals("Audio input is still stopping.", controller.state.value.error)
+        assertEquals(1, source.starts.get())
+        controller.close()
     }
 }
