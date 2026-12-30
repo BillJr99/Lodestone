@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -145,6 +146,28 @@ class RadioPagesScreenTest {
         assertTrue(rule.onAllNodesWithText("Heard").fetchSemanticsNodes().isNotEmpty())
         assertTrue(rule.onAllNodesWithText("Squelch closed").fetchSemanticsNodes().isNotEmpty())
         assertTrue(rule.onAllNodesWithText("S8", substring = true).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test fun diagnosticsShowsLinkFactsAndKissWithoutTheRawUid() {
+        val uid = "4d4f434b5241444f00000001"
+        val h = show(MockRadio(uid = uid), Route.Diagnostics)
+        ready(h)
+        rule.onNodeWithTag("screen-diagnostics").assertIsDisplayed()
+        rule.onNodeWithTag("diag-protocol").assertTextEquals("1")
+        rule.onNodeWithTag("diag-capabilities").assertTextEquals("4")
+        rule.onNodeWithTag("diag-authorised").assertTextEquals("yes")
+        rule.onNodeWithTag("diag-uid").assertTextEquals("present")
+        rule.onNodeWithTag("diag-kiss").assertTextEquals("active=false rx=0 tx=0 bad=0")
+        assertTrue(rule.onAllNodesWithText(uid, substring = true).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test fun aboutNoteCorrectsTheUidAndDoesNotShowIt() {
+        val uid = "4d4f434b5241444f00000001"
+        val h = show(MockRadio(uid = uid), Route.About)
+        ready(h)
+        rule.onNodeWithTag("screen-about").assertIsDisplayed()
+        assertTrue(rule.onAllNodesWithText("unique ID is in the Link record", substring = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodesWithText(uid, substring = true).fetchSemanticsNodes().isEmpty())
     }
 
     @Test fun aboutShowsHelloInfoAndState() {

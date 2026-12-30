@@ -123,6 +123,13 @@ fun DiagnosticsScreen(u: AppUiState) {
         SectionTitle("Radio")
         KeyValue("Battery", "${r.batteryPercent}%  ${"%.1f".format(r.batteryMv / 1000.0)} V")
         KeyValue("GPS", r.gpsName + if (r.gps == 2) " (${r.satellites} satellites)" else "")
+        SectionTitle("Link")
+        val hello = u.connection.hello
+        KeyValue("Protocol", hello?.protocol?.toString() ?: "unknown", valueModifier = Modifier.testTag("diag-protocol"))
+        KeyValue("Capabilities", hello?.caps?.toString() ?: "unknown", valueModifier = Modifier.testTag("diag-capabilities"))
+        KeyValue("Authorised", hello?.let { if (it.authorised) "yes" else "no" } ?: "unknown", valueModifier = Modifier.testTag("diag-authorised"))
+        KeyValue("Radio UID", if (u.connection.info?.uid != null) "present" else "unknown", valueModifier = Modifier.testTag("diag-uid"))
+        KeyValue("KISS", "active=${u.kiss.active} rx=${u.kiss.rxFrames} tx=${u.kiss.txFrames} bad=${u.kiss.badFrames}", valueModifier = Modifier.testTag("diag-kiss"))
         SectionTitle("Slots")
         r.slots.forEachIndexed { i, s -> SlotDiagnostics(i, s) }
         Text(
@@ -209,7 +216,7 @@ fun AboutScreen(u: AppUiState) {
             KeyValue("Position", r.latitude?.let { lat -> r.longitude?.let { lon -> "%.4f, %.4f".format(lat, lon) } } ?: "none")
         }
         Text(
-            "The radio's About also shows its MCU, unique ID, SPI flash, calibration and self-test; those are not in the Link records.",
+            "The radio also shows MCU, SPI flash, calibration and self-test details that Link omits. The unique ID is in the Link record when available. Receive diagnostics shows only whether it is present.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 8.dp),

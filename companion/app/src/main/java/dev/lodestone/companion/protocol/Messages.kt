@@ -264,7 +264,12 @@ data class RadioState(
             var cur = prev
             if (mask and 1 != 0) cur = parseRadioPart(r).copy(slots = cur.slots, confirmed = cur.confirmed)
             val slots = cur.slots.toMutableList()
-            for (i in 0 until 3) if (mask and (2 shl i) != 0) slots[i] = parseSlot(r)
+            // A short row list keeps its unknown rows: the payload bytes still
+            // belong to slot i, so they are read and dropped instead of indexed blindly.
+            for (i in 0 until 3) if (mask and (2 shl i) != 0) {
+                val row = parseSlot(r)
+                if (i < slots.size) slots[i] = row
+            }
             return cur.copy(slots = slots)
         }
     }
