@@ -1,5 +1,7 @@
 # Lodestone downstream changes
 
+- Added a test in `StationsListTest.kt` that checks the APRS station list shows a nonblank comment in place of the symbol name.
+
 - Added a receive-only weather fax decoder and synthetic JVM tests in Companion. See `WefaxDecoder.kt`, `WefaxDecoderTest.kt` and `README.md`.
 
 - Git archives now carry the exact reader revision for the backup checks. See `.gitattributes` and `READER-SOURCE-COMMIT.txt`. A checkout still uses Git directly.

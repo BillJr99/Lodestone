@@ -75,6 +75,12 @@ class StationsListTest {
         rule.onNodeWithText("Digi").assertIsDisplayed()
     }
 
+    @Test fun nonblankCommentTakesPrecedenceOverTheSymbol() {
+        show(listOf(station("N0CALL-1", "Car", 45, 1, null, null, "direct", "Mobile")), null)
+        rule.onNodeWithText("Mobile").assertIsDisplayed()
+        rule.onNodeWithText("Car").assertDoesNotExist()
+    }
+
     @Test fun metaLineShowsAgeTimesAndVia() {
         show(listOf(station("N0CALL-1", "Car", 45, 41, null, null, "direct", "Mobile")), null)
         rule.onNodeWithText("45s ago  x41  via direct").assertIsDisplayed()
