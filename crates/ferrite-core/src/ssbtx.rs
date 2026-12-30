@@ -127,14 +127,13 @@ pub const STALL_PERIODS: u32 = 3;
 /// The step rate the design settled on: 6 kHz, hiram's live-mic rate.
 pub const STEP_RATE_HZ: u32 = 6_000;
 
-/// One step period in whole milliseconds, rounded up (166.7 us).
-pub const fn step_period_ms() -> u32 {
-    1_000u32.div_ceil(STEP_RATE_HZ)
-}
+/// Round once across the whole interval. Three steps at 6 kHz take 500 microseconds.
+pub const STALL_US: u32 = (1_000_000 * STALL_PERIODS).div_ceil(STEP_RATE_HZ);
 
 /// What a key-up needs. Plain data, like [`crate::txseq::Req`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyUp {
+    pub region: crate::txplan::Region,
     /// The dial frequency, Hz.
     pub dial_hz: u32,
     /// LSB rather than USB.
@@ -163,18 +162,19 @@ pub enum Refusal {
 pub struct Sample {
     /// The microphone's 12-bit reading.
     pub pcm: i16,
-    /// Milliseconds since the key-up.
-    pub ms: u32,
+    /// Microseconds since the key-up.
+    pub us: u32,
 }
 
 /// The sequencer. Holds the latch, what was last written, and the lost-step count.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Ssb {
+    active: bool,
     stop: bool,
     base: u8,
     m: Option<u8>,
     env: Option<u8>,
-    last_ms: Option<u32>,
+    last_us: Option<u32>,
     lost: u32,
 }
 
@@ -204,7 +204,7 @@ impl Ssb {
         if k.tx_chip == k.mic_chip {
             return Err(Refusal::ReceiveOnlyHere);
         }
-        if !crate::txplan::ssb_in_segment(k.dial_hz, k.lsb) {
+        if k.region != crate::txplan::Region::Us || !crate::txplan::ssb_in_segment(k.dial_hz, k.lsb) {
             return Err(Refusal::NotPhoneSegment);
         }
         if path_keyed {
@@ -217,12 +217,13 @@ impl Ssb {
     ///
     /// `reg30_save` is the value the key-up read from the mic chip and must restore.
     pub fn key_up(&mut self, k: &KeyUp, reg30_save: u16, out: &mut Log) -> Result<(), Refusal> {
-        Self::check(k, self.m.is_some())?;
+        Self::check(k, self.active)?;
+        self.active = true;
         self.stop = false;
         self.base = k.base_pa;
         self.m = None;
         self.env = None;
-        self.last_ms = None;
+        self.last_us = None;
         self.lost = 0;
         // Out of receive, then the 50 us gap stock gives the chip.
         out.push(Step::Reg(reg::POWER, val::POWER_OFF));
@@ -248,15 +249,13 @@ impl Ssb {
     /// Table 2: one running step. `env` is the modulator's envelope count and `m` its `REG_40`
     /// mantissa; each is written only when it moved, so a step costs at most one SPI write.
     pub fn step(&mut self, s: Sample, env: u8, m: u8, out: &mut Log) {
-        if let Some(last) = self.last_ms {
-            if !self.stop && s.ms.saturating_sub(last) >= step_period_ms() * STALL_PERIODS {
-                self.lost += 1;
-            }
+        if !self.active || self.stop {
+            return;
         }
-        self.last_ms = Some(s.ms);
-        if self.stop {
-            return; // latched: a late step writes nothing at all
+        if self.last_us.is_some_and(|last| s.us.saturating_sub(last) >= STALL_US) {
+            self.lost += 1;
         }
+        self.last_us = Some(s.us);
         let _ = s.pcm; // the modulator consumed the sample; this step only writes
         if self.m != Some(m) {
             out.push(Step::Reg(reg::DEVIATION, val::DEV_KEEP | val::DEV_EXPONENT << 8 | m as u16));
@@ -271,7 +270,7 @@ impl Ssb {
     /// The bias a step may write: 0 while latched or at envelope 0, never above the base.
     #[inline]
     pub fn bias(&self, env: u8) -> u8 {
-        if self.stop || env == 0 {
+        if !self.active || self.stop || env == 0 {
             0
         } else {
             env.min(self.base)
@@ -300,16 +299,12 @@ impl Ssb {
         // The mic chip back to receive, then asleep.
         out.push(Step::Reg(reg::POWER, reg30_save));
         out.push(Step::Reg(reg::LDO, val::LDO_SLEEP));
+        self.active = false;
     }
 
     /// Back to the boot state, as before the next key-up.
     pub fn reset(&mut self) {
-        self.stop = false;
-        self.base = 0;
-        self.m = None;
-        self.env = None;
-        self.last_ms = None;
-        self.lost = 0;
+        *self = Self::default();
     }
 }
 
@@ -319,11 +314,11 @@ mod tests {
     use crate::freq::mhz;
 
     fn key_usb() -> KeyUp {
-        KeyUp { dial_hz: 28_400_000, lsb: false, base_pa: 180, tx_chip: 1, mic_chip: 0 }
+        KeyUp { region: crate::txplan::Region::Us, dial_hz: 28_400_000, lsb: false, base_pa: 180, tx_chip: 1, mic_chip: 0 }
     }
 
     fn key_lsb() -> KeyUp {
-        KeyUp { dial_hz: 28_403_000, lsb: true, base_pa: 180, tx_chip: 1, mic_chip: 0 }
+        KeyUp { region: crate::txplan::Region::Us, dial_hz: 28_403_000, lsb: true, base_pa: 180, tx_chip: 1, mic_chip: 0 }
     }
 
     /// The design's table 1: the key-up writes in order, the bias is 0 V and there is no ramp.
@@ -357,7 +352,7 @@ mod tests {
     fn every_exit_zeroes_the_bias_and_a_step_after_the_stop_writes_nothing() {
         let mut s = Ssb::new();
         s.key_up(&key_usb(), 0xBFF1, &mut Log::new()).unwrap();
-        s.step(Sample { pcm: 1_000, ms: 1 }, 90, 130, &mut Log::new());
+        s.step(Sample { pcm: 1_000, us: 1 }, 90, 130, &mut Log::new());
         assert!(s.bias(200) > 0, "running: the envelope drives the bias");
 
         for exit in 0..4 {
@@ -372,7 +367,7 @@ mod tests {
 
             // A step arriving after the stop writes nothing, and cannot put the bias back.
             let mut late = Log::new();
-            s.step(Sample { pcm: 9_000, ms: 2 }, 250, 200, &mut late);
+            s.step(Sample { pcm: 9_000, us: 2 }, 250, 200, &mut late);
             assert!(late.is_empty(), "exit {exit}: a late step wrote {:?}", late);
             assert_eq!(s.bias(255), 0, "exit {exit}: the latch holds");
 
@@ -383,19 +378,50 @@ mod tests {
         }
     }
 
+    #[test]
+    fn restart_requires_complete_shutdown_even_before_the_first_step() {
+        let mut s = Ssb::new();
+        let k = key_usb();
+        s.key_up(&k, 0xBFF1, &mut Log::new()).unwrap();
+        let mut duplicate = Log::new();
+        assert_eq!(s.key_up(&k, 0xBFF1, &mut duplicate), Err(Refusal::InProgress));
+        assert!(duplicate.is_empty());
+        s.stall(&mut Log::new());
+        assert_eq!(s.key_up(&k, 0xBFF1, &mut duplicate), Err(Refusal::InProgress));
+        assert!(duplicate.is_empty());
+        s.stop_now(&k, 0xBFF1, &mut Log::new());
+        s.key_up(&k, 0xBFF1, &mut Log::new()).unwrap();
+    }
+
+    #[test]
+    fn restart_after_a_running_step_and_shutdown() {
+        let mut s = Ssb::new();
+        let k = key_usb();
+        for stall in [false, true] {
+            s.key_up(&k, 0xBFF1, &mut Log::new()).unwrap();
+            s.step(Sample { pcm: 1_000, us: 1 }, 90, 130, &mut Log::new());
+            if stall {
+                s.stall(&mut Log::new());
+                assert_eq!(s.key_up(&k, 0xBFF1, &mut Log::new()), Err(Refusal::InProgress));
+            }
+            s.stop_now(&k, 0xBFF1, &mut Log::new());
+        }
+        s.key_up(&k, 0xBFF1, &mut Log::new()).unwrap();
+    }
+
     /// The stall handler latches then zeroes, so a late step finds the bias already at 0 V.
     #[test]
     fn stall_then_a_late_step_keeps_the_bias_at_zero() {
         let mut s = Ssb::new();
         s.key_up(&key_usb(), 0xBFF1, &mut Log::new()).unwrap();
-        s.step(Sample { pcm: 1_000, ms: 1 }, 90, 130, &mut Log::new());
+        s.step(Sample { pcm: 1_000, us: 1 }, 90, 130, &mut Log::new());
         let mut out = Log::new();
         s.stall(&mut out);
         assert_eq!(out.as_slice(), [Step::Pa(0)], "the interrupt writes only the bias: {out:?}");
         assert!(s.stopped());
 
         let mut late = Log::new();
-        s.step(Sample { pcm: 9_000, ms: 2 }, 250, 200, &mut late);
+        s.step(Sample { pcm: 9_000, us: 2 }, 250, 200, &mut late);
         assert!(late.is_empty(), "the late step wrote {late:?}");
         assert_eq!(s.bias(255), 0);
     }
@@ -407,7 +433,7 @@ mod tests {
         let mut s = Ssb::new();
         s.key_up(&key_usb(), 0xBFF1, &mut Log::new()).unwrap();
         let mut out = Log::new();
-        s.step(Sample { pcm: 1_000, ms: 1 }, 90, 130, &mut out);
+        s.step(Sample { pcm: 1_000, us: 1 }, 90, 130, &mut out);
         assert_eq!(
             out.as_slice(),
             [
@@ -417,11 +443,11 @@ mod tests {
         );
 
         let mut same = Log::new();
-        s.step(Sample { pcm: 1_010, ms: 2 }, 90, 130, &mut same);
+        s.step(Sample { pcm: 1_010, us: 2 }, 90, 130, &mut same);
         assert!(same.is_empty(), "nothing moved: {same:?}");
 
         let mut moved = Log::new();
-        s.step(Sample { pcm: 1_200, ms: 3 }, 90, 131, &mut moved);
+        s.step(Sample { pcm: 1_200, us: 3 }, 90, 131, &mut moved);
         assert_eq!(moved.len(), 1, "only REG_40 moved: {moved:?}");
         assert!(matches!(moved.as_slice()[0], Step::Reg(reg::DEVIATION, _)));
     }
@@ -483,13 +509,24 @@ mod tests {
     fn lost_steps_are_counted_at_three_periods() {
         let mut s = Ssb::new();
         s.key_up(&key_usb(), 0xBFF1, &mut Log::new()).unwrap();
-        let period = step_period_ms();
-        s.step(Sample { pcm: 0, ms: 1 }, 10, 10, &mut Log::new());
-        // Two periods after the last step is still inside the window.
-        s.step(Sample { pcm: 0, ms: 1 + period * (STALL_PERIODS - 1) }, 10, 10, &mut Log::new());
-        assert_eq!(s.lost_steps(), 0, "inside the window");
-        // Three periods after that step is a stall.
-        s.step(Sample { pcm: 0, ms: 1 + period * STALL_PERIODS * 2 }, 10, 10, &mut Log::new());
-        assert_eq!(s.lost_steps(), 1, "three periods is a stall");
+        assert_eq!(STALL_US, 500);
+        for us in [0, 499] {
+            s.step(Sample { pcm: 0, us }, 10, 10, &mut Log::new());
+        }
+        assert_eq!(s.lost_steps(), 0);
+        s.step(Sample { pcm: 0, us: 999 }, 10, 10, &mut Log::new());
+        assert_eq!(s.lost_steps(), 1);
+    }
+
+    #[test]
+    fn refuses_other_regions_without_writing() {
+        for region in crate::txplan::Region::ALL {
+            if region != crate::txplan::Region::Us {
+                let mut out = Log::new();
+                let key = KeyUp { region, ..key_usb() };
+                assert_eq!(Ssb::new().key_up(&key, 0xBFF1, &mut out), Err(Refusal::NotPhoneSegment));
+                assert!(out.is_empty());
+            }
+        }
     }
 }

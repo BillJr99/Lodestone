@@ -517,6 +517,10 @@ Leave the radio disconnected. Run `cargo test -p ussb` and
 the selected table controls the output and shutdown sets the bias to zero
 before stopping the timer. A late sample must produce no writes and leave
 the bias at zero until the next key-up.
+Check that a second start fails before the first sample and after a stall.
+Complete shutdown, then start the same simulator again. Verify that it accepts
+the new session, rejects non-US plans and counts a gap of 500 microseconds
+as three missed periods at 6 kHz.
 Record the commit and both test results. These tests cannot establish the
 calibration of a physical radio. Before any later hardware test, the operator
 must confirm the transmit limits, attach a rated dummy load and verify the
