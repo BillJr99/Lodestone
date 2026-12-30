@@ -108,7 +108,7 @@ class ProtocolTest {
         val newA = demo.slots[0].copy(freq10Hz = 14_700_000)
         val oneA = dev.lodestone.companion.transport.MockRadio.encodeState(demo.copy(slots = listOf(newA, demo.slots[1], demo.slots[2])))
         val partA = oneA.copyOfRange(16, 16 + 29)
-        val moved = RadioState.applyEvent(short, byteArrayOf(2 + 8) + partA + partC)
+        val moved = RadioState.applyEvent(short, byteArrayOf((2 or 8).toByte()) + partA + partC)
         assertEquals(newA, moved.slots[0])
         assertEquals(1, moved.slots.size)
         // Truncated payload: a short record throws instead of half-applying.
