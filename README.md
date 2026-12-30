@@ -623,6 +623,10 @@ The rating rule is deliberately coarse, and the screen says it is an estimate, n
 
 More, Report a problem builds a text report you can copy or share. It includes the app version, the phone model, the connection stage, and the radio's handshake and state. The radio's event log stays off until you turn on "Include the radio's event log". Callsign, names, and event text stay off unless you turn those on. Coordinates, event ids, and the Bluetooth name or address are never included. Notes are scrubbed for obvious callsigns and coordinates. The scrub is best effort. Leftover free text can survive.
 
+### Weather fax decoder tests
+
+Companion includes a receive-only HF weather fax decoder library. It accepts 12 kHz mono PCM at 120 lines per minute, with 1500 Hz black and 2300 Hz white by default. It packs up to 1800 lines of 1809 pixels into 407,025 bytes. The JVM tests use synthetic tones and a manual start. The app has no weather fax screen, microphone connection or automatic line alignment yet.
+
 ### FT8 and FT4 receive
 
 Open **More, FT8 and FT4**, choose the mode, and turn on **Listen**. Allow microphone access when Android asks. The phone uses the audio input Android has selected, such as the built-in microphone, a wired headset input, or a USB-C audio adapter. Bluetooth Link carries control data and cannot carry audio.

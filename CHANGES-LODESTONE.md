@@ -1,5 +1,7 @@
 # Lodestone downstream changes
 
+- Added a receive-only weather fax decoder and synthetic JVM tests in Companion. See `WefaxDecoder.kt`, `WefaxDecoderTest.kt` and `README.md`.
+
 - The terminal classifies four screen queries as reads. See `crates/ferrite-app/src/term/cmd.rs`, `tests.rs`, `golden/cmds.txt`, `golden/cmds-bench.txt` and `README.md`.
 
 - Companion parses and builds B2F station IDs and separates greeting text from control lines and prompts. Adapted from c9e3f5f9. See `B2fHandshake.kt`, `B2fHandshakeTest.kt`, `B2fEdgeTest.kt` and `README.md`. Synthetic tests only.
