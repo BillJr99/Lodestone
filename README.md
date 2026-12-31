@@ -565,7 +565,7 @@ Ferrite's flasher will not put Ferrite on a radio without a backup of the radio'
 
 ## Lodestone Companion (Android app)
 
-Lodestone Companion is an Android app that talks to the radio over Bluetooth and gives it a phone-sized face: a big frequency and a tuning dial, the channel list, APRS stations, messages and a radar, SSTV pictures, a mirror of the radio's screen, a KISS TNC port, and a repeater list that stays on the phone. It never transmits by itself: everything it asks the radio to send goes through the radio's own transmit checks. The app is **Planned** for the radio side as much as the firmware is: it has been built, unit-tested and rendered against a simulated radio, and it has **not** been run against a real radio or a real Bluetooth module by the people who wrote it. The pictures below are rendered by the app's own screenshot test with the built-in mock radio, in phone size, in the light and the dark theme; the people, callsigns and places in them are made up.
+Lodestone Companion is an Android app that talks to the radio over Bluetooth and gives it a phone-sized face: a big frequency and a tuning dial, the channel list, APRS stations, messages, an APRSLink email screen and a radar, SSTV pictures, a mirror of the radio's screen, a KISS TNC port, and a repeater list that stays on the phone. It never transmits by itself: everything it asks the radio to send goes through the radio's own transmit checks. The app is **Planned** for the radio side as much as the firmware is: it has been built, unit-tested and rendered against a simulated radio, and it has **not** been run against a real radio or a real Bluetooth module by the people who wrote it. The pictures below are rendered by the app's own screenshot test with the built-in mock radio, in phone size, in the light and the dark theme; the people, callsigns and places in them are made up.
 
 APRS has an offline station map on a Natural Earth basemap that ships with the app. The map does not fetch tiles and does not read the phone's location.
 
@@ -640,6 +640,10 @@ The feature is receive-only. It processes audio in memory while the screen is op
 The FT8 screen also sends. Enter a message, the USB dial frequency in MHz and the measured slope in milli-Hz per gain step, and press **Send**. The radio plans the 79 tones, keys the transmitter and runs the 12.64 s slot; **Stop** ends it at once, as does a link loss, a PTT press or the slot's own end. Nothing transmits until you press Send, and the radio refuses with no measured slope entered, outside a US data segment, while busy, PIN locked, on a console or with Dry TX on.
 
 The slope is measured on the radio into a rated dummy load (`synthfsk cal` on the bench, see `docs/lodestone/BENCH-TESTS.md`); it is never guessed. No agent keys a radio. The feature is bench-only until the operator runs the bench steps.
+
+### APRSLink email
+
+**More, APRSLink email** sends Winlink email over ordinary APRS messages to the WLNK-1 gateway. Type the Winlink password (it is used for this exchange only and is never stored), log in, then compose the message line by line: each line is one APRS message, and it waits for its acknowledgement before the next goes out. **Finish and send (/EX)** sends the message, and **List messages** and **Read** fetch and open the inbox. Every line goes through the radio's own APRS transmit path with your confirmation, and the radio's message number matches each acknowledgement to its line. APRS is public: anything you send can be heard by anyone, and the gateway's replies come back over the air. The screen says so, and the password is never stored.
 
 ### Channel packs and the local zone
 
@@ -759,7 +763,7 @@ The Channels tab lists the radio's channels (number, name, zone, frequency), wit
 
 ### APRS
 
-The Companion includes an [APRSLink email exchange](docs/lodestone/APRSLINK.md) for tests with a simulated gateway. It waits for an acknowledgement before sending the next line and rejects standalone commands such as `R2` in the body. There is no email screen yet. APRS is public. Anyone can read the email.
+The Companion includes an [APRSLink email exchange](docs/lodestone/APRSLINK.md) for tests with a simulated gateway. It waits for an acknowledgement before sending the next line and rejects standalone commands such as `R2` in the body. The screen is **More, APRSLink email** (see [APRSLink email](#aprslink-email)). APRS is public. Anyone can read the email.
 
 The APRS tab has five parts.
 
