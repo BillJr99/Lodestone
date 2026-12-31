@@ -55,11 +55,13 @@ pub struct RecHw {
     pub regs: [u16; 128],
     /// The register writes in order, for the SSB sequencer's tests.
     pub reg_writes: std::vec::Vec<(u8, u16)>,
+    /// A register whose read-back never matches, so `Hw::reg` reports a fault (the SSB sequencer's tests).
+    pub reg_fail: Option<u8>,
 }
 
 impl RecHw {
     pub fn new() -> Self {
-        RecHw { t: 0, log: Vec::new(), relay: false, si_used: false, key_ok: true, pa_level: 200, regs: [0; 128], reg_writes: std::vec::Vec::new() }
+        RecHw { t: 0, log: Vec::new(), relay: false, si_used: false, key_ok: true, pa_level: 200, regs: [0; 128], reg_writes: std::vec::Vec::new(), reg_fail: None }
     }
 
     /// The last value written to `reg`.
@@ -205,7 +207,7 @@ impl Hw for RecHw {
     fn reg(&mut self, _n: u8, r: u8, v: u16) -> bool {
         self.regs[r as usize] = v;
         self.reg_writes.push((r, v));
-        self.regs[r as usize] == v
+        self.regs[r as usize] == v && self.reg_fail != Some(r)
     }
     async fn end_tone(&mut self) {
         self.rec(Ev::EndTone);

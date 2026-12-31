@@ -124,10 +124,10 @@ impl Radio {
             return;
         }
         self.ssb_mic_on(mic_chip);
-        if let Err(f) = ssbseq::run(self, chip, &up).await {
+        if let Err(f) = ssbseq::run(self, chip, &up, ssbseq::Mode::KeyUp).await {
             let mut down = Log::new();
             seq.stop_now(&mut down);
-            let _ = ssbseq::run(self, chip, &down).await;
+            let _ = ssbseq::run(self, chip, &down, ssbseq::Mode::Exit).await;
             log(b"ssb key fault ", match f { Fault::Spi(r) => r as u32, Fault::ChipKey(n) => n as u32 });
             return;
         }
@@ -170,7 +170,7 @@ impl Radio {
         run.m0 = m;
         let bias = run.pa.pa_dac(run.base_pa, env);
         let out = run.seq.tick(now_us, pcm, bias, m);
-        if let Err(f) = ssbseq::run(self, chip, &out).await {
+        if let Err(f) = ssbseq::run(self, chip, &out, ssbseq::Mode::KeyUp).await {
             self.ssb_halt(&mut run).await;
             log(b"ssb fault ", match f { Fault::Spi(r) => r as u32, Fault::ChipKey(n) => n as u32 });
             return;
@@ -202,7 +202,7 @@ impl Radio {
         run.seq.stop_now(&mut down);
         let chip = run.chip;
         let mic_chip = run.mic_chip;
-        let _ = ssbseq::run(self, chip, &down).await;
+        let _ = ssbseq::run(self, chip, &down, ssbseq::Mode::Exit).await;
         self.ssb_mic_off(mic_chip);
         self.live.tx.keyed = false;
         self.tx.chip = None;

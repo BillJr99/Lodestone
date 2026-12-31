@@ -26,33 +26,65 @@ pub enum Fault {
     ChipKey(u8),
 }
 
-/// Carry out an SSB action list on the radio ([`Hw`]), in order. A register read-back that disagrees is recorded
-/// and the list runs on, so an exit always reaches its last step (the bias 0 V and the chip back to receive); the
-/// first fault is returned at the end. `ChipTx`/`ChipRx` key and unkey the chip, as the tables ask.
-pub async fn run<H: Hw>(hw: &mut H, chip: u8, log: &Log) -> Result<(), Fault> {
+/// How [`run`] carries a list out. A key-up (and a running step, which also writes the amplifier) stops at the
+/// first fault, so a fault never reaches the amplifier step; an exit runs on past a fault, so the bias 0 V and the
+/// chip back to receive always happen (the FT8 caller's lesson).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// A key-up or a running step: stop at the first failed register write or chip key.
+    KeyUp,
+    /// An exit: record the first fault and run the whole list.
+    Exit,
+}
+
+/// Carry out an SSB action list on the radio ([`Hw`]), in order. [`Mode::KeyUp`] returns at the first fault, so a
+/// key-up never reaches the amplifier step after a failed write; [`Mode::Exit`] records the first fault and runs
+/// on, so an exit always reaches its last step (the bias 0 V and the chip back to receive). `ChipTx`/`ChipRx` key
+/// and unkey the chip, as the tables ask.
+pub async fn run<H: Hw>(hw: &mut H, chip: u8, log: &Log, mode: Mode) -> Result<(), Fault> {
     let mut first: Option<Fault> = None;
     for &s in log.iter() {
-        match s {
-            Step::Reg(r, v) => {
-                if !hw.reg(chip, r, v) && first.is_none() {
-                    first = Some(Fault::Spi(r));
-                }
+        let fault = match s {
+            Step::Reg(r, v) => (!hw.reg(chip, r, v)).then_some(Fault::Spi(r)),
+            Step::Pa(v) => {
+                hw.pa_set(v);
+                None
             }
-            Step::Pa(v) => hw.pa_set(v),
-            Step::WaitUs(us) => hw.wait_ms(us / 1000).await,
-            Step::Sel(sel, on) => hw.pin(Pin::Sel(sel), on),
+            Step::WaitUs(us) => {
+                hw.wait_ms(us / 1000).await;
+                None
+            }
+            Step::Sel(sel, on) => {
+                hw.pin(Pin::Sel(sel), on);
+                None
+            }
             Step::ChipTx(n) => {
-                if !hw.key_chip(n) {
+                if hw.key_chip(n) {
+                    None
+                } else {
                     hw.chip_fault(n);
-                    if first.is_none() {
-                        first = Some(Fault::ChipKey(n));
-                    }
+                    Some(Fault::ChipKey(n))
                 }
             }
-            Step::ChipRx(n) => hw.unkey_chip(n),
-            Step::Mute(m) => hw.muted(m),
+            Step::ChipRx(n) => {
+                hw.unkey_chip(n);
+                None
+            }
+            Step::Mute(m) => {
+                hw.muted(m);
+                None
+            }
             Step::TimerStart | Step::TimerStop => {
-                hw.log(b"ssb timer ", matches!(s, Step::TimerStart) as u32)
+                hw.log(b"ssb timer ", matches!(s, Step::TimerStart) as u32);
+                None
+            }
+        };
+        if let Some(f) = fault {
+            if mode == Mode::KeyUp {
+                return Err(f);
+            }
+            if first.is_none() {
+                first = Some(f);
             }
         }
     }
@@ -215,7 +247,7 @@ mod tests {
     fn key_up_writes_the_table_in_order_with_the_bias_at_zero_first() {
         let (_s, up) = started(1_000);
         let mut hw = RecHw::new();
-        crate::mock::block_on(run(&mut hw, 1, &up)).unwrap();
+        crate::mock::block_on(run(&mut hw, 1, &up, Mode::KeyUp)).unwrap();
 
         let regs: Vec<u8> = hw.reg_writes.iter().map(|w| w.0).collect();
         let first = |r: u8| hw.reg_first(r).unwrap();
@@ -237,7 +269,7 @@ mod tests {
         let mut s2 = s;
         s2.stop_now(&mut down);
         let mut hw = RecHw::new();
-        crate::mock::block_on(run(&mut hw, 1, &down)).unwrap();
+        crate::mock::block_on(run(&mut hw, 1, &down, Mode::Exit)).unwrap();
 
         let pa0 = down.iter().position(|s| *s == Step::Pa(0)).unwrap();
         let timer = down.iter().position(|s| *s == Step::TimerStop).unwrap();
@@ -256,7 +288,7 @@ mod tests {
         let mut hw = RecHw::new();
 
         let first = s.tick(1_000, 1_000, 90, 130);
-        crate::mock::block_on(run(&mut hw, 1, &first)).unwrap();
+        crate::mock::block_on(run(&mut hw, 1, &first, Mode::KeyUp)).unwrap();
         let writes = hw.reg_writes.len();
         assert!(first.iter().any(|st| matches!(st, Step::Reg(r, _) if *r == reg::DEVIATION)), "{first:?}");
         assert!(first.iter().any(|st| matches!(st, Step::Pa(v) if *v > 0)), "{first:?}");
@@ -368,5 +400,62 @@ mod tests {
     #[test]
     fn the_stall_threshold_is_three_periods() {
         assert_eq!(ferrite_core::ssbtx::STALL_US, 500);
+    }
+
+    /// The FT8 caller's lesson: a key-up stops at the first failed register write and never reaches the amplifier
+    /// step (the PA drive), so a fault cannot leave the path half set up with the bias raised.
+    #[test]
+    fn a_key_up_stops_at_the_first_failed_register_write_before_the_amplifier_step() {
+        let (_s, up) = started(1_000);
+        let mut hw = RecHw::new();
+        hw.reg_fail = Some(reg::POWER);
+        let err = crate::mock::block_on(run(&mut hw, 1, &up, Mode::KeyUp)).unwrap_err();
+        assert_eq!(err, Fault::Spi(reg::POWER));
+        assert!(!hw.evs().iter().any(|e| matches!(e, Ev::Pa(_))), "the amplifier step ran: {:?}", hw.evs());
+        assert!(!hw.evs().iter().any(|e| matches!(e, Ev::Key(_))), "a chip was keyed: {:?}", hw.evs());
+        assert_eq!(hw.reg_writes.len(), 1, "the failed write is not retried or followed: {:?}", hw.reg_writes);
+    }
+
+    /// The other half of the lesson: an exit runs on past a failed register write, so the bias 0 V, the chip back
+    /// to receive and the mic register restore still happen.
+    #[test]
+    fn an_exit_runs_on_past_a_failed_register_write() {
+        let (s, _up) = started(1_000);
+        let mut down = Log::new();
+        let mut s2 = s;
+        s2.stop_now(&mut down);
+        let mut hw = RecHw::new();
+        hw.reg_fail = Some(reg::PA);
+        let err = crate::mock::block_on(run(&mut hw, 1, &down, Mode::Exit)).unwrap_err();
+        assert_eq!(err, Fault::Spi(reg::PA));
+        assert_eq!(hw.evs().first(), Some(&Ev::Pa(0)), "the exit still zeroes the bias: {:?}", hw.evs());
+        assert_eq!(hw.check(&State::default()).keyed, None, "the chip still goes back to receive");
+        assert_eq!(hw.reg_last(reg::POWER), Some(REG30), "the mic register is still restored");
+    }
+
+    /// An unknown region refuses, and index 0 is the US, not the unknown one: the caller receives the region from
+    /// `TxPlan`, whose index 0 maps to [`Region::Us`].
+    #[test]
+    fn an_unknown_region_is_refused_and_index_zero_is_the_us() {
+        assert_eq!(Region::ALL[0], Region::Us, "index 0 is the US");
+        let mut s = Seq::new();
+        let mut out = Log::new();
+        let unknown = KeyUp { region: Region::Other, ..key() };
+        assert_eq!(s.start(&unknown, false, REG30, 1_000, LIMIT, &mut out), Err(Refusal::NotPhoneSegment));
+        assert!(out.is_empty(), "the refused key-up wrote {out:?}");
+    }
+
+    /// The real path-keyed state is passed to the sequencer, not a fixed false: a keyed path refuses, a free one
+    /// keys.
+    #[test]
+    fn the_real_path_keyed_state_is_passed_not_a_fixed_false() {
+        let mut s = Seq::new();
+        let mut out = Log::new();
+        assert!(s.start(&key(), false, REG30, 1_000, LIMIT, &mut out).is_ok(), "a free path keys");
+
+        let mut s = Seq::new();
+        let mut out = Log::new();
+        assert_eq!(s.start(&key(), true, REG30, 1_000, LIMIT, &mut out), Err(Refusal::InProgress), "a keyed path refuses");
+        assert!(out.is_empty(), "the refused key-up wrote {out:?}");
     }
 }
