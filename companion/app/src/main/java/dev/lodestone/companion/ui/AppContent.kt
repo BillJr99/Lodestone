@@ -78,6 +78,7 @@ data class AppUiState(
     val outlook: OutlookUi = OutlookUi(),
     val eibi: EibiUi = EibiUi(),
     val guide: ShortwaveGuideUi = ShortwaveGuideUi(),
+    val memoryEditor: MemoryEditorUi = MemoryEditorUi(),
 ) {
     val unread get() = messages.count { it.inbound && it.state == MessageState.Unread }
 }
@@ -102,6 +103,7 @@ private fun title(n: Nav) = when (n.route) {
     Route.Radiosonde -> "M10 radiosonde"
     Route.Eibi -> "Shortwave schedule"
     Route.ShortwaveGuide -> "Shortwave guide"
+    Route.MemoryEditor -> "Memory file editor"
     Route.GpsPosition -> "GPS position"; Route.Waypoints -> "Waypoints"
     null -> when (n.tab) { Tab.Radio -> "Radio"; Tab.Channels -> "Channels"; Tab.Aprs -> "APRS"; Tab.Sstv -> "SSTV"; Tab.More -> "More" }
 }
@@ -174,6 +176,7 @@ fun AppContent(ui: AppUiState, nav: Nav, onNav: (Nav) -> Unit, a: AppActions, no
             Route.Radiosonde -> RadiosondeScreen(ui.radiosondeUi, a)
             Route.Eibi -> EibiScreen(ui.eibi.copy(radio = ui.radio), a)
             Route.ShortwaveGuide -> ShortwaveGuideScreen(ui, a)
+            Route.MemoryEditor -> MemoryEditorScreen(ui.memoryEditor, a)
             Route.GpsPosition -> GpsPositionScreen(ui.radio, ui.gpsWaypoints, ui.connection, ui.gpsLoading, ui.gpsError, a::refreshWaypoints)
             Route.Waypoints -> WaypointsScreen(ui.radio, ui.gpsWaypoints, ui.connection, ui.gpsLoading, ui.gpsError, a::refreshWaypoints)
             Route.Ics213 -> {

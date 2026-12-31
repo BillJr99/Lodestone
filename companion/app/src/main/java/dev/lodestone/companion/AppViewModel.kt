@@ -69,6 +69,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val setupWizardUi = MutableStateFlow(SetupWizardUi())
     private val guideUi = MutableStateFlow(ShortwaveGuideUi())
     private val radiosondeUi = MutableStateFlow(RadiosondeUi())
+    private val memoryEditorUi = MutableStateFlow(MemoryEditorUi())
+    private var memoryEditor: dev.lodestone.companion.data.MemoryEditor? = null
+    private var memoryFileName: String? = null
     private val snapshotFile = java.io.File(app.filesDir, "settings_snapshot.bin")
     private var savedSnapshot: SettingsSnapshot? =
         runCatching { if (snapshotFile.isFile) SettingsSnapshot.decode(snapshotFile.readBytes()) else null }.getOrNull()
@@ -157,6 +160,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var eibiPicker: (() -> Unit)? = null
     /** Set by the activity: opens Android's file picker for the shortwave guide's CSV. */
     var guidePicker: (() -> Unit)? = null
+    /** Set by the activity: opens Android's file picker for a memory dump. */
+    var memoryPicker: (() -> Unit)? = null
+    /** Set by the activity: opens Android's save picker for a memory dump. */
+    var memorySaver: (() -> Unit)? = null
+    /** Set by the activity: writes the open memory dump back over itself, keeping the old bytes. */
+    var memorySaverInPlace: (() -> Unit)? = null
     /** Set by the activity: opens a More route, so a screen's button can navigate. */
     var openRoute: ((Route) -> Unit)? = null
     var audioPermissionRequest: (() -> Unit)? = null
@@ -374,6 +383,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             eibiUi,
             guideUi,
             rtty.state,
+            memoryEditorUi,
         ),
     ) { v ->
         @Suppress("UNCHECKED_CAST")
@@ -400,7 +410,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             outlook = v[43] as OutlookUi,
             eibi = v[44] as EibiUi,
             guide = v[45] as ShortwaveGuideUi,
-            rtty = v[46] as RttyState)
+            rtty = v[46] as RttyState,
+            memoryEditor = v[47] as MemoryEditorUi)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AppUiState())
 
     init {
@@ -489,6 +500,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val msg = eibiRepo.import(text)
             eibiUi.update { it.copy(message = msg, error = msg.startsWith("Import failed:"), parsed = eibiRepo.state.parsed, overHttp = false, seasonName = null, seasonFile = null, downloadedAt = null) }
+        }
+    }
+
+    /** Opens a memory dump the owner chose. A file that cannot be read whole is shown, never changed. */
+    fun openMemoryEditor(name: String, text: String) {
+        memoryEditor = dev.lodestone.companion.data.MemoryEditor(text)
+        memoryFileName = name
+        publishMemoryEditor()
+    }
+
+    /** The rendered file to write, or null when nothing is open. */
+    fun memoryEditorText(): String? = memoryEditor?.render()
+
+    private fun publishMemoryEditor(message: String? = null, error: Boolean = false) {
+        val e = memoryEditor
+        memoryEditorUi.value = if (e == null) {
+            MemoryEditorUi()
+        } else {
+            MemoryEditorUi(
+                fileName = memoryFileName,
+                zones = e.zones,
+                channels = e.channels(),
+                problems = e.problems,
+                readable = e.readable,
+                dirty = e.dirty,
+                message = message,
+                error = error,
+            )
         }
     }
 
@@ -1040,6 +1079,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         override fun dismissUpdate() = updater.dismiss()
         override fun pickCsv() { picker?.invoke() }
         override fun importCsvSample() { importText("sample.csv", sampleChirpCsv()) }
+        override fun openMemoryEditor() { openRoute?.invoke(Route.MemoryEditor) }
+        override fun pickMemoryFile() { memoryPicker?.invoke() }
+        override fun editMemoryChannel(number: Int, edit: dev.lodestone.companion.data.MemoryChannelEdit) {
+            val refused = memoryEditor?.edit(number, edit)
+            publishMemoryEditor(refused, refused != null)
+        }
+        override fun saveMemoryEditorAs() { memorySaver?.invoke() }
+        override fun saveMemoryEditor() { memorySaverInPlace?.invoke() }
+        override fun closeMemoryEditor() {
+            memoryEditor = null
+            memoryFileName = null
+            publishMemoryEditor()
+        }
         override fun openEibi() { openRoute?.invoke(Route.Eibi) }
         override fun eibiDownload() {
             eibiUi.update { it.copy(busy = true, message = null, error = false) }

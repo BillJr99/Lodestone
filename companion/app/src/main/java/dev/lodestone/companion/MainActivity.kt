@@ -86,6 +86,41 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The memory dump the editor has open, so Save can write it back over itself. */
+    private var memoryUri: android.net.Uri? = null
+
+    private val pickMemory = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        runCatching {
+            val text = contentResolver.openInputStream(uri)?.use {
+                it.readBytes().take(8 * 1024 * 1024).toByteArray().toString(Charsets.UTF_8)
+            } ?: ""
+            memoryUri = uri
+            vm.openMemoryEditor(uri.lastPathSegment?.substringAfterLast('/') ?: "memory.txt", text)
+            vm.openRoute?.invoke(Route.MemoryEditor)
+        }
+    }
+
+    private val saveMemory = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val text = vm.memoryEditorText() ?: return@registerForActivityResult
+        runCatching { contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) } }
+    }
+
+    /** Writes the open dump back over itself, first keeping the old bytes in the app's own storage. */
+    private fun saveMemoryInPlace() {
+        val uri = memoryUri ?: return
+        val text = vm.memoryEditorText() ?: return
+        runCatching {
+            val dir = java.io.File(filesDir, "memory-backups")
+            dir.mkdirs()
+            val old = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: byteArrayOf()
+            val base = uri.lastPathSegment?.substringAfterLast('/') ?: "memory"
+            java.io.File(dir, "$base-${System.currentTimeMillis()}.txt").writeBytes(old)
+            contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+        }
+    }
+
     private var awaitingAudioPermission = false
     private var pendingAudioResult: Pair<Boolean, Boolean>? = null
     private val requestAudio = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -175,6 +210,9 @@ class MainActivity : ComponentActivity() {
         vm.guidePicker = { pickGuideCsv.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel", "*/*")) }
         vm.tlePicker = { pickTle.launch(arrayOf("text/*", "application/json", "application/octet-stream", "*/*")) }
         vm.eibiPicker = { pickEibi.launch(arrayOf("text/*", "text/csv", "application/csv", "application/octet-stream", "*/*")) }
+        vm.memoryPicker = { pickMemory.launch(arrayOf("text/*", "*/*")) }
+        vm.memorySaver = { saveMemory.launch("memory.txt") }
+        vm.memorySaverInPlace = { saveMemoryInPlace() }
         vm.audioPermissionRequest = {
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !awaitingAudioPermission) {
                 val granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
