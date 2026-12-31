@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lodestone channels</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; padding: 1rem; font: 15px system-ui, sans-serif; line-height: 1.45; }
+  main { max-width: 46rem; }
+  h1 { font-size: 1.4rem; margin: 0 0 .5rem; }
+  p { margin: .4rem 0; }
+  label { display: block; font-weight: 600; margin: .8rem 0 .25rem; }
+  input[type=file] { max-width: 100%; }
+  button { font: inherit; padding: .45rem .9rem; margin-top: .8rem; }
+  button[disabled] { opacity: .5; }
+  pre { white-space: pre-wrap; word-break: break-word; border: 1px solid currentColor;
+        padding: .6rem; margin-top: .8rem; min-height: 1.2em; }
+  code { font-family: ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Lodestone channels</h1>
+  <p>Choose a CHIRP CSV export or a Lodestone dump. The page checks it against the same US amateur
+     rules as <code>tools/lodestone/chirp-convert.py</code>, lists every row it leaves out with the
+     reason, and downloads a memory file the radio&apos;s <code>load</code> accepts. Nothing leaves
+     the browser: no network, no account, no radio.</p>
+  <p id="fallback">If this message stays here, open a terminal at the repository root
+     and run <code>python3 -m http.server 8000 --bind 127.0.0.1</code>.
+     Open <code>127.0.0.1:8000/web/channels/</code> in your browser.</p>
+
+  <label for="file">CHIRP CSV or Lodestone dump</label>
+  <input type="file" id="file" accept=".csv,.txt,text/csv,text/plain">
+  <button id="download" type="button" disabled>Download memory file</button>
+  <pre id="report" aria-live="polite"></pre>
+</main>
+
+<script type="module">
+import { processText, download } from "./page.mjs";
+
+const fallback = document.getElementById("fallback");
+if (fallback) fallback.hidden = true;
+
+const file = document.getElementById("file");
+const report = document.getElementById("report");
+const button = document.getElementById("download");
+let result = null;
+
+file.addEventListener("change", async () => {
+  const chosen = file.files && file.files[0];
+  if (!chosen) return;
+  const text = await chosen.text();
+  try {
+    result = processText(text, chosen.name);
+  } catch (error) {
+    result = null;
+    report.textContent = `${chosen.name}: ${error.message}`;
+    button.disabled = true;
+    return;
+  }
+  report.textContent = result.report.join("\n");
+  button.disabled = result.lines.length === 0;
+});
+
+button.addEventListener("click", () => {
+  if (result) download("lodestone-channels.txt", result.text);
+});
+</script>
+</body>
+</html>
