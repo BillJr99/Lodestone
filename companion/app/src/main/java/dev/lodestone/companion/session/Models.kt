@@ -38,7 +38,8 @@ data class HeardFrame(val header: String, val info: String, val outgoing: Boolea
 
 /** Outcome of a compose: shown as a banner under the form. */
 sealed interface SendResult {
-    data class Queued(val goesNow: Boolean) : SendResult
+    /** [id] is the radio's message number (HF-19.2), so an APRSLink exchange can match its ack to its line. */
+    data class Queued(val goesNow: Boolean, val id: Int? = null) : SendResult
     data class Failed(val reason: String) : SendResult
 }
 
