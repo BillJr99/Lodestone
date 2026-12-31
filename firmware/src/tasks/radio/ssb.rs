@@ -170,7 +170,10 @@ impl Radio {
         run.m0 = m;
         let bias = run.pa.pa_dac(run.base_pa, env);
         let out = run.seq.tick(now_us, pcm, bias, m);
-        if let Err(f) = ssbseq::run(self, chip, &out, ssbseq::Mode::KeyUp).await {
+        // A tick that keys down (the time limit) has already run the exit: it must use the unkey path, which
+        // retries a failed write and drives the PA line off, never the key-up path that stops at the first fault.
+        let mode = if run.seq.active() { ssbseq::Mode::KeyUp } else { ssbseq::Mode::Exit };
+        if let Err(f) = ssbseq::run(self, chip, &out, mode).await {
             self.ssb_halt(&mut run).await;
             log(b"ssb fault ", match f { Fault::Spi(r) => r as u32, Fault::ChipKey(n) => n as u32 });
             return;

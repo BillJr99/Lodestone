@@ -537,6 +537,16 @@ radio's own caller: a key-up stops at the first failed register write and never 
 step, an exit runs on past a fault so the bias 0 V and the chip restore still happen, an unknown
 region refuses while index 0 is the US, and the real path-keyed state is passed.
 
+## SSB voice on the radio
+
+Off-air bench only: a rated dummy load, never an antenna, power Low. Key a USB or LSB slot whose
+SsbTx parameter is on by hand, speak into the microphone, and release. On a second receiver through
+the load, check that the opposite sideband is at least 25 dB down, that the carrier drops in pauses,
+and that RF is 0 W at release with no tail. Measure the PA finals into the replacement `PaBias`
+table (envelope in, DAC out, knee noted) and record the commit and the results. No agent keys a
+radio; the operator confirms the transmit limits and attaches the load before any check, and nothing
+is sent over the air.
+
 ## FT8 transmit sequencer on the host
 
 Leave the radio disconnected. Run `cargo test -p ferrite-radio ft8exec`. Check that a second

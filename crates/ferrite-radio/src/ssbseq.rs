@@ -27,25 +27,32 @@ pub enum Fault {
 }
 
 /// How [`run`] carries a list out. A key-up (and a running step, which also writes the amplifier) stops at the
-/// first fault, so a fault never reaches the amplifier step; an exit runs on past a fault, so the bias 0 V and the
-/// chip back to receive always happen (the FT8 caller's lesson).
+/// first fault, so a fault never reaches the amplifier step; an exit is the unkey path and never stops at a failed
+/// write: it retries the write, goes on, and finishes with the hardware PA line off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     /// A key-up or a running step: stop at the first failed register write or chip key.
     KeyUp,
-    /// An exit: record the first fault and run the whole list.
+    /// An exit (the unkey path): retry a failed register write once, run the whole list, then the PA line off.
     Exit,
 }
 
 /// Carry out an SSB action list on the radio ([`Hw`]), in order. [`Mode::KeyUp`] returns at the first fault, so a
-/// key-up never reaches the amplifier step after a failed write; [`Mode::Exit`] records the first fault and runs
-/// on, so an exit always reaches its last step (the bias 0 V and the chip back to receive). `ChipTx`/`ChipRx` key
-/// and unkey the chip, as the tables ask.
+/// key-up never reaches the amplifier step after a failed write; [`Mode::Exit`] is the unkey path: a failed
+/// register write is retried once and the list runs on, so the bias 0 V and the chip back to receive always happen,
+/// and the hardware PA line is driven off at the end. `ChipTx`/`ChipRx` key and unkey the chip, as the tables ask.
 pub async fn run<H: Hw>(hw: &mut H, chip: u8, log: &Log, mode: Mode) -> Result<(), Fault> {
     let mut first: Option<Fault> = None;
     for &s in log.iter() {
         let fault = match s {
-            Step::Reg(r, v) => (!hw.reg(chip, r, v)).then_some(Fault::Spi(r)),
+            Step::Reg(r, v) => {
+                let ok = hw.reg(chip, r, v);
+                if !ok && mode == Mode::Exit {
+                    // The unkey never stops at a failed write: try it once more, then go on.
+                    let _ = hw.reg(chip, r, v);
+                }
+                (!ok).then_some(Fault::Spi(r))
+            }
             Step::Pa(v) => {
                 hw.pa_set(v);
                 None
@@ -87,6 +94,10 @@ pub async fn run<H: Hw>(hw: &mut H, chip: u8, log: &Log, mode: Mode) -> Result<(
                 first = Some(f);
             }
         }
+    }
+    if mode == Mode::Exit {
+        // The hardware PA line off, after every step, so a fault cannot leave the amplifier driven.
+        hw.pa_zero();
     }
     match first {
         Some(f) => Err(f),
@@ -279,6 +290,7 @@ mod tests {
         assert_eq!(chips.last(), Some(&&Step::ChipRx(1)), "the keyed chip goes back last: {down:?}");
         assert_eq!(hw.reg_last(reg::POWER), Some(REG30), "the mic chip's saved register is restored");
         assert_eq!(hw.check(&State::default()).keyed, None, "no chip left keyed");
+        assert_eq!(hw.evs().last(), Some(&Ev::Pa(0)), "the hardware PA line is driven off last: {:?}", hw.evs());
     }
 
     /// One running step writes REG_40 only when the mantissa moved, and the bias only when the envelope moved.
@@ -417,7 +429,7 @@ mod tests {
     }
 
     /// The other half of the lesson: an exit runs on past a failed register write, so the bias 0 V, the chip back
-    /// to receive and the mic register restore still happen.
+    /// to receive and the mic register restore still happen, and the PA line is driven off.
     #[test]
     fn an_exit_runs_on_past_a_failed_register_write() {
         let (s, _up) = started(1_000);
@@ -431,6 +443,65 @@ mod tests {
         assert_eq!(hw.evs().first(), Some(&Ev::Pa(0)), "the exit still zeroes the bias: {:?}", hw.evs());
         assert_eq!(hw.check(&State::default()).keyed, None, "the chip still goes back to receive");
         assert_eq!(hw.reg_last(reg::POWER), Some(REG30), "the mic register is still restored");
+        assert_eq!(hw.evs().last(), Some(&Ev::Pa(0)), "the PA line is off: {:?}", hw.evs());
+    }
+
+    /// A key-up that stops at a failed write is followed by the whole unkey path: the chip ends not keyed.
+    #[test]
+    fn a_key_up_failure_runs_the_whole_unkey_and_leaves_nothing_keyed() {
+        let (mut s, up) = started(1_000);
+        let mut hw = RecHw::new();
+        hw.reg_fail = Some(reg::POWER);
+        assert_eq!(crate::mock::block_on(run(&mut hw, 1, &up, Mode::KeyUp)), Err(Fault::Spi(reg::POWER)));
+
+        let mut down = Log::new();
+        s.stop_now(&mut down);
+        let _ = crate::mock::block_on(run(&mut hw, 1, &down, Mode::Exit));
+        assert_eq!(hw.check(&State::default()).keyed, None, "the unkey left nothing keyed");
+        assert_eq!(hw.evs().last(), Some(&Ev::Pa(0)), "the PA line is off: {:?}", hw.evs());
+    }
+
+    /// The unkey never stops at a failed write: each register that fails is retried, the list runs on, and the
+    /// last state is always not keyed with the PA line off.
+    #[test]
+    fn an_unkey_retries_each_failed_write_and_always_ends_not_keyed() {
+        for &fail in &[reg::PA, reg::POWER, reg::LDO] {
+            let (s, _up) = started(1_000);
+            let mut down = Log::new();
+            let mut s2 = s;
+            s2.stop_now(&mut down);
+            let mut hw = RecHw::new();
+            hw.reg_fail = Some(fail);
+            let err = crate::mock::block_on(run(&mut hw, 1, &down, Mode::Exit)).unwrap_err();
+            assert_eq!(err, Fault::Spi(fail), "the fault is {fail}");
+            assert!(
+                hw.reg_writes.iter().filter(|w| w.0 == fail).count() >= 2,
+                "fail {fail}: the failed write is retried: {:?}",
+                hw.reg_writes
+            );
+            assert_eq!(hw.check(&State::default()).keyed, None, "fail {fail}: nothing keyed");
+            assert_eq!(hw.evs().last(), Some(&Ev::Pa(0)), "fail {fail}: the PA line is off");
+        }
+    }
+
+    /// The time limit keys down through the unkey path: the tick's log runs with [`Mode::Exit`] and leaves
+    /// nothing keyed, even when a write fails.
+    #[test]
+    fn a_timeout_runs_the_unkey_and_leaves_nothing_keyed() {
+        let (mut s, up) = started(1_000);
+        let mut hw = RecHw::new();
+        crate::mock::block_on(run(&mut hw, 1, &up, Mode::KeyUp)).unwrap();
+        assert_eq!(hw.check(&State::default()).keyed, Some(1), "keyed before the limit");
+
+        hw.reg_fail = Some(reg::PA);
+        let down = s.tick(1_000 + LIMIT, 1_000, 90, 130);
+        assert!(!s.active(), "the limit keys down");
+        let mode = if s.active() { Mode::KeyUp } else { Mode::Exit };
+        assert_eq!(mode, Mode::Exit);
+        let err = crate::mock::block_on(run(&mut hw, 1, &down, mode)).unwrap_err();
+        assert_eq!(err, Fault::Spi(reg::PA));
+        assert_eq!(hw.check(&State::default()).keyed, None, "the timeout unkey left nothing keyed");
+        assert_eq!(hw.evs().last(), Some(&Ev::Pa(0)), "the PA line is off: {:?}", hw.evs());
     }
 
     /// An unknown region refuses, and index 0 is the US, not the unknown one: the caller receives the region from
