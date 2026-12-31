@@ -49,6 +49,7 @@ Checks B12 to B18, B20, B21 and B32 key the transmitter. Do them by hand into a 
 | B33 | SI4732 heard-frequency error against WWV | no |
 | B34 | Shortwave guide names WWV or WWVH on the counter | no |
 | B35 | APRSLink email to WLNK-1 on the bench | yes |
+| B37 | SSB voice transmit into a dummy load | yes |
 
 B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. B29 is the receive check for the four modes this slice added (Martin M2, Scottie S2, Scottie DX, PD50): a picture in each, from a bench encoder into a dummy load or a second receiver, saved whole on the radio. Follow [B31](#fm-broadcast-settings-from-the-phone) to compare the phone's FM broadcast settings with the radio menu. Record [HF-SI4732-01](#hf-mode-change-and-si4732-recovery) separately because it has no Companion checklist entry. B32 is the 300 s transmit timeout: key up into a dummy load with the timeout at 300 s and confirm the radio unkeys at five minutes with the beep after, and watch the heat throughout. B33 is the receive-only check for the SI4732 heard-frequency error: zero-beat WWV or another known carrier, record the offset, and keep every correction inside the BFO's range. Each stays open until it is run on a radio or a handset. B34 checks that the shortwave guide names WWV or WWVH from the radio's counter. B35 is the APRSLink email check: into a dummy load, never an antenna, with the callsign set and APRS mode on, log in to WLNK-1, send a short message and read the reply; it keys the transmitter by hand.
 The steps and pass criteria for each are in `companion/app/src/main/java/dev/lodestone/companion/data/BenchChecks.kt`.
@@ -549,7 +550,7 @@ region refuses while index 0 is the US, and the real path-keyed state is passed.
 
 ## SSB voice on the radio
 
-Off-air bench only: a rated dummy load, never an antenna, power Low. Key a USB or LSB slot whose
+Verifies B37. It keys the transmitter: a rated dummy load, never an antenna, power Low. Key a USB or LSB slot whose
 SsbTx parameter is on by hand, speak into the microphone, and release. On a second receiver through
 the load, check that the opposite sideband is at least 25 dB down, that the carrier drops in pauses,
 and that RF is 0 W at release with no tail. Measure the PA finals into the replacement `PaBias`

@@ -211,7 +211,6 @@ impl Hw for RecHw {
     }
     #[cfg(feature = "tx")]
     fn reg(&mut self, _n: u8, r: u8, v: u16) -> bool {
-    fn reg(&mut self, _n: u8, r: u8, v: u16) -> bool {
         let fail = self.reg_fail_at == Some(self.reg_calls);
         self.reg_calls += 1;
         let count = self.reg_writes[r as usize];
