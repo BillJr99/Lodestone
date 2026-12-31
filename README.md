@@ -635,6 +635,12 @@ Tune the radio manually in USB. Example dial frequencies are 7.074 or 14.074 MHz
 
 The feature is receive-only. It processes audio in memory while the screen is open and Listen is on. Audio and decoded messages are never stored or sent.
 
+### FT8 transmit
+
+The FT8 screen also sends. Enter a message, the USB dial frequency in MHz and the measured slope in milli-Hz per gain step, and press **Send**. The radio plans the 79 tones, keys the transmitter and runs the 12.64 s slot; **Stop** ends it at once, as does a link loss, a PTT press or the slot's own end. Nothing transmits until you press Send, and the radio refuses with no measured slope entered, outside a US data segment, while busy, PIN locked, on a console or with Dry TX on.
+
+The slope is measured on the radio into a rated dummy load (`synthfsk cal` on the bench, see `docs/lodestone/BENCH-TESTS.md`); it is never guessed. No agent keys a radio. The feature is bench-only until the operator runs the bench steps.
+
 ### Channel packs and the local zone
 
 **More, Channel packs** loads the four built-in US packs into the radio's free channel numbers: **Calling** (4 US amateur FM calling frequencies; transmitting requires the license), **Airband** (5 aviation frequencies), **Marine** (51 US VHF marine ship-receive channels) and **US CB** (40 FCC Citizens Band AM channels). The Airband, Marine and US CB records carry the receive-only flag, so the radio refuses to key on them even if Extend TX is on. The phone generates the channel records itself (the radio's own pack screen is gone in this build), and the write uses the existing channel-write session; nothing here tunes a slot or transmits.

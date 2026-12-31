@@ -634,6 +634,114 @@ impl Radio {
         self.live.tx = TxLive { keyed: false, slot, mic: 0, refused: Some(why), refusals, dtmf_sent: self.live.tx.dtmf_sent, voice: self.live.tx.voice, ptt_stuck: self.live.tx.ptt_stuck, mic_src: 0 };
         log(b"tx refused ", why as u32);
     }
+
+/// FT8 transmit (M16 slice 3): the Companion's request, planned and keyed. Off by default: nothing runs unless
+/// the Companion asks, and the planner's refusals all apply (no measured slope, US data segment, band, busy,
+/// CAT, dry TX). The chip is tuned by the sequencer's own carrier word.
+pub(super) async fn ft8_key(&mut self, gen: u32) {
+    if self.ft8.is_some() {
+        self.ft8_stop().await;
+    }
+    let Some(p) = ferrite_core::ft8tx::take(gen) else {
+        log(b"ft8 stale ", gen);
+        return;
+    };
+    let (region, extend) = self.tx.region.unwrap_or((Region::Us, false));
+    let slot = self.active as usize % SLOTS;
+    let ctx = ferrite_core::ft8tx::Context {
+        tx_image: true,
+        enabled: true,
+        busy: self.slots[slot].busy && self.live.slots[slot].carrier,
+        pin_locked: false,
+        cat: crate::chan::CABLE_CAT.load(core::sync::atomic::Ordering::Relaxed)
+            || crate::chan::BT_CAT.load(core::sync::atomic::Ordering::Relaxed),
+        remote: false,
+        dry_run: crate::chan::DRY_TX.load(core::sync::atomic::Ordering::Relaxed),
+        region,
+        extend,
+    };
+    let req = ferrite_core::ft8tx::Req {
+        tones: &p.tones,
+        offset: p.offset,
+        slope_milli_hz: p.slope_milli_hz,
+        start_ms: p.start_ms,
+        ctx,
+    };
+    if let Err(r) = ferrite_core::ft8tx::plan(&req) {
+        log(b"ft8 refused ", r as u32);
+        return;
+    }
+    let chip = Sel::tx(p.offset).chip();
+    if !self.has(chip) {
+        log(b"ft8 no chip ", chip as u32);
+        return;
+    }
+    let base_pa = match self.tx.cal.map(|c| c.pa(p.offset, self.tx.power[slot])) {
+        Some(Ok(pa)) => pa,
+        Some(Err(_)) | None => {
+            log(b"ft8 not calibrated ", p.offset);
+            return;
+        }
+    };
+    let mut seq = ferrite_radio::ft8seq::Seq::new();
+    let mut up = ferrite_core::ssbtx::Log::new();
+    if let Err(r) = seq.start(&req, self.path.keyed().is_some(), chip, base_pa, &mut up) {
+        log(b"ft8 start refused ", r as u32);
+        return;
+    }
+    if let Err(f) = ferrite_radio::ft8seq::run(self, chip, &up).await {
+        let mut down = ferrite_core::ssbtx::Log::new();
+        seq.stop_now(&mut down);
+        let _ = ferrite_radio::ft8seq::run(self, chip, &down).await;
+        log(b"ft8 key fault ", match f { ferrite_radio::ft8seq::Fault::Spi(r) => r as u32 });
+        return;
+    }
+    log(b"ft8 key ", p.offset);
+    self.live.tx.keyed = true;
+    self.ft8 = Some(Ft8Run { seq, chip });
+}
+
+/// M16 slice 3: the user's stop, a link loss or a PTT press. The sequencer's clean exit, at once.
+pub(super) async fn ft8_stop(&mut self) {
+    let Some(run) = self.ft8.take() else { return };
+    let Ft8Run { mut seq, chip, .. } = run;
+    let mut down = ferrite_core::ssbtx::Log::new();
+    seq.stop_now(&mut down);
+    if let Err(f) = ferrite_radio::ft8seq::run(self, chip, &down).await {
+        log(b"ft8 exit fault ", match f { ferrite_radio::ft8seq::Fault::Spi(r) => r as u32 });
+    }
+    self.live.tx.keyed = false;
+    log(b"ft8 stop", 0);
+}
+
+/// M16 slice 3: the slot clock. A local PTT press ends it at once; the sequencer's own exit ends it at the slot's
+/// end. The chips and paths stay the transmission's.
+pub(super) async fn ft8_tick(&mut self, now: u32) {
+    let Some(mut run) = self.ft8.take() else { return };
+    if ptt_pressed() != 0 {
+        let mut down = ferrite_core::ssbtx::Log::new();
+        run.seq.stop_now(&mut down);
+        let _ = ferrite_radio::ft8seq::run(self, run.chip, &down).await;
+        self.live.tx.keyed = false;
+        log(b"ft8 ptt", 0);
+        return;
+    }
+    let out = run.seq.tick(now);
+    if let Err(f) = ferrite_radio::ft8seq::run(self, run.chip, &out).await {
+        let mut down = ferrite_core::ssbtx::Log::new();
+        run.seq.stop_now(&mut down);
+        let _ = ferrite_radio::ft8seq::run(self, run.chip, &down).await;
+        self.live.tx.keyed = false;
+        log(b"ft8 fault ", match f { ferrite_radio::ft8seq::Fault::Spi(r) => r as u32 });
+        return;
+    }
+    if run.seq.active() {
+        self.ft8 = Some(run);
+    } else {
+        self.live.tx.keyed = false;
+        log(b"ft8 done", 0);
+    }
+}
 }
 
 /// The PTT inputs pressed now (low when pressed): `ferrite_radio::ptt`'s PTT A (PE3), PTT B (PE2), the connector's

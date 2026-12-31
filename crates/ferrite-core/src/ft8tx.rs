@@ -11,6 +11,7 @@
 
 use crate::freq::{mhz, Freq10};
 use crate::txplan::{self, Region};
+use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 
 /// The tones one FT8 transmission sends.
 pub const TONE_COUNT: usize = 79;
@@ -141,6 +142,52 @@ pub struct Req<'a> {
     pub start_ms: u32,
     /// The radio and slot state.
     pub ctx: Context,
+}
+
+/// The request the Companion sent (M16 slice 3), published for the Radio task. The 79 tones and the parameters
+/// are plain atomics; [`GEN`](self::GEN) is released last, so a reader that sees its generation reads the fields
+/// the writer wrote. A newer request bumps the generation, so a command that waited too long on the queue is
+/// dropped ([`take`]) rather than sending the wrong tones.
+pub static TONES: [AtomicU8; TONE_COUNT] = [const { AtomicU8::new(0) }; TONE_COUNT];
+pub static OFFSET: AtomicU32 = AtomicU32::new(0);
+pub static SLOPE: AtomicU32 = AtomicU32::new(0);
+pub static START: AtomicU32 = AtomicU32::new(0);
+pub static GEN: AtomicU32 = AtomicU32::new(0);
+
+/// Publish one request and return its generation: the fields first, then the generation release.
+pub fn publish(tones: &[u8; TONE_COUNT], offset: Freq10, slope_milli_hz: u32, start_ms: u32) -> u32 {
+    for (i, &t) in tones.iter().enumerate() {
+        TONES[i].store(t, Ordering::Relaxed);
+    }
+    OFFSET.store(offset, Ordering::Relaxed);
+    SLOPE.store(slope_milli_hz, Ordering::Relaxed);
+    START.store(start_ms, Ordering::Relaxed);
+    GEN.fetch_add(1, Ordering::Release).wrapping_add(1)
+}
+
+/// The published request as plain data, if its generation is still `gen`.
+pub struct Published {
+    pub tones: [u8; TONE_COUNT],
+    pub offset: Freq10,
+    pub slope_milli_hz: u32,
+    pub start_ms: u32,
+}
+
+/// Read the published request when its generation is `gen`; `None` when a newer request has replaced it.
+pub fn take(gen: u32) -> Option<Published> {
+    if GEN.load(Ordering::Acquire) != gen {
+        return None;
+    }
+    let mut tones = [0u8; TONE_COUNT];
+    for (i, t) in tones.iter_mut().enumerate() {
+        *t = TONES[i].load(Ordering::Relaxed);
+    }
+    Some(Published {
+        tones,
+        offset: OFFSET.load(Ordering::Relaxed),
+        slope_milli_hz: SLOPE.load(Ordering::Relaxed),
+        start_ms: START.load(Ordering::Relaxed),
+    })
 }
 
 /// The plan: the carrier word and the eight gains, with the worst error against the ideal tone grid.

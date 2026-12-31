@@ -740,6 +740,15 @@ impl Session {
             // LINK-8, LINK-73: either port (past AUTH above), not while the other port writes
             msg::SSB_WRITE if self.other_writing && p.first() != Some(&ferrite_core::link::ssb::CHECK) => Status::Busy,
             msg::SSB_WRITE => self.ssb_write(st, p, &mut o),
+            #[cfg(feature = "tx")]
+            msg::FT8 => ft8(app, p, &mut o),
+            #[cfg(feature = "tx")]
+            msg::FT8_STOP if !p.is_empty() => Status::BadArg,
+            #[cfg(feature = "tx")]
+            msg::FT8_STOP => {
+                app.out.push(ferrite_core::msg::RadioCmd::Ft8Stop);
+                Status::Ok
+            }
             msg::NEARBY => nearby_read(app, st, dev, p, &mut o),
             msg::REBOOT if app.radio.keyed.is_some() || live.tx.keyed => Status::Busy, // LINK-24.3: a data key-up too
             msg::REBOOT => {
@@ -1384,6 +1393,37 @@ fn slot<S: ChannelStore>(app: &mut App, st: &S, p: &[u8], o: &mut Out) -> Status
 
 /// `TUNE` (LINK-68): the slot, the op and its argument; the slot after as `SLOT` reads it, or `invalid` and the
 /// reason (nothing changed).
+/// `FT8` (M16 slice 3): the Companion's 79 tones and parameters, published for the Radio task and queued as
+/// [`RadioCmd::Ft8Tx`]. The tones are validated here (each 0..=7) so a bad frame never reaches the planner.
+#[cfg(feature = "tx")]
+fn ft8(app: &mut App, p: &[u8], o: &mut Out) -> Status {
+    const N: usize = ferrite_core::ft8tx::TONE_COUNT;
+    if p.len() != 12 + N {
+        return Status::BadArg;
+    }
+    // The Companion is a remote key: remote keys must be on, and a PIN lock refuses, as a PTT does.
+    if !app.set.remote_keys {
+        return Status::Refused;
+    }
+    if app.pin_locked() {
+        o.put(b"PIN locked");
+        return Status::Invalid;
+    }
+    let offset = u32::from_le_bytes(p[0..4].try_into().unwrap());
+    let slope = u32::from_le_bytes(p[4..8].try_into().unwrap());
+    let start_ms = u32::from_le_bytes(p[8..12].try_into().unwrap());
+    let mut tones = [0u8; N];
+    for (i, &t) in p[12..].iter().enumerate() {
+        if t > 7 {
+            return Status::BadArg;
+        }
+        tones[i] = t;
+    }
+    let gen = ferrite_core::ft8tx::publish(&tones, offset, slope, start_ms);
+    app.out.push(ferrite_core::msg::RadioCmd::Ft8Tx(gen));
+    Status::Ok
+}
+
 fn tune<S: ChannelStore>(app: &mut App, st: &S, p: &[u8], o: &mut Out) -> Status {
     use crate::slotctl::Tune;
     use ferrite_core::link::tune as t;

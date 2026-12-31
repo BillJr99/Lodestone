@@ -53,6 +53,11 @@ class Ft8Controller(
     private var decodeJob: Job? = null
     private var closed = false
 
+    /** A transmit result for the screen (M16 slice 3): null clears it. */
+    fun setStatus(message: String?) {
+        synchronized(lock) { mutableState.value = mutableState.value.copy(error = message) }
+    }
+
     fun setMode(mode: Ft8Mode) {
         val restart = synchronized(lock) {
             if (mode == state.value.mode) return

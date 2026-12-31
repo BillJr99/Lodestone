@@ -1,0 +1,158 @@
+//! FT8 transmit sequencer (M16 slice 3): the firmware caller for the planner's plan.
+//!
+//! [`ferrite_core::ft8tx`] turns a request into a [`ferrite_core::ft8tx::Plan`] and refuses what may not go.
+//! This is the half that carries a plan out: one owner of the transmit path, a slot deadline, a user stop and a
+//! clean exit, as the host executor (`ft8exec`, `cfg(test)`) does on the recording mock. The Radio task drives it
+//! from its own tick and stops it on a link loss, a Stop, a PTT release or the slot clock.
+//!
+//! Every action is a [`ferrite_core::ssbtx::Step`], so the Radio task's ordinary `Steps` runner carries it to the
+//! pins and the bus; nothing here touches hardware.
+
+use bk4829::{reg, tx::{TX_DEVIATION, TX_ON_GAP_US}};
+use ferrite_core::ft8tx::{self, Plan, Refusal, Req, SYMBOL_MS, TONE_COUNT};
+use ferrite_core::path::Sel;
+use ferrite_core::ssbtx::{Log, Step};
+use crate::{Hw, Pin};
+
+/// A fault carrying out one FT8 action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// A register write's read-back did not match what was written.
+    Spi(u8),
+}
+
+/// Carry out an FT8 action list on the radio ([`Hw`]), in order. The register writes carry their read-back; a
+/// disagreement stops the list so the caller runs the exit. `ChipTx`/`ChipRx` are deliberately no-ops: the
+/// sequencer's own `POWER` writes key and unkey the chip, so a microphone key-up never clobbers the tone mode.
+pub async fn run<H: Hw>(hw: &mut H, chip: u8, log: &Log) -> Result<(), Fault> {
+    for &s in log.iter() {
+        match s {
+            Step::Reg(r, v) => {
+                if !hw.reg(chip, r, v) {
+                    return Err(Fault::Spi(r));
+                }
+            }
+            Step::Pa(v) => hw.pa_set(v),
+            Step::WaitUs(us) => hw.wait_ms(us / 1000).await,
+            Step::Sel(sel, on) => hw.pin(Pin::Sel(sel), on),
+            Step::ChipTx(_) | Step::ChipRx(_) => {}
+            Step::Mute(m) => hw.muted(m),
+            Step::TimerStart | Step::TimerStop => {}
+        }
+    }
+    Ok(())
+}
+
+/// The FT8 transmit sequencer. One instance owns the transmit path; a second start while one runs is refused.
+#[derive(Clone, Copy, Debug)]
+pub struct Seq {
+    pub(crate) active: bool,
+    pub(crate) stop: bool,
+    pub(crate) plan: Option<Plan>,
+    pub(crate) tones: [u8; TONE_COUNT],
+    pub(crate) start_ms: u32,
+    pub(crate) chip: u8,
+    pub(crate) base_pa: u8,
+    pub(crate) last_gain: Option<u8>,
+}
+
+impl Default for Seq {
+    fn default() -> Self {
+        Seq { active: false, stop: false, plan: None, tones: [0; TONE_COUNT], start_ms: 0, chip: 0, base_pa: 0, last_gain: None }
+    }
+}
+
+impl Seq {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether it holds the transmit path.
+    pub fn active(&self) -> bool {
+        self.active
+    }
+
+    /// Start a planned transmission. `path_keyed` is the transmit path's own state, supplied by its owner:
+    /// another transmission already holds the path, so the start is refused with [`Refusal::InProgress`] before
+    /// any action. The plan is built here from the same `req`, so the request and the plan cannot differ; the
+    /// planner's refusal rules run inside [`ft8tx::plan`].
+    pub fn start(&mut self, req: &Req, path_keyed: bool, chip: u8, base_pa: u8, out: &mut Log) -> Result<(), Refusal> {
+        if self.active || path_keyed {
+            return Err(Refusal::InProgress);
+        }
+        let plan = ft8tx::plan(req)?;
+        self.active = true;
+        self.stop = false;
+        self.plan = Some(plan);
+        self.tones = *req.tones;
+        self.start_ms = req.start_ms;
+        self.chip = chip;
+        self.base_pa = base_pa;
+        self.last_gain = None;
+        // Key-up: the bias 0 V first, then the HF path, the chip, tone mode and the carrier word.
+        out.push(Step::Pa(0));
+        out.push(Step::Sel(Sel::HfTx, true));
+        out.push(Step::ChipTx(chip));
+        // Bk4829::tx_on's wide-channel pre-key (REG_30 0x0200), the 50 us gap, then tone mode
+        // (POWER_TX_TONE 0xC3FA: the mic ADC off, the generator on).
+        out.push(Step::Reg(reg::POWER, 0x0200));
+        out.push(Step::WaitUs(TX_ON_GAP_US));
+        out.push(Step::Reg(reg::POWER, 0xC3FA));
+        out.push(Step::Reg(reg::FREQ_LO, plan.carrier_word as u16));
+        out.push(Step::Reg(reg::FREQ_HI, (plan.carrier_word >> 16) as u16));
+        out.push(Step::Reg(reg::DEVIATION, TX_DEVIATION));
+        out.push(Step::Pa(base_pa));
+        Ok(())
+    }
+
+    /// One tick of the slot clock, in a fresh [`Log`] so a caller cannot overflow the 16-step log by
+    /// accumulating a whole slot. The elapsed time is `now_ms.wrapping_sub(start_ms)`, so a slot clock that wraps
+    /// mid-slot still cuts off on time. The returned log holds the tone's gain when it moved, or the exit steps at
+    /// the slot end; a tick before the start or after a stop is empty.
+    ///
+    /// A tick before the first tone's gain is written (the Radio task's first tick can land anywhere in the
+    /// 160 ms symbol) writes that tone's gain at once, so the carrier is never left at the previous level: the
+    /// `last_gain` check below is the whole guard, and the host test `the_first_tick_writes_the_first_gain`
+    /// pins it.
+    pub fn tick(&mut self, now_ms: u32) -> Log {
+        let mut out = Log::new();
+        if !self.active || self.stop {
+            return out;
+        }
+        let elapsed = now_ms.wrapping_sub(self.start_ms);
+        if elapsed >= TONE_COUNT as u32 * SYMBOL_MS {
+            self.stop_now(&mut out);
+            return out;
+        }
+        let Some(tone) = ft8tx::tone_at(&self.tones, 0, elapsed) else {
+            return out;
+        };
+        let Some(plan) = self.plan else {
+            return out;
+        };
+        let Some(gain) = plan.gain(tone) else {
+            return out;
+        };
+        if self.last_gain != Some(gain) {
+            out.push(Step::Reg(reg::TONE, u16::from(gain) << 8));
+            self.last_gain = Some(gain);
+        }
+        out
+    }
+
+    /// The user's stop: the same clean exit as the slot end.
+    pub fn stop(&mut self, out: &mut Log) {
+        self.stop_now(out);
+    }
+
+    /// Every exit: the bias 0 V and the tone off first, then the chip back to receive. A second start is
+    /// accepted only after this ran.
+    pub fn stop_now(&mut self, out: &mut Log) {
+        self.stop = true;
+        self.active = false;
+        out.push(Step::Pa(0));
+        out.push(Step::Reg(reg::TONE, 0));
+        out.push(Step::ChipRx(self.chip));
+        out.push(Step::Reg(reg::POWER, 0));
+    }
+}

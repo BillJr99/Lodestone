@@ -24,6 +24,9 @@ compact-link = []
 bringup = ["dev-cmds"]
 # Satellite mode predicts on the device (SAT-4, SAT-6); the propagator and predictor live in `ferrite-core`.
 sat-predict = ["ferrite-core/sat-predict"]
+# FT8 transmit (M16 slice 3): the Companion's request buffer and the `FT8` link frames. Only the transmit image
+# and the host tests compile it; the receive image's flash and RAM delta stays 0.
+tx = ["ferrite-core/tx"]
 
 [dependencies]
 ufmt.workspace = true

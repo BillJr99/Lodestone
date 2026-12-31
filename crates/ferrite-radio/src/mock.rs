@@ -51,11 +51,13 @@ pub struct RecHw {
     /// The read-back result `key_chip` gives.
     pub key_ok: bool,
     pub pa_level: u8,
+    /// The chip registers `Hw::reg` writes and reads back (the FT8 sequencer's steps).
+    pub regs: [u16; 128],
 }
 
 impl RecHw {
     pub fn new() -> Self {
-        RecHw { t: 0, log: Vec::new(), relay: false, si_used: false, key_ok: true, pa_level: 200 }
+        RecHw { t: 0, log: Vec::new(), relay: false, si_used: false, key_ok: true, pa_level: 200, regs: [0; 128] }
     }
 
     fn rec(&mut self, e: Ev) {
@@ -186,6 +188,11 @@ impl Hw for RecHw {
     }
     fn unkey_chip(&mut self, n: u8) {
         self.rec(Ev::Unkey(n));
+    }
+    #[cfg(feature = "tx")]
+    fn reg(&mut self, _n: u8, r: u8, v: u16) -> bool {
+        self.regs[r as usize] = v;
+        self.regs[r as usize] == v
     }
     async fn end_tone(&mut self) {
         self.rec(Ev::EndTone);

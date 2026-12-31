@@ -27,6 +27,8 @@ mod run;
 
 pub use run::{run, Hw, Pin};
 
+#[cfg(feature = "tx")]
+pub mod ft8seq;
 #[cfg(test)]
 mod ft8exec;
 #[cfg(test)]
