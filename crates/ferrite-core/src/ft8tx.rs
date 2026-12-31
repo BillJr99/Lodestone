@@ -73,7 +73,7 @@ pub enum Refusal {
 /// 2026-12-24 (title 47, part 97, section 97.305(c)). Each pair is `(low, high)`, low included and high excluded,
 /// the same half-open rule [`txplan::check`] uses. FT8 is a data emission, so the carrier and the carrier plus
 /// [`GUARD`] must both sit in one of these.
-const US_DATA_SEGMENTS: &[(Freq10, Freq10)] = &[
+static US_DATA_SEGMENTS: [(Freq10, Freq10); 8] = [
     (mhz(18) + 6_800, mhz(18) + 11_000),  // 17 m: 18.068-18.110 MHz, RTTY and data.
     (mhz(21), mhz(21) + 20_000),          // 15 m: 21.000-21.200 MHz, RTTY and data.
     (mhz(24) + 89_000, mhz(24) + 93_000), // 12 m: 24.890-24.930 MHz, RTTY and data.
@@ -89,6 +89,7 @@ const US_DATA_SEGMENTS: &[(Freq10, Freq10)] = &[
 pub fn us_data_ok(region: Region, word: Freq10) -> bool {
     region == Region::Us && US_DATA_SEGMENTS.iter().any(|&(lo, hi)| lo <= word && word < hi)
 }
+
 
 /// What the planner needs to know about the radio and the slot. Nothing here is a register or a hardware path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -446,7 +447,7 @@ mod tests {
     /// 10 Hz below the top is in. A region other than the US is always refused.
     #[test]
     fn us_data_segments_edges() {
-        for &(lo, hi) in US_DATA_SEGMENTS {
+        for &(lo, hi) in US_DATA_SEGMENTS.iter() {
             assert!(us_data_ok(Region::Us, lo), "bottom edge {lo} is in");
             assert!(!us_data_ok(Region::Us, hi), "top edge {hi} is out");
             assert!(!us_data_ok(Region::Us, lo - 1), "10 Hz below {lo} is out");
