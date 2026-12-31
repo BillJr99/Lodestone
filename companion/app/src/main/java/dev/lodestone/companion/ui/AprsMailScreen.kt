@@ -70,19 +70,19 @@ fun AprsMailScreen(ui: AprsMailUi, a: AppActions) {
         )
         Button(
             onClick = { a.mailSendLine(ui.line) },
-            enabled = !ui.busy && ui.line.isNotBlank(),
+            enabled = !ui.busy && ui.composing && ui.line.isNotBlank(),
             modifier = Modifier.testTag("aprsmail-send-line"),
         ) { Text("Send line") }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
                 onClick = { a.mailFinish() },
-                enabled = !ui.busy && ui.lines.isNotEmpty() && ui.failure == null,
+                enabled = !ui.busy && ui.composing && ui.lines.isNotEmpty() && ui.failure == null,
                 modifier = Modifier.testTag("aprsmail-finish"),
             ) { Text("Finish and send (/EX)") }
             OutlinedButton(
                 onClick = { a.mailCancel() },
-                enabled = !ui.busy && ui.failure == null,
+                enabled = !ui.busy && !ui.complete && ui.failure == null,
                 modifier = Modifier.testTag("aprsmail-cancel"),
             ) { Text("Cancel") }
         }

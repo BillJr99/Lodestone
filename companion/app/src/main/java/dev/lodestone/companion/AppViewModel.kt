@@ -992,7 +992,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
         private fun mailSnapshot(m: AprsMail): AprsMailUi = mailUi.value.copy(
             to = m.to, subject = m.subject, lines = m.lines.toList(),
-            complete = m.complete, failure = m.failure, inbox = m.list(),
+            complete = m.complete, composing = m.composing, failure = m.failure, inbox = m.list(),
         )
 
         override fun mailLogin(password: String) {

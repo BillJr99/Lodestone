@@ -27,6 +27,7 @@ data class AprsMailUi(
     val inbox: List<AprsMailReply> = emptyList(),
     val read: String? = null,
     val complete: Boolean = false,
+    val composing: Boolean = false,
     val failure: String? = null,
 )
 
@@ -49,9 +50,14 @@ class SessionAprsMailGateway(
     private val _inbound = MutableStateFlow<List<AprsMessage>>(emptyList())
     private val job: Job = scope.launch {
         inbound.collect { m ->
-            _inbound.update { list -> (listOf(m) + list).distinctBy { it.peer to it.text } }
+            add(m)
             if (m.peer.equals(callsign, ignoreCase = true)) channel.trySend(m.text)
         }
+    }
+
+    /** The inbound list is bounded: it is only the exchange's receipt, not a message store. */
+    private fun add(m: AprsMessage) {
+        _inbound.update { list -> (listOf(m) + list).distinctBy { it.peer to it.text }.take(MAX_INBOUND) }
     }
 
     override val inbound: List<AprsMessage> get() = _inbound.value
@@ -62,13 +68,13 @@ class SessionAprsMailGateway(
     }
 
     override fun queue(message: AprsMessage) {
-        _inbound.update { list -> (listOf(message) + list).distinctBy { it.peer to it.text } }
+        add(message)
         if (message.peer.equals(callsign, ignoreCase = true)) channel.trySend(message.text)
     }
 
     override fun unread(text: String): AprsMessage {
         val m = AprsMessage(true, MessageState.Unread, 0, 0, callsign, text)
-        _inbound.update { list -> (listOf(m) + list).distinctBy { it.peer to it.text } }
+        add(m)
         return m
     }
 
@@ -82,5 +88,10 @@ class SessionAprsMailGateway(
     override suspend fun send(to: String, text: String): String? {
         val r = session.sendMessage(to, text)
         return (r as? SendResult.Queued)?.id?.toString()
+    }
+
+    private companion object {
+        /** How many distinct inbound messages the exchange keeps; the oldest go first. */
+        const val MAX_INBOUND = 50
     }
 }

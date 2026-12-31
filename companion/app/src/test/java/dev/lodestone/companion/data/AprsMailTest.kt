@@ -468,6 +468,7 @@ class AprsMailTest {
         })
         val m = mail(g, password = loginInput)
         assertTrue(m.login())
+        assertTrue(m.begin("sam@example.test", "Hi"))
         assertTrue(m.sendLine("body"))
 
         val everything = buildString {
@@ -584,9 +585,10 @@ class AprsMailTest {
         val g = FakeGateway(testScheduler)
         val m = mail(g)
         val body = "x".repeat(67) + "R2"
+        assertTrue(m.begin("sam@example.test", "Hi"))
         assertTrue(m.sendLine(body))
-        assertEquals(body, g.sent.joinToString("") { it.second })
-        assertTrue(g.sent.none { AprsMail.isCommand(it.second) })
+        assertEquals(body, g.sent.drop(1).joinToString("") { it.second })
+        assertTrue(g.sent.drop(1).none { AprsMail.isCommand(it.second) })
         assertEquals(listOf("x".repeat(67), "x"), AprsMail.wrap("x".repeat(68)))
     }
 
@@ -620,5 +622,31 @@ class AprsMailTest {
         g.listReplies("2 parcels arrived{5")
         assertTrue(m.refreshList())
         assertEquals(listOf(AprsMailReply("5", "2 parcels arrived{5")), m.list())
+    }
+
+    @Test
+    fun aLineOrFinishBeforeTheSpIsRefused() = runTest {
+        val g = FakeGateway(testScheduler, ackOnTry = 1)
+        val m = mail(g)
+        assertFalse(m.sendLine("first"))
+        assertTrue(m.failure!!.contains("no compose is open"))
+        assertTrue(g.sent.isEmpty())
+        assertTrue(m.begin("sam@example.test", "Hi"))
+        assertTrue(m.composing)
+        assertTrue(m.sendLine("first"))
+        assertTrue(m.finish())
+        assertFalse(m.composing)
+    }
+
+    @Test
+    fun cancelAfterACompleteSendLeavesTheSuccess() = runTest {
+        val g = FakeGateway(testScheduler, ackOnTry = 1)
+        val m = mail(g)
+        assertTrue(m.begin("sam@example.test", "Hi"))
+        assertTrue(m.sendLine("first"))
+        assertTrue(m.finish())
+        m.cancel()
+        assertTrue(m.complete)
+        assertNull(m.failure)
     }
 }
