@@ -625,7 +625,7 @@ More, Report a problem builds a text report you can copy or share. It includes t
 
 ### Weather fax decoder tests
 
-Companion includes a receive-only HF weather fax decoder library. It accepts 12 kHz mono PCM at 120 lines per minute, with 1500 Hz black and 2300 Hz white by default. It packs up to 1800 lines of 1809 pixels into 407,025 bytes. The JVM tests use synthetic tones and a manual start. The app has no weather fax screen, microphone connection or automatic line alignment yet.
+Companion includes a receive-only HF weather fax decoder library. It accepts 12 kHz mono PCM at 120 lines per minute, with 1500 Hz black and 2300 Hz white by default. It packs up to 1800 lines of 1809 pixels into 407,025 bytes. The JVM tests use synthetic tones and a manual start. The preview component draws complete rows from a full-width snapshot and shows “Waiting for weather fax” when the first line is incomplete. Its tests use synthetic images. The app has no weather fax screen, microphone connection or automatic line alignment yet.
 
 ### FT8 and FT4 receive
 
