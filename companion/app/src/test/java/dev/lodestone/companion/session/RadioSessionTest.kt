@@ -87,7 +87,7 @@ class RadioSessionTest {
     @Test fun sendingAMessageQueuesItAndShowsItInTheInbox() = runTest(UnconfinedTestDispatcher()) {
         val t = MockTransport(); val s = session(t); s.connect(dev)
         val r = s.sendMessage("w3abc-9", "see you at 8")
-        assertEquals(SendResult.Queued(true), r)
+        assertEquals(SendResult.Queued(true, 1), r)
         val top = s.messages.value.first()
         assertFalse(top.inbound); assertEquals("W3ABC-9", top.peer); assertEquals(MessageState.Pending, top.state)
         assertEquals(5, s.messages.value.size)

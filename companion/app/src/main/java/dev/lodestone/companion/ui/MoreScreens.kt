@@ -595,6 +595,7 @@ fun MoreScreen(c: ConnectionUi, unread: Int, onOpen: (Route) -> Unit) {
             Route.Acars to "ACARS" to "Decode ACARS messages from the microphone or a USB-C audio adapter",
             Route.NetControl to "Net control" to "Run a net: check-ins, traffic, roll call, a report",
             Route.Ics213 to "ICS-213 message" to "The general message form, sent as numbered APRS messages",
+            Route.AprsMail to "APRSLink email" to "Winlink email over APRS to WLNK-1: login, compose, inbox (APRS is public)",
             Route.Rad950 to "RAD950 Calibration" to "NMEA timing offset and RX capture telemetry (receive-only)",
             Route.Rad950Audio to "RAD950 Audio" to "Decode RAD950 from the speaker or a USB-C adapter (receive-only)",
             Route.Report to "Report a problem" to "Diagnostics to share. The event log stays off until you ask",
@@ -615,7 +616,7 @@ fun MoreScreen(c: ConnectionUi, unread: Int, onOpen: (Route) -> Unit) {
     }
 }
 
-enum class Route { Repeaters, Import, Connect, LiveView, CwPractice, Terminal, Rad950, Rad950Audio, Kiss, Backups, Firmware, Settings, Update, Compose, SstvSend, Report, Satellites, Outlook, Ft8, Rtty, Airports, NetControl, ContactLog, Ics213, CounterTone, ChannelPacks, Snapshot, LocalZone, Radiosonde, ShortwaveGuide, Eibi, EventLog, Diagnostics, About, KeyTest, Status, Pocsag, Acars, GpsPosition, Waypoints, Bench, HomeStatus, SetupWizard, RadioSettings }
+enum class Route { Repeaters, Import, Connect, LiveView, CwPractice, Terminal, Rad950, Rad950Audio, Kiss, Backups, Firmware, Settings, Update, Compose, SstvSend, Report, Satellites, Outlook, Ft8, Rtty, Airports, NetControl, ContactLog, Ics213, AprsMail, CounterTone, ChannelPacks, Snapshot, LocalZone, Radiosonde, ShortwaveGuide, Eibi, EventLog, Diagnostics, About, KeyTest, Status, Pocsag, Acars, GpsPosition, Waypoints, Bench, HomeStatus, SetupWizard, RadioSettings }
 
 /** Counter and tone readings are only available over Link. */
 internal fun autoRefreshesScreenLines(route: Route?, connection: ConnectionUi, state: Lifecycle.State): Boolean =

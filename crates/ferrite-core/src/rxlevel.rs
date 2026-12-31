@@ -152,6 +152,21 @@ mod tests {
         assert!(a.gain() > 3 * UNITY);
     }
 
+    /// LINK-13.8: the gain is the audio stream's own, so a gain change reaches the samples the Companion hears.
+    #[test]
+    fn a_gain_change_scales_the_stream() {
+        let mut a = Agc::new();
+        a.fix(Some(2 * UNITY));
+        let mut x = tone(1_000);
+        a.chunk(&mut x, true);
+        assert!(x.iter().all(|&v| (v as i32).abs() == 2_000), "a fixed 2x gain doubles every sample");
+        // Back to automatic, a loud chunk is turned down before it is scaled, so the gain never clips the stream.
+        a.fix(None);
+        let mut loud = tone(20_000);
+        a.chunk(&mut loud, true);
+        assert!(loud.iter().all(|&v| (v as i32).abs() <= PEAK_HI));
+    }
+
     #[test]
     fn default_is_new() {
         assert_eq!(Agc::default(), Agc::new());

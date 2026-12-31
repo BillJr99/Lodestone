@@ -582,7 +582,8 @@ pub(super) fn msg_send<S: ChannelStore>(app: &mut App, st: &S, dev: &Device, p: 
         return Status::Busy; // the queue is full: try again shortly
     }
     app.show_toast(txtr!("Message queued").read().as_bytes(), call.as_bytes(), false);
-    o.put(&[app.aprs_on() as u8]);
+    // HF-19.2: the second byte is the number the APRS task gave the message, so a host can match its ack.
+    o.put(&[app.aprs_on() as u8, d.last_send_id()]);
     Status::Ok
 }
 
