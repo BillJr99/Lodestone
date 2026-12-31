@@ -323,7 +323,7 @@ mod tests {
     /// that has been on for 300 s keys at its uptime and ticks with the uptime; the first tick must write the first
     /// tone, not end the slot.
     #[test]
-    fn theSlotClockStartsAtKeyUpNotAtZero() {
+    fn the_slot_clock_starts_at_key_up_not_at_zero() {
         let t = tones(T);
         let r = req(&t, ok_ctx());
         let p = ft8tx::plan(&r).unwrap();
