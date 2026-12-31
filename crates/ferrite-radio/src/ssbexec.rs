@@ -117,7 +117,7 @@ mod tests {
         let mut s = Ssb::new();
         let k = key();
         let mut up = Log::new();
-        s.key_up(&k, REG30, &mut up).unwrap();
+        s.key_up(&k, false, REG30, &mut up).unwrap();
         let mut down = Log::new();
         s.stop_now(&k, REG30, &mut down);
 
@@ -150,7 +150,7 @@ mod tests {
     fn a_stuck_register_read_fails_the_step_and_the_exit_still_zeroes_the_bias() {
         let mut s = Ssb::new();
         let k = key();
-        s.key_up(&k, REG30, &mut Log::new()).unwrap();
+        s.key_up(&k, false, REG30, &mut Log::new()).unwrap();
         let mut step = Log::new();
         s.step(Sample { pcm: 1_000, us: 1 }, 90, 130, &mut step);
         let written = step
@@ -186,7 +186,7 @@ mod tests {
         let mut s = Ssb::new();
         let k = key();
         let mut up = Log::new();
-        s.key_up(&k, REG30, &mut up).unwrap();
+        s.key_up(&k, false, REG30, &mut up).unwrap();
 
         let mut hw = RecHw::new();
         hw.key_ok = false;
@@ -217,7 +217,7 @@ mod tests {
         let mut s = Ssb::new();
         let k = key();
         let mut up = Log::new();
-        s.key_up(&k, REG30, &mut up).unwrap();
+        s.key_up(&k, false, REG30, &mut up).unwrap();
 
         let mut hw = RecHw::new();
         let mut bus = RecBus::new();
@@ -248,7 +248,7 @@ mod tests {
         let mut hw = RecHw::new();
         let mut bus = RecBus::new();
         let mut up = Log::new();
-        s.key_up(&k, REG30, &mut up).unwrap();
+        s.key_up(&k, false, REG30, &mut up).unwrap();
         let mut down = Log::new();
         s.stop_now(&k, REG30, &mut down);
 
@@ -284,10 +284,10 @@ mod tests {
     fn a_restart_after_a_stall_without_a_shutdown_is_refused() {
         let mut s = Ssb::new();
         let k = key();
-        s.key_up(&k, REG30, &mut Log::new()).unwrap();
+        s.key_up(&k, false, REG30, &mut Log::new()).unwrap();
         s.stall(&mut Log::new());
         let mut again = Log::new();
-        assert_eq!(s.key_up(&k, REG30, &mut again), Err(Refusal::InProgress));
+        assert_eq!(s.key_up(&k, false, REG30, &mut again), Err(Refusal::InProgress));
         assert!(again.is_empty(), "the refused restart wrote {again:?}");
         assert_eq!(s.bias(255), 0, "the latch holds the bias at 0 V");
     }
@@ -300,7 +300,7 @@ mod tests {
         let mut s = Ssb::new();
         let k = key();
         let mut up = Log::new();
-        s.key_up(&k, REG30, &mut up).unwrap();
+        s.key_up(&k, false, REG30, &mut up).unwrap();
         let mut rise = Log::new();
         s.step(Sample { pcm: 1_000, us: 1 }, 90, 130, &mut rise);
         assert!(rise.iter().any(|st| matches!(st, Step::Pa(v) if *v > 0)), "{rise:?}");
@@ -325,5 +325,24 @@ mod tests {
         ex.run(&late).unwrap();
         drop(ex);
         assert_eq!(hw.check(&State::default()).pa, 0, "the stall's 0 V is the last bias write");
+    }
+
+    /// Gap case 11: a second sequencer is refused while the first is keyed, and accepted after
+    /// the first has shut down. The owner of the transmit path supplies `path_keyed`.
+    #[test]
+    fn a_second_sequencer_is_refused_while_the_first_is_keyed() {
+        let k = key();
+        let mut first = Ssb::new();
+        first.key_up(&k, false, REG30, &mut Log::new()).unwrap();
+        let mut second = Ssb::new();
+        let mut out = Log::new();
+        assert_eq!(second.key_up(&k, true, REG30, &mut out), Err(Refusal::InProgress));
+        assert!(out.is_empty(), "the refused key-up wrote {out:?}");
+
+        // After the first has shut down, the path is free and the second is accepted.
+        first.stop_now(&k, REG30, &mut Log::new());
+        let mut again = Log::new();
+        assert!(second.key_up(&k, false, REG30, &mut again).is_ok());
+        assert!(!again.is_empty(), "the accepted key-up wrote nothing");
     }
 }
