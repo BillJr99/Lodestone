@@ -32,6 +32,8 @@ mod ft8exec;
 #[cfg(test)]
 mod mock;
 #[cfg(test)]
+mod ssbexec;
+#[cfg(test)]
 mod tests;
 
 /// Disconnected host adapter. It has no driver, GPIO, transport, or embedded implementation.

@@ -526,6 +526,12 @@ calibration of a physical radio. Before any later hardware test, the operator
 must confirm the transmit limits, attach a rated dummy load and verify the
 idle bias. Do not transmit over the air for this check.
 
+The host executor tests (`cargo test -p ferrite-radio ssbexec`) replay the key-up and every
+exit on a recording radio and BK4829 bus, and cover the failure cases the model tests cannot:
+a register read-back that disagrees, a chip whose key read-back fails, a failure part-way
+through a key-up, the mic chip's restore, and a full action log. They still cannot establish
+physical calibration.
+
 ## FT8 transmit sequencer on the host
 
 Leave the radio disconnected. Run `cargo test -p ferrite-radio ft8exec`. Check that a second
