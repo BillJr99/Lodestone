@@ -93,11 +93,11 @@ class BenchChecksTest {
         val tx = pendingChecks.single { it.id == "B32" }
         assertEquals("Transmit timeout at 300 s", tx.title)
         assertTrue(tx.needsTx)
-        assertEquals(((19..27) + listOf(29, 31, 32, 33, 34)).map { "B%02d".format(it) }, pendingChecks.map { it.id })
+        assertEquals(((19..27) + listOf(29, 31, 32, 33, 34, 35)).map { "B%02d".format(it) }, pendingChecks.map { it.id })
         assertTrue(pendingChecks.all { it.steps.isNotBlank() && it.pass.isNotBlank() })
-        assertEquals(listOf("B20", "B21", "B32"), pendingChecks.filter { it.needsTx }.map { it.id })
+        assertEquals(listOf("B20", "B21", "B32", "B35"), pendingChecks.filter { it.needsTx }.map { it.id })
         val titles = pendingChecks.joinToString("\n") { it.title.lowercase() }
-        for (topic in listOf("stored message", "register changes", "dac control", "chirp", "contact log", "rad950", "live view", "bluetooth", "sstv receive", "fm broadcast", "timeout", "si4732", "hf band outlook", "shortwave guide")) {
+        for (topic in listOf("stored message", "register changes", "dac control", "chirp", "contact log", "rad950", "live view", "bluetooth", "sstv receive", "fm broadcast", "timeout", "si4732", "hf band outlook", "shortwave guide", "ssb voice")) {
             assertTrue("pending checks miss $topic", titles.contains(topic))
         }
     }
@@ -108,6 +108,16 @@ class BenchChecksTest {
         assertFalse(b34.needsTx)
         val text = (b34.title + " " + b34.steps + " " + b34.pass).lowercase()
         for (topic in listOf("shortwave guide", "wwv", "wwvh", "counter")) assertTrue("B34 misses $topic: $text", text.contains(topic))
+    }
+
+    @Test
+    fun b35_is_a_pending_tx_ssb_voice_check_into_a_dummy_load() {
+        val b35 = pendingChecks.single { it.id == "B35" }
+        assertTrue(b35.needsTx)
+        val text = (b35.title + " " + b35.steps + " " + b35.pass).lowercase()
+        for (topic in listOf("ssb", "dummy load", "low", "antenna")) {
+            assertTrue("B35 misses $topic: $text", text.contains(topic))
+        }
     }
 
     @Test
@@ -319,8 +329,8 @@ class BenchChecksTest {
     fun pending_report_lists_every_pending_check_with_timings() {
         val text = pendingReport("fw", "build", mapOf("B19" to BenchMark.Pass), mapOf("B19" to 5L), mapOf("B19" to "manual pass"))
         val lines = text.trim().lines()
-        assertEquals("LODESTONE PENDING REPORT fw=fw build=build pass=1 fail=0 skip=0 unrun=13 unknown=0", lines[0])
-        assertEquals(16, lines.size)
+        assertEquals("LODESTONE PENDING REPORT fw=fw build=build pass=1 fail=0 skip=0 unrun=14 unknown=0", lines[0])
+        assertEquals(17, lines.size)
         assertEquals("B19 PASS time=5s evidence=manual pass", lines[1])
         assertEquals("B25 UNRUN", lines[7])
         assertEquals("B26 UNRUN", lines[8])
@@ -330,15 +340,16 @@ class BenchChecksTest {
         assertEquals("B32 UNRUN", lines[12])
         assertEquals("B33 UNRUN", lines[13])
         assertEquals("B34 UNRUN", lines[14])
-        assertEquals("bluetooth_throughput bytes=unknown duration_ms=unknown bps=unknown", lines[15])
+        assertEquals("B35 UNRUN", lines[15])
+        assertEquals("bluetooth_throughput bytes=unknown duration_ms=unknown bps=unknown", lines[16])
     }
 
     @Test
     fun an_unknown_pending_check_is_counted_in_the_header_and_kept_in_the_rows() {
         val text = pendingReport("fw", "build", mapOf("B24" to BenchMark.Unknown))
         val lines = text.trim().lines()
-        assertEquals("LODESTONE PENDING REPORT fw=fw build=build pass=0 fail=0 skip=0 unrun=13 unknown=1", lines[0])
-        assertEquals(16, lines.size)
+        assertEquals("LODESTONE PENDING REPORT fw=fw build=build pass=0 fail=0 skip=0 unrun=14 unknown=1", lines[0])
+        assertEquals(17, lines.size)
         assertEquals(15, lines.drop(1).size)
         assertEquals("B24 UNKNOWN", lines[6])
         assertEquals("B26 UNRUN", lines[8])
@@ -348,6 +359,7 @@ class BenchChecksTest {
         assertEquals("B32 UNRUN", lines[12])
         assertEquals("B33 UNRUN", lines[13])
         assertEquals("B34 UNRUN", lines[14])
+        assertEquals("B35 UNRUN", lines[15])
     }
 
     @Test
