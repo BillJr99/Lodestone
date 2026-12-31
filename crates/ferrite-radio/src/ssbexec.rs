@@ -101,7 +101,7 @@ mod tests {
     use super::*;
     use crate::mock::{Ev, RecBus, RecHw, State};
     use ferrite_core::path::Sel;
-    use ferrite_core::ssbtx::{reg, val, KeyUp, Sample, Ssb, LOG};
+    use ferrite_core::ssbtx::{reg, val, KeyUp, Refusal, Sample, Ssb, LOG};
     use ferrite_core::txplan::Region;
 
     const REG30: u16 = 0xBFF1;
@@ -276,5 +276,48 @@ mod tests {
         assert_eq!(out.first(), Some(&Step::Pa(0)));
         assert_eq!(out.last(), Some(&Step::Pa(19)));
         assert!(!out.iter().any(|s| *s == Step::Pa(15)), "the dropped actions are gone: {out:?}");
+    }
+
+    /// Gap case 7: a restart after a stall, without a full shutdown, is still refused by the
+    /// latch, and writes nothing.
+    #[test]
+    fn a_restart_after_a_stall_without_a_shutdown_is_refused() {
+        let mut s = Ssb::new();
+        let k = key();
+        s.key_up(&k, REG30, &mut Log::new()).unwrap();
+        s.stall(&mut Log::new());
+        let mut again = Log::new();
+        assert_eq!(s.key_up(&k, REG30, &mut again), Err(Refusal::InProgress));
+        assert!(again.is_empty(), "the refused restart wrote {again:?}");
+        assert_eq!(s.bias(255), 0, "the latch holds the bias at 0 V");
+    }
+
+    /// Gap case 8: the stall latches then zeroes, so a step that was already in flight writes
+    /// nothing and cannot put the bias back. The mock applies the two actions in order, which is
+    /// the contract the interrupt's one critical section must keep.
+    #[test]
+    fn a_late_step_after_the_stall_writes_nothing_and_the_bias_stays_at_zero() {
+        let mut s = Ssb::new();
+        let k = key();
+        let mut up = Log::new();
+        s.key_up(&k, REG30, &mut up).unwrap();
+        let mut rise = Log::new();
+        s.step(Sample { pcm: 1_000, us: 1 }, 90, 130, &mut rise);
+        assert!(rise.iter().any(|st| matches!(st, Step::Pa(v) if *v > 0)), "{rise:?}");
+        let mut stall = Log::new();
+        s.stall(&mut stall);
+        let mut late = Log::new();
+        s.step(Sample { pcm: 9_000, us: 2 }, 250, 200, &mut late);
+        assert!(late.is_empty(), "the late step wrote {late:?}");
+
+        let mut hw = RecHw::new();
+        let mut bus = RecBus::new();
+        let mut ex = Exec::new(&mut hw, &mut bus);
+        ex.run(&up).unwrap();
+        ex.run(&rise).unwrap();
+        assert!(hw.check(&State::default()).pa > 0, "the running step raised the bias");
+        ex.run(&stall).unwrap();
+        ex.run(&late).unwrap();
+        assert_eq!(hw.check(&State::default()).pa, 0, "the stall's 0 V is the last bias write");
     }
 }
