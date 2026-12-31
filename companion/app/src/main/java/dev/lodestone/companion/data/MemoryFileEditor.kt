@@ -35,11 +35,17 @@ object MemoryFileRules {
     const val TX_LO = 6_400_000L
     const val TX_HI = 100_000_000L
 
-    /** US sub-bands where FM is not a permitted emission (CW only). */
-    val CW_ONLY: List<LongRange> = listOf(500_000L..510_000L, 14_400_000L..14_410_000L)
+    /** US sub-bands where FM is not a permitted emission (CW only): 50.0-50.1 and 144.0-144.1 MHz. */
+    val CW_ONLY: List<LongRange> = listOf(5_000_000L..5_100_000L, 14_400_000L..14_410_000L)
 
     /** The radio's eight modes (ferrite-app slot::MODES). */
     val MODES = listOf("FM", "NFM", "AM", "USB", "LSB", "CW", "WFM", "NAM")
+
+    /** The most zones the radio keeps (crates/ferrite-app/src/chan.rs MAX_ZONES). */
+    const val MAX_ZONES = 512
+
+    /** The terminal's line buffer (tools/loadch.py LINE_MAX). */
+    const val LINE_MAX = 255
 
     /** The power words the terminal writes. */
     val POWERS = listOf("low", "mid", "high")
@@ -63,15 +69,20 @@ object MemoryFileRules {
     fun mhz5(f10Hz: Long): String = "%d.%05d".format(java.util.Locale.US, f10Hz / 100_000, f10Hz % 100_000)
 
     /** A terminal tone word: `off`, a CTCSS `100.0`, or a DCS `D023N`/`D023I`. */
-    fun toneOk(word: String): Boolean = when {
-        word == "off" -> true
-        Regex("[0-9]+(?:\\.[0-9])?").matches(word) -> {
-            val parts = word.split('.', limit = 2)
-            val tenths = parts[0].toInt() * 10 + parts.getOrElse(1) { "0" }.toInt()
-            tenths in 600..2600
+    fun toneOk(word: String): Boolean {
+        return when {
+            word == "off" -> true
+            Regex("[0-9]+(?:\\.[0-9])?").matches(word) -> {
+                val parts = word.split('.', limit = 2)
+                if (parts[0].length > 3) return false
+                val whole = parts[0].toIntOrNull() ?: return false
+                val frac = parts.getOrElse(1) { "0" }.toIntOrNull() ?: return false
+                val tenths = whole * 10 + frac
+                tenths in 600..2600
+            }
+            Regex("D[0-7]{3}[NI]").matches(word) -> true
+            else -> false
         }
-        Regex("D[0-7]{3}[NI]").matches(word) -> true
-        else -> false
     }
 }
 
@@ -126,6 +137,9 @@ class MemoryEditor(text: String) {
     var dirty: Boolean = false
         private set
 
+    /** Clears [dirty] after the file is written. */
+    fun markSaved() { dirty = false }
+
     init {
         val zoneNames = ArrayList<String>()
         val found = ArrayList<String>()
@@ -141,12 +155,15 @@ class MemoryEditor(text: String) {
             when (toks[0]) {
                 "zone" -> if (toks.size >= 3 && toks[1].toIntOrNull() != null) {
                     val n = toks[1].toInt()
-                    while (zoneNames.size < n) zoneNames.add("")
-                    zoneNames[n - 1] = toks[2]
+                    if (n in 1..MemoryFileRules.MAX_ZONES) {
+                        while (zoneNames.size < n) zoneNames.add("")
+                        zoneNames[n - 1] = toks[2]
+                    } else found += "Line ${i + 1}: zone $n is outside 1 to ${MemoryFileRules.MAX_ZONES}."
                 } else found += "Line ${i + 1}: a zone line needs a number and a name."
                 "ch" -> if (toks.size >= 4 && toks[1].toIntOrNull() != null) {
                     val n = toks[1].toInt()
                     if (n in 1..ChannelRecord.MAX_CHANNELS) {
+                        if (rows.containsKey(n)) found += "Line ${i + 1}: channel $n appears more than once."
                         rows[n] = readChannel(n, toks)
                         sawChannel = true
                     } else found += "Line ${i + 1}: channel $n is outside 1 to ${ChannelRecord.MAX_CHANNELS}."
@@ -200,6 +217,11 @@ class MemoryEditor(text: String) {
         if (!edit.rxOnly && MemoryFileRules.bandOf(tx) != band) {
             return "Receive and transmit must be in the same US amateur band."
         }
+        if (!edit.rxOnly && edit.mode in setOf("FM", "NFM") &&
+            MemoryFileRules.CW_ONLY.any { tx in it.first until it.last }
+        ) {
+            return "The transmit frequency is in a CW-only sub-band: no FM privilege there."
+        }
         if (rx < MemoryFileRules.HF_TOP) {
             // hf.rs channel_mode_ok: AM anywhere, USB/LSB/CW below 30 MHz, FM/NFM from 18 MHz; simplex.
             val ok = edit.mode == "AM" ||
@@ -211,16 +233,19 @@ class MemoryEditor(text: String) {
             if (tx !in MemoryFileRules.TX_LO until MemoryFileRules.TX_HI) {
                 return "A transmit apart from receive must stay in 64 to 1000 MHz."
             }
-            if (MemoryFileRules.CW_ONLY.any { tx in it.first until it.last }) {
-                return "The transmit frequency is in a CW-only sub-band: no FM privilege there."
-            }
         }
+        val previous = rows[number]!!
         rows[number] = MemoryFileChannel(
             number = number, name = edit.name, rx10Hz = rx, tx10Hz = tx, split = edit.split,
             rxOnly = edit.rxOnly, mode = edit.mode, txTone = edit.txTone, rxTone = edit.rxTone,
             power = edit.power, skip = edit.skip, zone = edit.zone, editable = true, reason = null,
         )
-        edited[number] = renderTokens(number)
+        val tokens = renderTokens(number)
+        if (("ch $number " + tokens.joinToString(" ")).toByteArray(Charsets.UTF_8).size > MemoryFileRules.LINE_MAX) {
+            rows[number] = previous
+            return "The edited channel line is longer than the terminal's ${MemoryFileRules.LINE_MAX}-byte line."
+        }
+        edited[number] = tokens
         dirty = true
         return null
     }
@@ -251,7 +276,7 @@ class MemoryEditor(text: String) {
         fields += MemoryFileRules.mhz5(ch.rx10Hz)
         when {
             ch.rxOnly -> fields += "offset=simplex"
-            ch.split -> fields += "offset=split" + " tx=${MemoryFileRules.mhz5(ch.tx10Hz)}"
+            ch.split -> { fields += "offset=split"; fields += "tx=${MemoryFileRules.mhz5(ch.tx10Hz)}" }
             ch.tx10Hz == ch.rx10Hz -> fields += "offset=simplex"
             else -> {
                 val d = ch.tx10Hz - ch.rx10Hz
@@ -259,7 +284,7 @@ class MemoryEditor(text: String) {
             }
         }
         fields += "mode=${ch.mode}"
-        if (ch.txTone == ch.rxTone) fields += "tone=${ch.txTone}" else fields += "txtone=${ch.txTone}" + " rxtone=${ch.rxTone}"
+        if (ch.txTone == ch.rxTone) fields += "tone=${ch.txTone}" else { fields += "txtone=${ch.txTone}"; fields += "rxtone=${ch.rxTone}" }
         fields += "power=${ch.power}"
         if (ch.skip.isNotEmpty()) fields += ch.skip
         if (ch.rxOnly) fields += "rxonly"

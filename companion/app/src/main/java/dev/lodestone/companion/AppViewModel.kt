@@ -510,8 +510,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         publishMemoryEditor()
     }
 
-    /** The rendered file to write, or null when nothing is open. */
-    fun memoryEditorText(): String? = memoryEditor?.render()
+    /** The rendered file to write, or null when nothing readable is open. */
+    fun memoryEditorText(): String? {
+        val e = memoryEditor ?: return null
+        if (!e.readable) return null
+        return e.render()
+    }
+
+    /** The in-place save wrote the file; the editor is clean. */
+    fun memorySaved() {
+        memoryEditor?.markSaved()
+        publishMemoryEditor("Saved.", false)
+    }
+
+    /** The save failed; the message says what happened. */
+    fun memorySaveFailed(message: String) {
+        publishMemoryEditor(message, true)
+    }
 
     private fun publishMemoryEditor(message: String? = null, error: Boolean = false) {
         val e = memoryEditor

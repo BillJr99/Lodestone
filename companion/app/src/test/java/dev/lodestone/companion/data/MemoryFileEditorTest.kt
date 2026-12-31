@@ -188,4 +188,60 @@ class MemoryFileEditorTest {
         assertTrue(l1, l1.contains("\"My Repeater\""))
         assertEquals("My Repeater", e.channel(2)!!.name)
     }
+
+    @Test fun simplexFmIsRefusedInTheCwOnlySubBands() {
+        val e = MemoryEditor(area)
+        assertNotNull(e.edit(1, edit(rx = 14_405_000L, tx = 14_405_000L, mode = "FM")))
+        assertNotNull(e.edit(1, edit(rx = 14_405_000L, tx = 14_405_000L, mode = "NFM")))
+        assertNotNull(e.edit(1, edit(rx = 5_005_000L, tx = 5_005_000L, mode = "FM")))
+        assertNull(e.edit(1, edit(rx = 14_405_000L, tx = 14_405_000L, mode = "CW")))
+        assertNull(e.edit(1, edit(rx = 5_005_000L, tx = 5_005_000L, mode = "AM")))
+    }
+
+    @Test fun aHugeToneDoesNotThrow() {
+        assertTrue(MemoryFileRules.toneOk("100.0"))
+        assertFalse(MemoryFileRules.toneOk("9999999999"))
+        assertFalse(MemoryFileRules.toneOk("999"))
+    }
+
+    @Test fun aZoneOutsideTheRadioRangeIsAProblemNotACrash() {
+        for (z in listOf("0", "513")) {
+            val e = MemoryEditor("zone $z \"Bad\"\n" + area)
+            assertFalse(e.readable)
+            assertTrue(e.problems.toString(), e.problems.isNotEmpty())
+        }
+    }
+
+    @Test fun anEditThatWouldExceedTheLineBufferIsRefused() {
+        val long = "note=" + "A".repeat(300)
+        val f = "# Ferrite dump v1\nzone 1 \"Home\"\nch 1 \"C\" 146.52000 offset=simplex mode=NFM tone=off power=low zone=1 $long\nend\n"
+        val e = MemoryEditor(f)
+        assertTrue(e.readable)
+        val refused = e.edit(1, edit(name = "Renamed"))
+        assertNotNull(refused)
+        assertTrue(refused!!.contains("255"))
+        assertEquals(f, e.render())
+    }
+
+    @Test fun duplicateChannelLinesAreAProblem() {
+        val f = "# Ferrite dump v1\nzone 1 \"Home\"\nch 1 \"A\" 146.52000 offset=simplex mode=NFM tone=off power=low zone=1\n" +
+            "ch 1 \"B\" 146.52000 offset=simplex mode=NFM tone=off power=low zone=1\nend\n"
+        val e = MemoryEditor(f)
+        assertFalse(e.readable)
+        assertTrue(e.problems.toString(), e.problems.any { it.contains("more than once") })
+    }
+
+    @Test fun anEditPushesSeparateTokens() {
+        val e = MemoryEditor(area)
+        assertNull(e.edit(1, edit(split = true, tx = 14_700_000L)))
+        val toks = MemoryEditor.tokenize(line(e.render(), "ch 1 "))
+        assertTrue(toks.contains("offset=split"))
+        assertTrue(toks.contains("tx=147.00000"))
+        assertTrue(toks.none { it.contains(" ") })
+        assertNull(e.edit(1, edit(txTone = "D023N", rxTone = "off")))
+        val toks2 = MemoryEditor.tokenize(line(e.render(), "ch 1 "))
+        assertTrue(toks2.contains("txtone=D023N"))
+        assertTrue(toks2.contains("rxtone=off"))
+        assertTrue(toks2.none { it.contains(" ") })
+    }
 }

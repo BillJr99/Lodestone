@@ -103,22 +103,44 @@ class MainActivity : ComponentActivity() {
 
     private val saveMemory = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri == null) return@registerForActivityResult
-        val text = vm.memoryEditorText() ?: return@registerForActivityResult
-        runCatching { contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) } }
+        val text = vm.memoryEditorText() ?: run { vm.memorySaveFailed("Nothing to save."); return@registerForActivityResult }
+        val ok = runCatching {
+            contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) } != null
+        }.getOrDefault(false)
+        if (ok) vm.memorySaved() else vm.memorySaveFailed("The file could not be written.")
     }
 
-    /** Writes the open dump back over itself, first keeping the old bytes in the app's own storage. */
+    /** Writes the open dump back over itself: the old bytes are backed up, the new bytes are staged in the
+     * cache first, and a failed write rolls the file back. */
     private fun saveMemoryInPlace() {
         val uri = memoryUri ?: return
-        val text = vm.memoryEditorText() ?: return
-        runCatching {
-            val dir = java.io.File(filesDir, "memory-backups")
-            dir.mkdirs()
-            val old = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: byteArrayOf()
-            val base = uri.lastPathSegment?.substringAfterLast('/') ?: "memory"
-            java.io.File(dir, "$base-${System.currentTimeMillis()}.txt").writeBytes(old)
-            contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+        val text = vm.memoryEditorText() ?: run {
+            vm.memorySaveFailed("The file could not be read, so nothing was written."); return
         }
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        val old = runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+        if (old == null) {
+            vm.memorySaveFailed("The file could not be read, so nothing was written.")
+            return
+        }
+        val dir = java.io.File(filesDir, "memory-backups")
+        val base = uri.lastPathSegment?.substringAfterLast('/') ?: "memory"
+        val tmp = java.io.File(cacheDir, "memory-save-${System.currentTimeMillis()}.tmp")
+        val ok = runCatching {
+            dir.mkdirs()
+            java.io.File(dir, "$base-${System.currentTimeMillis()}.txt").writeBytes(old)
+            tmp.writeBytes(bytes)
+            contentResolver.openOutputStream(uri, "wt")?.use { it.write(tmp.readBytes()) } != null
+        }.getOrDefault(false)
+        tmp.delete()
+        if (ok) { vm.memorySaved(); return }
+        val restored = runCatching {
+            contentResolver.openOutputStream(uri, "wt")?.use { it.write(old) } != null
+        }.getOrDefault(false)
+        vm.memorySaveFailed(
+            if (restored) "The file could not be written; the original was restored."
+            else "The file could not be written and the original could not be restored."
+        )
     }
 
     private var awaitingAudioPermission = false
