@@ -350,7 +350,7 @@ class BenchChecksTest {
         val lines = text.trim().lines()
         assertEquals("LODESTONE PENDING REPORT fw=fw build=build pass=0 fail=0 skip=0 unrun=14 unknown=1", lines[0])
         assertEquals(17, lines.size)
-        assertEquals(15, lines.drop(1).size)
+        assertEquals(16, lines.drop(1).size)
         assertEquals("B24 UNKNOWN", lines[6])
         assertEquals("B26 UNRUN", lines[8])
         assertEquals("B27 UNRUN", lines[9])
