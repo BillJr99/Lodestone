@@ -1,0 +1,12 @@
+Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq,cToneFreq,DtcsCode,DtcsPolarity,RxDtcsCode,CrossMode,Mode,TStep,Skip,Power,Comment,URCALL,RPT1CALL,RPT2CALL,DVCODE
+1,Simplex Test,146.52000,,,,,127.3,,,,,FM,5.0,,,Local simplex,,,,
+2,Two Meter Rptr,146.88000,-,0.60000,TSQL,,88.5,,NN,,Tone->Tone,FM,5.0,,,County ARES,,,,,,
+3,UHF Repeater,446.50000,-,5.00000,Tone,123.0,,,NN,,Tone->Tone,NFM,5.0,,,TX tone only,,,,
+4,Split DCS,434.50000,split,433.00000,DTCS,,,023,NR,023,DTCS->DTCS,FM,5.0,,,Split DCS,,,,
+5,Cross T2D,146.61000,-,0.60000,Cross,100.0,,047,NN,023,Tone->DTCS,FM,5.0,,,Cross tones,,,,
+6,Marine Channel,156.80000,,,,,,,,,,FM,5.0,,,Not an amateur band,,,,
+7,Skip Flag,446.00000,,,,,127.3,,,,,FM,5.0,S,,Skipped on the radio,,,,
+8,Airband AM,123.45000,,,,,,,,,,AM,25.0,,,AM is not FM,,,,
+9,Wide FM,146.55000,,,,,,,,,,WFM,200.0,,,WFM is not FM,,,,
+10,Digital DV,446.10000,,,,,,,,,,DV,5.0,,,Digital is not FM,,,,
+11,Too Precise,146.520001,,,,,,,,,,FM,5.0,,,Not exact to 10 Hz,,,,

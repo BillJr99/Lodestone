@@ -1,5 +1,7 @@
 # Lodestone downstream changes
 
+- Added the offline web channels page `web/channels/`: it reads a CHIRP CSV export or a Lodestone dump, checks it against the same US amateur rules as `tools/lodestone/chirp-convert.py`, lists every row it leaves out with the reason, and downloads a memory file for `load`. Nothing leaves the browser. See `web/channels/index.html`, `web/channels/chirp.mjs`, `web/channels/lines.mjs` and `README.md`.
+
 - Added a test in `StationsListTest.kt` that checks the APRS station list shows a nonblank comment in place of the symbol name.
 
 - Added a receive-only weather fax decoder and synthetic JVM tests in Companion. See `WefaxDecoder.kt`, `WefaxDecoderTest.kt` and `README.md`.

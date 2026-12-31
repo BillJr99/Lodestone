@@ -1074,6 +1074,7 @@ The patch is bundled into the image on your computer as it is flashed, and Lodes
 | [`digimodes/`](digimodes) | AFSK, FX.25, APRS, DSC, SSTV and their DSP |
 | [`reader/`](reader), [`restorer/`](restorer) | The read-only backup reader and the back-to-stock restorer |
 | [`sim/`](sim), [`sim-web/`](sim-web) | The radio on the PC with the firmware's own code |
+| [`web/`](web) | The browser channel page: a CHIRP CSV or a dump to a memory file, offline |
 | [`tools/`](tools) | Packing and flashing, size and fast-flash checks, UI test runners |
 | [`tools/lodestone/`](tools/lodestone) | Lodestone's release scripts and build container |
 | [`docs/lodestone/`](docs/lodestone) | Plan, M0 baseline, source verification, references, screenshots |
@@ -1131,9 +1132,21 @@ cargo simweb    # the simulator as wasm for a web page (sim-web/README.md)
 
 The screenshots in this manual come from `cargo sim`, which renders 240 by 320 pixel screens with synthetic data. The simulator runs the firmware's own UI code but is not a radio: it does not model RF, and its KISS port is only a test buffer. `cargo simw` can open a pseudo-terminal or a TCP port as the radio's cable (see DEVELOPING.md). Nothing seen in the simulator counts as proof that a feature works on the radio.
 
+### The web channels page
+
+`web/channels/` holds a small offline page for channel files. Serve the folder over HTTP
+(`python3 -m http.server` in `web/channels/`) and open `index.html`: pick a CHIRP CSV export or a
+Lodestone dump, and the page checks it against the same US amateur rules as
+[`tools/lodestone/chirp-convert.py`](tools/lodestone/chirp-convert.py), lists every row it leaves out
+with the reason, and downloads a memory file for the radio's `load`. Nothing leaves the browser.
+
+The rules are shared with the converter: `web/channels/chirp.mjs` is the browser half of that tool,
+and `web/channels/lines.mjs` is the radio's own `ch` and `zone` lines. `node --test
+web/channels/*.test.mjs` runs both against the converter's frozen fixtures.
+
 ## Tests and lint
 
-- `just test` for the host tests. In the M0 baseline run: 2,440 tests, all passing (6 slow), 24 skipped; the drivers and the Python tools also passed.
+- `just test` for the host tests. In the M0 baseline run: 2,440 tests, all passing (6 slow), 24 skipped; the drivers, the Python tools and the web channel page's Node tests also passed.
 - `just lint` for clippy (warnings are errors) on the host crates, the radio build (`cargo fw-clippy`) and the reader.
 - `just uitest` (or `python3 tools/uitest.py --sim auto`) runs the on-radio UI tests against the simulator.
 - `python3 -m unittest discover -s tools/lodestone/tests` runs the tests of Lodestone's backup, SSB patch and install scripts. They need no radio: a fake reader speaking the reader's protocol, synthetic backups and synthetic stock-like files with fake SSB records, scripted answers for the installer.
