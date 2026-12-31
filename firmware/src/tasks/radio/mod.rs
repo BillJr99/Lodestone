@@ -587,7 +587,9 @@ struct Tx {
     #[cfg(feature = "bench-core")]
     suite: Option<suite::SuiteRun>,
     /// The SSB voice transmission running now (`ssb`), and each slot's SSB polar mode (0 off, 1 USB, 2 LSB).
+    #[cfg(feature = "tx")]
     ssb: Option<ssb::SsbRun>,
+    #[cfg(feature = "tx")]
     ssb_mode: [u8; SLOTS],
 }
 
@@ -1039,7 +1041,9 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
             bk: None,
             #[cfg(feature = "bench-core")]
             suite: None,
+            #[cfg(feature = "tx")]
             ssb: None,
+            #[cfg(feature = "tx")]
             ssb_mode: [0; SLOTS],
         },
         #[cfg(feature = "tx")]
@@ -1232,7 +1236,7 @@ pub async fn task() {
                     Wake::Test(TestEv::Step) => r.suite_next(),
                 }
                 #[cfg(not(feature = "tx"))]
-                match ev {}
+                let _ = ev;
                 continue;
             }
             Either4::First(c) => {
