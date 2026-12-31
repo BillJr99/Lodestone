@@ -21,17 +21,32 @@ pub enum Fault {
     Spi(u8),
 }
 
-/// Carry out an FT8 action list on the radio ([`Hw`]), in order. A register read-back that disagrees is recorded and
-/// the list runs on, so an exit always reaches its last step (the bias, the tone off and the chip back to receive); the
-/// first fault is returned at the end. `ChipTx`/`ChipRx` are deliberately no-ops: the sequencer's own `POWER` writes key
-/// and unkey the chip, so a microphone key-up never clobbers the tone mode.
-pub async fn run<H: Hw>(hw: &mut H, chip: u8, log: &Log) -> Result<(), Fault> {
+/// How [`run`] treats a fault. A key-up stops at the first one: the amplifier step ([`Step::Pa`] with the
+/// calibrated level) must never run on a wrong carrier, mode or deviation. An exit runs on past faults, so it
+/// always reaches the bias off and the chip back to receive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    KeyUp,
+    Exit,
+}
+
+/// Carry out an FT8 action list on the radio ([`Hw`]), in order. [`Mode::KeyUp`] stops at the first register
+/// read-back that disagrees, so the key-up never reaches its amplifier step; [`Mode::Exit`] records the first
+/// fault and runs the rest, so an exit always reaches its last step (the bias, the tone off and the chip back to
+/// receive). `ChipTx`/`ChipRx` are deliberately no-ops: the sequencer's own `POWER` writes key and unkey the chip,
+/// so a microphone key-up never clobbers the tone mode.
+pub async fn run<H: Hw>(hw: &mut H, chip: u8, log: &Log, mode: Mode) -> Result<(), Fault> {
     let mut first: Option<Fault> = None;
     for &s in log.iter() {
         match s {
             Step::Reg(r, v) => {
-                if !hw.reg(chip, r, v) && first.is_none() {
-                    first = Some(Fault::Spi(r));
+                if !hw.reg(chip, r, v) {
+                    if first.is_none() {
+                        first = Some(Fault::Spi(r));
+                    }
+                    if mode == Mode::KeyUp {
+                        break;
+                    }
                 }
             }
             Step::Pa(v) => hw.pa_set(v),
@@ -166,5 +181,62 @@ impl Seq {
         out.push(Step::Reg(reg::TONE, 0));
         out.push(Step::ChipRx(self.chip));
         out.push(Step::Reg(reg::POWER, 0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mock::{block_on, Ev, RecHw};
+    use ferrite_core::freq::{mhz, Freq10};
+    use ferrite_core::ft8tx::{Context, Req, TONE_COUNT};
+
+    const OFFSET: Freq10 = mhz(28);
+    const CHIP: u8 = 1;
+    const BASE_PA: u8 = 180;
+    const T: &str = "3140652000000001006774623106034423003140652734564663621004325777226765323140652";
+
+    fn tones(s: &str) -> [u8; TONE_COUNT] {
+        let mut t = [0u8; TONE_COUNT];
+        for (i, c) in s.chars().enumerate() {
+            t[i] = c.to_digit(10).expect("tone digit") as u8;
+        }
+        t
+    }
+
+    fn req<'a>(t: &'a [u8; TONE_COUNT]) -> Req<'a> {
+        Req { tones: t, offset: OFFSET, slope_milli_hz: 500, start_ms: 0,
+            ctx: Context { tx_image: true, enabled: true, ..Context::default() } }
+    }
+
+    /// H1: a key-up stops at the first failed register write and never reaches the amplifier step; the exit
+    /// then runs fault-tolerantly to the end.
+    #[test]
+    fn a_key_up_stops_at_the_first_fault_and_the_exit_runs_on() {
+        let t = tones(T);
+        let r = req(&t);
+        let mut seq = Seq::new();
+        let mut up = Log::new();
+        seq.start(&r, false, CHIP, BASE_PA, &mut up).unwrap();
+        let reg_steps = up.iter().filter(|s| matches!(s, Step::Reg(..))).count();
+        assert!(reg_steps >= 2, "the key-up has register steps");
+
+        for fail in 0..reg_steps {
+            let mut hw = RecHw::new();
+            hw.reg_fail_at = Some(fail);
+            let err = block_on(run(&mut hw, CHIP, &up, Mode::KeyUp)).unwrap_err();
+            assert!(matches!(err, Fault::Spi(_)), "fail {fail}: {err:?}");
+            assert!(hw.evs().iter().all(|e| !matches!(e, Ev::Pa(v) if *v > 0)),
+                "fail {fail}: the amplifier step ran: {:?}", hw.evs());
+
+            // The exit runs on past a fault and reaches its last register write.
+            let mut down = Log::new();
+            seq.stop_now(&mut down);
+            let mut hw = RecHw::new();
+            hw.reg_fail_at = Some(0); // the exit's first register write (the tone off)
+            let _ = block_on(run(&mut hw, CHIP, &down, Mode::Exit));
+            assert_eq!(hw.regs[bk4829::reg::POWER as usize], 0, "fail {fail}: the exit reached POWER 0");
+            assert_eq!(hw.regs[bk4829::reg::TONE as usize], 0, "fail {fail}: the tone off");
+        }
     }
 }

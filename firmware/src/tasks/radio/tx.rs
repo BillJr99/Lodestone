@@ -657,7 +657,7 @@ pub(super) async fn ft8_key(&mut self, gen: u32) {
         tx_image: true,
         enabled: true,
         busy: self.slots[slot].busy && self.live.slots[slot].carrier,
-        pin_locked: false,
+        pin_locked: crate::chan::PIN_LOCKED.load(core::sync::atomic::Ordering::Relaxed),
         cat: crate::chan::CABLE_CAT.load(core::sync::atomic::Ordering::Relaxed)
             || crate::chan::BT_CAT.load(core::sync::atomic::Ordering::Relaxed),
         remote: false,
@@ -695,10 +695,10 @@ pub(super) async fn ft8_key(&mut self, gen: u32) {
         log(b"ft8 start refused ", r as u32);
         return;
     }
-    if let Err(f) = ferrite_radio::ft8seq::run(self, chip, &up).await {
+    if let Err(f) = ferrite_radio::ft8seq::run(self, chip, &up, ferrite_radio::ft8seq::Mode::KeyUp).await {
         let mut down = ferrite_core::ssbtx::Log::new();
         seq.stop_now(&mut down);
-        let _ = ferrite_radio::ft8seq::run(self, chip, &down).await;
+        let _ = ferrite_radio::ft8seq::run(self, chip, &down, ferrite_radio::ft8seq::Mode::Exit).await;
         log(b"ft8 key fault ", match f { ferrite_radio::ft8seq::Fault::Spi(r) => r as u32 });
         return;
     }
@@ -713,7 +713,7 @@ pub(super) async fn ft8_stop(&mut self) {
     let Ft8Run { mut seq, chip, .. } = run;
     let mut down = ferrite_core::ssbtx::Log::new();
     seq.stop_now(&mut down);
-    if let Err(f) = ferrite_radio::ft8seq::run(self, chip, &down).await {
+    if let Err(f) = ferrite_radio::ft8seq::run(self, chip, &down, ferrite_radio::ft8seq::Mode::Exit).await {
         log(b"ft8 exit fault ", match f { ferrite_radio::ft8seq::Fault::Spi(r) => r as u32 });
     }
     self.live.tx.keyed = false;
@@ -727,16 +727,16 @@ pub(super) async fn ft8_tick(&mut self, now: u32) {
     if ptt_pressed() != 0 {
         let mut down = ferrite_core::ssbtx::Log::new();
         run.seq.stop_now(&mut down);
-        let _ = ferrite_radio::ft8seq::run(self, run.chip, &down).await;
+        let _ = ferrite_radio::ft8seq::run(self, run.chip, &down, ferrite_radio::ft8seq::Mode::Exit).await;
         self.live.tx.keyed = false;
         log(b"ft8 ptt", 0);
         return;
     }
     let out = run.seq.tick(now);
-    if let Err(f) = ferrite_radio::ft8seq::run(self, run.chip, &out).await {
+    if let Err(f) = ferrite_radio::ft8seq::run(self, run.chip, &out, ferrite_radio::ft8seq::Mode::Exit).await {
         let mut down = ferrite_core::ssbtx::Log::new();
         run.seq.stop_now(&mut down);
-        let _ = ferrite_radio::ft8seq::run(self, run.chip, &down).await;
+        let _ = ferrite_radio::ft8seq::run(self, run.chip, &down, ferrite_radio::ft8seq::Mode::Exit).await;
         self.live.tx.keyed = false;
         log(b"ft8 fault ", match f { ferrite_radio::ft8seq::Fault::Spi(r) => r as u32 });
         return;

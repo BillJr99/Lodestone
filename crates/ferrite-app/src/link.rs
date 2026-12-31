@@ -1401,9 +1401,9 @@ fn ft8(app: &mut App, p: &[u8], o: &mut Out) -> Status {
     if p.len() != 12 + N {
         return Status::BadArg;
     }
-    // The region travels with the request (M1): the radio's own setting, never a default. An unset region is Other,
-    // and the planner refuses it.
-    let region = ferrite_core::txplan::Region::ALL.iter().position(|&r| r == app.set.tx_region()).unwrap_or(0) as u8;
+    // The region travels with the request (M1): the radio's own setting, never a default. An unset region is
+    // Other, and the planner refuses it; a region outside Region::ALL is unknown (u8::MAX), never the US.
+    let region = ferrite_core::txplan::Region::ALL.iter().position(|&r| r == app.set.tx_region()).unwrap_or(u8::MAX as usize) as u8;
     // The Companion is a remote key: remote keys must be on, and a PIN lock refuses, as a PTT does.
     if !app.set.remote_keys {
         return Status::Refused;

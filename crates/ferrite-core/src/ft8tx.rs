@@ -153,8 +153,9 @@ pub static TONES: [AtomicU8; TONE_COUNT] = [const { AtomicU8::new(0) }; TONE_COU
 pub static OFFSET: AtomicU32 = AtomicU32::new(0);
 pub static SLOPE: AtomicU32 = AtomicU32::new(0);
 pub static START: AtomicU32 = AtomicU32::new(0);
-/// The region as an index into [`Region::ALL`], as [`crate::txplan`] carries it.
-pub static REGION: AtomicU32 = AtomicU32::new(0);
+/// The region as an index into [`Region::ALL`], as [`crate::txplan`] carries it. `u8::MAX` until a request
+/// publishes one, so an unpublished request is unknown and refused, never the US by accident.
+pub static REGION: AtomicU32 = AtomicU32::new(u8::MAX as u32);
 pub static GEN: AtomicU32 = AtomicU32::new(0);
 
 /// Publish one request and return its generation: the fields first, then the generation release.
@@ -507,5 +508,19 @@ mod tests {
         assert_eq!(s[0], Some(p.gains[t[0] as usize]));
         assert_eq!(s[1], Some(p.gains[t[1] as usize]));
         assert_eq!(s[TONE_COUNT - 1], Some(p.gains[t[TONE_COUNT - 1] as usize]));
+    }
+
+    /// M1: an unknown region index is `None`, so the firmware refuses instead of assuming the US. The published
+    /// default is `u8::MAX`, not 0.
+    #[test]
+    fn an_unknown_region_is_refused() {
+        assert_eq!(region_of(0), Some(Region::Us));
+        assert_eq!(region_of(Region::ALL.len() as u8), None, "one past the last region");
+        assert_eq!(region_of(u8::MAX), None);
+        let t = tones("3140652000000001006774623106034423003140652734564663621004325777226765323140652");
+        let gen = publish(&t, TEST_OFFSET, 500, 0, u8::MAX);
+        let p = take(gen).expect("the request");
+        assert_eq!(p.region, u8::MAX);
+        assert_eq!(region_of(p.region), None, "the unknown region is refused");
     }
 }
