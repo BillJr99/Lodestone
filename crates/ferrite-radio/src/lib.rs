@@ -28,6 +28,8 @@ mod run;
 pub use run::{run, Hw, Pin};
 
 #[cfg(test)]
+mod ft8exec;
+#[cfg(test)]
 mod mock;
 #[cfg(test)]
 mod ssbexec;

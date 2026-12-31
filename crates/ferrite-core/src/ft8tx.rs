@@ -57,6 +57,9 @@ pub enum Refusal {
     DryRun,
     /// The start is too late in the slot for the 79 tones.
     LateStart,
+    /// Another transmission already holds the transmit path. The owner supplies this flag, as
+    /// [`crate::ssbtx::Ssb::check`] does; the executor refuses before any action.
+    InProgress,
     /// A tone is not 0..=7.
     BadTone,
     /// No carrier word puts all eight gains in 0..=127.
