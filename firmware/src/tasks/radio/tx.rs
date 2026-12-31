@@ -647,6 +647,6 @@ pub(super) fn ptt_pressed() -> u8 {
 
 /// SND-12: a speaker mic plugged in (the input task's debounced detect).
 #[cfg(feature = "tx")]
-fn acc_plugged() -> bool {
+pub(super) fn acc_plugged() -> bool {
     crate::chan::ACCESSORY.load(core::sync::atomic::Ordering::Relaxed) & ferrite_core::acc::ON != 0
 }

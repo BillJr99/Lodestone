@@ -137,6 +137,16 @@ impl Radio {
             }
             #[cfg(feature = "tx")]
             RadioCmd::Transmit { slot, on } => {
+                // The SSB polar path: the user's PTT on a USB/LSB slot whose SsbTx parameter is on. Off by
+                // default; the caller refuses an unknown region and a non-phone segment.
+                if on && self.tx.ssb_mode[slot as usize % SLOTS] != 0 {
+                    self.ssb_key(slot).await;
+                    return;
+                }
+                if !on && self.ssb_active() {
+                    self.ssb_stop().await;
+                    return;
+                }
                 // XB-14: local PTT interrupts a pass (unkeyed first) and holds the repeater until it's released.
                 if on {
                     self.xb_hold(true).await;
@@ -149,6 +159,10 @@ impl Radio {
             #[cfg(feature = "tx")]
             RadioCmd::TxCut { .. } => {
                 // LINK-20, TX-47: a remote key-up lost: unkeyed as a cut, the carrier dropped at once.
+                if self.ssb_active() {
+                    self.ssb_stop().await;
+                    return;
+                }
                 self.transmit_cut().await;
                 self.xb_hold(false).await;
             }

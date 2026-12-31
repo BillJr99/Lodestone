@@ -55,6 +55,10 @@ pub trait Hw {
     /// Chip `n` back to receive.
     #[cfg(feature = "tx")]
     fn unkey_chip(&mut self, n: u8);
+    /// Write `reg` with `value` on chip `n` and read it back (the SSB sequencer's register steps). False when
+    /// the read-back disagrees, so the caller runs the exit.
+    #[cfg(feature = "tx")]
+    fn reg(&mut self, n: u8, reg: u8, value: u16) -> bool;
     /// While keyed, at the unkey (TONE-8): the end tone, the CW ID, tail elimination.
     #[cfg(feature = "tx")]
     async fn end_tone(&mut self);

@@ -51,11 +51,25 @@ pub struct RecHw {
     /// The read-back result `key_chip` gives.
     pub key_ok: bool,
     pub pa_level: u8,
+    /// The chip registers `Hw::reg` writes and reads back (the SSB sequencer's steps).
+    pub regs: [u16; 128],
+    /// The register writes in order, for the SSB sequencer's tests.
+    pub reg_writes: std::vec::Vec<(u8, u16)>,
 }
 
 impl RecHw {
     pub fn new() -> Self {
-        RecHw { t: 0, log: Vec::new(), relay: false, si_used: false, key_ok: true, pa_level: 200 }
+        RecHw { t: 0, log: Vec::new(), relay: false, si_used: false, key_ok: true, pa_level: 200, regs: [0; 128], reg_writes: std::vec::Vec::new() }
+    }
+
+    /// The last value written to `reg`.
+    pub fn reg_last(&self, reg: u8) -> Option<u16> {
+        self.reg_writes.iter().rev().find(|w| w.0 == reg).map(|w| w.1)
+    }
+
+    /// Where the first write to `reg` is.
+    pub fn reg_first(&self, reg: u8) -> Option<usize> {
+        self.reg_writes.iter().position(|w| w.0 == reg)
     }
 
     fn rec(&mut self, e: Ev) {
@@ -186,6 +200,12 @@ impl Hw for RecHw {
     }
     fn unkey_chip(&mut self, n: u8) {
         self.rec(Ev::Unkey(n));
+    }
+    #[cfg(feature = "tx")]
+    fn reg(&mut self, _n: u8, r: u8, v: u16) -> bool {
+        self.regs[r as usize] = v;
+        self.reg_writes.push((r, v));
+        self.regs[r as usize] == v
     }
     async fn end_tone(&mut self) {
         self.rec(Ev::EndTone);

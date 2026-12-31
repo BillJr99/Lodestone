@@ -1,0 +1,372 @@
+//! SSB transmit sequencer: the firmware caller for [`ferrite_core::ssbtx::Ssb`].
+//!
+//! [`ferrite_core::ssbtx`] is a pure action list (the key-up, the running step and the exit tables). This is the
+//! half that carries those actions out on the radio, as the host executor (`ssbexec`, `cfg(test)`) does on the
+//! recording mock. One owner of the transmit path, a key-up clock, a time limit, a stall latch and a clean exit.
+//!
+//! Every action is a [`ferrite_core::ssbtx::Step`], so [`run`] carries it to the pins and the bus; nothing here
+//! touches hardware. The Radio task drives it from the microphone's 6 kHz step and stops it on a PTT release, a
+//! link loss, a PIN, a stall or the time limit.
+
+use ferrite_core::ssbtx::{KeyUp, Log, Refusal, Sample, Ssb, Step};
+use crate::{Hw, Pin};
+
+#[cfg(test)]
+extern crate std;
+
+/// The time limit a key-up runs before the sequencer keys down (the design's 180 s voice timeout).
+pub const LIMIT_US: u32 = 180 * 1_000_000;
+
+/// A fault carrying out one SSB action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// A register write's read-back did not match what was written.
+    Spi(u8),
+    /// The chip's key read-back failed.
+    ChipKey(u8),
+}
+
+/// Carry out an SSB action list on the radio ([`Hw`]), in order. A register read-back that disagrees is recorded
+/// and the list runs on, so an exit always reaches its last step (the bias 0 V and the chip back to receive); the
+/// first fault is returned at the end. `ChipTx`/`ChipRx` key and unkey the chip, as the tables ask.
+pub async fn run<H: Hw>(hw: &mut H, chip: u8, log: &Log) -> Result<(), Fault> {
+    let mut first: Option<Fault> = None;
+    for &s in log.iter() {
+        match s {
+            Step::Reg(r, v) => {
+                if !hw.reg(chip, r, v) && first.is_none() {
+                    first = Some(Fault::Spi(r));
+                }
+            }
+            Step::Pa(v) => hw.pa_set(v),
+            Step::WaitUs(us) => hw.wait_ms(us / 1000).await,
+            Step::Sel(sel, on) => hw.pin(Pin::Sel(sel), on),
+            Step::ChipTx(n) => {
+                if !hw.key_chip(n) {
+                    hw.chip_fault(n);
+                    if first.is_none() {
+                        first = Some(Fault::ChipKey(n));
+                    }
+                }
+            }
+            Step::ChipRx(n) => hw.unkey_chip(n),
+            Step::Mute(m) => hw.muted(m),
+            Step::TimerStart | Step::TimerStop => {
+                hw.log(b"ssb timer ", matches!(s, Step::TimerStart) as u32)
+            }
+        }
+    }
+    match first {
+        Some(f) => Err(f),
+        None => Ok(()),
+    }
+}
+
+/// The SSB transmit sequencer. One instance owns the transmit path; a second start while one runs is refused.
+#[derive(Clone, Copy, Debug)]
+pub struct Seq {
+    ssb: Ssb,
+    k: KeyUp,
+    chip: u8,
+    mic_chip: u8,
+    reg30: u16,
+    start_us: u32,
+    limit_us: u32,
+    active: bool,
+}
+
+impl Default for Seq {
+    fn default() -> Self {
+        Seq {
+            ssb: Ssb::new(),
+            k: KeyUp { region: ferrite_core::txplan::Region::Us, dial_hz: 0, lsb: false, base_pa: 0, tx_chip: 0, mic_chip: 0 },
+            chip: 0,
+            mic_chip: 0,
+            reg30: 0,
+            start_us: 0,
+            limit_us: LIMIT_US,
+            active: false,
+        }
+    }
+}
+
+impl Seq {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether it holds the transmit path.
+    pub fn active(&self) -> bool {
+        self.active && !self.ssb.stopped()
+    }
+
+    /// Lost steps counted since the key-up, for the screen and the bench log.
+    pub fn lost_steps(&self) -> u32 {
+        self.ssb.lost_steps()
+    }
+
+    /// The calibrated base, for the test that the bias never exceeds it.
+    pub fn base_pa(&self) -> u8 {
+        self.ssb.base_pa()
+    }
+
+    /// The chip the transmission keys.
+    pub fn chip(&self) -> u8 {
+        self.chip
+    }
+
+    /// The chip the microphone comes from.
+    pub fn mic_chip(&self) -> u8 {
+        self.mic_chip
+    }
+
+    /// The saved REG_30 of the mic chip, which the exit restores.
+    pub fn reg30(&self) -> u16 {
+        self.reg30
+    }
+
+    /// Start a key-up. `path_keyed` is the transmit path's own state, supplied by its owner: another transmission
+    /// already holds the path, so the start is refused with [`Refusal::InProgress`] before any action. `now_us` is
+    /// the clock's zero, the time of key-up, so a caller that ticks with an absolute microsecond clock does not see
+    /// the whole limit as already elapsed (the FT8 caller's H1). `limit_us` is the time limit.
+    pub fn start(
+        &mut self,
+        k: &KeyUp,
+        path_keyed: bool,
+        reg30: u16,
+        now_us: u32,
+        limit_us: u32,
+        out: &mut Log,
+    ) -> Result<(), Refusal> {
+        self.ssb.key_up(k, path_keyed, reg30, out)?;
+        self.k = *k;
+        self.chip = k.tx_chip;
+        self.mic_chip = k.mic_chip;
+        self.reg30 = reg30;
+        self.start_us = now_us;
+        self.limit_us = limit_us;
+        self.active = true;
+        Ok(())
+    }
+
+    /// One running step. `now_us` is the same absolute clock as [`start`](Seq::start)'s; `pcm` is the microphone
+    /// sample (the modulator consumed it), `env` the envelope count and `m` the `REG_40` mantissa. A step past the
+    /// time limit runs the exit instead. A step after a stop writes nothing.
+    pub fn tick(&mut self, now_us: u32, pcm: i16, env: u8, m: u8) -> Log {
+        let mut out = Log::new();
+        if !self.active || self.ssb.stopped() {
+            return out;
+        }
+        let elapsed = now_us.wrapping_sub(self.start_us);
+        if elapsed >= self.limit_us {
+            self.ssb.stop_now(&self.k, self.reg30, &mut out);
+            self.active = false;
+            return out;
+        }
+        self.ssb.step(Sample { pcm, us: elapsed }, env, m, &mut out);
+        out
+    }
+
+    /// The timer interrupt's stall: latch first, then 0 V. A later step writes nothing.
+    pub fn stall(&mut self, out: &mut Log) {
+        self.ssb.stall(out);
+    }
+
+    /// Every exit (PTT release, link loss, PIN, stall, time limit): the same clean key-down.
+    pub fn stop_now(&mut self, out: &mut Log) {
+        if !self.active {
+            return;
+        }
+        self.ssb.stop_now(&self.k, self.reg30, out);
+        self.active = false;
+    }
+
+    /// Back to the boot state, as before the next key-up.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mock::{Ev, RecHw, State};
+    use ferrite_core::ssbtx::{reg, val};
+    use ferrite_core::txplan::Region;
+    use std::vec::Vec;
+
+    const REG30: u16 = 0xBFF1;
+    const LIMIT: u32 = 180 * 1_000_000;
+
+    fn key() -> KeyUp {
+        KeyUp { region: Region::Us, dial_hz: 28_400_000, lsb: false, base_pa: 180, tx_chip: 1, mic_chip: 0 }
+    }
+
+    fn started(now_us: u32) -> (Seq, Log) {
+        let mut s = Seq::new();
+        let mut up = Log::new();
+        s.start(&key(), false, REG30, now_us, LIMIT, &mut up).unwrap();
+        (s, up)
+    }
+
+    /// Table 1: the key-up writes out of receive, the RF path, the chip and the bias 0 V first, then the LDO and
+    /// the deviation field; the PA is never ramped.
+    #[test]
+    fn key_up_writes_the_table_in_order_with_the_bias_at_zero_first() {
+        let (_s, up) = started(1_000);
+        let mut hw = RecHw::new();
+        crate::mock::block_on(run(&mut hw, 1, &up)).unwrap();
+
+        let regs: Vec<u8> = hw.reg_writes.iter().map(|w| w.0).collect();
+        let first = |r: u8| hw.reg_first(r).unwrap();
+        assert!(first(reg::POWER) < first(reg::PA), "out of receive before the PA: {regs:?}");
+        assert!(first(reg::PA) < first(reg::LDO), "the PA before the LDO: {regs:?}");
+        assert!(first(reg::LDO) < first(reg::DEVIATION), "the LDO before REG_40: {regs:?}");
+        let pa = hw.evs().into_iter().filter(|e| matches!(e, Ev::Pa(_))).next();
+        assert_eq!(pa, Some(Ev::Pa(0)), "the first bias write is 0 V");
+        assert_eq!(hw.reg_last(reg::DEVIATION), Some(val::DEV_KEEP | val::DEV_EXPONENT << 8));
+        assert_eq!(hw.check(&State::default()).keyed, Some(1), "the chip is keyed");
+    }
+
+    /// Table 3: the exit puts the bias 0 V first, then the timer off, then the chip back to receive, and restores
+    /// the mic chip's saved REG_30.
+    #[test]
+    fn the_exit_zeroes_the_bias_then_puts_the_chip_back_and_restores_the_mic_register() {
+        let (s, _up) = started(1_000);
+        let mut down = Log::new();
+        let mut s2 = s;
+        s2.stop_now(&mut down);
+        let mut hw = RecHw::new();
+        crate::mock::block_on(run(&mut hw, 1, &down)).unwrap();
+
+        let pa0 = down.iter().position(|s| *s == Step::Pa(0)).unwrap();
+        let timer = down.iter().position(|s| *s == Step::TimerStop).unwrap();
+        assert!(pa0 < timer, "0 V before the timer off: {down:?}");
+        let chips: Vec<&Step> =
+            down.iter().filter(|&s| matches!(s, Step::ChipTx(_) | Step::ChipRx(_))).collect();
+        assert_eq!(chips.last(), Some(&&Step::ChipRx(1)), "the keyed chip goes back last: {down:?}");
+        assert_eq!(hw.reg_last(reg::POWER), Some(REG30), "the mic chip's saved register is restored");
+        assert_eq!(hw.check(&State::default()).keyed, None, "no chip left keyed");
+    }
+
+    /// One running step writes REG_40 only when the mantissa moved, and the bias only when the envelope moved.
+    #[test]
+    fn one_spi_write_per_step_and_only_on_a_change() {
+        let (mut s, _up) = started(1_000);
+        let mut hw = RecHw::new();
+
+        let first = s.tick(1_000, 1_000, 90, 130);
+        crate::mock::block_on(run(&mut hw, 1, &first)).unwrap();
+        let writes = hw.reg_writes.len();
+        assert!(first.iter().any(|st| matches!(st, Step::Reg(r, _) if *r == reg::DEVIATION)), "{first:?}");
+        assert!(first.iter().any(|st| matches!(st, Step::Pa(v) if *v > 0)), "{first:?}");
+
+        let same = s.tick(1_167, 1_000, 90, 130);
+        assert!(same.is_empty(), "an unchanged step wrote {same:?}");
+        assert_eq!(hw.reg_writes.len(), writes, "no register write for an unchanged step");
+    }
+
+    /// A stall latches and zeroes; a late step writes nothing and cannot put the bias back.
+    #[test]
+    fn a_stall_zeroes_the_bias_and_a_late_step_writes_nothing() {
+        let (mut s, _up) = started(1_000);
+        let mut stall = Log::new();
+        s.stall(&mut stall);
+        assert!(stall.iter().any(|st| *st == Step::Pa(0)), "{stall:?}");
+        let late = s.tick(2_000, 9_000, 250, 200);
+        assert!(late.is_empty(), "the late step wrote {late:?}");
+        assert!(!s.active(), "the latch holds");
+    }
+
+    /// The time limit runs the exit, and the clock's zero is the key-up time, so a large uptime does not end the
+    /// transmission at once (the FT8 caller's H1).
+    #[test]
+    fn the_clock_zero_is_the_key_up_time_and_the_limit_ends_it() {
+        let (mut s, _up) = started(300_000_000);
+        let early = s.tick(300_001_000, 1_000, 90, 130);
+        assert!(!early.is_empty(), "a large uptime must not look like the whole limit: {early:?}");
+        assert!(s.active(), "still keyed one second in");
+
+        let at_limit = s.tick(300_000_000 + LIMIT, 1_000, 90, 130);
+        assert!(!s.active(), "the limit keys down");
+        assert!(at_limit.iter().any(|st| *st == Step::Pa(0)), "the limit runs the exit: {at_limit:?}");
+    }
+
+    /// A second key-up while one runs is refused, and so is one while the path is already keyed.
+    #[test]
+    fn a_second_key_up_is_refused() {
+        let (mut s, _up) = started(1_000);
+        let mut again = Log::new();
+        assert_eq!(s.start(&key(), false, REG30, 2_000, LIMIT, &mut again), Err(Refusal::InProgress));
+        assert!(again.is_empty(), "the refused key-up wrote {again:?}");
+
+        let mut other = Seq::new();
+        let mut out = Log::new();
+        assert_eq!(other.start(&key(), true, REG30, 1_000, LIMIT, &mut out), Err(Refusal::InProgress));
+        assert!(out.is_empty(), "the path-keyed refusal wrote {out:?}");
+    }
+
+    /// Both chips busy and a non-US or out-of-segment dial are refused before any action.
+    #[test]
+    fn busy_chips_non_us_and_out_of_segment_are_refused() {
+        let mut s = Seq::new();
+        let mut out = Log::new();
+        let busy = KeyUp { tx_chip: 1, mic_chip: 1, ..key() };
+        assert_eq!(s.start(&busy, false, REG30, 1_000, LIMIT, &mut out), Err(Refusal::ReceiveOnlyHere));
+
+        let mut out = Log::new();
+        let canada = KeyUp { region: Region::Canada, ..key() };
+        assert_eq!(s.start(&canada, false, REG30, 1_000, LIMIT, &mut out), Err(Refusal::NotPhoneSegment));
+
+        let mut out = Log::new();
+        let data = KeyUp { dial_hz: 28_003_000, ..key() };
+        assert_eq!(s.start(&data, false, REG30, 1_000, LIMIT, &mut out), Err(Refusal::NotPhoneSegment));
+        assert!(out.is_empty(), "a refused key-up wrote {out:?}");
+    }
+
+    /// The whole signal must stay inside a US phone segment: the edges are in, one hertz outside is out, USB and
+    /// LSB differ by the 3 kHz sideband.
+    #[test]
+    fn band_edges_are_checked_to_one_hertz() {
+        let mut s = Seq::new();
+        let mut out = Log::new();
+        let edge = KeyUp { dial_hz: 28_300_000, ..key() };
+        assert!(s.start(&edge, false, REG30, 1_000, LIMIT, &mut out).is_ok());
+
+        let mut s = Seq::new();
+        let mut out = Log::new();
+        let out_by_one = KeyUp { dial_hz: 28_299_999, ..key() };
+        assert_eq!(s.start(&out_by_one, false, REG30, 1_000, LIMIT, &mut out), Err(Refusal::NotPhoneSegment));
+
+        let mut s = Seq::new();
+        let mut out = Log::new();
+        let lsb_edge = KeyUp { dial_hz: 28_303_000, lsb: true, ..key() };
+        assert!(s.start(&lsb_edge, false, REG30, 1_000, LIMIT, &mut out).is_ok());
+
+        let mut s = Seq::new();
+        let mut out = Log::new();
+        let lsb_out = KeyUp { dial_hz: 28_302_999, lsb: true, ..key() };
+        assert_eq!(s.start(&lsb_out, false, REG30, 1_000, LIMIT, &mut out), Err(Refusal::NotPhoneSegment));
+    }
+
+    /// The bias a step may write never exceeds the calibrated base.
+    #[test]
+    fn the_bias_never_exceeds_the_base() {
+        let (mut s, _up) = started(1_000);
+        let out = s.tick(1_167, 1_000, 255, 130);
+        assert!(
+            out.iter().all(|st| match st {
+                Step::Pa(v) => *v <= 180,
+                _ => true,
+            }),
+            "{out:?}"
+        );
+        assert_eq!(s.base_pa(), 180);
+    }
+
+    /// The stall threshold is 500 us at the 6 kHz step rate.
+    #[test]
+    fn the_stall_threshold_is_three_periods() {
+        assert_eq!(ferrite_core::ssbtx::STALL_US, 500);
+    }
+}

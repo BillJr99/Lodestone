@@ -98,6 +98,8 @@ mod scope;
 mod hw;
 #[cfg(feature = "tx")]
 mod tx;
+#[cfg(feature = "tx")]
+pub(crate) mod ssb;
 mod nearby;
 #[cfg(all(feature = "tx", feature = "bench-core"))]
 pub mod afskbk;
@@ -584,6 +586,9 @@ struct Tx {
     /// TERM-34 `txtest suite` while it runs (`suite`).
     #[cfg(feature = "bench-core")]
     suite: Option<suite::SuiteRun>,
+    /// The SSB voice transmission running now (`ssb`), and each slot's SSB polar mode (0 off, 1 USB, 2 LSB).
+    ssb: Option<ssb::SsbRun>,
+    ssb_mode: [u8; SLOTS],
 }
 
 /// DTMF-1: the dialled digit (0-15) of `len`, whether its tone is on, and when the next step is due (ms).
@@ -603,6 +608,15 @@ enum TestEv {
     Edge,
     /// The suite's next step is due.
     Step,
+}
+
+/// What woke the main loop for a transmit test or the SSB step.
+enum Wake {
+    #[cfg(feature = "bench-core")]
+    Test(TestEv),
+    #[cfg(feature = "tx")]
+    /// The SSB 6 kHz step timer raised a step.
+    Ssb,
 }
 
 fn now_ms() -> u64 {
@@ -1025,6 +1039,8 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
             bk: None,
             #[cfg(feature = "bench-core")]
             suite: None,
+            ssb: None,
+            ssb_mode: [0; SLOTS],
         },
         #[cfg(feature = "tx")]
         xb: None,
@@ -1160,40 +1176,63 @@ pub async fn task() {
         // the UI sees changes).
         #[cfg(all(feature = "tx", feature = "bench-core"))]
         let (bk_on, suite_at) = (r.afsk_bk_on(), r.suite_due());
-        #[cfg(all(feature = "tx", feature = "bench-core"))]
-        let test = async {
-            let edge = async {
-                if bk_on {
-                    afskbk::EDGE.wait().await
-                } else {
-                    core::future::pending().await
-                }
-            };
-            match suite_at {
-                Some(at) => match embassy_futures::select::select(edge, Timer::at(Instant::from_millis(at))).await {
-                    embassy_futures::select::Either::First(()) => TestEv::Edge,
-                    embassy_futures::select::Either::Second(()) => TestEv::Step,
-                },
-                None => {
-                    edge.await;
-                    TestEv::Edge
+        #[cfg(feature = "tx")]
+        let wake_ev = async {
+            #[cfg(feature = "bench-core")]
+            {
+                let ssb = async {
+                    ssb::EDGE.wait().await;
+                    Wake::Ssb
+                };
+                let test = async {
+                    let edge = async {
+                        if bk_on {
+                            afskbk::EDGE.wait().await
+                        } else {
+                            core::future::pending().await
+                        }
+                    };
+                    match suite_at {
+                        Some(at) => match embassy_futures::select::select(edge, Timer::at(Instant::from_millis(at))).await {
+                            embassy_futures::select::Either::First(()) => TestEv::Edge,
+                            embassy_futures::select::Either::Second(()) => TestEv::Step,
+                        },
+                        None => {
+                            edge.await;
+                            TestEv::Edge
+                        }
+                    }
+                };
+                match embassy_futures::select::select(ssb, test).await {
+                    embassy_futures::select::Either::First(w) => w,
+                    embassy_futures::select::Either::Second(ev) => Wake::Test(ev),
                 }
             }
+            #[cfg(not(feature = "bench-core"))]
+            {
+                ssb::EDGE.wait().await;
+                Wake::Ssb
+            }
         };
-        #[cfg(not(all(feature = "tx", feature = "bench-core")))]
-        let test = core::future::pending::<TestEv>();
+        #[cfg(not(feature = "tx"))]
+        let wake_ev = core::future::pending::<Wake>();
         // The terminal's requests to this task are all bench commands (TERM-38): a user build never waits on them.
         #[cfg(feature = "bench-core")]
         let debug = DEBUG_REQ.receive();
         #[cfg(not(feature = "bench-core"))]
         let debug = core::future::pending::<core::convert::Infallible>();
-        match select4(RADIO.receive(), Timer::at(wake), debug, test).await {
-            Either4::Fourth(_ev) => {
-                #[cfg(all(feature = "tx", feature = "bench-core"))]
-                match _ev {
-                    TestEv::Edge => r.afsk_bk_edge(),
-                    TestEv::Step => r.suite_next(),
+        match select4(RADIO.receive(), Timer::at(wake), debug, wake_ev).await {
+            Either4::Fourth(ev) => {
+                #[cfg(feature = "tx")]
+                match ev {
+                    Wake::Ssb => r.ssb_edge().await,
+                    #[cfg(feature = "bench-core")]
+                    Wake::Test(TestEv::Edge) => r.afsk_bk_edge(),
+                    #[cfg(feature = "bench-core")]
+                    Wake::Test(TestEv::Step) => r.suite_next(),
                 }
+                #[cfg(not(feature = "tx"))]
+                match ev {}
                 continue;
             }
             Either4::First(c) => {

@@ -66,6 +66,7 @@ ferrite-ui.workspace = true
 ferrite-app.workspace = true
 ferrite-store.workspace = true
 ferrite-radio.workspace = true
+ussb.workspace = true
 ufmt.workspace = true
 uradio-bus.workspace = true
 bk4829.workspace = true
