@@ -526,6 +526,22 @@ calibration of a physical radio. Before any later hardware test, the operator
 must confirm the transmit limits, attach a rated dummy load and verify the
 idle bias. Do not transmit over the air for this check.
 
+## FT8 transmit sequencer on the host
+
+Leave the radio disconnected. Run `cargo test -p ferrite-radio ft8exec`. Check that a second
+start is refused while the first is keyed and after the owner's `path_keyed` flag, that a conflict
+that appears after planning (busy, PIN, CAT, remote, dry, a late start) is refused at start, that
+the slot cuts off at the 79th tone and on a user stop, that every failure leaves nothing keyed and
+the bias at 0 V, and that a second start is accepted only after a clean release. These tests cannot
+establish the calibration of a physical radio.
+
+Off-air bench, with a rated dummy load and no antenna: key the transmitter into the load at low
+power and run `synthfsk cal`; read the gain-to-Hz slope on a receiver and enter it as the FT8 slope
+setting. Start an FT8 transmission and check, on a second receiver through the load, that the eight
+tone levels appear in order, that the run stops at 12.64 s, and that a user stop ends it at once.
+Record the commit and the results. No agent keys a radio; the operator confirms the transmit limits
+and attaches the load before any check, and nothing is sent over the air.
+
 ## B30. RTTY reception in Companion
 
 Use a speaker and a synthetic 45.45 baud ITA2 recording of repeated RYRY TEST lines. No radio connection is needed.
