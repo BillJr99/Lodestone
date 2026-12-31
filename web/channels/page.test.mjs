@@ -78,7 +78,9 @@ test("a broken file is reported, not downloaded", () => {
 test("the page shows a plain serving sentence when its module does not load", () => {
   const html = readFileSync(join(here, "index.html"), "utf8");
   assert.match(html, /id="fallback"/);
-  assert.match(html, /python3 -m http\.server/);
+  assert.match(html, /repository root/);
+  assert.match(html, /python3 -m http\.server 8000 --bind 127\.0\.0\.1/);
+  assert.match(html, /127\.0\.0\.1:8000\/web\/channels\//);
   assert.match(html, /getElementById\("fallback"\)/);
   assert.match(html, /fallback\.hidden = true/);
 });

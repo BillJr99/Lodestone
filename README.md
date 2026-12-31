@@ -1134,9 +1134,11 @@ The screenshots in this manual come from `cargo sim`, which renders 240 by 320 p
 
 ### The web channels page
 
-`web/channels/` holds a small offline page for channel files. Serve the folder over HTTP
-(`python3 -m http.server` in `web/channels/`) and open `index.html`: pick a CHIRP CSV export or a
-Lodestone dump, and the page checks it against the same US amateur rules as
+The page uses shared files under `third_party/`. From the repository root, run
+`python3 -m http.server 8000 --bind 127.0.0.1` and open
+`http://127.0.0.1:8000/web/channels/`. Stop the server with Ctrl+C when you finish.
+
+Pick a CHIRP CSV export or a Lodestone dump. The page checks it against the same US amateur rules as
 [`tools/lodestone/chirp-convert.py`](tools/lodestone/chirp-convert.py), lists every row it leaves out
 with the reason, and downloads a memory file for the radio's `load`. Nothing leaves the browser.
 
