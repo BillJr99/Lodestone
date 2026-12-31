@@ -209,10 +209,9 @@ mod tests {
             ctx: Context { tx_image: true, enabled: true, ..Context::default() } }
     }
 
-    /// H1: a key-up stops at the first failed register write and never reaches the amplifier step; the exit
-    /// then runs fault-tolerantly to the end.
+    /// H1: a key-up stops at the first failed register write and never reaches the amplifier step.
     #[test]
-    fn a_key_up_stops_at_the_first_fault_and_the_exit_runs_on() {
+    fn a_key_up_stops_at_the_first_fault_before_the_amplifier_step() {
         let t = tones(T);
         let r = req(&t);
         let mut seq = Seq::new();
@@ -228,15 +227,38 @@ mod tests {
             assert!(matches!(err, Fault::Spi(_)), "fail {fail}: {err:?}");
             assert!(hw.evs().iter().all(|e| !matches!(e, Ev::Pa(v) if *v > 0)),
                 "fail {fail}: the amplifier step ran: {:?}", hw.evs());
+        }
+    }
 
-            // The exit runs on past a fault and reaches its last register write.
-            let mut down = Log::new();
-            seq.stop_now(&mut down);
+    /// The timeout, the end of the slot, a cancel and every error all run the whole unkey path: a failed write in
+    /// the exit does not stop the rest of it. This is the slot end's exit, as `ft8_tick` runs it.
+    #[test]
+    fn every_exit_runs_past_a_failed_write() {
+        let t = tones(T);
+        let r = req(&t);
+        let mut seq = Seq::new();
+        let mut up = Log::new();
+        seq.start(&r, false, CHIP, BASE_PA, &mut up).unwrap();
+        let end = seq.tick(TONE_COUNT as u32 * SYMBOL_MS);
+        let reg_steps = end.iter().filter(|s| matches!(s, Step::Reg(..))).count();
+        assert!(reg_steps >= 2, "the exit has register steps: {end:?}");
+        assert!(!seq.active(), "the slot end released the path");
+
+        for fail in 0..reg_steps {
             let mut hw = RecHw::new();
-            hw.reg_fail_at = Some(0); // the exit's first register write (the tone off)
-            let _ = block_on(run(&mut hw, CHIP, &down, Mode::Exit));
-            assert_eq!(hw.regs[bk4829::reg::POWER as usize], 0, "fail {fail}: the exit reached POWER 0");
-            assert_eq!(hw.regs[bk4829::reg::TONE as usize], 0, "fail {fail}: the tone off");
+            hw.regs[bk4829::reg::TONE as usize] = 0xFFFF;
+            hw.regs[bk4829::reg::POWER as usize] = 0xFFFF;
+            hw.reg_fail_at = Some(fail);
+            let err = block_on(run(&mut hw, CHIP, &end, Mode::Exit)).unwrap_err();
+            assert!(matches!(err, Fault::Spi(_)), "fail {fail}: {err:?}");
+            // The write that failed kept its old value; every later write still ran.
+            if fail == 0 {
+                assert_eq!(hw.regs[bk4829::reg::TONE as usize], 0xFFFF, "fail {fail}: the failed tone write");
+                assert_eq!(hw.regs[bk4829::reg::POWER as usize], 0, "fail {fail}: the power off ran");
+            } else {
+                assert_eq!(hw.regs[bk4829::reg::TONE as usize], 0, "fail {fail}: the tone off ran");
+                assert_eq!(hw.regs[bk4829::reg::POWER as usize], 0xFFFF, "fail {fail}: the failed power write");
+            }
         }
     }
 }
