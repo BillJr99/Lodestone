@@ -532,6 +532,11 @@ a register read-back that disagrees, a chip whose key read-back fails, a failure
 through a key-up, the mic chip's restore, and a full action log. They still cannot establish
 physical calibration.
 
+The firmware caller tests (`cargo test -p ferrite-radio ssbseq`) pin the same lessons on the
+radio's own caller: a key-up stops at the first failed register write and never reaches the PA
+step, an exit runs on past a fault so the bias 0 V and the chip restore still happen, an unknown
+region refuses while index 0 is the US, and the real path-keyed state is passed.
+
 ## FT8 transmit sequencer on the host
 
 Leave the radio disconnected. Run `cargo test -p ferrite-radio ft8exec`. Check that a second

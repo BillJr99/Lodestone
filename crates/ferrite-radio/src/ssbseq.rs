@@ -254,7 +254,7 @@ mod tests {
         assert!(first(reg::POWER) < first(reg::PA), "out of receive before the PA: {regs:?}");
         assert!(first(reg::PA) < first(reg::LDO), "the PA before the LDO: {regs:?}");
         assert!(first(reg::LDO) < first(reg::DEVIATION), "the LDO before REG_40: {regs:?}");
-        let pa = hw.evs().into_iter().filter(|e| matches!(e, Ev::Pa(_))).next();
+        let pa = hw.evs().into_iter().find(|e| matches!(e, Ev::Pa(_)));
         assert_eq!(pa, Some(Ev::Pa(0)), "the first bias write is 0 V");
         assert_eq!(hw.reg_last(reg::DEVIATION), Some(val::DEV_KEEP | val::DEV_EXPONENT << 8));
         assert_eq!(hw.check(&State::default()).keyed, Some(1), "the chip is keyed");
