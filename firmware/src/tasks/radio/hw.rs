@@ -63,6 +63,7 @@ impl ferrite_radio::Hw for Radio {
             }
         }
     }
+    /// The transmit sequencers' register write with its read-back (TX-7's rule).
     #[cfg(feature = "tx")]
     fn reg(&mut self, n: u8, r: u8, v: u16) -> bool {
         if !self.has(n) {

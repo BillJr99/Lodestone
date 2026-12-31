@@ -48,8 +48,9 @@ Checks B12 to B18, B20, B21 and B32 key the transmitter. Do them by hand into a 
 | B32 | Transmit timeout at 300 s | yes |
 | B33 | SI4732 heard-frequency error against WWV | no |
 | B34 | Shortwave guide names WWV or WWVH on the counter | no |
+| B35 | APRSLink email to WLNK-1 on the bench | yes |
 
-B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. B29 is the receive check for the four modes this slice added (Martin M2, Scottie S2, Scottie DX, PD50): a picture in each, from a bench encoder into a dummy load or a second receiver, saved whole on the radio. Follow [B31](#fm-broadcast-settings-from-the-phone) to compare the phone's FM broadcast settings with the radio menu. Record [HF-SI4732-01](#hf-mode-change-and-si4732-recovery) separately because it has no Companion checklist entry. B32 is the 300 s transmit timeout: key up into a dummy load with the timeout at 300 s and confirm the radio unkeys at five minutes with the beep after, and watch the heat throughout. B33 is the receive-only check for the SI4732 heard-frequency error: zero-beat WWV or another known carrier, record the offset, and keep every correction inside the BFO's range. Each stays open until it is run on a radio or a handset. B34 checks that the shortwave guide names WWV or WWVH from the radio's counter.
+B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. B29 is the receive check for the four modes this slice added (Martin M2, Scottie S2, Scottie DX, PD50): a picture in each, from a bench encoder into a dummy load or a second receiver, saved whole on the radio. Follow [B31](#fm-broadcast-settings-from-the-phone) to compare the phone's FM broadcast settings with the radio menu. Record [HF-SI4732-01](#hf-mode-change-and-si4732-recovery) separately because it has no Companion checklist entry. B32 is the 300 s transmit timeout: key up into a dummy load with the timeout at 300 s and confirm the radio unkeys at five minutes with the beep after, and watch the heat throughout. B33 is the receive-only check for the SI4732 heard-frequency error: zero-beat WWV or another known carrier, record the offset, and keep every correction inside the BFO's range. Each stays open until it is run on a radio or a handset. B34 checks that the shortwave guide names WWV or WWVH from the radio's counter. B35 is the APRSLink email check: into a dummy load, never an antenna, with the callsign set and APRS mode on, log in to WLNK-1, send a short message and read the reply; it keys the transmitter by hand.
 The steps and pass criteria for each are in `companion/app/src/main/java/dev/lodestone/companion/data/BenchChecks.kt`.
 
 ## HF band outlook against WWV
@@ -77,6 +78,15 @@ Verifies B34. It does not key the transmitter and it sends no radio command: the
 1. On the radio, open Frequency counter (MENU 0 3 2) and set it on a WWV or WWVH frequency: 2.5, 5, 10, 15, 20 or 25 MHz for WWV, or 2.5, 5, 10 or 15 MHz for WWVH.
 2. In Companion, open More, Shortwave guide.
 3. Pass: the guide names the station on that frequency. The frequency is read from the radio's counter; the app never tunes.
+
+## APRSLink email
+
+Verifies B35. It keys the transmitter: into a dummy load, never an antenna, with the radio's callsign set and APRS mode on. The login password is typed for the exchange and is never stored.
+
+1. In Companion, open More, APRSLink email, type the Winlink password and log in to WLNK-1.
+2. Compose a short message to an address, send each line, and finish with /EX.
+3. List the inbox and read the reply.
+4. Pass: each line is acknowledged, the message is delivered, and the reply reads. The radio's own APRS transmit rules (path, Dry TX) apply.
 
 ## Transmit effect of the compiler size changes
 
@@ -562,6 +572,28 @@ setting. Start an FT8 transmission and check, on a second receiver through the l
 tone levels appear in order, that the run stops at 12.64 s, and that a user stop ends it at once.
 Record the commit and the results. No agent keys a radio; the operator confirms the transmit limits
 and attaches the load before any check, and nothing is sent over the air.
+
+## FT8 transmit from Companion (firmware caller)
+
+Host, no radio: `cargo test -p ferrite-radio ft8exec` runs the sequencer (the first tick writes the first
+tone's gain, the slot ends at 12.64 s, a stop and every fault leave nothing keyed and the bias at 0 V);
+`cargo test -p ferrite-app --features tx ft8_from_the_link` checks the Companion's frame (a valid request is
+queued, a short frame, a tone above 7, remote keys off and a PIN lock refuse, and `FT8_STOP` queues a stop).
+These tests cannot establish the calibration of a physical radio.
+
+Off-air bench, with a rated dummy load and no antenna, the slope measured by `synthfsk cal` entered on the
+Companion's FT8 screen:
+
+1. Tune the radio to a USB dial frequency in a US data segment (14.074 MHz), attach the load, and press Send.
+   On a second receiver through the load, check the eight tone levels in order and the 12.64 s run.
+2. Press Stop mid-slot. Check the carrier is gone at once and nothing is keyed.
+3. Send again, then close the link (Bluetooth off, or the cable out). Check the carrier is gone at once.
+4. Send again, then press the radio's PTT. Check the FT8 slot ends at once and the PTT keys the radio.
+5. Send again and let the slot run. Check it ends on its own at 12.64 s with the bias at 0 V.
+6. With no slope entered, press Send. Check the radio refuses and nothing is sent.
+
+Record the commit and the results. No agent keys a radio; the operator confirms the transmit limits and
+attaches the load before any check, and nothing is sent over the air.
 
 ## B30. RTTY reception in Companion
 

@@ -30,6 +30,8 @@ pub use run::{run, Hw, Pin};
 pub use run::reg_retry;
 
 #[cfg(feature = "tx")]
+pub mod ft8seq;
+#[cfg(feature = "tx")]
 pub mod ssbseq;
 #[cfg(test)]
 mod ft8exec;

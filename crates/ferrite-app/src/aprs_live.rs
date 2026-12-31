@@ -549,6 +549,10 @@ pub struct AprsLive {
     det: [Cell<Option<Det>>; DET],
     out: [Cell<Option<Out>>; OUT],
     next_id: Cell<u8>,
+    /// HF-19.2: the number of the last message [AprsLive::send] queued (1..99), so the link's `MSG_SEND`
+    /// (LINK-45) can report it. APRS acks carry this number, and the app's APRSLink exchange matches an ack
+    /// to its line by it.
+    last_id: Cell<u8>,
     acks: [Cell<Option<AckDue>>; ACKS],
     seen: [Cell<(u32, u32)>; SEEN],
     seen_at: Cell<u8>,
@@ -652,6 +656,7 @@ impl AprsLive {
                 det => |q| fill(q, || Cell::new(None)),
                 out => |q| fill(q, || Cell::new(None)),
                 next_id: Cell::new(1),
+                last_id: Cell::new(0),
                 acks => |q| fill(q, || Cell::new(None)),
                 seen => |q| fill(q, || Cell::new((0, 0))),
                 seen_at: Cell::new(0),
@@ -942,7 +947,14 @@ impl AprsLive {
         let id = self.next_id.get();
         self.next_id.set(if id >= 99 { 1 } else { id + 1 });
         slot.set(Some(Out { peer: Buf::from(to), text: Buf::from(text), from: Buf::new(), id, tries: 0, next_s: self.now_s.get() }));
+        self.last_id.set(id);
         true
+    }
+
+    /// HF-19.2: the number [AprsLive::send] gave the message it queued last (0: none since boot). The link's
+    /// `MSG_SEND` reports it, so a host can match an ack to its line.
+    pub fn last_id(&self) -> u8 {
+        self.last_id.get()
     }
 
     /// APRS-13.3: room for one more of our messages.

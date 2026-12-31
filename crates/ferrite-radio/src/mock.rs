@@ -51,29 +51,33 @@ pub struct RecHw {
     /// The read-back result `key_chip` gives.
     pub key_ok: bool,
     pub pa_level: u8,
-    /// The chip registers `Hw::reg` writes and reads back (the SSB sequencer's steps).
+    /// The chip registers `Hw::reg` writes and reads back (the transmit sequencers' steps).
     pub regs: [u16; 128],
-    /// The register writes in order, for the SSB sequencer's tests.
-    pub reg_writes: std::vec::Vec<(u8, u16)>,
-    /// How many `Hw::reg` calls each register has seen, for the retry tests.
-    pub reg_calls: [usize; 128],
-    /// The first `times` writes to this register fail their read-back, for the retry and fallback tests.
+    /// The `Hw::reg` call that fails (0-based), for the FT8 key-up fault cases; `None` for no failure.
+    pub reg_fail_at: Option<usize>,
+    /// How many `Hw::reg` calls this mock has seen.
+    pub reg_calls: usize,
+    /// The first `times` calls to this register fail, for the retry and fallback cases.
     pub reg_fail: Option<(u8, usize)>,
+    /// How many `Hw::reg` calls each register has seen.
+    pub reg_writes: [usize; 128],
+    /// The successful register writes in order (the SSB order tests).
+    pub reg_log: std::vec::Vec<(u8, u16)>,
 }
 
 impl RecHw {
     pub fn new() -> Self {
-        RecHw { t: 0, log: Vec::new(), relay: false, si_used: false, key_ok: true, pa_level: 200, regs: [0; 128], reg_writes: std::vec::Vec::new(), reg_calls: [0; 128], reg_fail: None }
+        RecHw { t: 0, log: Vec::new(), relay: false, si_used: false, key_ok: true, pa_level: 200, regs: [0; 128], reg_fail_at: None, reg_calls: 0, reg_fail: None, reg_writes: [0; 128], reg_log: std::vec::Vec::new() }
     }
 
     /// The last value written to `reg`.
     pub fn reg_last(&self, reg: u8) -> Option<u16> {
-        self.reg_writes.iter().rev().find(|w| w.0 == reg).map(|w| w.1)
+        self.reg_log.iter().rev().find(|w| w.0 == reg).map(|w| w.1)
     }
 
     /// Where the first write to `reg` is.
     pub fn reg_first(&self, reg: u8) -> Option<usize> {
-        self.reg_writes.iter().position(|w| w.0 == reg)
+        self.reg_log.iter().position(|w| w.0 == reg)
     }
 
     fn rec(&mut self, e: Ev) {
@@ -207,13 +211,16 @@ impl Hw for RecHw {
     }
     #[cfg(feature = "tx")]
     fn reg(&mut self, _n: u8, r: u8, v: u16) -> bool {
-        let attempt = self.reg_calls[r as usize];
-        self.reg_calls[r as usize] += 1;
-        if matches!(self.reg_fail, Some((fr, times)) if fr == r && attempt < times) {
+    fn reg(&mut self, _n: u8, r: u8, v: u16) -> bool {
+        let fail = self.reg_fail_at == Some(self.reg_calls);
+        self.reg_calls += 1;
+        let count = self.reg_writes[r as usize];
+        self.reg_writes[r as usize] = count + 1;
+        if fail || matches!(self.reg_fail, Some((fr, times)) if fr == r && count < times) {
             return false;
         }
         self.regs[r as usize] = v;
-        self.reg_writes.push((r, v));
+        self.reg_log.push((r, v));
         self.regs[r as usize] == v
     }
     async fn end_tone(&mut self) {

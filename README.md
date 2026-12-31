@@ -635,11 +635,21 @@ Tune the radio manually in USB. Example dial frequencies are 7.074 or 14.074 MHz
 
 The feature is receive-only. It processes audio in memory while the screen is open and Listen is on. Audio and decoded messages are never stored or sent.
 
+### FT8 transmit
+
+The FT8 screen also sends. Enter a message, the USB dial frequency in MHz and the measured slope in milli-Hz per gain step, and press **Send**. The radio plans the 79 tones, keys the transmitter and runs the 12.64 s slot; **Stop** ends it at once, as does a link loss, a PTT press or the slot's own end. Nothing transmits until you press Send, and the radio refuses with no measured slope entered, outside a US data segment, while busy, PIN locked, on a console or with Dry TX on.
+
+The slope is measured on the radio into a rated dummy load (`synthfsk cal` on the bench, see `docs/lodestone/BENCH-TESTS.md`); it is never guessed. No agent keys a radio. The feature is bench-only until the operator runs the bench steps.
+
 ### Channel packs and the local zone
 
 **More, Channel packs** loads the four built-in US packs into the radio's free channel numbers: **Calling** (4 US amateur FM calling frequencies; transmitting requires the license), **Airband** (5 aviation frequencies), **Marine** (51 US VHF marine ship-receive channels) and **US CB** (40 FCC Citizens Band AM channels). The Airband, Marine and US CB records carry the receive-only flag, so the radio refuses to key on them even if Extend TX is on. The phone generates the channel records itself (the radio's own pack screen is gone in this build), and the write uses the existing channel-write session; nothing here tunes a slot or transmits.
 
 **More, Local zone** lists the channels nearest your phone's own location, within 50 km, nearest first. The phone's coarse fix is read once on request and is not stored, not uploaded and not sent to the radio; channels without a position on the radio are left out. The radio's own local zone row is gone in this build; this phone list is the same idea.
+
+### Memory file editor
+
+**Channels, Edit a memory file** opens a Lodestone memory dump from the phone's storage and edits its channels there. The file is the `zone`/`ch` text `tools/loadch.py` uploads and the terminal's `dump` writes. Tap a channel to change its name, receive frequency, transmit (simplex, +, -, split or receive only), mode, transmit and receive tones, power, skip and zone. The editor rewrites only that channel's `ch` line and keeps every field it does not model (step, squelch, busy lockout, reverse, APRS, hidden, imported and any future one) exactly as the file had it. **Save as** writes a new file; **Save** writes back over the one that was opened, first keeping the previous version in the app's own storage. A file that cannot be read whole is shown with its problems and changed nothing. A channel whose receive frequency is outside the US amateur bands, or whose receive and transmit are not in the same one, is listed and kept as it is, marked not editable. An edit that would break one of the radio's own rules (an HF channel below 64 MHz must be simplex, FM below 18 MHz, a transmit above 1000 MHz, a CW-only sub-band) is refused with the reason and the line is left alone. The rules are the converter's (`tools/lodestone/chirp-convert.py`), the same ones `tools/chirp/lodestone_rt950.py` uses. Nothing here opens a port or writes to a radio.
 
 ### Snapshot and restore
 
@@ -1191,7 +1201,7 @@ The app is in `companion/`: Kotlin and Jetpack Compose, one Gradle module, minSd
 | `protocol/` | The link frame (COBS, CRC-16), message and state records, KISS and AX.25, station, channel and SSTV helpers. Pure Kotlin, unit-tested. The wire format follows the firmware's `crates/ferrite-core/src/link.rs` and `docs/lodestone/m0/VERIFY-BASE.md`. |
 | `transport/` | `RadioTransport` (the byte pipe), `BleTransport` (the real BT513 bridge: service 0xFFE0, characteristic 0xFFE1 write-without-response and notify, 20 byte writes, the optional 0xFF31 speed unlock), and `MockTransport` with `MockRadio`, a simulated radio that speaks the real protocols. The loopback tests use `LocalTransport`. Reconnecting closes the old socket and discards unread bytes from the previous connection. |
 | `session/` | `RadioSession`: the handshake, requests and answers, events, keepalive, the KISS side. |
-| `data/` | Settings, the encrypted token store, the repeater store (SQLite), CHIRP CSV import, the subset selector. |
+| `data/` | Settings, the encrypted token store, the repeater store (SQLite), CHIRP CSV import, the subset selector, and `MemoryFileEditor` (a Lodestone memory dump's rules and round trip). |
 | `update/` | The in-app updater: the pure rules (`UpdateCore.kt`), HTTPS, the Android platform, and the state machine. |
 | `ui/` | The screens. They are stateless functions of one `AppUiState`, so the screenshot test can draw any state. |
 

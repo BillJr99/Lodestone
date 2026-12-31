@@ -286,7 +286,7 @@ fn message_send() {
     let n = pc.st.messages();
     let (s, a) = pc.ask(msg::MSG_SEND, &send_payload(b"ve3kpw-9", b"On my way"));
     assert_eq!(s, 0, "{a:?}");
-    assert_eq!(a, [pc.app.aprs_on() as u8]);
+    assert_eq!(a, [pc.app.aprs_on() as u8, pc.st.last_send_id()]);
     assert_eq!(pc.st.messages(), n + 1);
     let m = pc.st.message(0).unwrap();
     assert_eq!((m.inbound, m.peer.as_bytes(), m.text.as_bytes()), (false, &b"VE3KPW-9"[..], &b"On my way"[..]));

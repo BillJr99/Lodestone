@@ -230,6 +230,12 @@ pub mod msg {
     /// The SI4732's SSB patch into a radio already on Ferrite (HF-18, LINK-8, LINK-73; [`super::ssb`]): Console takes
     /// it from the owner's stock .BTF and sends it in records; only the Storage task writes it, to its own region.
     pub const SSB_WRITE: u8 = 0x64;
+    /// FT8 transmit (M16 slice 3): the carrier (u32, 10 Hz), the measured slope (u32, milli-Hz per gain step;
+    /// 0 refuses), the start into the slot (u32, ms) and the 79 tone numbers (each 0..=7). Answered `ok`, or
+    /// `bad argument` for a wrong length or a tone above 7. Nothing is sent until the Radio task takes it.
+    pub const FT8: u8 = 0x65;
+    /// Stop the FT8 transmission at once (M16 slice 3): no payload.
+    pub const FT8_STOP: u8 = 0x66;
     /// Scoped Nearby ownership and compare-and-replace. The radio owns reservation.
     pub const NEARBY: u8 = 0x68;
 }

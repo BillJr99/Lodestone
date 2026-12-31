@@ -169,6 +169,13 @@ impl Radio {
             }
         }
         let now = now_ms() as u32;
+        // FT8 transmit (M16 slice 3): the slot clock runs here. A PTT press, a Stop, a link loss or the slot
+        // end takes it at once; the chips and paths stay the transmission's.
+        #[cfg(feature = "tx")]
+        if self.ft8.is_some() {
+            self.watch_absent();
+            return self.ft8_tick(now).await;
+        }
         // SQL-21: the scope reads its strip's slot while it listens there, tone search its slot, the counter none.
         if let Some(sc) = self.scope.as_ref() {
             self.unread(sc.home.filter(|_| sc.listen != 0).map_or(0, |s| 1 << (s as usize % SLOTS)));

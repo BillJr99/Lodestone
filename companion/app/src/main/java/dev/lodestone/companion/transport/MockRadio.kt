@@ -33,6 +33,8 @@ class MockRadio(
     val channels: List<Channel> get() = channelStore.values.toList()
     /** Every `MSG_SEND` of ours the app made, in order: the station and the text it asked to send. */
     val sentMessages = ArrayList<Pair<String, String>>()
+    /** The number the last `MSG_SEND` answered with (HF-19.2), as the radio's APRS task assigns it. */
+    private var msgId = 1
     /** Every `WRITE_MANY` of `what::CHANNEL` the app sent, in order: (index, length, the record). */
     val channelWrites = ArrayList<Triple<Int, Int, ByteArray>>()
     /** Settings records the mock holds by `what` (1 SETTINGS, 5 APRS, 14 RADIO), served on READ/WRITE, as long as the
@@ -326,7 +328,8 @@ class MockRadio(
                     sentMessages += to to text
                     val m = AprsMessage(false, MessageState.Pending, 1, 0, to, text)
                     messages.add(0, m)
-                    listOf(answer(f, Status.Ok, byteArrayOf(1)))
+                    val id = msgId++
+                    listOf(answer(f, Status.Ok, byteArrayOf(1, id.toByte())))
                 }
             }
             Msg.MSG_STOP -> {

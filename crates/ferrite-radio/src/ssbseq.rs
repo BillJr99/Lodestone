@@ -276,7 +276,7 @@ mod tests {
         let mut hw = RecHw::new();
         crate::mock::block_on(run(&mut hw, 1, &up, Mode::KeyUp)).unwrap();
 
-        let regs: Vec<u8> = hw.reg_writes.iter().map(|w| w.0).collect();
+        let regs: Vec<u8> = hw.reg_log.iter().map(|w| w.0).collect();
         let first = |r: u8| hw.reg_first(r).unwrap();
         assert!(first(reg::POWER) < first(reg::PA), "out of receive before the PA: {regs:?}");
         assert!(first(reg::PA) < first(reg::LDO), "the PA before the LDO: {regs:?}");
@@ -317,13 +317,13 @@ mod tests {
 
         let first = s.tick(1_000, 1_000, 90, 130);
         crate::mock::block_on(run(&mut hw, 1, &first, Mode::KeyUp)).unwrap();
-        let writes = hw.reg_writes.len();
+        let writes = hw.reg_log.len();
         assert!(first.iter().any(|st| matches!(st, Step::Reg(r, _) if *r == reg::DEVIATION)), "{first:?}");
         assert!(first.iter().any(|st| matches!(st, Step::Pa(v) if *v > 0)), "{first:?}");
 
         let same = s.tick(1_167, 1_000, 90, 130);
         assert!(same.is_empty(), "an unchanged step wrote {same:?}");
-        assert_eq!(hw.reg_writes.len(), writes, "no register write for an unchanged step");
+        assert_eq!(hw.reg_log.len(), writes, "no register write for an unchanged step");
     }
 
     /// A stall latches and zeroes; a late step writes nothing and cannot put the bias back.
@@ -441,7 +441,7 @@ mod tests {
         assert_eq!(err, Fault::Spi(reg::POWER));
         assert!(!hw.evs().iter().any(|e| matches!(e, Ev::Pa(_))), "the amplifier step ran: {:?}", hw.evs());
         assert!(!hw.evs().iter().any(|e| matches!(e, Ev::Key(_))), "a chip was keyed: {:?}", hw.evs());
-        assert!(hw.reg_writes.is_empty(), "the failed write is not retried or followed: {:?}", hw.reg_writes);
+        assert!(hw.reg_log.is_empty(), "the failed write is not retried or followed: {:?}", hw.reg_log);
     }
 
     /// The unkey writes each register up to five times until it reads back: a write that fails once and then works
@@ -499,7 +499,7 @@ mod tests {
             let err = crate::mock::block_on(run(&mut hw, 1, &down, Mode::Exit)).unwrap_err();
             assert_eq!(err, Fault::Spi(fail), "the fault is {fail}");
             let expected = if fail == reg::POWER { 6 } else { 5 };
-            assert_eq!(hw.reg_calls[fail as usize], expected, "fail {fail}: five tries per write");
+            assert_eq!(hw.reg_writes[fail as usize], expected, "fail {fail}: five tries per write");
             assert_eq!(hw.check(&State::default()).keyed, None, "fail {fail}: nothing keyed");
             assert_eq!(hw.evs().last(), Some(&Ev::Pa(0)), "fail {fail}: the PA line is off");
         }
@@ -515,7 +515,7 @@ mod tests {
         assert_eq!(hw.check(&State::default()).keyed, Some(1), "keyed before the limit");
 
         hw.reg_fail = Some((reg::PA, 5));
-        hw.reg_calls[reg::PA as usize] = 0;
+        hw.reg_writes[reg::PA as usize] = 0;
         let down = s.tick(1_000 + LIMIT, 1_000, 90, 130);
         assert!(!s.active(), "the limit keys down");
         let mode = if s.active() { Mode::KeyUp } else { Mode::Exit };

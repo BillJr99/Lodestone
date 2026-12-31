@@ -79,6 +79,10 @@ impl Radio {
     /// flag, so a second transmission is refused before any action. The region comes from the last `TxPlan`; an
     /// unknown region is refused rather than assumed US. The whole signal must sit inside a US phone segment.
     pub(super) async fn ssb_key(&mut self, slot: u8) {
+        // The two transmit paths are exclusive: stop an FT8 run first.
+        if self.ft8.is_some() {
+            self.ft8_stop().await;
+        }
         let Some((f, region, _extend, _flags)) = self.tx.plan else {
             log(b"ssb no plan", 0);
             return;

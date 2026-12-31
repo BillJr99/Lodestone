@@ -147,6 +147,10 @@ impl Radio {
                     self.ssb_stop().await;
                     return;
                 }
+                // M16 slice 3: a local PTT takes the path at once; the FT8 slot stops first.
+                if on && self.ft8.is_some() {
+                    self.ft8_stop().await;
+                }
                 // XB-14: local PTT interrupts a pass (unkeyed first) and holds the repeater until it's released.
                 if on {
                     self.xb_hold(true).await;
@@ -157,11 +161,18 @@ impl Radio {
                 }
             }
             #[cfg(feature = "tx")]
+            RadioCmd::Ft8Tx(gen) => self.ft8_key(gen).await,
+            #[cfg(feature = "tx")]
+            RadioCmd::Ft8Stop => self.ft8_stop().await,
+            #[cfg(feature = "tx")]
             RadioCmd::TxCut { .. } => {
                 // LINK-20, TX-47: a remote key-up lost: unkeyed as a cut, the carrier dropped at once.
                 if self.ssb_active() {
                     self.ssb_stop().await;
                     return;
+                }
+                if self.ft8.is_some() {
+                    self.ft8_stop().await;
                 }
                 self.transmit_cut().await;
                 self.xb_hold(false).await;
@@ -418,7 +429,7 @@ impl Radio {
             RadioCmd::SatTone { tone, hd, power } => self.sat_tone(tone, hd, power),
             // Transmit code is out of this build: the UI refuses first (RX-only build).
             #[cfg(not(feature = "tx"))]
-            RadioCmd::Transmit { .. } | RadioCmd::TxCut { .. } | RadioCmd::TransmitData { .. } | RadioCmd::TxPlan { .. } | RadioCmd::DigiKey { .. } | RadioCmd::DigiUnkey(_) => {}
+            RadioCmd::Transmit { .. } | RadioCmd::TxCut { .. } | RadioCmd::TransmitData { .. } | RadioCmd::TxPlan { .. } | RadioCmd::DigiKey { .. } | RadioCmd::DigiUnkey(_) | RadioCmd::Ft8Tx(_) | RadioCmd::Ft8Stop => {}
             #[cfg(feature = "tx")]
             RadioCmd::NearbyCheck { freq, token } => self.nearby_check(freq, token),
             #[cfg(feature = "tx")]
@@ -432,7 +443,8 @@ impl Radio {
             | RadioCmd::Sweep { .. } | RadioCmd::ScopeListen { .. } | RadioCmd::SatRx(_) | RadioCmd::SatUp(_) => return Some(c),
             #[cfg(feature = "tx")]
             RadioCmd::Crossband(_) | RadioCmd::Transmit { .. } | RadioCmd::TxCut { .. }
-            | RadioCmd::TransmitData { .. } | RadioCmd::DigiKey { .. } | RadioCmd::DigiUnkey(_) => return Some(c),
+            | RadioCmd::TransmitData { .. } | RadioCmd::DigiKey { .. } | RadioCmd::DigiUnkey(_)
+            | RadioCmd::Ft8Tx(_) | RadioCmd::Ft8Stop => return Some(c),
         }
         None
     }

@@ -55,7 +55,7 @@ pub trait Hw {
     /// Chip `n` back to receive.
     #[cfg(feature = "tx")]
     fn unkey_chip(&mut self, n: u8);
-    /// Write `reg` with `value` on chip `n` and read it back (the SSB sequencer's register steps). False when
+    /// Write `reg` with `value` on chip `n` and read it back (the transmit sequencers' register steps). False when
     /// the read-back disagrees, so the caller runs the exit.
     #[cfg(feature = "tx")]
     fn reg(&mut self, n: u8, reg: u8, value: u16) -> bool;

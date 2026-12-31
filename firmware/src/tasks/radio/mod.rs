@@ -397,9 +397,19 @@ struct Radio {
     tx: Tx,
     #[cfg(feature = "tx")]
     digi_tx: Option<(u16, u32)>,
+    /// FT8 transmit (M16 slice 3) while it runs: the sequencer and the chip it keys.
+    #[cfg(feature = "tx")]
+    ft8: Option<Ft8Run>,
     /// The crossband repeater while it runs (168 + 8 bytes).
     #[cfg(feature = "tx")]
     xb: Option<XbRun>,
+}
+
+/// The FT8 transmission running (M16 slice 3): the sequencer, the generation it was started with and the chip.
+#[cfg(feature = "tx")]
+struct Ft8Run {
+    seq: ferrite_radio::ft8seq::Seq,
+    chip: u8,
 }
 
 /// The crossband repeater running: the engine, each side's slot, and the receive path's turn while ready.
@@ -991,6 +1001,8 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
         fsk: None,
         #[cfg(feature = "tx")]
         digi_tx: None,
+        #[cfg(feature = "tx")]
+        ft8: None,
         #[cfg(feature = "tx")]
         tx: Tx {
             seq: TxSeq::new(),
