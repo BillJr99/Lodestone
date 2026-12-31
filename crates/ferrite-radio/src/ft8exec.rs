@@ -11,7 +11,7 @@ extern crate std;
 
 use crate::mock::block_on;
 use crate::{Hw, Pin};
-use bk4829::{reg, Bus};
+use bk4829::{reg, tx::{TX_DEVIATION, TX_ON_GAP_US}, Bus};
 use ferrite_core::ft8tx::{self, Plan, Refusal, Req, SYMBOL_MS, TONE_COUNT};
 use ferrite_core::path::Sel;
 use ferrite_core::ssbtx::{Log, Step};
@@ -129,12 +129,11 @@ impl Ft8 {
 
     /// Start a planned transmission. `path_keyed` is the transmit path's own state, supplied by its
     /// owner: another transmission already holds the path, so the start is refused with
-    /// [`Refusal::InProgress`] before any action. The planner's rules run again here, so a conflict
-    /// that appeared after planning (busy, PIN, CAT, remote, dry, a late start) is refused too.
+    /// [`Refusal::InProgress`] before any action. The plan is built here from the same `req`, so the
+    /// request and the plan cannot differ; the planner's refusal rules run inside [`ft8tx::plan`].
     pub fn start(
         &mut self,
         req: &Req,
-        plan: &Plan,
         path_keyed: bool,
         chip: u8,
         base_pa: u8,
@@ -143,12 +142,10 @@ impl Ft8 {
         if self.active || path_keyed {
             return Err(Refusal::InProgress);
         }
-        if let Some(refusal) = ft8tx::refusal(&req.ctx, req.offset, req.slope_milli_hz, req.start_ms) {
-            return Err(refusal);
-        }
+        let plan = ft8tx::plan(req)?;
         self.active = true;
         self.stop = false;
-        self.plan = Some(*plan);
+        self.plan = Some(plan);
         self.tones = *req.tones;
         self.start_ms = req.start_ms;
         self.chip = chip;
@@ -158,39 +155,46 @@ impl Ft8 {
         out.push(Step::Pa(0));
         out.push(Step::Sel(Sel::HfTx, true));
         out.push(Step::ChipTx(chip));
+        // Bk4829::tx_on's wide-channel pre-key (REG_30 0x0200), the 50 us gap, then tone mode
+        // (POWER_TX_TONE 0xC3FA: the mic ADC off, the generator on).
         out.push(Step::Reg(reg::POWER, 0x0200));
-        out.push(Step::WaitUs(50));
+        out.push(Step::WaitUs(TX_ON_GAP_US));
         out.push(Step::Reg(reg::POWER, 0xC3FA));
         out.push(Step::Reg(reg::FREQ_LO, plan.carrier_word as u16));
         out.push(Step::Reg(reg::FREQ_HI, (plan.carrier_word >> 16) as u16));
-        out.push(Step::Reg(reg::DEVIATION, 0x050A));
+        out.push(Step::Reg(reg::DEVIATION, TX_DEVIATION));
         out.push(Step::Pa(base_pa));
         Ok(())
     }
 
-    /// One tick of the slot clock. Cuts off at the slot end (the 79th tone's 160 ms) and writes the
-    /// tone's gain when it moved. A tick before the start or after a stop writes nothing.
-    pub fn tick(&mut self, now_ms: u32, out: &mut Log) {
+    /// One tick of the slot clock, in a fresh [`Log`] so a caller cannot overflow the 16-step log
+    /// by accumulating a whole slot. The elapsed time is `now_ms.wrapping_sub(start_ms)`, so a slot
+    /// clock that wraps mid-slot still cuts off on time. The returned log holds the tone's gain when
+    /// it moved, or the exit steps at the slot end; a tick before the start or after a stop is empty.
+    pub fn tick(&mut self, now_ms: u32) -> Log {
+        let mut out = Log::new();
         if !self.active || self.stop {
-            return;
+            return out;
         }
-        if now_ms >= self.start_ms + TONE_COUNT as u32 * SYMBOL_MS {
-            self.stop_now(out);
-            return;
+        let elapsed = now_ms.wrapping_sub(self.start_ms);
+        if elapsed >= TONE_COUNT as u32 * SYMBOL_MS {
+            self.stop_now(&mut out);
+            return out;
         }
-        let Some(tone) = ft8tx::tone_at(&self.tones, self.start_ms, now_ms) else {
-            return;
+        let Some(tone) = ft8tx::tone_at(&self.tones, 0, elapsed) else {
+            return out;
         };
         let Some(plan) = self.plan else {
-            return;
+            return out;
         };
         let Some(gain) = plan.gain(tone) else {
-            return;
+            return out;
         };
         if self.last_gain != Some(gain) {
             out.push(Step::Reg(reg::TONE, u16::from(gain) << 8));
             self.last_gain = Some(gain);
         }
+        out
     }
 
     /// The user's stop: the same clean exit as the slot end.
@@ -238,24 +242,30 @@ mod tests {
         Req { tones: t, offset: OFFSET, slope_milli_hz: 500, start_ms: 0, ctx }
     }
 
+    fn gain_writes(log: &Log) -> Vec<u16> {
+        log.iter().filter_map(|s| match s {
+            Step::Reg(r, v) if *r == reg::TONE => Some(*v),
+            _ => None,
+        }).collect()
+    }
+
     /// The owner's flag and the first sequencer's own state both refuse a second start, before any
     /// action is written.
     #[test]
     fn a_second_start_is_refused_while_the_first_is_keyed() {
         let t = tones(T);
         let r = req(&t, ok_ctx());
-        let p = ft8tx::plan(&r).unwrap();
         let mut f = Ft8::new();
         let mut up = Log::new();
-        f.start(&r, &p, false, CHIP, BASE_PA, &mut up).unwrap();
+        f.start(&r, false, CHIP, BASE_PA, &mut up).unwrap();
         assert!(f.active());
 
         let mut out = Log::new();
-        assert_eq!(f.start(&r, &p, true, CHIP, BASE_PA, &mut out), Err(Refusal::InProgress));
+        assert_eq!(f.start(&r, true, CHIP, BASE_PA, &mut out), Err(Refusal::InProgress));
         assert!(out.is_empty(), "the refused start wrote {out:?}");
 
         let mut out = Log::new();
-        assert_eq!(f.start(&r, &p, false, CHIP, BASE_PA, &mut out), Err(Refusal::InProgress));
+        assert_eq!(f.start(&r, false, CHIP, BASE_PA, &mut out), Err(Refusal::InProgress));
         assert!(out.is_empty(), "the refused restart wrote {out:?}");
     }
 
@@ -264,12 +274,12 @@ mod tests {
     #[test]
     fn a_conflict_after_planning_is_refused_at_start() {
         let t = tones(T);
-        let planned = req(&t, ok_ctx());
-        let p = ft8tx::plan(&planned).unwrap();
+        // the same request plans when it is not busy
+        ft8tx::plan(&req(&t, ok_ctx())).unwrap();
         let late = req(&t, Context { busy: true, ..ok_ctx() });
         let mut f = Ft8::new();
         let mut out = Log::new();
-        assert_eq!(f.start(&late, &p, false, CHIP, BASE_PA, &mut out), Err(Refusal::Busy));
+        assert_eq!(f.start(&late, false, CHIP, BASE_PA, &mut out), Err(Refusal::Busy));
         assert!(out.is_empty(), "the refused start wrote {out:?}");
         assert!(!f.active());
     }
@@ -283,28 +293,23 @@ mod tests {
         let p = ft8tx::plan(&r).unwrap();
         let mut f = Ft8::new();
         let mut up = Log::new();
-        f.start(&r, &p, false, CHIP, BASE_PA, &mut up).unwrap();
+        f.start(&r, false, CHIP, BASE_PA, &mut up).unwrap();
 
-        let mut first = Log::new();
-        f.tick(0, &mut first);
+        let first = f.tick(0);
         let gain0 = p.gain(t[0]).unwrap();
-        assert!(first.iter().any(|s| matches!(s, Step::Reg(r, v) if *r == reg::TONE && *v == u16::from(gain0) << 8)),
-            "the first tone's gain: {first:?}");
+        assert_eq!(gain_writes(&first), [u16::from(gain0) << 8], "the first tone's gain: {first:?}");
 
-        let mut second = Log::new();
-        f.tick(SYMBOL_MS, &mut second);
+        let second = f.tick(SYMBOL_MS);
         let gain1 = p.gain(t[1]).unwrap();
-        assert!(second.iter().any(|s| matches!(s, Step::Reg(r, v) if *r == reg::TONE && *v == u16::from(gain1) << 8)),
-            "the second tone's gain: {second:?}");
+        assert_eq!(gain_writes(&second), [u16::from(gain1) << 8], "the second tone's gain: {second:?}");
 
-        let mut end = Log::new();
-        f.tick(TONE_COUNT as u32 * SYMBOL_MS, &mut end);
+        let end = f.tick(TONE_COUNT as u32 * SYMBOL_MS);
         assert!(end.iter().any(|s| matches!(s, Step::Pa(0))), "the slot end keys down: {end:?}");
         assert!(!f.active(), "the slot end releases the path");
 
         let mut f = Ft8::new();
         let mut up = Log::new();
-        f.start(&r, &p, false, CHIP, BASE_PA, &mut up).unwrap();
+        f.start(&r, false, CHIP, BASE_PA, &mut up).unwrap();
         let mut stop = Log::new();
         f.stop(&mut stop);
         assert!(stop.iter().any(|s| matches!(s, Step::Pa(0))), "the user stop keys down: {stop:?}");
@@ -317,12 +322,11 @@ mod tests {
     fn every_failure_ends_unkeyed_with_the_bias_at_zero() {
         let t = tones(T);
         let r = req(&t, ok_ctx());
-        let p = ft8tx::plan(&r).unwrap();
 
         for fail_at in [2usize, 5, 7] {
             let mut f = Ft8::new();
             let mut up = Log::new();
-            f.start(&r, &p, false, CHIP, BASE_PA, &mut up).unwrap();
+            f.start(&r, false, CHIP, BASE_PA, &mut up).unwrap();
             let mut down = Log::new();
             f.stop_now(&mut down);
 
@@ -342,7 +346,7 @@ mod tests {
         // A chip whose key read-back fails keys nothing and leaves the bias at 0 V.
         let mut f = Ft8::new();
         let mut up = Log::new();
-        f.start(&r, &p, false, CHIP, BASE_PA, &mut up).unwrap();
+        f.start(&r, false, CHIP, BASE_PA, &mut up).unwrap();
         let mut down = Log::new();
         f.stop_now(&mut down);
         let mut hw = RecHw::new();
@@ -361,7 +365,7 @@ mod tests {
         // A register read-back that disagrees fails the step, and the exit still zeroes the bias.
         let mut f = Ft8::new();
         let mut up = Log::new();
-        f.start(&r, &p, false, CHIP, BASE_PA, &mut up).unwrap();
+        f.start(&r, false, CHIP, BASE_PA, &mut up).unwrap();
         let mut down = Log::new();
         f.stop_now(&mut down);
         let mut hw = RecHw::new();
@@ -381,19 +385,87 @@ mod tests {
     fn a_second_start_needs_a_clean_release() {
         let t = tones(T);
         let r = req(&t, ok_ctx());
-        let p = ft8tx::plan(&r).unwrap();
         let mut f = Ft8::new();
         let mut up = Log::new();
-        f.start(&r, &p, false, CHIP, BASE_PA, &mut up).unwrap();
+        f.start(&r, false, CHIP, BASE_PA, &mut up).unwrap();
 
         let mut out = Log::new();
-        assert_eq!(f.start(&r, &p, false, CHIP, BASE_PA, &mut out), Err(Refusal::InProgress));
+        assert_eq!(f.start(&r, false, CHIP, BASE_PA, &mut out), Err(Refusal::InProgress));
         assert!(out.is_empty());
 
         let mut down = Log::new();
         f.stop_now(&mut down);
         let mut up2 = Log::new();
-        assert!(f.start(&r, &p, false, CHIP, BASE_PA, &mut up2).is_ok());
+        assert!(f.start(&r, false, CHIP, BASE_PA, &mut up2).is_ok());
         assert!(!up2.is_empty(), "the accepted start wrote nothing");
+    }
+
+    /// L2: a tick writes the tone's gain exactly once, and a tick on the same tone writes nothing.
+    /// A duplicated `out.push` would fail the count.
+    #[test]
+    fn a_tick_writes_the_gain_exactly_once() {
+        let t = tones(T);
+        let r = req(&t, ok_ctx());
+        let p = ft8tx::plan(&r).unwrap();
+        let mut f = Ft8::new();
+        f.start(&r, false, CHIP, BASE_PA, &mut Log::new()).unwrap();
+
+        let out = f.tick(0);
+        assert_eq!(gain_writes(&out), [u16::from(p.gain(t[0]).unwrap()) << 8],
+            "one gain write for the first tone: {out:?}");
+        let same = f.tick(SYMBOL_MS / 2);
+        assert!(same.is_empty(), "the same tone writes nothing: {same:?}");
+        let next = f.tick(SYMBOL_MS);
+        assert_eq!(gain_writes(&next), [u16::from(p.gain(t[1]).unwrap()) << 8],
+            "one gain write for the second tone: {next:?}");
+    }
+
+    /// L4: a whole slot's gain changes all reach the caller. `tick` returns a fresh `Log`, so a
+    /// caller that applies each tick's log cannot overflow the 16-step `Log`.
+    #[test]
+    fn a_whole_slots_gain_steps_all_reach_the_caller() {
+        let t = tones(T);
+        let r = req(&t, ok_ctx());
+        let p = ft8tx::plan(&r).unwrap();
+        let mut f = Ft8::new();
+        f.start(&r, false, CHIP, BASE_PA, &mut Log::new()).unwrap();
+
+        let mut writes = 0;
+        for i in 0..TONE_COUNT as u32 {
+            writes += gain_writes(&f.tick(i * SYMBOL_MS)).len();
+        }
+        let mut want = 0;
+        let mut last = None;
+        for &tone in t.iter() {
+            let g = p.gain(tone).unwrap();
+            if last != Some(g) {
+                want += 1;
+                last = Some(g);
+            }
+        }
+        assert_eq!(writes, want, "every gain change reaches the caller");
+    }
+
+    /// L5: a slot clock that wraps mid-slot still cuts off on time. The planner refuses a start
+    /// later than one second, so the test sets the sequencer's clock directly to a start near the
+    /// wrap and ticks one step past the slot end, wrapping past zero.
+    #[test]
+    fn a_clock_wrap_mid_slot_still_cuts_off_on_time() {
+        let t = tones(T);
+        let r = req(&t, ok_ctx());
+        let p = ft8tx::plan(&r).unwrap();
+        let mut f = Ft8::new();
+        f.active = true;
+        f.stop = false;
+        f.plan = Some(p);
+        f.tones = t;
+        f.start_ms = u32::MAX - 1_000;
+        f.chip = CHIP;
+        f.base_pa = BASE_PA;
+
+        let at = f.start_ms.wrapping_add(TONE_COUNT as u32 * SYMBOL_MS).wrapping_add(1);
+        let out = f.tick(at);
+        assert!(!f.active, "the wrap does not keep the path keyed");
+        assert!(out.iter().any(|s| matches!(s, Step::Pa(0))), "the exit keys down: {out:?}");
     }
 }
