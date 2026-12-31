@@ -192,6 +192,19 @@ open class AppActions {
     /** Sends an ICS-213 general message as numbered APRS parts (validated first); a later card adds Winlink. */
     open fun sendIcs213(form: Ics213Form) {}
     open fun clearIcs213Note() {}
+    /** APRSLink (WLNK-1) email over ordinary APRS messages; the password is typed for one exchange. */
+    open fun mailPassword(password: String) {}
+    open fun mailTo(to: String) {}
+    open fun mailSubject(subject: String) {}
+    open fun mailLine(line: String) {}
+    open fun mailLogin(password: String) {}
+    open fun mailBegin(to: String, subject: String) {}
+    open fun mailSendLine(line: String) {}
+    open fun mailFinish() {}
+    open fun mailCancel() {}
+    open fun mailRefreshInbox() {}
+    open fun mailRead(number: String) {}
+    open fun mailClearNote() {}
     open fun kissParams(txDelayMs: Int, p: Int, slotMs: Int) {}
     open fun kissSend(source: String, text: String) {}
     open fun setTheme(t: ThemeChoice) {}

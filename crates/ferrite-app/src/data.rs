@@ -667,6 +667,11 @@ pub trait Data {
     fn send_room(&self) -> bool {
         true
     }
+    /// HF-19.2: the number the APRS task gave the message it queued last (0: none since boot). The link's
+    /// `MSG_SEND` reports it so a host can match an ack to its line.
+    fn last_send_id(&self) -> u8 {
+        0
+    }
     /// Quick message i as the owner wrote it (TEXT-7), kept with the APRS store; None: the factory text.
     fn quick(&self, _i: usize) -> Option<Buf<67>> {
         None

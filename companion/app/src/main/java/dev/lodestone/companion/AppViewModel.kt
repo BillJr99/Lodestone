@@ -47,7 +47,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = AppPrefs(app)
     private val tokens: TokenStore = runCatching { EncryptedTokenStore(app) }.getOrElse { MemoryTokenStore() }
     private val notifications = MessageNotifications(app)
-    private val notifier = RadioSession.InboundNotifier { notifications.post(it) }
+    /** Every new inbound message, for the APRSLink exchange's gateway; the notification is the same event. */
+    private val _inbound = MutableSharedFlow<AprsMessage>(extraBufferCapacity = 64)
+    val inbound: SharedFlow<AprsMessage> = _inbound
+    private val notifier = RadioSession.InboundNotifier { m -> notifications.post(m); _inbound.tryEmit(m) }
     private val bleSession by lazy { RadioSession(BleTransport(app), viewModelScope, notifier = notifier) }
     /** Visible for tests: the demo session's transport, so tests can count the wizard's writes. */
     internal val mockTransport = MockTransport(MockRadio(nearbyWritable = true))
@@ -55,6 +58,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val settings = MutableStateFlow(read())
     private val session = MutableStateFlow<RadioSession?>(null)
     private val sendResult = MutableStateFlow<SendResult?>(null)
+    private val mailUi = MutableStateFlow(AprsMailUi())
+    private var mail: AprsMail? = null
+    private var mailGateway: SessionAprsMailGateway? = null
     private val ics213Note = MutableStateFlow<String?>(null)
     private val ics213Sending = MutableStateFlow<Ics213Sending?>(null)
     private val ics213SendGuard = Ics213SendGuard()
@@ -374,6 +380,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             eibiUi,
             guideUi,
             rtty.state,
+            mailUi,
         ),
     ) { v ->
         @Suppress("UNCHECKED_CAST")
@@ -400,7 +407,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             outlook = v[43] as OutlookUi,
             eibi = v[44] as EibiUi,
             guide = v[45] as ShortwaveGuideUi,
-            rtty = v[46] as RttyState)
+            rtty = v[46] as RttyState,
+            mail = v[47] as AprsMailUi)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AppUiState())
 
     init {
@@ -958,6 +966,98 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         override fun clearIcs213Note() { ics213Note.value = null }
+
+        // APRSLink (WLNK-1) email. The password is typed for one exchange and never stored; the gateway
+        // feeds the exchange from the session's new-message flow and sends through the radio's own APRS path.
+        override fun mailPassword(password: String) { mailUi.value = mailUi.value.copy(password = password) }
+        override fun mailTo(to: String) { mailUi.value = mailUi.value.copy(to = to) }
+        override fun mailSubject(subject: String) { mailUi.value = mailUi.value.copy(subject = subject) }
+        override fun mailLine(line: String) { mailUi.value = mailUi.value.copy(line = line) }
+        override fun mailClearNote() { mailUi.value = mailUi.value.copy(note = null) }
+
+        private fun openMail(password: String): AprsMail {
+            mailGateway?.close()
+            val gateway = SessionAprsMailGateway(cur(), inbound, viewModelScope)
+            mailGateway = gateway
+            return AprsMail(gateway, password = password)
+        }
+
+        private fun mail(): AprsMail {
+            val existing = mail
+            if (existing != null) return existing
+            val m = openMail(mailUi.value.password)
+            mail = m
+            return m
+        }
+
+        private fun mailSnapshot(m: AprsMail): AprsMailUi = mailUi.value.copy(
+            to = m.to, subject = m.subject, lines = m.lines.toList(),
+            complete = m.complete, failure = m.failure, inbox = m.list(),
+        )
+
+        override fun mailLogin(password: String) {
+            viewModelScope.launch {
+                mailUi.value = mailUi.value.copy(busy = true, note = null, failure = null, complete = false)
+                val m = openMail(password)
+                mail = m
+                val ok = m.login()
+                mailUi.value = mailSnapshot(m).copy(busy = false, note = if (ok) "Logged in to WLNK-1." else null)
+            }
+        }
+
+        override fun mailBegin(to: String, subject: String) {
+            viewModelScope.launch {
+                mailUi.value = mailUi.value.copy(busy = true, note = null, failure = null)
+                val m = mail()
+                val ok = m.begin(to, subject)
+                mailUi.value = mailSnapshot(m).copy(busy = false, note = if (ok) "Compose started." else null)
+            }
+        }
+
+        override fun mailSendLine(line: String) {
+            viewModelScope.launch {
+                mailUi.value = mailUi.value.copy(busy = true, note = null, failure = null)
+                val m = mail()
+                val ok = m.sendLine(line)
+                mailUi.value = mailSnapshot(m).copy(busy = false, line = "", note = if (ok) "Line sent." else null)
+            }
+        }
+
+        override fun mailFinish() {
+            viewModelScope.launch {
+                mailUi.value = mailUi.value.copy(busy = true, note = null, failure = null)
+                val m = mail()
+                val ok = m.finish()
+                mailUi.value = mailSnapshot(m).copy(busy = false, note = if (ok) "Message sent." else null)
+            }
+        }
+
+        override fun mailCancel() {
+            val m = mail ?: return
+            viewModelScope.launch {
+                m.cancel()
+                mailUi.value = mailSnapshot(m).copy(busy = false)
+            }
+        }
+
+        override fun mailRefreshInbox() {
+            viewModelScope.launch {
+                mailUi.value = mailUi.value.copy(busy = true, note = null)
+                val m = mail()
+                val ok = m.refreshList()
+                mailUi.value = mailSnapshot(m).copy(busy = false, note = if (ok) "Inbox updated." else null)
+            }
+        }
+
+        override fun mailRead(number: String) {
+            viewModelScope.launch {
+                mailUi.value = mailUi.value.copy(busy = true, note = null)
+                val m = mail()
+                val body = m.read(number.toIntOrNull() ?: 0)
+                mailUi.value = mailUi.value.copy(busy = false, read = body, note = if (body != null) null else "No reply read.")
+            }
+        }
+
         override fun delete(m: AprsMessage) { viewModelScope.launch { cur().deleteMessage(m) } }
         override fun saveQuickMessage(index: Int, text: String?, onResult: (String?) -> Unit) {
             viewModelScope.launch { onResult(cur().saveQuickMessage(index, text)) }
