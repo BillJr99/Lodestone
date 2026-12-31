@@ -58,6 +58,7 @@ pub mod mcutemp;
 pub mod memmap;
 pub mod msg;
 pub mod name;
+pub mod pacal;
 pub mod part;
 pub mod path;
 pub mod rawaudio;
