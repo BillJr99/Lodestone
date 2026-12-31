@@ -40,12 +40,25 @@ pub async fn run<H: Hw>(hw: &mut H, chip: u8, log: &Log, mode: Mode) -> Result<(
     for &s in log.iter() {
         match s {
             Step::Reg(r, v) => {
-                if !hw.reg(chip, r, v) {
+                // An exit writes each register up to five times until it reads back; a key-up writes once and
+                // stops, so a fault never reaches its amplifier step.
+                let ok = if mode == Mode::KeyUp {
+                    hw.reg(chip, r, v)
+                } else {
+                    crate::reg_retry(hw, chip, r, v)
+                };
+                if !ok {
                     if first.is_none() {
                         first = Some(Fault::Spi(r));
                     }
                     if mode == Mode::KeyUp {
                         break;
+                    }
+                    // The unkey's last write still disagrees: force the plain receive entry the PTT path uses
+                    // (`tx_off`) and show the fault.
+                    if r == reg::POWER {
+                        hw.unkey_chip(chip);
+                        hw.chip_fault(chip);
                     }
                 }
             }
@@ -230,35 +243,32 @@ mod tests {
         }
     }
 
-    /// The timeout, the end of the slot, a cancel and every error all run the whole unkey path: a failed write in
-    /// the exit does not stop the rest of it. This is the slot end's exit, as `ft8_tick` runs it.
+    /// H2: an exit writes each register up to five times until it reads back. A write that fails once and then works
+    /// leaves no fault; a POWER write that never reads back forces the plain receive entry and shows the fault.
     #[test]
-    fn every_exit_runs_past_a_failed_write() {
+    fn an_exit_retries_a_write_and_falls_back_when_power_sticks() {
         let t = tones(T);
         let r = req(&t);
         let mut seq = Seq::new();
         let mut up = Log::new();
         seq.start(&r, false, CHIP, BASE_PA, &mut up).unwrap();
         let end = seq.tick(TONE_COUNT as u32 * SYMBOL_MS);
-        let reg_steps = end.iter().filter(|s| matches!(s, Step::Reg(..))).count();
-        assert!(reg_steps >= 2, "the exit has register steps: {end:?}");
-        assert!(!seq.active(), "the slot end released the path");
 
-        for fail in 0..reg_steps {
-            let mut hw = RecHw::new();
-            hw.regs[bk4829::reg::TONE as usize] = 0xFFFF;
-            hw.regs[bk4829::reg::POWER as usize] = 0xFFFF;
-            hw.reg_fail_at = Some(fail);
-            let err = block_on(run(&mut hw, CHIP, &end, Mode::Exit)).unwrap_err();
-            assert!(matches!(err, Fault::Spi(_)), "fail {fail}: {err:?}");
-            // The write that failed kept its old value; every later write still ran.
-            if fail == 0 {
-                assert_eq!(hw.regs[bk4829::reg::TONE as usize], 0xFFFF, "fail {fail}: the failed tone write");
-                assert_eq!(hw.regs[bk4829::reg::POWER as usize], 0, "fail {fail}: the power off ran");
-            } else {
-                assert_eq!(hw.regs[bk4829::reg::TONE as usize], 0, "fail {fail}: the tone off ran");
-                assert_eq!(hw.regs[bk4829::reg::POWER as usize], 0xFFFF, "fail {fail}: the failed power write");
-            }
-        }
+        // The first POWER write fails, the retry reads back: no fault and no fallback, the power is off.
+        let mut hw = RecHw::new();
+        hw.regs[bk4829::reg::POWER as usize] = 0xFFFF;
+        hw.reg_fail = Some((bk4829::reg::POWER, 1));
+        block_on(run(&mut hw, CHIP, &end, Mode::Exit)).expect("the retry reads back");
+        assert_eq!(hw.regs[bk4829::reg::POWER as usize], 0, "the retry wrote POWER 0");
+        assert!(!hw.evs().iter().any(|e| matches!(e, Ev::Fault(_))), "no fallback: {:?}", hw.evs());
+
+        // Every POWER write fails: the receive entry is forced and the fault is shown.
+        let mut hw = RecHw::new();
+        hw.regs[bk4829::reg::POWER as usize] = 0xFFFF;
+        hw.reg_fail = Some((bk4829::reg::POWER, 5));
+        let err = block_on(run(&mut hw, CHIP, &end, Mode::Exit)).unwrap_err();
+        assert!(matches!(err, Fault::Spi(bk4829::reg::POWER)), "{err:?}");
+        assert!(hw.evs().iter().any(|e| matches!(e, Ev::Fault(n) if *n == CHIP)), "the fault is shown: {:?}", hw.evs());
+        assert!(hw.evs().iter().any(|e| matches!(e, Ev::Unkey(n) if *n == CHIP)), "the receive entry ran: {:?}", hw.evs());
     }
 }

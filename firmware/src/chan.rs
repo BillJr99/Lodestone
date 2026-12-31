@@ -116,9 +116,10 @@ pub const RF_BUSY_KEYED: u8 = ferrite_core::audio::RF_KEYED;
 /// App's switch, before it hands the Radio task any command ([`crate::tasks::ui`]'s `to_radio`); read by
 /// [`crate::hal::pa::set`] and the cable's keyed send rule. False at every power-on: never stored.
 pub static DRY_TX: AtomicBool = AtomicBool::new(false);
-/// The App's PIN lock (PIN-11), as the UI task last published it in `to_radio`. The Radio task reads it before an
-/// FT8 key-up, so a lock that opened after the Companion's request was queued still refuses; false at power-on.
-pub static PIN_LOCKED: AtomicBool = AtomicBool::new(false);
+/// The App's PIN lock (PIN-11), as the UI task last published it in `to_radio` (every 10 ms, so before the first
+/// request). The Radio task reads it before an FT8 key-up, so a lock that opened after the Companion's request was
+/// queued still refuses. It starts true: a locked radio until the UI says otherwise.
+pub static PIN_LOCKED: AtomicBool = AtomicBool::new(true);
 /// GPS-22 (TX audit F15): the Radio task drove PB10 low itself just before a key-up; the GPS task takes the pin
 /// back from there (`GpsPower::forced_low`).
 pub static PB10_FORCED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);

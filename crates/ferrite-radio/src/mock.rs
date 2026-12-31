@@ -57,11 +57,15 @@ pub struct RecHw {
     pub reg_fail_at: Option<usize>,
     /// How many `Hw::reg` calls this mock has seen.
     pub reg_calls: usize,
+    /// The first `n` writes to this register fail, for the retry and fallback cases.
+    pub reg_fail: Option<(u8, usize)>,
+    /// How many times each register has been written.
+    pub reg_writes: [usize; 128],
 }
 
 impl RecHw {
     pub fn new() -> Self {
-        RecHw { t: 0, log: Vec::new(), relay: false, si_used: false, key_ok: true, pa_level: 200, regs: [0; 128], reg_fail_at: None, reg_calls: 0 }
+        RecHw { t: 0, log: Vec::new(), relay: false, si_used: false, key_ok: true, pa_level: 200, regs: [0; 128], reg_fail_at: None, reg_calls: 0, reg_fail: None, reg_writes: [0; 128] }
     }
 
     fn rec(&mut self, e: Ev) {
@@ -197,7 +201,9 @@ impl Hw for RecHw {
     fn reg(&mut self, _n: u8, r: u8, v: u16) -> bool {
         let fail = self.reg_fail_at == Some(self.reg_calls);
         self.reg_calls += 1;
-        if fail {
+        let count = self.reg_writes[r as usize];
+        self.reg_writes[r as usize] = count + 1;
+        if fail || matches!(self.reg_fail, Some((fr, times)) if fr == r && count < times) {
             return false;
         }
         self.regs[r as usize] = v;
