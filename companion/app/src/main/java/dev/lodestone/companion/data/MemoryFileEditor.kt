@@ -36,7 +36,7 @@ object MemoryFileRules {
     const val TX_HI = 100_000_000L
 
     /** US sub-bands where FM is not a permitted emission (CW only): 50.0-50.1 and 144.0-144.1 MHz. */
-    val CW_ONLY: List<LongRange> = listOf(5_000_000L..5_100_000L, 14_400_000L..14_410_000L)
+    val CW_ONLY: List<LongRange> = listOf(5_000_000L..5_010_000L, 14_400_000L..14_410_000L)
 
     /** The radio's eight modes (ferrite-app slot::MODES). */
     val MODES = listOf("FM", "NFM", "AM", "USB", "LSB", "CW", "WFM", "NAM")
