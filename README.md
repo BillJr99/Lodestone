@@ -1146,7 +1146,7 @@ web/channels/*.test.mjs` runs both against the converter's frozen fixtures.
 
 ## Tests and lint
 
-- `just test` for the host tests. In the M0 baseline run: 2,440 tests, all passing (6 slow), 24 skipped; the drivers, the Python tools and the web channel page's Node tests also passed.
+- `just test` for the host tests. In the M0 baseline run: all passing (6 slow), 24 skipped; the drivers, the Python tools and the web channel page's Node tests also passed.
 - `just lint` for clippy (warnings are errors) on the host crates, the radio build (`cargo fw-clippy`) and the reader.
 - `just uitest` (or `python3 tools/uitest.py --sim auto`) runs the on-radio UI tests against the simulator.
 - `python3 -m unittest discover -s tools/lodestone/tests` runs the tests of Lodestone's backup, SSB patch and install scripts. They need no radio: a fake reader speaking the reader's protocol, synthetic backups and synthetic stock-like files with fake SSB records, scripted answers for the installer.

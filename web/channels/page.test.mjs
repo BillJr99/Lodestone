@@ -41,6 +41,17 @@ test("a CHIRP CSV is detected, converted, reported and downloaded", async () => 
   assert.equal(await blob.text(), r.text);
 });
 
+test("a CHIRP CSV with quoted header names is detected and converted", () => {
+  const csv = '"Location","Name","Frequency","Duplex","Offset","Tone","rToneFreq","cToneFreq",'
+    + '"DtcsCode","DtcsPolarity","RxDtcsCode","CrossMode","Mode","TStep","Skip","Power","Comment"\n'
+    + '"0","Quoted Header","146.52000","","","","127.3","","","","","","FM","5.0","",""\n';
+  assert.equal(looksLikeChirp(csv), true);
+  const r = processText(csv, "quoted.csv");
+  assert.equal(r.kind, "chirp");
+  assert.equal(r.lines.length, 1);
+  assert.equal(r.lines[0], 'ch 1 "Quoted Header" 146.52000 offset=simplex mode=FM tone=off');
+});
+
 test("a Lodestone dump is detected and round trips through the radio's own lines", () => {
   const dump = fixture("dump.txt");
   assert.equal(looksLikeChirp(dump), false);
@@ -62,6 +73,14 @@ test("a dump with a mode the radio has no name for is refused, not dropped", () 
 test("a broken file is reported, not downloaded", () => {
   assert.throws(() => processText("Name,Frequency\nA,146.52000\n"), /no Location column/);
   assert.throws(() => processText('ch 1 "Bad" 146.520001 offset=simplex mode=FM tone=off power=low\nend\n'), /10 Hz/);
+});
+
+test("the page shows a plain serving sentence when its module does not load", () => {
+  const html = readFileSync(join(here, "index.html"), "utf8");
+  assert.match(html, /id="fallback"/);
+  assert.match(html, /python3 -m http\.server/);
+  assert.match(html, /getElementById\("fallback"\)/);
+  assert.match(html, /fallback\.hidden = true/);
 });
 
 test("no file in web/channels holds an http or https address", () => {

@@ -149,6 +149,19 @@ test("a huge field is refused, not a traceback", () => {
     /could not be parsed/);
 });
 
+test("an unclosed quote in a later row keeps the valid rows and lists the broken one", () => {
+  const csv = HEADER + "\n"
+    + "1,Good One,146.52000,,,,,127.3,,,,,FM,5.0,,,\n"
+    + "2,Good Two,446.00000,,,,,127.3,,,,,FM,5.0,,,\n"
+    + "3,\"unclosed,146.52000,,,,,127.3,,,,,FM,5.0,,,\n";
+  const { lines, report } = convert(csv);
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0], 'ch 1 "Good One" 146.52000 offset=simplex mode=FM tone=off');
+  assert.equal(lines[1], 'ch 2 "Good Two" 446.00000 offset=simplex mode=FM tone=off');
+  assert.equal(report.filter((r) => r.includes("skipped (")).length, 1);
+  assert.ok(report.some((r) => r.includes("Frequency missing") || r.includes("no Location")));
+});
+
 test("frequencies stay integer tenth Hz", () => {
   assert.equal(freq10("146.52000"), 14652000);
   assert.equal(freq10("146.520000"), 14652000);

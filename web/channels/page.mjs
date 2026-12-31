@@ -5,16 +5,14 @@
 // is lines.mjs, the radio's own `ch` and `zone` lines. Both report every row they leave out, so the
 // page can list the reasons instead of dropping rows silently.
 
-import { convert } from "./chirp.mjs";
+import { convert, csvHeader } from "./chirp.mjs";
 import { fromDump, toLines } from "./lines.mjs";
 
-/// Whether the text is a CHIRP CSV export: its first line is a comma-separated header with a
-/// Frequency column. A dump line has no comma, so the two never mix; a CSV missing a column is left
-/// for convert to refuse by name.
+/// Whether the text is a CHIRP CSV export: its first row is a header with a Frequency column. The
+/// row is read by the CSV rules, so quoted header names count. A dump line has no Frequency column,
+/// so the two never mix; a CSV missing a column is left for convert to refuse by name.
 export function looksLikeChirp(text) {
-  const first = String(text ?? "").replace(/^\uFEFF/, "").split(/\r?\n/, 1)[0] || "";
-  if (!first.includes(",")) return false;
-  return first.split(",").map((s) => s.trim().toLowerCase()).includes("frequency");
+  return csvHeader(text).map((s) => s.trim().toLowerCase()).includes("frequency");
 }
 
 /// A Lodestone dump's `ch` and `zone` lines, checked against the radio's own limits and the US bands.

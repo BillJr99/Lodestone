@@ -206,8 +206,36 @@ function chLine(num, f) {
   return parts.join(" ");
 }
 
+/// The first row's fields, by the same rules as [`parseCsv`]. A quoted header name such as
+/// `"Frequency"` comes back without its quotes, so a quoted header is recognised.
+export function csvHeader(text) {
+  const s = String(text ?? "").replace(/^\uFEFF/, "");
+  let field = "";
+  let fieldStarted = false;
+  let inQuotes = false;
+  const fields = [];
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (inQuotes) {
+      if (c === '"') {
+        if (s[i + 1] === '"') { field += '"'; i++; } else inQuotes = false;
+      } else field += c;
+      continue;
+    }
+    if (c === ",") { fields.push(field); field = ""; fieldStarted = false; continue; }
+    if (c === "\n" || c === "\r") break;
+    if (c === '"' && !fieldStarted) { inQuotes = true; fieldStarted = true; continue; }
+    field += c;
+    fieldStarted = true;
+  }
+  fields.push(field);
+  return fields;
+}
+
 /// CHIRP's generic CSV to rows of fields. Quoted fields, doubled quotes, CRLF and a UTF-8 BOM are
-/// handled; a field over FIELD_MAX is a refusal, as Python's csv raises.
+/// handled; a field over FIELD_MAX is a refusal, as Python's csv raises. An unclosed quote takes the
+/// rest of the file as its field, as Python's csv does, so the rows before it still convert and the
+/// broken row is reported.
 function parseCsv(text) {
   const rows = [];
   let row = [];
@@ -240,7 +268,6 @@ function parseCsv(text) {
     fieldStarted = true;
     if (field.length > FIELD_MAX) throw new ConvertError("the CSV could not be parsed (a field is larger than the limit)");
   }
-  if (inQuotes) throw new ConvertError("the CSV could not be parsed (an unclosed quote)");
   if (fieldStarted || field !== "" || row.length) pushRow();
   return rows;
 }

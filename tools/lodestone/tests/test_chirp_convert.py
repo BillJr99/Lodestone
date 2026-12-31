@@ -89,6 +89,14 @@ class Convert(unittest.TestCase):
         self.assertEqual(report[-1], "2 channel(s) converted from channel 1, 0 row(s) skipped")
         self.check_file(out)
 
+    def test_quoted_header_names_convert(self):
+        header = ('"Location","Name","Frequency","Duplex","Offset","Tone","rToneFreq","cToneFreq",'
+                  '"DtcsCode","DtcsPolarity","RxDtcsCode","CrossMode","Mode","TStep","Skip","Power","Comment"')
+        csv = header + '\n"0","Quoted Header","146.52000","","","","127.3","","","","","","FM","5.0","",""\n'
+        out, report = cc.convert(csv)
+        self.assertEqual(ch_lines(out), ['ch 1 "Quoted Header" 146.52000 offset=simplex mode=FM tone=off'])
+        self.check_file(out)
+
     def test_real_chirp_default_filled_fixture(self):
         """CHIRP fills every column with defaults; Duplex off must never become a transmit-enabled row."""
         out, report = cc.convert(read_fixture("chirp-real-defaults.csv"), source_name="chirp-real-defaults.csv")

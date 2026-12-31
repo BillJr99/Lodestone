@@ -26,6 +26,8 @@
      rules as <code>tools/lodestone/chirp-convert.py</code>, lists every row it leaves out with the
      reason, and downloads a memory file the radio&apos;s <code>load</code> accepts. Nothing leaves
      the browser: no network, no account, no radio.</p>
+  <p id="fallback">This page needs to be served over HTTP. From the <code>web/channels</code> folder run
+     <code>python3 -m http.server</code>, then open the page over that server.</p>
 
   <label for="file">CHIRP CSV or Lodestone dump</label>
   <input type="file" id="file" accept=".csv,.txt,text/csv,text/plain">
@@ -35,6 +37,9 @@
 
 <script type="module">
 import { processText, download } from "./page.mjs";
+
+const fallback = document.getElementById("fallback");
+if (fallback) fallback.hidden = true;
 
 const file = document.getElementById("file");
 const report = document.getElementById("report");
