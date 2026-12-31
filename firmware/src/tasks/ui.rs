@@ -101,6 +101,7 @@ struct BtQuery {
 /// TX-48: Dry TX's switch goes to the PA's choke point first, so no key-up reaches the Radio task ahead of it.
 fn to_radio(app: &mut App, held: &mut Option<RadioCmd>) {
     crate::chan::DRY_TX.store(app.dry_tx(), core::sync::atomic::Ordering::SeqCst);
+    crate::chan::PIN_LOCKED.store(app.pin_locked(), core::sync::atomic::Ordering::SeqCst);
     ferrite_app::UNKEYS_PUBLISHED.store(app.unkeys_asked(), core::sync::atomic::Ordering::SeqCst); // TX-L1
     while let Some(c) = held.take().or_else(|| app.pop_cmd()) {
         if RADIO.try_send(c).is_err() {

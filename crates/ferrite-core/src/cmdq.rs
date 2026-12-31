@@ -64,7 +64,7 @@ pub fn key(c: &RadioCmd) -> Option<u16> {
 
 /// An unkey, whoever asked for the key-up: PTT, VOX, the dialer, a remote key, a data frame.
 pub fn is_unkey(c: &RadioCmd) -> bool {
-    matches!(c, RadioCmd::Transmit { on: false, .. } | RadioCmd::TransmitData { on: false, .. } | RadioCmd::TxCut { .. })
+    matches!(c, RadioCmd::Transmit { on: false, .. } | RadioCmd::TransmitData { on: false, .. } | RadioCmd::TxCut { .. } | RadioCmd::Ft8Stop)
 }
 
 /// TX-L1: the Radio task's count of the unkeys it has taken. A key-up that waited behind a long command (the SSB

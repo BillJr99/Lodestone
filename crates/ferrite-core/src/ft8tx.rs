@@ -11,6 +11,7 @@
 
 use crate::freq::{mhz, Freq10};
 use crate::txplan::{self, Region};
+use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 
 /// The tones one FT8 transmission sends.
 pub const TONE_COUNT: usize = 79;
@@ -72,7 +73,7 @@ pub enum Refusal {
 /// 2026-12-24 (title 47, part 97, section 97.305(c)). Each pair is `(low, high)`, low included and high excluded,
 /// the same half-open rule [`txplan::check`] uses. FT8 is a data emission, so the carrier and the carrier plus
 /// [`GUARD`] must both sit in one of these.
-const US_DATA_SEGMENTS: &[(Freq10, Freq10)] = &[
+static US_DATA_SEGMENTS: [(Freq10, Freq10); 8] = [
     (mhz(18) + 6_800, mhz(18) + 11_000),  // 17 m: 18.068-18.110 MHz, RTTY and data.
     (mhz(21), mhz(21) + 20_000),          // 15 m: 21.000-21.200 MHz, RTTY and data.
     (mhz(24) + 89_000, mhz(24) + 93_000), // 12 m: 24.890-24.930 MHz, RTTY and data.
@@ -88,6 +89,7 @@ const US_DATA_SEGMENTS: &[(Freq10, Freq10)] = &[
 pub fn us_data_ok(region: Region, word: Freq10) -> bool {
     region == Region::Us && US_DATA_SEGMENTS.iter().any(|&(lo, hi)| lo <= word && word < hi)
 }
+
 
 /// What the planner needs to know about the radio and the slot. Nothing here is a register or a hardware path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,6 +143,65 @@ pub struct Req<'a> {
     pub start_ms: u32,
     /// The radio and slot state.
     pub ctx: Context,
+}
+
+/// The request the Companion sent (M16 slice 3), published for the Radio task. The 79 tones and the parameters
+/// are plain atomics; [`GEN`](self::GEN) is released last, so a reader that sees its generation reads the fields
+/// the writer wrote. A newer request bumps the generation, so a command that waited too long on the queue is
+/// dropped ([`take`]) rather than sending the wrong tones.
+pub static TONES: [AtomicU8; TONE_COUNT] = [const { AtomicU8::new(0) }; TONE_COUNT];
+pub static OFFSET: AtomicU32 = AtomicU32::new(0);
+pub static SLOPE: AtomicU32 = AtomicU32::new(0);
+pub static START: AtomicU32 = AtomicU32::new(0);
+/// The region as an index into [`Region::ALL`], as [`crate::txplan`] carries it. `u8::MAX` until a request
+/// publishes one, so an unpublished request is unknown and refused, never the US by accident.
+pub static REGION: AtomicU32 = AtomicU32::new(u8::MAX as u32);
+pub static GEN: AtomicU32 = AtomicU32::new(0);
+
+/// Publish one request and return its generation: the fields first, then the generation release.
+pub fn publish(tones: &[u8; TONE_COUNT], offset: Freq10, slope_milli_hz: u32, start_ms: u32, region: u8) -> u32 {
+    for (i, &t) in tones.iter().enumerate() {
+        TONES[i].store(t, Ordering::Relaxed);
+    }
+    OFFSET.store(offset, Ordering::Relaxed);
+    SLOPE.store(slope_milli_hz, Ordering::Relaxed);
+    START.store(start_ms, Ordering::Relaxed);
+    REGION.store(u32::from(region), Ordering::Relaxed);
+    GEN.fetch_add(1, Ordering::Release).wrapping_add(1)
+}
+
+/// The region a request's index names, or `None` when it is outside [`Region::ALL`]: the planner then refuses
+/// rather than assume a default.
+pub fn region_of(index: u8) -> Option<Region> {
+    Region::ALL.get(index as usize).copied()
+}
+
+/// The published request as plain data, if its generation is still `gen`.
+pub struct Published {
+    pub tones: [u8; TONE_COUNT],
+    pub offset: Freq10,
+    pub slope_milli_hz: u32,
+    pub start_ms: u32,
+    /// The region as an index into [`Region::ALL`].
+    pub region: u8,
+}
+
+/// Read the published request when its generation is `gen`; `None` when a newer request has replaced it.
+pub fn take(gen: u32) -> Option<Published> {
+    if GEN.load(Ordering::Acquire) != gen {
+        return None;
+    }
+    let mut tones = [0u8; TONE_COUNT];
+    for (i, t) in tones.iter_mut().enumerate() {
+        *t = TONES[i].load(Ordering::Relaxed);
+    }
+    Some(Published {
+        tones,
+        offset: OFFSET.load(Ordering::Relaxed),
+        slope_milli_hz: SLOPE.load(Ordering::Relaxed),
+        start_ms: START.load(Ordering::Relaxed),
+        region: REGION.load(Ordering::Relaxed) as u8,
+    })
 }
 
 /// The plan: the carrier word and the eight gains, with the worst error against the ideal tone grid.
@@ -399,7 +460,7 @@ mod tests {
     /// 10 Hz below the top is in. A region other than the US is always refused.
     #[test]
     fn us_data_segments_edges() {
-        for &(lo, hi) in US_DATA_SEGMENTS {
+        for &(lo, hi) in US_DATA_SEGMENTS.iter() {
             assert!(us_data_ok(Region::Us, lo), "bottom edge {lo} is in");
             assert!(!us_data_ok(Region::Us, hi), "top edge {hi} is out");
             assert!(!us_data_ok(Region::Us, lo - 1), "10 Hz below {lo} is out");
@@ -447,5 +508,19 @@ mod tests {
         assert_eq!(s[0], Some(p.gains[t[0] as usize]));
         assert_eq!(s[1], Some(p.gains[t[1] as usize]));
         assert_eq!(s[TONE_COUNT - 1], Some(p.gains[t[TONE_COUNT - 1] as usize]));
+    }
+
+    /// M1: an unknown region index is `None`, so the firmware refuses instead of assuming the US. The published
+    /// default is `u8::MAX`, not 0.
+    #[test]
+    fn an_unknown_region_is_refused() {
+        assert_eq!(region_of(0), Some(Region::Us));
+        assert_eq!(region_of(Region::ALL.len() as u8), None, "one past the last region");
+        assert_eq!(region_of(u8::MAX), None);
+        let t = tones("3140652000000001006774623106034423003140652734564663621004325777226765323140652");
+        let gen = publish(&t, TEST_OFFSET, 500, 0, u8::MAX);
+        let p = take(gen).expect("the request");
+        assert_eq!(p.region, u8::MAX);
+        assert_eq!(region_of(p.region), None, "the unknown region is refused");
     }
 }

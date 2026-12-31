@@ -10,12 +10,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -37,6 +43,43 @@ fun Ft8Screen(state: Ft8State, actions: AppActions) {
         Modifier.fillMaxSize().padding(horizontal = 16.dp).testTag("screen-ft8"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        item {
+            var message by remember { mutableStateOf("CQ N0CALL FN30") }
+            var dial by remember { mutableStateOf("14.074") }
+            var slope by remember { mutableStateOf("500") }
+            Text("Transmit (the radio must be on a USB dial frequency; nothing is sent until you press Send)", style = MaterialTheme.typography.bodySmall)
+            OutlinedTextField(
+                value = message,
+                onValueChange = { message = it.take(30) },
+                label = { Text("Message") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("ft8-message"),
+            )
+            OutlinedTextField(
+                value = dial,
+                onValueChange = { dial = it },
+                label = { Text("USB dial (MHz)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("ft8-dial"),
+            )
+            OutlinedTextField(
+                value = slope,
+                onValueChange = { slope = it },
+                label = { Text("Measured slope (milli-Hz per gain step)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("ft8-slope"),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { actions.ft8Send(message, dial.toDoubleOrNull() ?: 0.0, slope.toIntOrNull() ?: 0) },
+                    modifier = Modifier.testTag("ft8-send"),
+                ) { Text("Send") }
+                Button(
+                    onClick = { actions.ft8Stop() },
+                    modifier = Modifier.testTag("ft8-stop"),
+                ) { Text("Stop") }
+            }
+        }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(

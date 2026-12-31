@@ -263,6 +263,12 @@ pub enum RadioCmd {
     /// Satellite mode: the uplink's CTCSS tone in 0.1 Hz (the arming tone while it plays, SAT-10), half duplex
     /// (the downlink muted while keyed, SAT-11), and the uplink's power for the next key-up (TX-9 levels, SAT-22).
     SatTone { tone: u16, hd: bool, power: u8 },
+    /// FT8 transmit (M16 slice 3): the 79 tones and parameters are in [`crate::ft8tx`] at this generation. The
+    /// Radio task plans and sends them, or drops a stale one. Nothing transmits unless the Companion asks.
+    Ft8Tx(u32),
+    /// Stop the FT8 transmission at once (M16 slice 3): a link loss, the Companion's Stop, a PTT release or the
+    /// slot clock's own end.
+    Ft8Stop,
 }
 
 /// [`RadioCmd::SatRx`]: satellite mode on with nothing tuned (no pass open yet).

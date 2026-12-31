@@ -43,6 +43,10 @@ object Msg {
     const val MSG_STOP = 0x55
     const val MSG_DELETE = 0x59
     const val RAD950_CAL = 0x67
+    /** FT8 transmit (M16 slice 3): carrier (u32, 10 Hz), slope (u32, milli-Hz per gain step), start (u32, ms), then 79 tones. */
+    const val FT8 = 0x65
+    /** Stop the FT8 transmission at once. */
+    const val FT8_STOP = 0x66
     const val LOG_READ = 0x40
 
     const val RAD950_CAL_GET = 0

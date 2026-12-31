@@ -944,6 +944,39 @@ class RadioSession(
         }
     }
 
+    /**
+     * Sends one FT8 transmission (M16 slice 3): the 79 tones, the carrier in 10 Hz units, the measured slope in
+     * milli-Hz per gain step and the start into the slot. The radio plans and keys it; nothing is sent until then.
+     * Returns null on success, or a message for the screen.
+     */
+    suspend fun sendFt8(tones: IntArray, offsetHz: Double, slopeMilliHz: Int, startMs: Int): String? {
+        if (mode != LinkMode.Link) return "FT8 transmit is only available in a connected Link session."
+        if (!ready(LinkMode.Link)) return "The link to the radio is not ready. Nothing was sent."
+        val payload = ByteArray(12 + tones.size)
+        val offset = (offsetHz / 10.0).toInt()
+        for (i in 0 until 4) {
+            payload[i] = ((offset shr (8 * i)) and 0xFF).toByte()
+            payload[4 + i] = (((slopeMilliHz and 0xFFFFFFFF.toInt()) shr (8 * i)) and 0xFF).toByte()
+            payload[8 + i] = (((startMs and 0xFFFFFFFF.toInt()) shr (8 * i)) and 0xFF).toByte()
+        }
+        for ((i, t) in tones.withIndex()) payload[12 + i] = t.toByte()
+        val a = ask(Msg.FT8, payload)
+        return when (a.status) {
+            Status.Ok -> null
+            Status.Refused -> "The radio refused FT8 transmit (remote keys off)."
+            Status.BadArg -> "The radio rejected the FT8 request."
+            Status.Invalid -> a.data.takeIf { it.isNotEmpty() }?.let { String(it, Charsets.US_ASCII) } ?: "The radio refused the FT8 request."
+            else -> "The radio did not accept the FT8 request."
+        }
+    }
+
+    /** Stops the FT8 transmission at once (M16 slice 3). */
+    suspend fun stopFt8(): String? {
+        if (mode != LinkMode.Link) return null
+        val a = ask(Msg.FT8_STOP)
+        return if (a.status == Status.Ok) null else "The radio did not accept the FT8 stop."
+    }
+
     // Runs as the write's beforeSend, under the admission lock: it must not suspend and reads only volatile or atomic state.
     private fun checkKeyAllowed(startSession: Long, epoch: Long, snapshot: Snapshot?) {
         if (session != startSession || mode != LinkMode.Link || _connection.value.stage != Stage.Ready || routeEpoch.get() != epoch) {
