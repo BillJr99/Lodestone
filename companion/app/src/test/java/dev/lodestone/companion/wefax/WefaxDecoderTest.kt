@@ -241,4 +241,197 @@ class WefaxDecoderTest {
             }
         }
     }
+    // --- synthetic line-alignment and raster regressions (host tests only) ---------
+
+    /** A 300-sample black preamble ends at the same picture element on every line, even when the
+     *  carrier phase resets at each line boundary. */
+    @Test fun lineStartMarkerEndsAtTheSamePixelAcrossCarrierPhases() {
+        val lines = 5
+        val audio = ShortArray(lines * WefaxDecoder.SAMPLES_PER_LINE)
+        for (i in 0 until lines) {
+            val phase = i * PI / 3
+            for (t in 0 until WefaxDecoder.SAMPLES_PER_LINE) {
+                val hz = if (t < 300) 1500 else 2300
+                audio[i * WefaxDecoder.SAMPLES_PER_LINE + t] =
+                    (16000 * sin(2 * PI * hz * t / 12000 + phase)).toInt().toShort()
+            }
+        }
+        val d = WefaxDecoder()
+        d.start()
+        d.push(audio)
+        assertEquals(lines, d.lineCount)
+        val ends = mutableListOf<Int>()
+        for (i in 0 until lines) {
+            assertTrue("line $i signal", d.hasSignal(i))
+            val row = d.line(i)
+            val last = row.indexOfLast { it.toInt() == 1 }
+            assertTrue("line $i preamble end $last", last in 87..93)
+            for (x in 96 until row.size) assertEquals("line $i tail pixel $x", 0, row[x].toInt())
+            ends += last
+        }
+        val spread = ends.sorted().let { it.last() - it.first() }
+        assertTrue("preamble sheared: $ends", spread <= 2)
+    }
+
+    /** A mid-line stripe keeps its columns across lines drawn with different carrier phases. */
+    @Test fun verticalStripeKeepsItsColumnsAcrossCarrierPhases() {
+        val lines = 4
+        val startSample = 200 * WefaxDecoder.SAMPLES_PER_LINE / WefaxDecoder.PIXELS_PER_LINE
+        val endSample = 300 * WefaxDecoder.SAMPLES_PER_LINE / WefaxDecoder.PIXELS_PER_LINE
+        val audio = ShortArray(lines * WefaxDecoder.SAMPLES_PER_LINE)
+        for (i in 0 until lines) {
+            val phase = i * PI / 3
+            for (t in 0 until WefaxDecoder.SAMPLES_PER_LINE) {
+                val hz = if (t in startSample until endSample) 1500 else 2300
+                audio[i * WefaxDecoder.SAMPLES_PER_LINE + t] =
+                    (16000 * sin(2 * PI * hz * t / 12000 + phase)).toInt().toShort()
+            }
+        }
+        val d = WefaxDecoder()
+        d.start()
+        d.push(audio)
+        assertEquals(lines, d.lineCount)
+        assertEquals(0, d.silentLineCount)
+        val starts = mutableListOf<Int>()
+        val ends = mutableListOf<Int>()
+        for (i in 0 until lines) {
+            assertTrue("line $i signal", d.hasSignal(i))
+            val row = d.line(i)
+            val from = row.withIndex().firstOrNull { it.index >= 8 && it.value.toInt() == 1 }?.index ?: -1
+            val to = row.indexOfLast { it.toInt() == 1 }
+            assertTrue("line $i stripe start $from", from in 197..205)
+            assertTrue("line $i stripe end $to", to in 294..304)
+            assertTrue("line $i stripe width ${to - from + 1}", to - from + 1 in 95..105)
+            starts += from
+            ends += to
+        }
+        val startSpread = starts.sorted().let { it.last() - it.first() }
+        val endSpread = ends.sorted().let { it.last() - it.first() }
+        assertTrue("stripe sheared: starts $starts", startSpread <= 2)
+        assertTrue("stripe sheared: ends $ends", endSpread <= 2)
+    }
+
+    /** One unpacked snapshot row, straight from the packed raster. */
+    private fun snapshotBits(image: ByteArray, lineIndex: Int): BooleanArray {
+        val out = BooleanArray(WefaxDecoder.PIXELS_PER_LINE)
+        val base = lineIndex * WefaxDecoder.PIXELS_PER_LINE
+        for (x in out.indices) {
+            val index = base + x
+            out[x] = ((image[index / 8].toInt() shr (7 - index % 8)) and 1) == 1
+        }
+        return out
+    }
+
+    @Test fun unpackedRowsMatchSnapshotAndSignal() {
+        val d = WefaxDecoder(maxLines = 3)
+        d.start()
+        d.push(tone(1500))
+        d.push(tone(1900))                                  // gray: signal above silence, no black pixels
+        d.push(tone(1500))
+        assertEquals(3, d.lineCount)
+        assertTrue(d.capped)
+        assertEquals(0, d.silentLineCount)
+        val image = d.snapshot()
+        assertEquals((3 * WefaxDecoder.PIXELS_PER_LINE + 7) / 8, image.size)
+        assertEquals(679, image.size)
+        assertEquals(0, image.last().toInt() and 0x1F)       // three used bits in the final byte
+        val full = Array(d.lineCount) { d.line(it) }
+        for (i in 0 until d.lineCount) {
+            val bits = snapshotBits(image, i)
+            val row = d.line(i)
+            for (x in 0 until WefaxDecoder.PIXELS_PER_LINE) {
+                assertEquals("snapshot row $i pixel $x", row[x].toInt() == 1, bits[x])
+            }
+            assertTrue("line $i signal", d.hasSignal(i))
+        }
+        for (x in 8 until WefaxDecoder.PIXELS_PER_LINE) {   // ignore the bounded startup transient
+            assertTrue("row 0 pixel $x", full[0][x].toInt() == 1)
+            assertFalse("row 1 pixel $x", full[1][x].toInt() == 1)
+            assertTrue("row 2 pixel $x", full[2][x].toInt() == 1)
+        }
+    }
+
+    /** A silent line stays blank, is counted, and never claims signal. */
+    @Test fun silentLineIsCountedAndBlank() {
+        val d = WefaxDecoder(maxLines = 3)
+        d.start()
+        d.push(tone(1500))
+        d.push(ShortArray(WefaxDecoder.SAMPLES_PER_LINE))
+        d.push(tone(1500))
+        assertEquals(3, d.lineCount)
+        assertTrue(d.hasSignal(0))
+        assertFalse(d.hasSignal(1))
+        assertTrue(d.hasSignal(2))
+        assertEquals(1, d.silentLineCount)
+        assertFalse(d.line(1).any { it.toInt() == 1 })
+        assertTrue(d.line(0).any { it.toInt() == 1 })
+        assertTrue(d.line(2).any { it.toInt() == 1 })
+        assertEquals((3 * WefaxDecoder.PIXELS_PER_LINE + 7) / 8, d.snapshot().size)
+    }
+
+    /** The pixel clock, not a marker detector: a long run whose carrier phase rotates every line still puts the
+     *  black-to-white transition on the same columns, with no shear from line to line. */
+    @Test fun pixelClockKeepsTransitionAlignedAcrossRotatingPhases() {
+        val lines = 40
+        val audio = ShortArray(lines * WefaxDecoder.SAMPLES_PER_LINE)
+        for (i in 0 until lines) {
+            val phase = i * PI / 7.0
+            for (t in 0 until WefaxDecoder.SAMPLES_PER_LINE) {
+                val hz = if (t < 300) 1500 else 2300
+                audio[i * WefaxDecoder.SAMPLES_PER_LINE + t] =
+                    (16000 * sin(2 * PI * hz * t / 12000 + phase)).toInt().toShort()
+            }
+        }
+        val d = WefaxDecoder()
+        d.start()
+        d.push(audio)
+        assertEquals(lines, d.lineCount)
+        val ends = mutableListOf<Int>()
+        for (i in 0 until lines) {
+            assertTrue("line $i signal", d.hasSignal(i))
+            val row = d.line(i)
+            val last = row.indexOfLast { it.toInt() == 1 }
+            assertTrue("line $i transition end $last", last in 87..93)
+            for (x in 96 until row.size) assertEquals("line $i tail pixel $x", 0, row[x].toInt())
+            ends += last
+        }
+        val spread = ends.sorted().let { it.last() - it.first() }
+        assertTrue("transition sheared over $lines lines: $ends", spread <= 2)
+    }
+
+    @Test fun defaultRasterCapsAndMatchesSnapshot() {
+        val d = WefaxDecoder()
+        d.start()
+        val black = tone(1500)
+        repeat(WefaxDecoder.MAX_LINES) { d.push(black) }
+        assertEquals(WefaxDecoder.MAX_LINES, d.lineCount)
+        assertTrue(d.capped)
+        assertFalse(d.running)
+        val image = d.snapshot()
+        assertEquals(407025, image.size)
+        for (i in listOf(0, 1, WefaxDecoder.MAX_LINES / 2, WefaxDecoder.MAX_LINES - 1)) {
+            val bits = snapshotBits(image, i)
+            val row = d.line(i)
+            for (x in 0 until WefaxDecoder.PIXELS_PER_LINE) {
+                assertEquals("snapshot row $i pixel $x", row[x].toInt() == 1, bits[x])
+            }
+            assertTrue("line $i signal", d.hasSignal(i))
+        }
+    }
+
+    @Test fun snapshotIsIndependentOfNewLinesAndCallerEdits() {
+        val d = WefaxDecoder(maxLines = 2)
+        d.start()
+        assertTrue(d.snapshot().isEmpty())
+        d.push(tone(1500))
+        val first = d.snapshot()
+        val saved = first.copyOf()
+        d.push(tone(1500))
+        assertTrue(first.contentEquals(saved))
+        val both = d.snapshot()
+        val expected = both.copyOf()
+        both.fill(0)
+        assertTrue(expected.any { it.toInt() != 0 })
+        assertTrue(d.snapshot().contentEquals(expected))
+    }
 }
