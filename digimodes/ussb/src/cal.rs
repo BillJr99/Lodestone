@@ -28,7 +28,7 @@ pub enum Refusal {
 /// Integer square root (Newton), for the amplitude `sqrt(P/Pmax)`.
 fn isqrt(n: u32) -> u32 {
     let mut x = n;
-    let mut y = (x + 1) / 2;
+    let mut y = x.div_ceil(2);
     while y < x {
         x = y;
         y = (x + n / x) / 2;
@@ -138,16 +138,12 @@ mod tests {
         assert!(skipped.iter().zip(full.iter()).any(|(a, b)| a != b), "the gap uses the shape");
     }
 
-    /// The amplitude is `sqrt(P/Pmax)`: a quarter of the power is half the amplitude.
+    /// The desired power is `(e/255)^2 * Pmax`: at entry 8 (envelope 128) with Pmax 36
+    /// the desired power is 9, which the reading set measured at DAC 96.
     #[test]
-    fn the_amplitude_is_the_square_root() {
-        // Two points: P=1 at DAC 32 and P=4 at DAC 64. The half-amplitude (P=1) is DAC 32.
+    fn the_desired_power_is_the_square_of_the_envelope() {
         let r = [Some(1), Some(4), Some(9), Some(16), Some(25), Some(36)];
         let lut = table(&r).unwrap();
-        let half = isqrt(65536 / 4) as u32; // Q16, half scale
-        // The entry whose desired power is a quarter of Pmax is the half amplitude.
-        let want = (255 * 255 / 4) as u16; // not used; the shape test above pins the curve
-        let _ = (half, want);
-        assert!(lut[8] > 0 && lut[8] < lut[16], "the middle is between: {lut:?}");
+        assert_eq!(lut[8], POINTS[2], "entry 8 is the DAC measured at a quarter power: {lut:?}");
     }
 }
