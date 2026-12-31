@@ -37,6 +37,9 @@ uaprs.workspace = true # smart beaconing (APRS-24)
 # Simulation only. The recording adapter has no transport and cannot be linked into either firmware.
 [target.'cfg(not(target_os = "none"))'.dependencies]
 ferrite-radio = { workspace = true, features = ["tx"] }
+# The host build's FT8 executor (ferrite-radio's `tx`) plans with `ferrite_core::ft8tx`, so the host turns the
+# planner's feature on too. The firmware's receive image is untouched (`target_os = "none"`).
+ferrite-core = { workspace = true, features = ["tx"] }
 
 # Firmware only. Outbox::push couples the unkey publish to the accept under a short mask (TX-L1);
 # host builds preempt nothing, so they need no implementation.
