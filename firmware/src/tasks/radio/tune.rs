@@ -471,7 +471,7 @@ impl Radio {
                 }
             }
             #[cfg(not(feature = "tx"))]
-            Param::TxTone | Param::Power | Param::EndTone => return,
+            Param::TxTone | Param::Power | Param::EndTone | Param::SsbTx => return,
             // TX audit F11: kept for the key-up's own refusals (TX-21, CHAN-4); nothing to retune.
             Param::BusyLock => return s.busy = value != 0,
             Param::RxOnly => return s.rx_only = value != 0,
