@@ -59,6 +59,21 @@ data class ChannelsUi(
     val localError: Boolean = false,
 )
 
+/**
+ * The memory-file editor: a dump opened from the phone's storage, its channels, and the last message.
+ * [readable] is false when the file could not be read whole; such a file is never edited or saved.
+ */
+data class MemoryEditorUi(
+    val fileName: String? = null,
+    val zones: List<String> = emptyList(),
+    val channels: List<dev.lodestone.companion.data.MemoryFileChannel> = emptyList(),
+    val problems: List<String> = emptyList(),
+    val readable: Boolean = false,
+    val dirty: Boolean = false,
+    val message: String? = null,
+    val error: Boolean = false,
+)
+
 data class SettingsUi(
     val theme: ThemeChoice = ThemeChoice.System,
     val fastLink: Boolean = false,
@@ -95,6 +110,18 @@ open class AppActions {
     open fun tuneChannel(slot: Int, number: Int) {}
     /** Loads a built-in channel pack into the radio's free channel numbers; the local zone reads positions. */
     open fun loadChannelPack(packId: Int) {}
+    /** Opens the memory-file editor (Channels, Edit a memory file). */
+    open fun openMemoryEditor() {}
+    /** Opens Android's file picker for a memory dump. */
+    open fun pickMemoryFile() {}
+    /** Applies the edit dialog's values to one channel; the message says why a refused edit was refused. */
+    open fun editMemoryChannel(number: Int, edit: dev.lodestone.companion.data.MemoryChannelEdit) {}
+    /** Writes the rendered file to a new place the person picks. */
+    open fun saveMemoryEditorAs() {}
+    /** Writes the rendered file back over the one that was opened, keeping the old bytes as a backup. */
+    open fun saveMemoryEditor() {}
+    /** Closes the editor and forgets the file. */
+    open fun closeMemoryEditor() {}
     /** Reads the radio's settings record for the setup wizard's callsign and region steps. */
     open fun loadSetupWizard() {}
     /** Writes the wizard's callsign to the radio and verifies the read-back. */
@@ -196,6 +223,19 @@ open class AppActions {
     /** Sends an ICS-213 general message as numbered APRS parts (validated first); a later card adds Winlink. */
     open fun sendIcs213(form: Ics213Form) {}
     open fun clearIcs213Note() {}
+    /** APRSLink (WLNK-1) email over ordinary APRS messages; the password is typed for one exchange. */
+    open fun mailPassword(password: String) {}
+    open fun mailTo(to: String) {}
+    open fun mailSubject(subject: String) {}
+    open fun mailLine(line: String) {}
+    open fun mailLogin(password: String) {}
+    open fun mailBegin(to: String, subject: String) {}
+    open fun mailSendLine(line: String) {}
+    open fun mailFinish() {}
+    open fun mailCancel() {}
+    open fun mailRefreshInbox() {}
+    open fun mailRead(number: String) {}
+    open fun mailClearNote() {}
     open fun kissParams(txDelayMs: Int, p: Int, slotMs: Int) {}
     open fun kissSend(source: String, text: String) {}
     open fun setTheme(t: ThemeChoice) {}

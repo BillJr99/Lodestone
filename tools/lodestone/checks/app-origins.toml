@@ -238,3 +238,8 @@ why = "snapshot merge cases written here"
 path = "companion/app/src/test/resources/rad950/gen_fixtures.py"
 verdict = "mit"
 why = "fixture generator; cites the radio host decoder's published interoperability vectors"
+
+[[file]]
+path = "companion/app/src/main/java/dev/lodestone/companion/data/MemoryFileEditor.kt"
+verdict = "mit"
+why = "the memory file's line grammar and the converter's US-band, HF, tone and power rules; the editor is written here"

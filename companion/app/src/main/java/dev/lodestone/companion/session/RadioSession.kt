@@ -1281,7 +1281,8 @@ class RadioSession(
             if (!a.ok) SendResult.Failed(a.reason()) else {
                 // The radio has the message now. A list that can not be read must not make it look unsent.
                 bestEffort { refreshMessages() }
-                SendResult.Queued(a.data.firstOrNull()?.toInt() == 1)
+                // HF-19.2: the second byte is the number the APRS task gave it, for an ack handshake.
+                SendResult.Queued(a.data.firstOrNull()?.toInt() == 1, a.data.getOrNull(1)?.toInt())
             }
         } catch (e: CancellationException) { throw e } catch (e: Exception) { SendResult.Failed(describe(e)) }
     }

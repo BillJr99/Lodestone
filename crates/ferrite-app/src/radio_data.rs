@@ -160,6 +160,10 @@ impl Data for RadioData {
         self.aprs.room()
     }
 
+    fn last_send_id(&self) -> u8 {
+        self.aprs.last_id()
+    }
+
     fn notices(&self) -> u16 {
         self.aprs.notices()
     }

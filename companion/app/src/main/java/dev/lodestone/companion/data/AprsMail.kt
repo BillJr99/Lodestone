@@ -55,6 +55,10 @@ class AprsMail(
     var complete: Boolean = false
         private set
 
+    /** True while a compose is open: after a successful `SP`, before `/EX`, a stop or a failure. */
+    var composing: Boolean = false
+        private set
+
     /** Why the exchange stopped short, or null when it has not stopped. */
     var failure: String? = null
         private set
@@ -70,6 +74,7 @@ class AprsMail(
         this.subject = subject.trim()
         lines.clear()
         complete = false
+        composing = false
         failure = null
         listed = emptyList()
         stoppedText = null
@@ -78,7 +83,9 @@ class AprsMail(
             return stop("The address and subject make an SP line of ${sp.length} characters; " +
                 "an APRS message holds $MAX_CHARS, so take off ${sp.length - MAX_CHARS}.")
         }
-        return transmit(sp, "the SP line")
+        val ok = transmit(sp, "the SP line")
+        composing = ok
+        return ok
     }
 
     /**
@@ -87,6 +94,7 @@ class AprsMail(
      */
     suspend fun sendLine(line: String): Boolean {
         if (stopped()) return false
+        if (!composing) return stop("no compose is open: start with SP first")
         val body = line.trim()
         val chunks = wrap(body)
         if (body.isEmpty() || chunks.any { isCommand(it) }) return stop("That line is only a command; it was not sent.")
@@ -102,8 +110,12 @@ class AprsMail(
     /** Finishes the compose with `/EX`, which sends it. */
     suspend fun finish(): Boolean {
         if (stopped()) return false
+        if (!composing) return stop("no compose is open: start with SP first")
         val ok = transmit("/EX", "the /EX that ends the mail")
-        if (ok) complete = true
+        if (ok) {
+            complete = true
+            composing = false
+        }
         return ok
     }
 
@@ -112,6 +124,8 @@ class AprsMail(
      * transmitter does not keep going after Cancel, and nothing further is sent from here.
      */
     suspend fun cancel() {
+        if (complete) return
+        composing = false
         halt("cancelled")
     }
 
