@@ -312,12 +312,18 @@ mod tests {
 
         let mut hw = RecHw::new();
         let mut bus = RecBus::new();
+        let raised = {
+            let mut ex = Exec::new(&mut hw, &mut bus);
+            ex.run(&up).unwrap();
+            ex.run(&rise).unwrap();
+            drop(ex);
+            hw.check(&State::default()).pa
+        };
+        assert!(raised > 0, "the running step raised the bias");
         let mut ex = Exec::new(&mut hw, &mut bus);
-        ex.run(&up).unwrap();
-        ex.run(&rise).unwrap();
-        assert!(hw.check(&State::default()).pa > 0, "the running step raised the bias");
         ex.run(&stall).unwrap();
         ex.run(&late).unwrap();
+        drop(ex);
         assert_eq!(hw.check(&State::default()).pa, 0, "the stall's 0 V is the last bias write");
     }
 }
