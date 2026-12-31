@@ -156,3 +156,15 @@ pub async fn run<H: Hw>(hw: &mut H, steps: &Steps) {
         }
     }
 }
+
+/// Write `reg` with `value` on chip `n` and read it back, retrying up to five times: one SPI glitch must not end an
+/// exit. Returns true when a read-back matches. Shared by the transmit sequencers (`ft8seq`, `ssbseq`).
+#[cfg(feature = "tx")]
+pub fn reg_retry<H: Hw>(hw: &mut H, n: u8, r: u8, v: u16) -> bool {
+    for _ in 0..5 {
+        if hw.reg(n, r, v) {
+            return true;
+        }
+    }
+    false
+}

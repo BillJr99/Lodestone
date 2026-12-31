@@ -55,13 +55,15 @@ pub struct RecHw {
     pub regs: [u16; 128],
     /// The register writes in order, for the SSB sequencer's tests.
     pub reg_writes: std::vec::Vec<(u8, u16)>,
-    /// A register whose read-back never matches, so `Hw::reg` reports a fault (the SSB sequencer's tests).
-    pub reg_fail: Option<u8>,
+    /// How many `Hw::reg` calls each register has seen, for the retry tests.
+    pub reg_calls: [usize; 128],
+    /// The first `times` writes to this register fail their read-back, for the retry and fallback tests.
+    pub reg_fail: Option<(u8, usize)>,
 }
 
 impl RecHw {
     pub fn new() -> Self {
-        RecHw { t: 0, log: Vec::new(), relay: false, si_used: false, key_ok: true, pa_level: 200, regs: [0; 128], reg_writes: std::vec::Vec::new(), reg_fail: None }
+        RecHw { t: 0, log: Vec::new(), relay: false, si_used: false, key_ok: true, pa_level: 200, regs: [0; 128], reg_writes: std::vec::Vec::new(), reg_calls: [0; 128], reg_fail: None }
     }
 
     /// The last value written to `reg`.
@@ -205,9 +207,14 @@ impl Hw for RecHw {
     }
     #[cfg(feature = "tx")]
     fn reg(&mut self, _n: u8, r: u8, v: u16) -> bool {
+        let attempt = self.reg_calls[r as usize];
+        self.reg_calls[r as usize] += 1;
+        if matches!(self.reg_fail, Some((fr, times)) if fr == r && attempt < times) {
+            return false;
+        }
         self.regs[r as usize] = v;
         self.reg_writes.push((r, v));
-        self.regs[r as usize] == v && self.reg_fail != Some(r)
+        self.regs[r as usize] == v
     }
     async fn end_tone(&mut self) {
         self.rec(Ev::EndTone);
