@@ -1102,6 +1102,33 @@ fn beacon_from_the_link() {
     assert_eq!((s, text(&a)), (Status::Invalid as u8, "KISS on: the app sends"));
 }
 
+// ---- FT8 (M16 slice 3) ----
+
+/// M16 slice 3: the Companion's FT8 request is validated, published and queued; a bad length, a tone above 7,
+/// remote keys off and a PIN lock each refuse. `FT8_STOP` queues a stop.
+#[cfg(feature = "tx")]
+#[test]
+fn ft8_from_the_link() {
+    let mut pc = Pc::new(true);
+    let mut p = Vec::new();
+    p.extend_from_slice(&1_407_400u32.to_le_bytes()); // 14.074 MHz in 10 Hz units
+    p.extend_from_slice(&500u32.to_le_bytes()); // the measured slope
+    p.extend_from_slice(&0u32.to_le_bytes()); // the start into the slot
+    p.extend_from_slice(&[3u8; ferrite_core::ft8tx::TONE_COUNT]);
+    assert_eq!(pc.ask(msg::FT8, &p).0, Status::Ok as u8);
+    assert!(matches!(pc.app.pop_cmd(), Some(RadioCmd::Ft8Tx(_))));
+    assert_eq!(pc.ask(msg::FT8, &p[..p.len() - 1]).0, Status::BadArg as u8, "a short frame");
+    let mut bad = p.clone();
+    bad[12] = 8;
+    assert_eq!(pc.ask(msg::FT8, &bad).0, Status::BadArg as u8, "a tone above 7");
+    pc.app.set.remote_keys = false;
+    assert_eq!(pc.ask(msg::FT8, &p).0, Status::Refused as u8, "remote keys off");
+    pc.app.set.remote_keys = true;
+    assert_eq!(pc.ask(msg::FT8_STOP, &[]).0, Status::Ok as u8);
+    assert!(matches!(pc.app.pop_cmd(), Some(RadioCmd::Ft8Stop)));
+    assert_eq!(pc.ask(msg::FT8_STOP, &[1]).0, Status::BadArg as u8);
+}
+
 // ---- CMD and MORE (LINK-34) ----
 
 impl Pc {

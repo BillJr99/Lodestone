@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.lodestone.companion.ft8.Ft8Controller
 import dev.lodestone.companion.ft8.Ft8Mode
+import dev.lodestone.companion.ft8.encodeTones
 import dev.lodestone.companion.ft8.Ft8State
 import dev.lodestone.companion.ft8.audio.AudioRecordSource
 import dev.lodestone.companion.ft8.audio.AudioSource
@@ -943,6 +944,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         override fun ft8Mode(mode: Ft8Mode) { ft8.setMode(mode) }
+        override fun ft8Send(message: String, dialMHz: Double, slopeMilliHz: Int) {
+            val s = cur()
+            viewModelScope.launch {
+                val err = runCatching { s.sendFt8(encodeTones(message), dialMHz * 1_000_000.0, slopeMilliHz, 0) }.getOrNull()
+                ft8.setStatus(err)
+            }
+        }
+        override fun ft8Stop() {
+            val s = cur()
+            viewModelScope.launch { s.stopFt8() }
+        }
         override fun ft8Listen(enabled: Boolean) {
             if (enabled) {
                 cancelAudioHandoff()

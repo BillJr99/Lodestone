@@ -55,6 +55,10 @@ pub trait Hw {
     /// Chip `n` back to receive.
     #[cfg(feature = "tx")]
     fn unkey_chip(&mut self, n: u8);
+    /// Write `reg` with `value` on chip `n` and read it back (the FT8 sequencer's register steps). False when
+    /// the read-back disagrees, so the caller runs the exit.
+    #[cfg(feature = "tx")]
+    fn reg(&mut self, n: u8, reg: u8, value: u16) -> bool;
     /// While keyed, at the unkey (TONE-8): the end tone, the CW ID, tail elimination.
     #[cfg(feature = "tx")]
     async fn end_tone(&mut self);
@@ -151,4 +155,16 @@ pub async fn run<H: Hw>(hw: &mut H, steps: &Steps) {
             Act::ChipTx(_) | Act::ChipRx(_) | Act::PaRamp | Act::EndTone | Act::CwId | Act::TailElim => {}
         }
     }
+}
+
+/// Write `reg` with `value` on chip `n` and read it back, retrying up to five times: one SPI glitch must not end an
+/// exit. Returns true when a read-back matches. Shared by the transmit sequencers (`ft8seq`, `ssbseq`).
+#[cfg(feature = "tx")]
+pub fn reg_retry<H: Hw>(hw: &mut H, n: u8, r: u8, v: u16) -> bool {
+    for _ in 0..5 {
+        if hw.reg(n, r, v) {
+            return true;
+        }
+    }
+    false
 }

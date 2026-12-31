@@ -11,9 +11,7 @@ extern crate std;
 
 use crate::mock::block_on;
 use crate::{Hw, Pin};
-use bk4829::{reg, tx::{TX_DEVIATION, TX_ON_GAP_US}, Bus};
-use ferrite_core::ft8tx::{self, Plan, Refusal, Req, SYMBOL_MS, TONE_COUNT};
-use ferrite_core::path::Sel;
+use bk4829::Bus;
 use ferrite_core::ssbtx::{Log, Step};
 use std::vec::Vec;
 
@@ -97,129 +95,15 @@ impl<'a, H: Hw, B: Bus> Exec<'a, H, B> {
     }
 }
 
-/// The FT8 transmit sequencer: one owner of the transmit path, a slot deadline and a clean exit.
-/// Host-only (`cfg(test)`); the firmware has no caller and the menu has no key path.
-#[derive(Clone, Copy, Debug)]
-pub struct Ft8 {
-    active: bool,
-    stop: bool,
-    plan: Option<Plan>,
-    tones: [u8; TONE_COUNT],
-    start_ms: u32,
-    chip: u8,
-    base_pa: u8,
-    last_gain: Option<u8>,
-}
-
-impl Default for Ft8 {
-    fn default() -> Self {
-        Ft8 { active: false, stop: false, plan: None, tones: [0; TONE_COUNT], start_ms: 0, chip: 0, base_pa: 0, last_gain: None }
-    }
-}
-
-impl Ft8 {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Whether it holds the transmit path.
-    pub fn active(&self) -> bool {
-        self.active
-    }
-
-    /// Start a planned transmission. `path_keyed` is the transmit path's own state, supplied by its
-    /// owner: another transmission already holds the path, so the start is refused with
-    /// [`Refusal::InProgress`] before any action. The plan is built here from the same `req`, so the
-    /// request and the plan cannot differ; the planner's refusal rules run inside [`ft8tx::plan`].
-    pub fn start(
-        &mut self,
-        req: &Req,
-        path_keyed: bool,
-        chip: u8,
-        base_pa: u8,
-        out: &mut Log,
-    ) -> Result<(), Refusal> {
-        if self.active || path_keyed {
-            return Err(Refusal::InProgress);
-        }
-        let plan = ft8tx::plan(req)?;
-        self.active = true;
-        self.stop = false;
-        self.plan = Some(plan);
-        self.tones = *req.tones;
-        self.start_ms = req.start_ms;
-        self.chip = chip;
-        self.base_pa = base_pa;
-        self.last_gain = None;
-        // Key-up: the bias 0 V first, then the HF path, the chip, tone mode and the carrier word.
-        out.push(Step::Pa(0));
-        out.push(Step::Sel(Sel::HfTx, true));
-        out.push(Step::ChipTx(chip));
-        // Bk4829::tx_on's wide-channel pre-key (REG_30 0x0200), the 50 us gap, then tone mode
-        // (POWER_TX_TONE 0xC3FA: the mic ADC off, the generator on).
-        out.push(Step::Reg(reg::POWER, 0x0200));
-        out.push(Step::WaitUs(TX_ON_GAP_US));
-        out.push(Step::Reg(reg::POWER, 0xC3FA));
-        out.push(Step::Reg(reg::FREQ_LO, plan.carrier_word as u16));
-        out.push(Step::Reg(reg::FREQ_HI, (plan.carrier_word >> 16) as u16));
-        out.push(Step::Reg(reg::DEVIATION, TX_DEVIATION));
-        out.push(Step::Pa(base_pa));
-        Ok(())
-    }
-
-    /// One tick of the slot clock, in a fresh [`Log`] so a caller cannot overflow the 16-step log
-    /// by accumulating a whole slot. The elapsed time is `now_ms.wrapping_sub(start_ms)`, so a slot
-    /// clock that wraps mid-slot still cuts off on time. The returned log holds the tone's gain when
-    /// it moved, or the exit steps at the slot end; a tick before the start or after a stop is empty.
-    pub fn tick(&mut self, now_ms: u32) -> Log {
-        let mut out = Log::new();
-        if !self.active || self.stop {
-            return out;
-        }
-        let elapsed = now_ms.wrapping_sub(self.start_ms);
-        if elapsed >= TONE_COUNT as u32 * SYMBOL_MS {
-            self.stop_now(&mut out);
-            return out;
-        }
-        let Some(tone) = ft8tx::tone_at(&self.tones, 0, elapsed) else {
-            return out;
-        };
-        let Some(plan) = self.plan else {
-            return out;
-        };
-        let Some(gain) = plan.gain(tone) else {
-            return out;
-        };
-        if self.last_gain != Some(gain) {
-            out.push(Step::Reg(reg::TONE, u16::from(gain) << 8));
-            self.last_gain = Some(gain);
-        }
-        out
-    }
-
-    /// The user's stop: the same clean exit as the slot end.
-    pub fn stop(&mut self, out: &mut Log) {
-        self.stop_now(out);
-    }
-
-    /// Every exit: the bias 0 V and the tone off first, then the chip back to receive. A second
-    /// start is accepted only after this ran.
-    pub fn stop_now(&mut self, out: &mut Log) {
-        self.stop = true;
-        self.active = false;
-        out.push(Step::Pa(0));
-        out.push(Step::Reg(reg::TONE, 0));
-        out.push(Step::ChipRx(self.chip));
-        out.push(Step::Reg(reg::POWER, 0));
-    }
-}
+use crate::ft8seq::Seq as Ft8;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::mock::{Ev, RecBus, RecHw, State};
+    use bk4829::reg;
     use ferrite_core::freq::{Freq10, mhz};
-    use ferrite_core::ft8tx::Context;
+    use ferrite_core::ft8tx::{self, Context, Refusal, Req, SYMBOL_MS, TONE_COUNT};
 
     const OFFSET: Freq10 = mhz(28);
     const CHIP: u8 = 1;
@@ -418,6 +302,38 @@ mod tests {
         let next = f.tick(SYMBOL_MS);
         assert_eq!(gain_writes(&next), [u16::from(p.gain(t[1]).unwrap()) << 8],
             "one gain write for the second tone: {next:?}");
+    }
+
+    /// The early tick: the Radio task's first tick can land anywhere in the first 160 ms symbol, and it writes
+    /// that symbol's gain at once, so the carrier is never left at the previous level.
+    #[test]
+    fn the_first_tick_writes_the_first_gain() {
+        let t = tones(T);
+        let r = req(&t, ok_ctx());
+        let p = ft8tx::plan(&r).unwrap();
+        for at in [0u32, 1, 80, 159] {
+            let mut f = Ft8::new();
+            f.start(&r, false, CHIP, BASE_PA, &mut Log::new()).unwrap();
+            let out = f.tick(at);
+            assert_eq!(gain_writes(&out), [u16::from(p.gain(t[0]).unwrap()) << 8], "at {at} ms: {out:?}");
+        }
+    }
+
+    /// H1 (lode-ft8s3-review): the slot clock's zero is the time of key-up, not the slot-relative start. A firmware
+    /// that has been on for 300 s keys at its uptime and ticks with the uptime; the first tick must write the first
+    /// tone, not end the slot.
+    #[test]
+    fn the_slot_clock_starts_at_key_up_not_at_zero() {
+        let t = tones(T);
+        let r = req(&t, ok_ctx());
+        let p = ft8tx::plan(&r).unwrap();
+        let uptime = 300_000u32;
+        let mut f = Ft8::new();
+        f.start_at(&r, uptime, false, CHIP, BASE_PA, &mut Log::new()).unwrap();
+        let out = f.tick(uptime);
+        assert_eq!(gain_writes(&out), [u16::from(p.gain(t[0]).unwrap()) << 8],
+            "the first tick at the key-up time writes the first tone: {out:?}");
+        assert!(f.active(), "a radio on for over a slot does not end at once");
     }
 
     /// L4: a whole slot's gain changes all reach the caller. `tick` returns a fresh `Log`, so a

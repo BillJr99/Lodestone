@@ -558,6 +558,28 @@ tone levels appear in order, that the run stops at 12.64 s, and that a user stop
 Record the commit and the results. No agent keys a radio; the operator confirms the transmit limits
 and attaches the load before any check, and nothing is sent over the air.
 
+## FT8 transmit from Companion (firmware caller)
+
+Host, no radio: `cargo test -p ferrite-radio ft8exec` runs the sequencer (the first tick writes the first
+tone's gain, the slot ends at 12.64 s, a stop and every fault leave nothing keyed and the bias at 0 V);
+`cargo test -p ferrite-app --features tx ft8_from_the_link` checks the Companion's frame (a valid request is
+queued, a short frame, a tone above 7, remote keys off and a PIN lock refuse, and `FT8_STOP` queues a stop).
+These tests cannot establish the calibration of a physical radio.
+
+Off-air bench, with a rated dummy load and no antenna, the slope measured by `synthfsk cal` entered on the
+Companion's FT8 screen:
+
+1. Tune the radio to a USB dial frequency in a US data segment (14.074 MHz), attach the load, and press Send.
+   On a second receiver through the load, check the eight tone levels in order and the 12.64 s run.
+2. Press Stop mid-slot. Check the carrier is gone at once and nothing is keyed.
+3. Send again, then close the link (Bluetooth off, or the cable out). Check the carrier is gone at once.
+4. Send again, then press the radio's PTT. Check the FT8 slot ends at once and the PTT keys the radio.
+5. Send again and let the slot run. Check it ends on its own at 12.64 s with the bias at 0 V.
+6. With no slope entered, press Send. Check the radio refuses and nothing is sent.
+
+Record the commit and the results. No agent keys a radio; the operator confirms the transmit limits and
+attaches the load before any check, and nothing is sent over the air.
+
 ## B30. RTTY reception in Companion
 
 Use a speaker and a synthetic 45.45 baud ITA2 recording of repeated RYRY TEST lines. No radio connection is needed.

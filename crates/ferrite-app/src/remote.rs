@@ -202,6 +202,9 @@ impl App {
         if self.rkeys.by == by {
             self.remote_keys_release(now, store);
         }
+        // M16 slice 3: a link loss ends an FT8 transmission at once, as it ends a remote PTT.
+        #[cfg(feature = "tx")]
+        self.out.push(ferrite_core::msg::RadioCmd::Ft8Stop);
     }
 
     /// Every tick: no keepalive for 2 s ends it; so does the transmission ending on the radio.
@@ -213,6 +216,9 @@ impl App {
         }
         let Some(r) = self.remote else { return };
         if now.wrapping_sub(r.last) >= key::KEEPALIVE_MS {
+            // M16 slice 3: the keepalive gone, the FT8 slot ends now too.
+            #[cfg(feature = "tx")]
+            self.out.push(ferrite_core::msg::RadioCmd::Ft8Stop);
             return self.remote_unkey(RemoteEnd::Keepalive, now, store);
         }
         if self.radio.keyed != Some(r.slot) {

@@ -63,6 +63,15 @@ impl ferrite_radio::Hw for Radio {
             }
         }
     }
+    /// M16 slice 3: the FT8 sequencer's register write with its read-back (TX-7's rule).
+    #[cfg(feature = "tx")]
+    fn reg(&mut self, n: u8, r: u8, v: u16) -> bool {
+        if !self.has(n) {
+            return false;
+        }
+        self.chip(n).write(r, v);
+        self.chip(n).read(r) == v
+    }
     // TONE-8's order at the unkey, still keyed: end tone, CW ID when due, tail elimination.
     #[cfg(feature = "tx")]
     async fn end_tone(&mut self) {

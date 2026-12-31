@@ -154,6 +154,10 @@ open class AppActions {
     /** Shares the mirror's pages as pictures. */
     open fun screenshot() {}
     open fun ft8Mode(mode: dev.lodestone.companion.ft8.Ft8Mode) {}
+    /** Sends one FT8 transmission: the message, the USB dial in MHz and the measured slope in milli-Hz per gain step. */
+    open fun ft8Send(message: String, dialMHz: Double, slopeMilliHz: Int) {}
+    /** Stops the FT8 transmission at once. */
+    open fun ft8Stop() {}
     open fun rttyListen(enabled: Boolean) {}
     open fun rttyReverse(enabled: Boolean) {}
     open fun ft8Listen(enabled: Boolean) {}
