@@ -153,17 +153,26 @@ pub static TONES: [AtomicU8; TONE_COUNT] = [const { AtomicU8::new(0) }; TONE_COU
 pub static OFFSET: AtomicU32 = AtomicU32::new(0);
 pub static SLOPE: AtomicU32 = AtomicU32::new(0);
 pub static START: AtomicU32 = AtomicU32::new(0);
+/// The region as an index into [`Region::ALL`], as [`crate::txplan`] carries it.
+pub static REGION: AtomicU32 = AtomicU32::new(0);
 pub static GEN: AtomicU32 = AtomicU32::new(0);
 
 /// Publish one request and return its generation: the fields first, then the generation release.
-pub fn publish(tones: &[u8; TONE_COUNT], offset: Freq10, slope_milli_hz: u32, start_ms: u32) -> u32 {
+pub fn publish(tones: &[u8; TONE_COUNT], offset: Freq10, slope_milli_hz: u32, start_ms: u32, region: u8) -> u32 {
     for (i, &t) in tones.iter().enumerate() {
         TONES[i].store(t, Ordering::Relaxed);
     }
     OFFSET.store(offset, Ordering::Relaxed);
     SLOPE.store(slope_milli_hz, Ordering::Relaxed);
     START.store(start_ms, Ordering::Relaxed);
+    REGION.store(u32::from(region), Ordering::Relaxed);
     GEN.fetch_add(1, Ordering::Release).wrapping_add(1)
+}
+
+/// The region a request's index names, or `None` when it is outside [`Region::ALL`]: the planner then refuses
+/// rather than assume a default.
+pub fn region_of(index: u8) -> Option<Region> {
+    Region::ALL.get(index as usize).copied()
 }
 
 /// The published request as plain data, if its generation is still `gen`.
@@ -172,6 +181,8 @@ pub struct Published {
     pub offset: Freq10,
     pub slope_milli_hz: u32,
     pub start_ms: u32,
+    /// The region as an index into [`Region::ALL`].
+    pub region: u8,
 }
 
 /// Read the published request when its generation is `gen`; `None` when a newer request has replaced it.
@@ -188,6 +199,7 @@ pub fn take(gen: u32) -> Option<Published> {
         offset: OFFSET.load(Ordering::Relaxed),
         slope_milli_hz: SLOPE.load(Ordering::Relaxed),
         start_ms: START.load(Ordering::Relaxed),
+        region: REGION.load(Ordering::Relaxed) as u8,
     })
 }
 

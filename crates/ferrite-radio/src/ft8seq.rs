@@ -21,15 +21,17 @@ pub enum Fault {
     Spi(u8),
 }
 
-/// Carry out an FT8 action list on the radio ([`Hw`]), in order. The register writes carry their read-back; a
-/// disagreement stops the list so the caller runs the exit. `ChipTx`/`ChipRx` are deliberately no-ops: the
-/// sequencer's own `POWER` writes key and unkey the chip, so a microphone key-up never clobbers the tone mode.
+/// Carry out an FT8 action list on the radio ([`Hw`]), in order. A register read-back that disagrees is recorded and
+/// the list runs on, so an exit always reaches its last step (the bias, the tone off and the chip back to receive); the
+/// first fault is returned at the end. `ChipTx`/`ChipRx` are deliberately no-ops: the sequencer's own `POWER` writes key
+/// and unkey the chip, so a microphone key-up never clobbers the tone mode.
 pub async fn run<H: Hw>(hw: &mut H, chip: u8, log: &Log) -> Result<(), Fault> {
+    let mut first: Option<Fault> = None;
     for &s in log.iter() {
         match s {
             Step::Reg(r, v) => {
-                if !hw.reg(chip, r, v) {
-                    return Err(Fault::Spi(r));
+                if !hw.reg(chip, r, v) && first.is_none() {
+                    first = Some(Fault::Spi(r));
                 }
             }
             Step::Pa(v) => hw.pa_set(v),
@@ -40,7 +42,10 @@ pub async fn run<H: Hw>(hw: &mut H, chip: u8, log: &Log) -> Result<(), Fault> {
             Step::TimerStart | Step::TimerStop => {}
         }
     }
-    Ok(())
+    match first {
+        Some(f) => Err(f),
+        None => Ok(()),
+    }
 }
 
 /// The FT8 transmit sequencer. One instance owns the transmit path; a second start while one runs is refused.
@@ -77,6 +82,13 @@ impl Seq {
     /// any action. The plan is built here from the same `req`, so the request and the plan cannot differ; the
     /// planner's refusal rules run inside [`ft8tx::plan`].
     pub fn start(&mut self, req: &Req, path_keyed: bool, chip: u8, base_pa: u8, out: &mut Log) -> Result<(), Refusal> {
+        self.start_at(req, req.start_ms, path_keyed, chip, base_pa, out)
+    }
+
+    /// As [`start`], with the slot clock's zero at [clock_zero]: the time of key-up, so a caller that ticks with an
+    /// absolute clock (the firmware's uptime) does not see the whole slot as already elapsed. `req.start_ms` stays the
+    /// planner's start into the slot.
+    pub fn start_at(&mut self, req: &Req, clock_zero: u32, path_keyed: bool, chip: u8, base_pa: u8, out: &mut Log) -> Result<(), Refusal> {
         if self.active || path_keyed {
             return Err(Refusal::InProgress);
         }
@@ -85,7 +97,7 @@ impl Seq {
         self.stop = false;
         self.plan = Some(plan);
         self.tones = *req.tones;
-        self.start_ms = req.start_ms;
+        self.start_ms = clock_zero;
         self.chip = chip;
         self.base_pa = base_pa;
         self.last_gain = None;

@@ -646,7 +646,12 @@ pub(super) async fn ft8_key(&mut self, gen: u32) {
         log(b"ft8 stale ", gen);
         return;
     };
-    let (region, extend) = self.tx.region.unwrap_or((Region::Us, false));
+    // The region comes with the request (M1): no US default when it is unknown.
+    let Some(region) = ferrite_core::ft8tx::region_of(p.region) else {
+        log(b"ft8 no region ", p.region as u32);
+        return;
+    };
+    let extend = self.tx.region.map(|(_, e)| e).unwrap_or(false);
     let slot = self.active as usize % SLOTS;
     let ctx = ferrite_core::ft8tx::Context {
         tx_image: true,
@@ -685,7 +690,8 @@ pub(super) async fn ft8_key(&mut self, gen: u32) {
     };
     let mut seq = ferrite_radio::ft8seq::Seq::new();
     let mut up = ferrite_core::ssbtx::Log::new();
-    if let Err(r) = seq.start(&req, self.path.keyed().is_some(), chip, base_pa, &mut up) {
+    // The slot clock's zero is the time of key-up: the firmware ticks with its uptime, not the slot-relative start.
+    if let Err(r) = seq.start_at(&req, now_ms() as u32, self.path.keyed().is_some(), chip, base_pa, &mut up) {
         log(b"ft8 start refused ", r as u32);
         return;
     }

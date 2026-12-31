@@ -319,6 +319,23 @@ mod tests {
         }
     }
 
+    /// H1 (lode-ft8s3-review): the slot clock's zero is the time of key-up, not the slot-relative start. A firmware
+    /// that has been on for 300 s keys at its uptime and ticks with the uptime; the first tick must write the first
+    /// tone, not end the slot.
+    #[test]
+    fn theSlotClockStartsAtKeyUpNotAtZero() {
+        let t = tones(T);
+        let r = req(&t, ok_ctx());
+        let p = ft8tx::plan(&r).unwrap();
+        let uptime = 300_000u32;
+        let mut f = Ft8::new();
+        f.start_at(&r, uptime, false, CHIP, BASE_PA, &mut Log::new()).unwrap();
+        let out = f.tick(uptime);
+        assert_eq!(gain_writes(&out), [u16::from(p.gain(t[0]).unwrap()) << 8],
+            "the first tick at the key-up time writes the first tone: {out:?}");
+        assert!(f.active(), "a radio on for over a slot does not end at once");
+    }
+
     /// L4: a whole slot's gain changes all reach the caller. `tick` returns a fresh `Log`, so a
     /// caller that applies each tick's log cannot overflow the 16-step `Log`.
     #[test]
