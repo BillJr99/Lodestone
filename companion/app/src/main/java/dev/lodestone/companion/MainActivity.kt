@@ -86,6 +86,63 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The memory dump the editor has open, so Save can write it back over itself. */
+    private var memoryUri: android.net.Uri? = null
+
+    private val pickMemory = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        runCatching {
+            val text = contentResolver.openInputStream(uri)?.use {
+                it.readBytes().take(8 * 1024 * 1024).toByteArray().toString(Charsets.UTF_8)
+            } ?: ""
+            memoryUri = uri
+            vm.openMemoryEditor(uri.lastPathSegment?.substringAfterLast('/') ?: "memory.txt", text)
+            vm.openRoute?.invoke(Route.MemoryEditor)
+        }
+    }
+
+    private val saveMemory = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val text = vm.memoryEditorText() ?: run { vm.memorySaveFailed("Nothing to save."); return@registerForActivityResult }
+        val ok = runCatching {
+            contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) } != null
+        }.getOrDefault(false)
+        if (ok) vm.memorySaved() else vm.memorySaveFailed("The file could not be written.")
+    }
+
+    /** Writes the open dump back over itself: the old bytes are backed up, the new bytes are staged in the
+     * cache first, and a failed write rolls the file back. */
+    private fun saveMemoryInPlace() {
+        val uri = memoryUri ?: return
+        val text = vm.memoryEditorText() ?: run {
+            vm.memorySaveFailed("The file could not be read, so nothing was written."); return
+        }
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        val old = runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+        if (old == null) {
+            vm.memorySaveFailed("The file could not be read, so nothing was written.")
+            return
+        }
+        val dir = java.io.File(filesDir, "memory-backups")
+        val base = uri.lastPathSegment?.substringAfterLast('/') ?: "memory"
+        val tmp = java.io.File(cacheDir, "memory-save-${System.currentTimeMillis()}.tmp")
+        val ok = runCatching {
+            dir.mkdirs()
+            java.io.File(dir, "$base-${System.currentTimeMillis()}.txt").writeBytes(old)
+            tmp.writeBytes(bytes)
+            contentResolver.openOutputStream(uri, "wt")?.use { it.write(tmp.readBytes()) } != null
+        }.getOrDefault(false)
+        tmp.delete()
+        if (ok) { vm.memorySaved(); return }
+        val restored = runCatching {
+            contentResolver.openOutputStream(uri, "wt")?.use { it.write(old) } != null
+        }.getOrDefault(false)
+        vm.memorySaveFailed(
+            if (restored) "The file could not be written; the original was restored."
+            else "The file could not be written and the original could not be restored."
+        )
+    }
+
     private var awaitingAudioPermission = false
     private var pendingAudioResult: Pair<Boolean, Boolean>? = null
     private val requestAudio = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -175,6 +232,9 @@ class MainActivity : ComponentActivity() {
         vm.guidePicker = { pickGuideCsv.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel", "*/*")) }
         vm.tlePicker = { pickTle.launch(arrayOf("text/*", "application/json", "application/octet-stream", "*/*")) }
         vm.eibiPicker = { pickEibi.launch(arrayOf("text/*", "text/csv", "application/csv", "application/octet-stream", "*/*")) }
+        vm.memoryPicker = { pickMemory.launch(arrayOf("text/*", "*/*")) }
+        vm.memorySaver = { saveMemory.launch("memory.txt") }
+        vm.memorySaverInPlace = { saveMemoryInPlace() }
         vm.audioPermissionRequest = {
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !awaitingAudioPermission) {
                 val granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
