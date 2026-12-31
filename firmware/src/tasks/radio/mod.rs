@@ -614,7 +614,7 @@ enum TestEv {
 
 /// What woke the main loop for a transmit test or the SSB step.
 enum Wake {
-    #[cfg(feature = "bench-core")]
+    #[cfg(all(feature = "tx", feature = "bench-core"))]
     Test(TestEv),
     #[cfg(feature = "tx")]
     /// The SSB 6 kHz step timer raised a step.
