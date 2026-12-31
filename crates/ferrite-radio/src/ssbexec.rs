@@ -42,7 +42,8 @@ impl<'a, H: Hw, B: Bus> Exec<'a, H, B> {
         Exec { hw, bus, fail_at: None, n: 0, applied: Vec::new() }
     }
 
-    /// Fail the action at index `i` (0-based) of the next [`Exec::run`] before it runs.
+    /// Fail the action at index `i` (0-based) of the next [`Exec::run`] before it runs. The
+    /// injection fires once, so the exit the caller runs afterwards is carried out.
     pub fn fail_at(&mut self, i: usize) -> &mut Self {
         self.fail_at = Some(i);
         self
@@ -58,6 +59,7 @@ impl<'a, H: Hw, B: Bus> Exec<'a, H, B> {
 
     fn one(&mut self, s: Step) -> Result<(), Fault> {
         if self.fail_at == Some(self.n) {
+            self.fail_at = None;
             return Err(Fault::Injected);
         }
         self.n += 1;
