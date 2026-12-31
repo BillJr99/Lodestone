@@ -136,7 +136,7 @@ mod tests {
         let timer = down.iter().position(|s| *s == Step::TimerStop).unwrap();
         assert!(pa0 < timer, "0 V before the timer off: {down:?}");
         let chips: Vec<&Step> =
-            down.iter().filter(|s| matches!(s, Step::ChipTx(_) | Step::ChipRx(_))).collect();
+            down.iter().filter(|&s| matches!(s, Step::ChipTx(_) | Step::ChipRx(_))).collect();
         assert_eq!(chips.last(), Some(&&Step::ChipRx(1)), "the keyed chip goes back last: {down:?}");
         assert_eq!(hw.check(&State::default()).keyed, None, "no chip left keyed");
     }
@@ -184,7 +184,7 @@ mod tests {
         let mut bus = RecBus::new();
         let mut ex = Exec::new(&mut hw, &mut bus);
         assert_eq!(ex.run(&up), Err(Fault::ChipKey(1)));
-        assert!(!hw.evs().iter().any(|e| matches!(e, Ev::Key(_))), "no chip was keyed");
+        assert!(!hw.evs().iter().any(|&e| matches!(e, Ev::Key(_))), "no chip was keyed");
         assert_eq!(hw.check(&State::default()).pa, 0);
 
         let mut down = Log::new();
@@ -238,10 +238,10 @@ mod tests {
         ex.run(&up).unwrap();
         ex.run(&down).unwrap();
         let evs = hw.evs();
-        let keys: Vec<&Ev> = evs.iter().filter(|e| matches!(e, Ev::Key(_))).collect();
-        let unkeys: Vec<&Ev> = evs.iter().filter(|e| matches!(e, Ev::Unkey(_))).collect();
-        assert_eq!(keys, vec![&Ev::Key(1)], "exactly the transmitting chip was keyed");
-        assert_eq!(unkeys, vec![&Ev::Unkey(1)], "and it is the one put back");
+        let keys: Vec<&Ev> = evs.iter().filter(|&e| matches!(e, Ev::Key(_))).collect();
+        let unkeys: Vec<&Ev> = evs.iter().filter(|&e| matches!(e, Ev::Unkey(_))).collect();
+        assert_eq!(keys.as_slice(), [&Ev::Key(1)], "exactly the transmitting chip was keyed");
+        assert_eq!(unkeys.as_slice(), [&Ev::Unkey(1)], "and it is the one put back");
         assert_eq!(hw.check(&State::default()).keyed, None);
     }
 
