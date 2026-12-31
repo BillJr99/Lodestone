@@ -124,6 +124,7 @@ mod tests {
         let mut ex = Exec::new(&mut hw, &mut bus);
         ex.run(&up).unwrap();
         ex.run(&down).unwrap();
+        drop(ex);
 
         let regs: Vec<u8> = bus.writes.iter().map(|w| w.0).collect();
         let first = |r: u8| regs.iter().position(|&x| x == r).unwrap();
@@ -161,13 +162,19 @@ mod tests {
         let mut hw = RecHw::new();
         let mut bus = RecBus::new();
         bus.stuck = Some((reg::DEVIATION, written ^ 0xFFFF));
-        let mut ex = Exec::new(&mut hw, &mut bus);
-        assert_eq!(ex.run(&step), Err(Fault::Spi(reg::DEVIATION)));
+        let r = {
+            let mut ex = Exec::new(&mut hw, &mut bus);
+            ex.run(&step)
+        };
+        assert_eq!(r, Err(Fault::Spi(reg::DEVIATION)));
         assert_eq!(bus.last(reg::DEVIATION), Some(written), "the write happened before the read");
 
         let mut down = Log::new();
         s.stop_now(&k, REG30, &mut down);
-        ex.run(&down).unwrap();
+        {
+            let mut ex = Exec::new(&mut hw, &mut bus);
+            ex.run(&down).unwrap();
+        }
         assert_eq!(hw.check(&State::default()).pa, 0, "the exit still zeroes the bias");
     }
 
@@ -182,14 +189,20 @@ mod tests {
         let mut hw = RecHw::new();
         hw.key_ok = false;
         let mut bus = RecBus::new();
-        let mut ex = Exec::new(&mut hw, &mut bus);
-        assert_eq!(ex.run(&up), Err(Fault::ChipKey(1)));
+        let r = {
+            let mut ex = Exec::new(&mut hw, &mut bus);
+            ex.run(&up)
+        };
+        assert_eq!(r, Err(Fault::ChipKey(1)));
         assert!(!hw.evs().iter().any(|&e| matches!(e, Ev::Key(_))), "no chip was keyed");
         assert_eq!(hw.check(&State::default()).pa, 0);
 
         let mut down = Log::new();
         s.stop_now(&k, REG30, &mut down);
-        ex.run(&down).unwrap();
+        {
+            let mut ex = Exec::new(&mut hw, &mut bus);
+            ex.run(&down).unwrap();
+        }
         let st = hw.check(&State::default());
         assert_eq!(st.keyed, None, "the exit leaves nothing keyed");
         assert_eq!(st.pa, 0, "and the bias at 0 V");
@@ -208,14 +221,17 @@ mod tests {
         let mut bus = RecBus::new();
         let mut ex = Exec::new(&mut hw, &mut bus);
         ex.fail_at(5);
-        assert_eq!(ex.run(&up), Err(Fault::Injected));
+        let r = ex.run(&up);
+        assert_eq!(r, Err(Fault::Injected));
         assert_eq!(ex.applied.len(), 5, "the first five actions ran: {:?}", ex.applied);
         assert_eq!(ex.applied[3], Step::Sel(Sel::HfTx, true));
         assert_eq!(ex.applied[4], Step::ChipTx(1));
 
         let mut down = Log::new();
         s.stop_now(&k, REG30, &mut down);
-        ex.run(&down).unwrap();
+        let exited = ex.run(&down);
+        drop(ex);
+        assert!(exited.is_ok());
         let st = hw.check(&State::default());
         assert_eq!(st.pa, 0, "the bias ends clean");
         assert_eq!(st.keyed, None, "no chip is left keyed");
@@ -237,6 +253,7 @@ mod tests {
         let mut ex = Exec::new(&mut hw, &mut bus);
         ex.run(&up).unwrap();
         ex.run(&down).unwrap();
+        drop(ex);
         let evs = hw.evs();
         let keys: Vec<&Ev> = evs.iter().filter(|&e| matches!(e, Ev::Key(_))).collect();
         let unkeys: Vec<&Ev> = evs.iter().filter(|&e| matches!(e, Ev::Unkey(_))).collect();
