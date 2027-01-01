@@ -286,6 +286,7 @@ class GeneralSettings(val record: ByteArray) {
         if (units !in UNITS.indices) return "Units out of range"
         if (layout !in LAYOUTS.indices) return "Layout out of range"
         if (theme !in THEMES.indices) return "Theme out of range"
+        if (rxPpm !in -RX_PPM_MAX..RX_PPM_MAX) return "receive correction out of range"
         return null
     }
 

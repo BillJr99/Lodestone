@@ -274,7 +274,17 @@ impl Radio {
             RadioCmd::SlotOff(m) => self.user_off = m,
             RadioCmd::ScanTx(on) => self.scan_tx = on,
             RadioCmd::ToneLevel(l) => self.tone_level = l.min(2),
-            RadioCmd::RxPpm(ppm) => self.rx_ppm = ppm,
+            RadioCmd::RxPpm(ppm) => {
+                if self.rx_ppm != ppm {
+                    self.rx_ppm = ppm;
+                    // M1: a live SSB/CW HF tune hears the new correction at once, not at the next tune.
+                    if let Some(h) = self.hf {
+                        if h.si && matches!(h.mode, super::hf::MODE_USB | super::hf::MODE_LSB | super::hf::MODE_CW) {
+                            self.hf(h.freq, h.mode, true).await;
+                        }
+                    }
+                }
+            }
             RadioCmd::BeepVol(v) => {
                 // SND-3: Low, Mid, High. The DAC beep at levels 5, 7, 9 (a quiet Low; 11 would be full scale); the DTMF sidetone (on the
                 // BK4829, it goes on air) at the matching points of the generator's old 1-5 scale.

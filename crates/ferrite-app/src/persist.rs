@@ -193,7 +193,7 @@ macro_rules! persist {
                 let d = <$t>::DEFAULT;
                 let mut v = 0u8;
                 let mut _i = 0;
-                $(v |= ((self.$b != d.$b) as u8) << _i; _i += 1;*
+                $(v |= ((self.$b != d.$b) as u8) << _i; _i += 1;)*
                 v.load(r);
                 let mut _i = 0;
                 $(self.$b = d.$b ^ (v >> _i & 1 != 0); _i += 1;)*
@@ -206,7 +206,7 @@ macro_rules! persist {
                 } else {
                     $(self.$a = d.$a;)*
                 }
-                $(self.$h.load(r);)*
+                $(self.$h = d.$h; self.$h.load(r);)*
             }
         }
     };

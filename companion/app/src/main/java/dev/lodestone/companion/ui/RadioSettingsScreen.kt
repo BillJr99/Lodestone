@@ -330,7 +330,7 @@ fun RadioSettingsScreen(c: ConnectionUi, a: AppActions) {
         } else {
             var refText by remember(session, g10.rxPpm) { mutableStateOf("10.00000") }
             var offsetText by remember(session, g10.rxPpm) { mutableStateOf("") }
-            val refHz = refText.trim().toDoubleOrNull()?.takeIf { it > 0 }?.let { (it * 1_000_000).toLong() }
+            val refHz = refText.trim().toDoubleOrNull()?.takeIf { it > 0 }?.let { Math.round(it * 1_000_000) }
             val offsetHz = offsetText.trim().toLongOrNull()
             val ppm = if (refHz != null && offsetHz != null) RxCAL.ppm(offsetHz, refHz) else null
             NumberRow("Reference carrier (MHz)", refText, "WWV/WWVH 5, 10 or 15") { refText = it }

@@ -592,7 +592,7 @@ applied to the SI4732 tuning only.
 1. Open HF mode in USB with the SSB patch loaded and leave the transmitter off. Tune to WWV or WWVH on 5, 10
    or 15 MHz, or a signal generator of known frequency.
 2. Zero-beat the carrier in 10 Hz steps and record the shown and true frequencies; the offset is shown minus
-   true. Repeat at a second tuned kHz and confirm the offsets repeat within a few Hz.
+   true. Repeat at a second tuned kHz and confirm the offsets repeat within one ppm step.
 3. On the phone, open More, Radio settings, group 10. Enter the reference carrier in MHz and the offset in Hz.
    The app computes ppm (rounded, inside +/-50) and shows it.
 4. Confirm with Save correction. The radio reads the record back; only a matching read-back counts. Reset to 0
@@ -601,6 +601,8 @@ applied to the SI4732 tuning only.
 
 Host tests cover the sign, the rounding, the +/-50 ppm clamp and the correction at the top of the HF range.
 The leakage method (a BK4829 reference into the SI4732) was left out because it writes transmit registers.
+The Companion and the firmware ship together: the radio requires the 442-byte settings record, so an older
+Companion's 441-byte save is refused whole rather than dropping the correction byte.
 
 ## B30. RTTY reception in Companion
 
