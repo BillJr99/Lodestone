@@ -409,6 +409,7 @@ pub fn short(r: Refusal) -> crate::text::Txt {
         Refusal::Battery => txt!("battery low"),
         Refusal::Locked => txt!("transmit locked"),
         Refusal::InProgress => txt!("already transmitting"),
+        Refusal::CleanupPending => txt!("RX recovery pending"),
         Refusal::NoCallsign => txt!("no callsign set"),
         Refusal::RxOnlyBuild => txt!("receive-only build"),
         Refusal::ReceiveOnlyHere => txt!("receive only here"),
@@ -436,6 +437,7 @@ pub fn short_resident(r: Refusal) -> crate::text::Text {
         Refusal::Battery => txtr!("battery low").read(),
         Refusal::Locked => txtr!("transmit locked").read(),
         Refusal::InProgress => txtr!("already transmitting").read(),
+        Refusal::CleanupPending => txtr!("RX recovery pending").read(),
         Refusal::NoCallsign => txtr!("no callsign set").read(),
         Refusal::RxOnlyBuild => txtr!("receive-only build").read(),
         Refusal::ReceiveOnlyHere => txtr!("receive only here").read(),
@@ -467,6 +469,7 @@ pub(crate) fn fix(app: &App, r: Refusal) -> Option<(crate::text::Resident, crate
         Refusal::RelayMismatch => Some((txtr!("MENU 5"), txtr!("Offset"), Dest::Value(Item::Offset))),
         Refusal::AmRxOnly | Refusal::WfmRxOnly => Some((txtr!("MENU 3"), txtr!("Mode"), Dest::Value(Item::Mode))),
         Refusal::InProgress
+        | Refusal::CleanupPending
         | Refusal::ReceiveOnlyHere
         | Refusal::Crossband
         | Refusal::Emergency
@@ -995,6 +998,7 @@ fn refused_text(app: &App, cx: &Cx<impl ChannelStore>, why: Refusal, f: Freq10) 
             return (buf, line.read());
         }
         Refusal::InProgress => (txt!("Another transmission is in progress."), None),
+        Refusal::CleanupPending => (txt!("Receive failed to restart. Wait for recovery and try again."), None),
         Refusal::NoCallsign => (txt!("Automatic transmit needs a callsign."), Some(txt!("OK sets it, on its own page:"))),
         Refusal::RxOnlyBuild => (txt!("This build of Lodestone has no transmit code."), Some(txt!("Flash a transmit build. The version:"))),
         Refusal::ReceiveOnlyHere => (txt!("Receive only here: below 18 MHz, USB, LSB and CW are on the SI4732."), None),

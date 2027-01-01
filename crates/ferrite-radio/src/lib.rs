@@ -31,6 +31,12 @@ pub use run::reg_retry;
 
 #[cfg(feature = "tx")]
 pub mod ft8seq;
+#[cfg(feature = "tx")]
+pub mod life;
+#[cfg(feature = "tx")]
+pub mod ssbseq;
+#[cfg(feature = "tx")]
+pub mod txgate;
 #[cfg(test)]
 mod ft8exec;
 #[cfg(test)]
@@ -39,6 +45,8 @@ mod mock;
 mod ssbexec;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod txemu;
 
 /// Disconnected host adapter. It has no driver, GPIO, transport, or embedded implementation.
 #[cfg(all(feature = "tx", not(target_os = "none")))]

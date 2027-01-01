@@ -84,23 +84,35 @@ pub const CW_PITCH_HZ: u32 = 700;
 /// the same 28 kHz grid). SSB_BFO takes ±16383.
 pub const BFO_MAX_HZ: u32 = 14_000;
 
-/// HF-19.1: the SI4732's heard frequency is off by a small amount that repeats for each tuned kHz (PocketFox
-/// measures up to 300 Hz on one radio; Lodestone has not checked it). This is the correction in Hz to add to
-/// the heard frequency, 0 until it is measured on the bench (BENCH-TESTS.md). It rides on SSB_BFO only:
-/// [`tune`] subtracts it from the BFO term, so the tune command never changes and the heard frequency moves
-/// by `+correction`. The measurement repeats per tuned kHz, so a table may round `freq` to the grid point.
-pub fn correction_hz(freq: crate::freq::Freq10) -> i32 {
-    let _ = freq;
-    0
+/// M15 row 95: the most the stored receive correction may be, in ppm. The SI4732's reference crystal is a
+/// ±20 ppm part, and the largest PocketFox offset (300 Hz at 7.074 MHz, about 42 ppm) sets the range the radio
+/// actually needs, so ±50 ppm leaves margin without letting a damaged record reach the BFO's end stops.
+pub const RX_PPM_MAX: i32 = 50;
+
+/// HF-19.1 / M15 row 95: the correction in Hz for `freq` (10 Hz units) at `ppm`, the reference crystal's error.
+/// Rounded to the nearest Hz and clamped to the BFO's range; `ppm` is clamped to ±[`RX_PPM_MAX`]. It rides on
+/// SSB_BFO only: [`tune_ppm`] subtracts it from the BFO term, so the tune command never changes and the heard
+/// frequency moves by `+correction`. The measurement repeats per tuned kHz, so a table may round `freq` to the
+/// grid point.
+pub fn correction_hz(freq: crate::freq::Freq10, ppm: i32) -> i32 {
+    let ppm = ppm.clamp(-RX_PPM_MAX, RX_PPM_MAX);
+    let num = (freq as i64) * (ppm as i64); // 10 Hz units x ppm
+    let hz = (num + num.signum() * 50_000) / 100_000; // round to the nearest Hz
+    hz.clamp(-(BFO_MAX_HZ as i64), BFO_MAX_HZ as i64) as i32
 }
 
 /// HF-19.1: how the SI4732 tunes a frequency (10 Hz units) in SSB: the kHz for its tune command, the nearest point
 /// of a 28 kHz grid (kept inside the chip's 149-30000 kHz), the sideband (true = USB; CW is USB), and the rest as
 /// SSB_BFO in Hz. CW tunes [`CW_PITCH_HZ`] below. The chip hears the tune minus SSB_BFO, so the rest goes
 /// negated (ferrite#368: sent as it was, 7074.53 was heard at 7073.47; the ATS Mini's firmware negates it too).
-/// [`correction_hz`] rides on the BFO term.
+/// No stored correction.
 pub fn tune(freq: crate::freq::Freq10, mode_usb: bool, cw: bool) -> (u16, bool, i16) {
-    tune_corrected(freq, mode_usb, cw, correction_hz(freq))
+    tune_ppm(freq, mode_usb, cw, 0)
+}
+
+/// [`tune`] with the stored receive correction `ppm` ([`correction_hz`]).
+pub fn tune_ppm(freq: crate::freq::Freq10, mode_usb: bool, cw: bool, ppm: i32) -> (u16, bool, i16) {
+    tune_corrected(freq, mode_usb, cw, correction_hz(freq, ppm))
 }
 
 /// [`tune`] with an explicit correction in Hz, so a test can check the mechanism before the bench table exists.
@@ -169,7 +181,25 @@ mod tests {
         assert_eq!(khz as i32 * 1000 - bfo as i32, 7_074_530 + 300, "heard 300 Hz higher");
         let (_, _, bfo) = tune_corrected(707_000, true, false, -3_000);
         assert_eq!(bfo, 16_383, "clamped to the BFO's top");
-        assert_eq!(correction_hz(707_453), 0, "0 until measured");
+        assert_eq!(correction_hz(707_453, 0), 0, "0 until measured");
+    }
+
+    /// M15 row 95: the stored ppm correction: sign, rounding, the ±50 ppm clamp and no overflow at the top of
+    /// the HF range.
+    #[test]
+    fn stored_ppm_correction() {
+        assert_eq!(correction_hz(707_453, 0), 0, "0 until measured");
+        assert_eq!(correction_hz(707_453, 42), 297, "7074.53 kHz at 42 ppm: 297 Hz, rounded");
+        assert_eq!(correction_hz(707_453, -42), -297, "the sign follows the crystal's error");
+        assert_eq!(correction_hz(707_453, 1), 7, "1 ppm at 7.074 MHz: 7.07 Hz rounds to 7");
+        assert_eq!(correction_hz(707_453, -1), -7, "rounding keeps the sign");
+        assert_eq!(correction_hz(3_000_000, 50), 1_500, "the top of the HF range at the clamp, no overflow");
+        assert_eq!(correction_hz(3_000_000, 10_000), 1_500, "an out-of-range ppm clamps to 50");
+        assert_eq!(correction_hz(3_000_000, -10_000), -1_500, "the negative clamp");
+        let (khz, usb, bfo) = tune_ppm(707_453, false, false, 42);
+        assert_eq!((khz, usb), (7084, false), "the tune command is unchanged");
+        assert_eq!(bfo, 9_173, "9.47 kHz - 297 Hz");
+        assert_eq!(khz as i32 * 1000 - bfo as i32, 7_074_530 + 297, "heard 297 Hz higher");
     }
 
     /// HF-19.1: the screen's SSB filters to the chip's codes.

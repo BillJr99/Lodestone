@@ -406,6 +406,11 @@ pub struct Settings {
     /// 0 7 5 7 (SND-16): the BK4829's receive AF noise gate (REG_28 bit 8), off (Lodestone's default) or on
     /// (stock's). Reuses the `K_AUDIO` byte's bit 4, so the record keeps its length and an older record reads off.
     pub snd16_rx_gate: bool,
+    /// M15 row 95: the SI4732 receive frequency correction in ppm, measured against a known carrier and stored
+    /// here (Lodestone's own settings, never the factory calibration). Stored at the record's very end, after the
+    /// voice-filter byte: an older record reads 0. Clamped on load and on use to
+    /// ±[`ferrite_core::ssb::RX_PPM_MAX`].
+    pub rx_ppm: i8,
 }
 
 impl Settings {
@@ -689,6 +694,7 @@ impl Settings {
         snd15_deemph: true,
         // SND-16: Lodestone's default is the gate off (stock's would be on); an older record reads this too.
         snd16_rx_gate: false,
+        rx_ppm: 0,
     };
 
     /// Values a stored or linked record may hold out of range, brought back in (load_settings, the link's
@@ -757,6 +763,9 @@ impl Settings {
         if !LPM_BELOW.contains(&self.lpm_below) {
             self.lpm_below = Self::DEFAULT.lpm_below; // PWR-24.1: an older record's zero
         }
+        // M15 row 95: a damaged record's receive correction stays inside the range the crystal can need.
+        let ppm = ferrite_core::ssb::RX_PPM_MAX as i8;
+        self.rx_ppm = self.rx_ppm.clamp(-ppm, ppm);
     }
 
     /// TX-30: 0 8 1's timeout in seconds, 30-600.

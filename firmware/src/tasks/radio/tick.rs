@@ -75,7 +75,7 @@ impl Radio {
         // speaker on, which also turns the tap off through PB8) or any slot's squelch is open; then the 1.5 s hold.
         let audio = SPEAKER_ON.load(core::sync::atomic::Ordering::Relaxed) || self.si.mode().is_some();
         // And, as stock's UI mode (state+1 != 0), any screen but home: the detector reset, 1.5 s after home again.
-        let blocked = changing || !self.tx.vox_screen || self.path.keyed().is_none() && (audio || self.live.slots.iter().any(|s| s.squelch_open));
+        let blocked = changing || !self.tx.vox_screen || !self.tx_owns() && (audio || self.live.slots.iter().any(|s| s.squelch_open));
         self.live.tx.voice = self.tx.vox_det.step(mic, level, tail as u32 * 100, blocked, now);
     }
 
@@ -97,20 +97,35 @@ impl Radio {
         // only at key-up (as until Oct 13, 2026), PTT is pressed then and every key-up was refused on the radio.
         #[cfg(feature = "tx")]
         self.ptt_seen_released();
-        self.mcu_temp();
-        self.seek_poll(); // HF-31: a seek runs here, never inside a command (MODE-7)
-        self.fm_poll();
-        self.sq_cal();
+        let hf = self.hf.is_some();
+        #[cfg(feature = "tx")]
+        let hf = {
+            use ferrite_radio::life::{self, Turn};
+            match life::service(self, now_ms() as u32, super::tx::ptt_pressed() != 0, hf).await {
+                Turn::Owned => {
+                    self.watch_absent();
+                    return;
+                }
+                Turn::Hf => true,
+                Turn::Receive => false,
+            }
+        };
+        if !self.tx_owns() {
+            self.mcu_temp();
+            self.seek_poll();
+            self.fm_poll();
+            self.sq_cal();
+        }
         #[cfg(feature = "tx")]
         self.vox_poll();
         #[cfg(feature = "tx")]
         self.dial_step(); // DTMF-1: the dialled sequence's next step
-        if self.hf.is_some() {
+        if hf {
             self.unread(0); // SQL-21: HF mode reads no slot
             // Keyed from HF mode (HF-23): the keyed tick as from home (TX-30 backstop, TX-31 duty limit, TX-32
             // battery under load); the HF receiver's report waits for the unkey (TX audit M5).
             #[cfg(feature = "tx")]
-            if self.path.keyed().is_some() {
+            if self.tx_owns() {
                 self.watch_absent();
                 return self.tx_tick(now_ms() as u32).await;
             }
@@ -148,7 +163,7 @@ impl Radio {
                 self.watch_absent();
                 return self.xb_tick(now).await;
             }
-            if self.path.keyed().is_some() {
+            if self.tx_owns() {
                 self.watch_absent();
                 return self.tx_tick(now).await;
             }
@@ -169,13 +184,6 @@ impl Radio {
             }
         }
         let now = now_ms() as u32;
-        // FT8 transmit (M16 slice 3): the slot clock runs here. A PTT press, a Stop, a link loss or the slot
-        // end takes it at once; the chips and paths stay the transmission's.
-        #[cfg(feature = "tx")]
-        if self.ft8.is_some() {
-            self.watch_absent();
-            return self.ft8_tick(now).await;
-        }
         // SQL-21: the scope reads its strip's slot while it listens there, tone search its slot, the counter none.
         if let Some(sc) = self.scope.as_ref() {
             self.unread(sc.home.filter(|_| sc.listen != 0).map_or(0, |s| 1 << (s as usize % SLOTS)));
@@ -195,7 +203,7 @@ impl Radio {
         // Keyed: the chips and paths are the transmission's (TX-29); only the sequencer's timeout, duty limit
         // and battery under load run.
         #[cfg(feature = "tx")]
-        if self.path.keyed().is_some() {
+        if self.tx_owns() {
             self.watch_absent();
             return self.tx_tick(now).await;
         }
@@ -251,6 +259,7 @@ impl Radio {
 
     #[inline(never)]
     fn sq_cal(&mut self) {
+        if self.tx_owns() { return; }
         // SQL-1: the calibration's squelch tables, once the UI task has read them: every tuned chip again; with
         // a factory crystal trim (CAL-12), its frequency too.
         if let Some(c) = crate::chan::SQ_CAL.try_take() {
@@ -261,7 +270,7 @@ impl Radio {
             }
             for n in 0..2u8 {
                 if let Some((s, f)) = self.tuned[n as usize] {
-                    if retune && self.path.keyed().is_none() {
+                    if retune {
                         let w = self.sqcal.rx_word(f);
                         let mut bk = self.chip(n);
                         bk.set_freq(w * 10);
@@ -481,7 +490,7 @@ impl Radio {
         // 3. The watch turn, on the frequencies the scans just stepped to.
         let asleep = if self.save.asleep() { !self.kept() } else { 0 };
         let cfg = watch::Cfg { set: self.watch_set, active: self.active, freq: self.slots.map(|s| s.freq), muted: self.user_mute, off: self.bcast_off() | asleep | self.user_off, held: self.monitor, prio: self.kept(), aprs: self.aprs_slots, scan: self.range_scans(), first: watch::aprs_first(), swap: self.swap };
-        let keyed = self.path.keyed().is_some();
+        let keyed = self.tx_owns();
         // WATCH-17.5: a chip whose own squelch bit reads open with stock's count running keeps its turn
         self.watcher.rising(rise);
         let out = self.watcher.turn(now, &cfg, sq, heard, keyed);
