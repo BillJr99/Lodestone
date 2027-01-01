@@ -200,6 +200,18 @@ class MemoryFileEditorTest {
         assertNull(e.edit(1, edit(rx = 5_005_000L, tx = 5_005_000L, mode = "AM")))
     }
 
+    @Test fun aNonHfChannelRefusesUsbLsbAndCw() {
+        for (mode in listOf("USB", "LSB", "CW")) {
+            val e = MemoryEditor(area)
+            val reason = e.edit(1, edit(rx = 14_652_000L, tx = 14_652_000L, mode = mode))
+            assertNotNull("$mode on 2 m must be refused", reason)
+            assertTrue(reason, reason!!.contains("not accepted"))
+            assertEquals(area, e.render())
+        }
+        val ok = MemoryEditor(area)
+        assertNull(ok.edit(1, edit(rx = 14_652_000L, tx = 14_652_000L, mode = "NAM")))
+    }
+
     @Test fun aHugeToneDoesNotThrow() {
         assertTrue(MemoryFileRules.toneOk("100.0"))
         assertFalse(MemoryFileRules.toneOk("9999999999"))

@@ -49,10 +49,10 @@ Checks B12 to B18, B20, B21 and B32 key the transmitter. Do them by hand into a 
 | B33 | SI4732 heard-frequency error against WWV | no |
 | B34 | Shortwave guide names WWV or WWVH on the counter | no |
 | B35 | APRSLink email to WLNK-1 on the bench | yes |
-| B36 | SI4732 drift after transmitting | yes |
-| B37 | AGC gain in the audio sent to the Companion | no |
+| B37 | SI4732 drift after transmitting | yes |
+| B38 | AGC gain in the audio sent to the Companion | no |
 
-B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. B29 is the receive check for the four modes this slice added (Martin M2, Scottie S2, Scottie DX, PD50): a picture in each, from a bench encoder into a dummy load or a second receiver, saved whole on the radio. Follow [B31](#fm-broadcast-settings-from-the-phone) to compare the phone's FM broadcast settings with the radio menu. Record [HF-SI4732-01](#hf-mode-change-and-si4732-recovery) separately because it has no Companion checklist entry. B32 is the 300 s transmit timeout: key up into a dummy load with the timeout at 300 s and confirm the radio unkeys at five minutes with the beep after, and watch the heat throughout. B33 is the receive-only check for the SI4732 heard-frequency error: zero-beat WWV or another known carrier, record the offset, and keep every correction inside the BFO's range. Each stays open until it is run on a radio or a handset. B34 checks that the shortwave guide names WWV or WWVH from the radio's counter. B35 is the APRSLink email check: into a dummy load, never an antenna, with the callsign set and APRS mode on, log in to WLNK-1, send a short message and read the reply; it keys the transmitter by hand. B36 is the drift check after transmitting: key into a dummy load, then measure the heard-frequency offset against B33 and confirm the correction stays inside the BFO's range. B37 is the receive-only gain check: compare the audio the Companion receives while the HF gain changes.
+B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. B29 is the receive check for the four modes this slice added (Martin M2, Scottie S2, Scottie DX, PD50): a picture in each, from a bench encoder into a dummy load or a second receiver, saved whole on the radio. Follow [B31](#fm-broadcast-settings-from-the-phone) to compare the phone's FM broadcast settings with the radio menu. Record [HF-SI4732-01](#hf-mode-change-and-si4732-recovery) separately because it has no Companion checklist entry. B32 is the 300 s transmit timeout: key up into a dummy load with the timeout at 300 s and confirm the radio unkeys at five minutes with the beep after, and watch the heat throughout. B33 is the receive-only check for the SI4732 heard-frequency error: zero-beat WWV or another known carrier, record the offset, and keep every correction inside the BFO's range. Each stays open until it is run on a radio or a handset. B34 checks that the shortwave guide names WWV or WWVH from the radio's counter. B35 is the APRSLink email check: into a dummy load, never an antenna, with the callsign set and APRS mode on, log in to WLNK-1, send a short message and read the reply; it keys the transmitter by hand. B37 is the drift check after transmitting: key into a dummy load, then measure the heard-frequency offset against B33 and confirm the correction stays inside the BFO's range. B38 is the receive-only gain check: compare the audio the Companion receives while the HF gain changes.
 The steps and pass criteria for each are in `companion/app/src/main/java/dev/lodestone/companion/data/BenchChecks.kt`.
 
 ## HF band outlook against WWV
@@ -92,7 +92,7 @@ Verifies B35. It keys the transmitter: into a dummy load, never an antenna, with
 
 ## SI4732 drift after transmitting
 
-Verifies B36. It keys the transmitter: into a dummy load, never an antenna. The heard-frequency correction is the BFO-only one from B33.
+Verifies B37. It keys the transmitter: into a dummy load, never an antenna. The heard-frequency correction is the BFO-only one from B33.
 
 1. Receive WWV or another carrier of known frequency and record the offset as in B33.
 2. Key the transmitter on an HF frequency into the dummy load, then unkey and let the receiver settle.
@@ -101,7 +101,7 @@ Verifies B36. It keys the transmitter: into a dummy load, never an antenna. The 
 
 ## AGC gain in the audio to the Companion
 
-Verifies B37. It does not key the transmitter and it sends no radio command: it only listens (AUDIO) over the cable.
+Verifies B38. It does not key the transmitter and it sends no radio command: it only listens (AUDIO) over the cable.
 
 1. Connect the radio by cable and start listening (AUDIO) in the Companion or the host tool.
 2. Receive a steady HF signal and note the audio level.
