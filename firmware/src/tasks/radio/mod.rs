@@ -233,6 +233,13 @@ struct Radio {
     sq_at: [u32; 2],
     /// SQL-18.7: stock's debounce over each chip's own squelch bit (the default, 0 9 5 Chip).
     chip_sq: [ferrite_core::softsq::ChipSq; 2],
+    /// SQL-22: each chip's quick mute when a strong carrier drops, and whether it mutes now.
+    tail_mute: [(ferrite_core::softsq::TailMute, bool); 2],
+    /// SQL-22: the chip the last tick gave the audio path.
+    tail_chip: Option<u8>,
+    /// SQL-22's bench trace: when the mute began.
+    #[cfg(feature = "bench-core")]
+    tail_from: u32,
     /// Bench: when each chip was last retuned, and whether its bit has read open since (the squelch timing log).
     #[cfg(feature = "bench-core")]
     sq_tuned: [(u32, bool); 2],
@@ -903,6 +910,10 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
         sq_key: [None; 2],
         sq_at: [0; 2],
         chip_sq: [ferrite_core::softsq::ChipSq::DEFAULT; 2],
+        tail_mute: [(ferrite_core::softsq::TailMute::DEFAULT, false); 2],
+        tail_chip: None,
+        #[cfg(feature = "bench-core")]
+        tail_from: 0,
         #[cfg(feature = "bench-core")]
         sq_tuned: [(0, false); 2],
         tone_hold: [ferrite_core::softsq::ToneHold::DEFAULT; 2],
@@ -1167,6 +1178,9 @@ pub async fn task() {
             }
         }
         let wake = r.wake_at(at);
+        // SQL-22: a call on: the drop is looked for between ticks
+        let peek = r.tail_armed().then(|| Instant::now() + embassy_time::Duration::from_millis(ferrite_core::softsq::PEEK_MS)).filter(|&p| p < wake);
+        let wake = peek.unwrap_or(wake);
         // TERM-33 `afsk-bk`: TMR5's tone changes, waited on only while one plays (`afskbk`); TERM-34: the suite's
         // next step at its time (`suite`). Each handled at once, with nothing else after it (no snapshot: nothing
         // the UI sees changes).
@@ -1230,6 +1244,10 @@ pub async fn task() {
                 }
             }
             Either4::Second(()) => {
+                if peek.is_some() {
+                    r.tail_peek();
+                    continue;
+                }
                 started = now_ms();
                 r.tick().await;
                 ticked = now_ms();
