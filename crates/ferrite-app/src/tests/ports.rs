@@ -319,6 +319,7 @@ fn one_remote_keyer() {
     r.poll();
     r.app.set.bt = true;
     assert!(r.app.remote_keyed(), "not Bluetooth's to end");
+    assert_eq!(r.ask(Port::Bt, msg::AUTH, b"1234"), 0, "the new Bluetooth session needs the PIN again");
     // keepalives are the keyer's: Bluetooth's alone don't hold it past 2 s
     for _ in 0..25 {
         r.now += 100;

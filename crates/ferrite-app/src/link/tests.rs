@@ -946,10 +946,10 @@ fn remote_ptt_refuses_other_port_and_locked_keepalives() {
     pc.pass(2_100, &LiveAll::default());
     assert!(!pc.app.remote_keyed(), "the other port never held it");
     let mut pc = Pc::tx();
-    pc.link = Session::new(false);
-    assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0);
+    assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0); // the cable keys
     pc.cmds();
     (pc.app.set.pin, pc.app.set.pin_len, pc.app.set.pin_mode) = (1234, 4, 1);
+    pc.link.set_port(false, 115_200); // Bluetooth takes the session, PIN lock on, no AUTH
     assert_eq!(pc.ptt(Ptt::Alive).0, Status::NotAuthorised as u8);
     pc.pass(2_100, &LiveAll::default());
     assert!(!pc.app.remote_keyed(), "the locked keepalive left the dead man to cut it");
