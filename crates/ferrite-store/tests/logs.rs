@@ -928,3 +928,72 @@ fn queued_waypoints_and_contacts_count_against_the_most() {
     assert!(s.request(Op::SaveContact(c(9000))), "one room");
     assert!(!s.request(Op::SaveContact(c(9001))), "the queued one counts");
 }
+
+/// The job taken from the queue and not yet finished still holds its reservation: a waypoint or contact addition
+/// accepted before it was taken is not accepted again for the same slot.
+#[test]
+fn a_taken_job_counts_until_it_is_done() {
+    let s = mount(SimFlash::new());
+    while s.waypoints() < ferrite_store::logs::WP_MAX - 1 {
+        assert!(s.add_waypoint(&wp(1000)));
+    }
+    s.set_deferred(true);
+    assert!(s.add_waypoint(&wp(1001)));
+    let j = s.next_job().expect("the queued waypoint");
+    assert!(!s.add_waypoint(&wp(1002)), "the taken job still holds the last slot");
+    assert!(!s.waypoints_room(), "the screens see the reservation");
+    assert!(s.run(j));
+    while let Some(j) = s.next_job() {
+        s.run(j);
+    }
+    s.set_deferred(false);
+    assert_eq!(s.waypoints(), ferrite_store::logs::WP_MAX);
+    assert!(!s.add_waypoint(&wp(1003)));
+}
+
+/// A queued contact rename takes no new slot, and updating a queued new contact is not a second insertion.
+#[test]
+fn a_queued_contact_rename_takes_no_new_slot() {
+    let s = mount(SimFlash::new());
+    let c = |n: u32, name: &[u8]| {
+        let mut call = Buf::<10>::from(b"VE3");
+        for d in [n / 1000, n / 100 % 10, n / 10 % 10, n % 10] {
+            call.push(&[b'A' + d as u8]);
+        }
+        Contact { call, name: Buf::from(name) }
+    };
+    while s.contacts() < ferrite_store::logs::CONTACT_MAX - 1 {
+        assert!(s.request(Op::SaveContact(c(s.contacts() as u32, b"x"))), "contact {}", s.contacts());
+    }
+    s.set_deferred(true);
+    assert!(s.request(Op::SaveContact(c(0, b"Renamed"))), "a rename of a stored contact takes no slot");
+    assert!(s.request(Op::SaveContact(c(9000, b"new"))), "the free slot is still there");
+    assert!(!s.request(Op::SaveContact(c(9001, b"one too many"))), "no slot past the most");
+    assert!(s.request(Op::SaveContact(c(9000, b"again"))), "the queued new contact is not a new slot");
+    while let Some(j) = s.next_job() {
+        s.run(j);
+    }
+    s.set_deferred(false);
+    assert_eq!(s.contacts(), ferrite_store::logs::CONTACT_MAX);
+}
+
+/// A queued waypoint addition takes the last slot, so the screens can tell a full list from a missing fix.
+#[test]
+fn a_queued_waypoint_reserves_the_last_slot() {
+    let s = mount(SimFlash::new());
+    while s.waypoints() < ferrite_store::logs::WP_MAX - 1 {
+        assert!(s.add_waypoint(&wp(1000)));
+    }
+    assert!(s.waypoints_room(), "one slot left");
+    s.set_deferred(true);
+    assert!(s.add_waypoint(&wp(1001)));
+    assert!(!s.waypoints_room(), "the queued addition takes the last slot");
+    let j = s.next_job().expect("the queued waypoint");
+    assert!(!s.waypoints_room(), "the taken job still holds it");
+    assert!(s.run(j));
+    while let Some(j) = s.next_job() {
+        s.run(j);
+    }
+    s.set_deferred(false);
+    assert!(!s.waypoints_room(), "full");
+}
