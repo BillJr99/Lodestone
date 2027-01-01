@@ -207,7 +207,7 @@ impl Seq {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mock::{block_on, Ev, RecHw};
+    use crate::mock::{block_on, Ev, RecHw, State};
     use ferrite_core::freq::{mhz, Freq10};
     use ferrite_core::ft8tx::{Context, Req, TONE_COUNT};
 
