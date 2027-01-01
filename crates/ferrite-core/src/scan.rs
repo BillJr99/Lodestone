@@ -1548,6 +1548,15 @@ mod tests {
         assert_eq!(out.hit, Some(0));
     }
 
+    /// SCAN-12: a mode takes the chip: a priority look under way is over.
+    #[test]
+    fn end_look_cancels_a_priority_look() {
+        let mut s = Scan { look: Some((0, 100)), st: St::Hit(None), ..Scan::new() };
+        assert!(s.look.is_some());
+        s.end_look();
+        assert_eq!(s.look, None);
+    }
+
     /// SCAN-20.5, SCAN-29.3: and a priority channel's: the next looks take a step's half from the call being heard.
     #[test]
     fn a_priority_look_knows_a_wrong_tone_again() {
