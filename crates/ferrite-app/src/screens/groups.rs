@@ -300,7 +300,7 @@ pub(crate) const SUBS: [((u8, u8), Items); 23] = [
         "S-meter|", common!("Bars"), "|", txtc!("Bars or dBm."), "\0",
         "Power-on text|Callsign|", txtc!("Off, callsign or text."), "\0",
         "Boot screen|Logo|", txtc!("Logo, or the owner card."), "\0",
-        "Theme colour|Cyan|", txtc!("Hue for Custom theme (applies in Custom only)."), "\0",
+        "Theme colour|Cyan|", txtc!("The Custom theme's hue: Cyan, Aqua, Jade, Mint and eight more."), "\0",
         "Peak hold|", common!("On"), "|", txtc!("The receive meter keeps a peak marker, 3 s, then decay."), "\0",
     ))),
     ((7, 4), Items(concat!(
@@ -468,6 +468,12 @@ pub(crate) fn greyed(app: &App, p: &[u8]) -> Option<&'static str> {
         [9, 2, 4] | [9, 2, 5] | [9, 2, 6] if app.remote_in => Some("on the radio only"),
         _ => None,
     }
+}
+
+/// KISS-6.3 (ferrite#885): 0 5 3's and 0 5 8's help line while KISS waits for Bluetooth (on Bluetooth, Bluetooth
+/// off), in place of the usual one: what to do. The menu and the quick page (MENU-34) both show it.
+pub(crate) fn kiss_note(app: &App, p: &[u8]) -> Option<crate::text::Txt> {
+    (matches!(p, [5, 3] | [5, 8]) && app.set.kiss_waits_bt()).then_some(txt!("KISS waits. Bluetooth is off: 0 9 2 1."))
 }
 
 /// What the Radio task is told after a setting changes (the knob, #, the terminal).
@@ -1768,7 +1774,7 @@ impl Group {
                 else { Help::Why("Full: not armed") }
             }
             Some(why) => Help::Why(why),
-            None => Help::Note(self.items().get(self.row as usize).and_then(|e| e.help())),
+            None => Help::Note(kiss_note(app, &p[..pl]).or_else(|| self.items().get(self.row as usize).and_then(|e| e.help()))),
         };
         (path, h)
     }

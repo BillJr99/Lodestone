@@ -45,6 +45,29 @@ pub fn fit<'a>(s: &'a [u8], f: &Font4, w: i32) -> &'a [u8] {
     &s[..end]
 }
 
+/// Where [`wrap`] and its kin end a line of `w` px: the last space the text before it fits up to; None with no such
+/// space.
+#[inline(never)]
+pub fn word_cut(s: &[u8], f: &Font4, w: i32) -> Option<usize> {
+    let mut cut = None;
+    for (i, &c) in s.iter().enumerate() {
+        if c == b' ' && text4_width(&s[..i], f) <= w {
+            cut = Some(i);
+        }
+    }
+    cut
+}
+
+/// How much of `s` the next wrapped line takes: all of it where it fits, else to its last whole word, else (a word
+/// longer than the line) what fits of it, a character at least.
+#[inline(never)]
+pub fn line_end(s: &[u8], f: &Font4, w: i32) -> usize {
+    if text4_width(s, f) <= w {
+        return s.len();
+    }
+    word_cut(s, f, w).filter(|&i| i > 0).unwrap_or_else(|| fit(s, f, w).len().max(1))
+}
+
 /// [`fit`] inside a widget: the text the caller gave is cut, which [`crate::clipcheck`] notes (a deliberate cut is
 /// fitted by the caller first).
 fn cut<'a>(s: &'a [u8], f: &Font4, w: i32) -> &'a [u8] {
@@ -506,18 +529,7 @@ pub fn wrap(lcd: &mut impl Panel, x: i32, w: i32, y0: i32, y1: i32, baseline: i3
     lcd.fill(x, y0, w, top - y0, bg);
     let mut y = top;
     while y < y1 {
-        let mut cut = rest.len();
-        if text4_width(rest, f) > w {
-            cut = 0;
-            for (i, &c) in rest.iter().enumerate() {
-                if c == b' ' && text4_width(&rest[..i], f) <= w {
-                    cut = i;
-                }
-            }
-            if cut == 0 {
-                cut = fit(rest, f, w).len();
-            }
-        }
+        let cut = line_end(rest, f, w);
         let line = &rest[..cut];
         let bottom = (base - f.ascent as i32 + step).min(y1);
         field(lcd, x, w, y, bottom, base, line, &st(f, fg, bg, Align::Left));
@@ -805,18 +817,7 @@ fn help_box_now(lcd: &mut impl Panel, y: i32, h: i32, text: &[u8], path: &[u8]) 
     let (mut line, mut rest) = (0, text);
     while !rest.is_empty() && line < 2 {
         // the longest run of whole words that fits
-        let mut cut = rest.len();
-        if text4_width(rest, &UI_12) > max {
-            cut = 0;
-            for (i, &c) in rest.iter().enumerate() {
-                if c == b' ' && text4_width(&rest[..i], &UI_12) <= max {
-                    cut = i;
-                }
-            }
-            if cut == 0 {
-                cut = fit(rest, &UI_12, max).len();
-            }
-        }
+        let cut = line_end(rest, &UI_12, max);
         let base = y + 13 + line * 15;
         let w = lcd.text4_rows(16, base, &rest[..cut], &UI_12, TEXT, SURFACE, y + 2, y + h - 2);
         rest = rest[cut..].strip_prefix(b" ").unwrap_or(&rest[cut..]);
@@ -1138,6 +1139,33 @@ mod tests {
         assert!(first < v.len(), "too long for one line, as on the radio");
         let cut = kv_cut(v, first, vw);
         assert_eq!(&v[cut..], "123\u{b0}49.249'W".as_bytes());
+    }
+
+    /// The one word-wrap step breaks a line where the loops written out in each screen did: at the last space the text
+    /// before it fits up to, else inside the word, a character at least.
+    #[test]
+    fn line_end_breaks_as_the_loops_it_replaced() {
+        let old = |s: &[u8], w: i32| {
+            let mut cut = s.len();
+            if text4_width(s, &UI_12) > w {
+                cut = 0;
+                for (i, &c) in s.iter().enumerate() {
+                    if c == b' ' && text4_width(&s[..i], &UI_12) <= w {
+                        cut = i;
+                    }
+                }
+                if cut == 0 {
+                    cut = fit(s, &UI_12, w).len().max(1);
+                }
+            }
+            cut
+        };
+        for s in ["", " ", "a", "Hold SIDE1 for the scan list", " two  spaces  here ", "Averyveryverylongword and more", "MENU 0 7 3 5"] {
+            for w in 0..300 {
+                assert_eq!(line_end(s.as_bytes(), &UI_12, w), old(s.as_bytes(), w), "{s:?} in {w} px");
+            }
+        }
+        assert_eq!((word_cut(b" ab", &UI_12, 200), word_cut(b"ab", &UI_12, 200)), (Some(0), None));
     }
 
     #[test]
