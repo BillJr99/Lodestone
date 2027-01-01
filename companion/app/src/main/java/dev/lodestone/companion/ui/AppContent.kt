@@ -102,6 +102,7 @@ private fun title(n: Nav) = when (n.route) {
     Route.Snapshot -> "Snapshot and restore"
     Route.LocalZone -> "Local zone"
     Route.RadioSettings -> "Radio settings"
+    Route.PaCal -> "Amplifier calibration"
     Route.Radiosonde -> "M10 radiosonde"
     Route.Eibi -> "Shortwave schedule"
     Route.ShortwaveGuide -> "Shortwave guide"
@@ -176,6 +177,7 @@ fun AppContent(ui: AppUiState, nav: Nav, onNav: (Nav) -> Unit, a: AppActions, no
             Route.SetupWizard -> SetupWizardScreen(ui.setupWizardUi, ui.connection, a)
             Route.LocalZone -> LocalZoneScreen(ui.channelsUi, ui.connection, a)
             Route.RadioSettings -> RadioSettingsScreen(ui.connection, a)
+            Route.PaCal -> PaCalScreen(ui.connection, a)
             Route.Radiosonde -> RadiosondeScreen(ui.radiosondeUi, a)
             Route.Eibi -> EibiScreen(ui.eibi.copy(radio = ui.radio), a)
             Route.ShortwaveGuide -> ShortwaveGuideScreen(ui, a)

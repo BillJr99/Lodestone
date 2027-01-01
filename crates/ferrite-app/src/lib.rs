@@ -1581,6 +1581,12 @@ impl App {
 
     pub fn key_down_tagged(&mut self, key: Key, now: u32, store: &impl ChannelStore, tag: ferrite_core::cw_input::Tag) {
         self.tick_keys(now, store);
+        // Card lode-pa-cal: any front-panel key except PTT stops a calibration session. PTT is the person’s
+        // key-up; the firmware arms and keys it.
+        #[cfg(feature = "tx")]
+        if !matches!(key, Key::Ptt(_)) {
+            self.out.push(ferrite_core::msg::RadioCmd::PaCalKey);
+        }
         if store.nearby_applying() {
             if let Key::Ptt(key) = key {
                 self.ptt_block |= ptt_block_bit(key) << 4;

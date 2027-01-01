@@ -272,6 +272,12 @@ pub enum RadioCmd {
     /// Stop the FT8 transmission at once (M16 slice 3): a link loss, the Companion's Stop, a PTT release or the
     /// slot clock's own end.
     Ft8Stop,
+    /// Card lode-pa-cal: arm the PA calibration point to key when the person presses PTT. `Some((point, dac))`
+    /// arms; `None` disarms. The phone never keys: the person’s PTT does, and the firmware keys at most three
+    /// seconds through the SSB unkey path.
+    PaCalArm(Option<(u8, u8)>),
+    /// Card lode-pa-cal: a front-panel key (not PTT) pressed. A running calibration arm stops.
+    PaCalKey,
 }
 
 /// [`RadioCmd::SatRx`]: satellite mode on with nothing tuned (no pass open yet).
@@ -504,7 +510,17 @@ pub struct LiveAll {
     /// position, 0 for none (so the default is none); the UI answers with [`RadioCmd::ScanEntry`]. Read it with
     /// [`LiveAll::wanted`].
     pub want: u16,
+    /// Card lode-pa-cal: the calibration arm the Radio task holds. [`PA_CAL_NONE`], [`PA_CAL_ARMED`] or
+    /// [`PA_CAL_STOPPED`] (a front-panel key disarmed it; the UI cancels its session).
+    pub pa_cal: u8,
 }
+
+/// [`LiveAll::pa_cal`]: no calibration arm.
+pub const PA_CAL_NONE: u8 = 0;
+/// [`LiveAll::pa_cal`]: a point is armed; the person’s PTT keys it.
+pub const PA_CAL_ARMED: u8 = 1;
+/// [`LiveAll::pa_cal`]: a front-panel key stopped the calibration; the session is over.
+pub const PA_CAL_STOPPED: u8 = 2;
 
 /// Transmit now (TX-22).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1075,7 +1091,7 @@ impl LiveAll {
     /// `old`, with no squelch open, no scan, nothing keyed and no exclusive mode: nothing the UI acts on at once (the
     /// levels are drawn on its next pass).
     pub fn levels_only(&self, old: &LiveAll) -> bool {
-        let Self { slots, rx_asleep: _, chips, tx, watch_flags, aprs_sq, mode, lease_drops, relay_held, want } = self;
+        let Self { slots, rx_asleep: _, chips, tx, watch_flags, aprs_sq, mode, lease_drops, relay_held, want, pa_cal: _ } = self;
         if tx.keyed || !matches!((mode, &old.mode), (ModeLive::Off, ModeLive::Off)) {
             return false;
         }

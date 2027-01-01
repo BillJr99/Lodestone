@@ -151,7 +151,7 @@ impl Radio {
                 // The SSB polar path: the user's PTT on a USB/LSB slot whose SsbTx parameter is on. Off by
                 // default; the caller refuses an unknown region and a non-phone segment. The published-unkey
                 // check comes first: a release that already happened must not key the radio afterwards.
-                if on && self.tx.ssb_mode[slot as usize % SLOTS] != 0 {
+                if on && (self.tx.ssb_mode[slot as usize % SLOTS] != 0 || self.tx.pa_cal_arm.is_some()) {
                     if self.key_up_over(slot) {
                         return;
                     }
@@ -176,6 +176,23 @@ impl Radio {
             }
             #[cfg(feature = "tx")]
             RadioCmd::Ft8Tx(gen) => self.ft8_key(gen).await,
+            #[cfg(feature = "tx")]
+            RadioCmd::PaCalArm(arm) => {
+                // Card lode-pa-cal: the phone arms a point; the person’s PTT keys it. A front-panel key
+                // disarms it (the calibration screen’s session ends).
+                self.tx.pa_cal_arm = arm;
+                self.live.pa_cal = match arm {
+                    Some(_) => ferrite_core::msg::PA_CAL_ARMED,
+                    None => ferrite_core::msg::PA_CAL_NONE,
+                };
+            }
+            #[cfg(feature = "tx")]
+            RadioCmd::PaCalKey => {
+                // Any front-panel key except PTT stops the calibration: disarm and tell the UI. The session
+                // flag lives here too, so a key between points (no arm) still ends it.
+                self.tx.pa_cal_arm.take();
+                self.live.pa_cal = ferrite_core::msg::PA_CAL_STOPPED;
+            }
             #[cfg(feature = "tx")]
             RadioCmd::Ft8Stop => {}
             #[cfg(feature = "tx")]
@@ -458,7 +475,7 @@ impl Radio {
             RadioCmd::SatTone { tone, hd, power } => self.sat_tone(tone, hd, power),
             // Transmit code is out of this build: the UI refuses first (RX-only build).
             #[cfg(not(feature = "tx"))]
-            RadioCmd::Transmit { .. } | RadioCmd::TxCut { .. } | RadioCmd::TransmitData { .. } | RadioCmd::TxPlan { .. } | RadioCmd::DigiKey { .. } | RadioCmd::DigiUnkey(_) | RadioCmd::Ft8Tx(_) | RadioCmd::Ft8Stop => {}
+            RadioCmd::Transmit { .. } | RadioCmd::TxCut { .. } | RadioCmd::TransmitData { .. } | RadioCmd::TxPlan { .. } | RadioCmd::DigiKey { .. } | RadioCmd::DigiUnkey(_) | RadioCmd::Ft8Tx(_) | RadioCmd::Ft8Stop | RadioCmd::PaCalArm(_) | RadioCmd::PaCalKey => {}
             #[cfg(feature = "tx")]
             RadioCmd::NearbyCheck { freq, token } => self.nearby_check(freq, token),
             #[cfg(feature = "tx")]
@@ -473,7 +490,7 @@ impl Radio {
             #[cfg(feature = "tx")]
             RadioCmd::Crossband(_) | RadioCmd::Transmit { .. } | RadioCmd::TxCut { .. }
             | RadioCmd::TransmitData { .. } | RadioCmd::DigiKey { .. } | RadioCmd::DigiUnkey(_)
-            | RadioCmd::Ft8Tx(_) | RadioCmd::Ft8Stop => return Some(c),
+            | RadioCmd::Ft8Tx(_) | RadioCmd::Ft8Stop | RadioCmd::PaCalArm(_) | RadioCmd::PaCalKey => return Some(c),
         }
         None
     }

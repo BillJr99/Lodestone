@@ -46,9 +46,10 @@ fn invert(d: &[u8], p: &[u16], want: u16) -> u8 {
         return 0;
     }
     if want < p[0] {
-        // Below the first measured point: the default curve's square-root rise.
+        // Below the first measured point: the default curve's square-root rise. `frac` is the amplitude in
+        // Q8 (sqrt(65536)), so the scale divides by 256, not 65536.
         let frac = isqrt((want as u32) * 65536 / p[0] as u32);
-        return ((d[0] as u32 * frac + 32768) / 65536) as u8;
+        return ((d[0] as u32 * frac + 128) / 256) as u8;
     }
     for i in 1..d.len() {
         if want <= p[i] {
@@ -150,7 +151,7 @@ mod tests {
     }
 
     /// The desired power is `(e/256)^2 * Pmax`: at entry 8 (envelope 128) with Pmax 36
-    /// the desired power is 9, which the reading set measured at DAC 96.
+    /// the desired power is 9, which the reading set measured at DAC 192.
     #[test]
     fn the_desired_power_is_the_square_of_the_envelope() {
         let r = [Some(1), Some(4), Some(9), Some(16), Some(25), Some(36)];
