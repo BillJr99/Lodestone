@@ -712,16 +712,22 @@ pub(super) async fn ft8_key(&mut self, gen: u32) {
 }
 
 /// M16 slice 3: the user's stop, a link loss or a PTT press. The sequencer's clean exit, at once.
-pub(super) async fn ft8_stop(&mut self) {
-    let Some(run) = self.ft8.take() else { return };
+/// Returns whether the exit restored the radio: a caller taking a local PTT afterwards keys only
+/// on `true`.
+pub(super) async fn ft8_stop(&mut self) -> bool {
+    let Some(run) = self.ft8.take() else { return true };
     let Ft8Run { mut seq, chip, .. } = run;
     let mut down = ferrite_core::ssbtx::Log::new();
     seq.stop_now(&mut down);
-    if let Err(f) = ferrite_radio::ft8seq::run(self, chip, &down, ferrite_radio::ft8seq::Mode::Exit).await {
+    let ok = if let Err(f) = ferrite_radio::ft8seq::run(self, chip, &down, ferrite_radio::ft8seq::Mode::Exit).await {
         log(b"ft8 exit fault ", match f { ferrite_radio::ft8seq::Fault::Spi(r) => r as u32 });
-    }
+        false
+    } else {
+        true
+    };
     self.live.tx.keyed = false;
     log(b"ft8 stop", 0);
+    ok
 }
 
 /// M16 slice 3: the slot clock. A local PTT press ends it at once; the sequencer's own exit ends it at the slot's

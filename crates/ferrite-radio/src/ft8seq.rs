@@ -30,6 +30,13 @@ pub enum Mode {
     Exit,
 }
 
+/// Whether a local PTT may key the normal transmit path after an FT8 exit. The exit must have
+/// restored the radio (PA off, registers restored, retries included), so a failed restore refuses
+/// the PTT instead of keying over a run that is still up.
+pub fn ptt_refused(exit_ok: bool) -> bool {
+    !exit_ok
+}
+
 /// Carry out an FT8 action list on the radio ([`Hw`]), in order. [`Mode::KeyUp`] stops at the first register
 /// read-back that disagrees, so the key-up never reaches its amplifier step; [`Mode::Exit`] records the first
 /// fault and runs the rest, so an exit always reaches its last step (the bias, the tone off and the chip back to
@@ -270,5 +277,41 @@ mod tests {
         assert!(matches!(err, Fault::Spi(bk4829::reg::POWER)), "{err:?}");
         assert!(hw.evs().iter().any(|e| matches!(e, Ev::Fault(n) if *n == CHIP)), "the fault is shown: {:?}", hw.evs());
         assert!(hw.evs().iter().any(|e| matches!(e, Ev::Unkey(n) if *n == CHIP)), "the receive entry ran: {:?}", hw.evs());
+    }
+
+    /// L2: the exit fully ends the run before a PTT may key: the bias is 0 V, the tone off, the
+    /// chip back to receive and the POWER register restored. A POWER write that never reads back
+    /// forces the receive entry and returns Err, so the caller refuses the PTT rather than keying.
+    #[test]
+    fn the_exit_fully_restores_the_radio_and_reports_a_failed_restore() {
+        let t = tones(T);
+        let r = req(&t);
+        let mut seq = Seq::new();
+        let mut up = Log::new();
+        seq.start(&r, false, CHIP, BASE_PA, &mut up).unwrap();
+        let end = seq.tick(TONE_COUNT as u32 * SYMBOL_MS);
+        assert!(!seq.active(), "the slot end releases the path");
+
+        // A clean exit leaves the radio fully restored.
+        let mut hw = RecHw::new();
+        block_on(run(&mut hw, CHIP, &end, Mode::Exit)).expect("the clean exit");
+        let st = hw.check(&State::default());
+        assert_eq!(st.pa, 0, "the bias is off");
+        assert_eq!(st.keyed, None, "the chip is back to receive");
+        assert_eq!(hw.regs[reg::POWER as usize], 0, "POWER is restored");
+        assert_eq!(hw.regs[reg::TONE as usize], 0, "the tone is off");
+
+        // A POWER write that never reads back forces the receive entry and reports the fault.
+        let mut hw = RecHw::new();
+        hw.regs[reg::POWER as usize] = 0xFFFF;
+        hw.reg_fail = Some((reg::POWER, 5));
+        let err = block_on(run(&mut hw, CHIP, &end, Mode::Exit)).unwrap_err();
+        assert!(matches!(err, Fault::Spi(reg::POWER)), "{err:?}");
+        let st = hw.check(&State::default());
+        assert_eq!(st.pa, 0, "the bias is still off");
+        assert_eq!(st.keyed, None, "the fallback unkeyed the chip");
+        assert!(hw.evs().iter().any(|e| matches!(e, Ev::Unkey(n) if *n == CHIP)), "the receive entry ran");
+        assert!(ptt_refused(false), "a failed restore refuses the PTT");
+        assert!(!ptt_refused(true), "a clean restore lets the PTT key");
     }
 }

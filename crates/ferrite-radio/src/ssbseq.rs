@@ -17,6 +17,13 @@ extern crate std;
 /// The time limit a key-up runs before the sequencer keys down (the design's 180 s voice timeout).
 pub const LIMIT_US: u32 = 180 * 1_000_000;
 
+/// Whether a local PTT on a slot may take the normal transmit path while an SSB run is active.
+/// The run owns the transmit path; a slot whose `ssb_mode` is 0 is not the SSB slot, so the PTT
+/// is refused with [`ferrite_core::txplan::Refusal::InProgress`] before the normal path is touched.
+pub fn ptt_refused(ssb_active: bool, ssb_mode: u8) -> bool {
+    ssb_active && ssb_mode == 0
+}
+
 /// A fault carrying out one SSB action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
@@ -552,5 +559,15 @@ mod tests {
         let mut out = Log::new();
         assert_eq!(s.start(&key(), true, REG30, 1_000, LIMIT, &mut out), Err(Refusal::InProgress), "a keyed path refuses");
         assert!(out.is_empty(), "the refused key-up wrote {out:?}");
+    }
+
+    /// L2: a local PTT on a slot that is not the SSB slot is refused while a run is active, and a
+    /// run that is not active leaves the normal path free.
+    #[test]
+    fn a_ptt_on_another_slot_is_refused_while_an_ssb_run_is_active() {
+        assert!(ptt_refused(true, 0), "a non-SSB slot during an SSB run");
+        assert!(!ptt_refused(true, 1), "the SSB slot keys SSB, not the normal path");
+        assert!(!ptt_refused(true, 2), "the LSB slot too");
+        assert!(!ptt_refused(false, 0), "no run: the normal path keys");
     }
 }

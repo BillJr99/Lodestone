@@ -147,9 +147,15 @@ impl Radio {
                     self.ssb_stop().await;
                     return;
                 }
-                // M16 slice 3: a local PTT takes the path at once; the FT8 slot stops first.
-                if on && self.ft8.is_some() {
-                    self.ft8_stop().await;
+                // L2: an SSB run owns the transmit path. A PTT on a slot that is not the SSB slot is
+                // refused with a clear message before the normal transmit path is touched.
+                if on && ferrite_radio::ssbseq::ptt_refused(self.ssb_active(), self.tx.ssb_mode[slot as usize % SLOTS]) {
+                    return self.refuse(slot, Refusal::InProgress);
+                }
+                // M16 slice 3: a local PTT takes the path at once; the FT8 run is cut first, and only
+                // a clean exit (PA off, registers restored) lets the PTT key.
+                if on && self.ft8.is_some() && ferrite_radio::ft8seq::ptt_refused(self.ft8_stop().await) {
+                    return self.refuse(slot, Refusal::InProgress);
                 }
                 // XB-14: local PTT interrupts a pass (unkeyed first) and holds the repeater until it's released.
                 if on {
