@@ -7,6 +7,7 @@ impl Radio {
     /// engines retune on the next tick).
     pub(super) async fn scope(&mut self, centre: Freq10, step: u16, on: bool) {
         self.tuned = [None; 2];
+        self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
         self.bcast_audio(now_ms() as u32, false, None); // the speaker off, or the broadcast's alone (MODE-5)
         if !on {
             for n in 0..2u8 {
@@ -62,6 +63,7 @@ impl Radio {
         let chip = sc.chip;
         let back = sc.centre;
         self.tuned[chip as usize] = None;
+        self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
         self.tune_chip(chip, Some((SCOPE_SLOT, if freq != 0 { freq } else { back }))).await;
         self.chip(chip).af_out(AfOut::Mute);
         self.open_delay(chip, false); // SQL-17: listening is ordinary receive

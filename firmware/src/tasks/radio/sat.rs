@@ -35,6 +35,7 @@ impl Radio {
             }
             if self.sat.take().is_some() {
                 self.tuned = [None; 2];
+                self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
                 self.live.mode = ModeLive::Off;
                 self.speaker(false, Why::Off);
                 let a = self.slots[self.active as usize].freq;
@@ -49,6 +50,7 @@ impl Radio {
             let a = self.save.activity(now_ms());
             self.apply(a).await;
             self.tuned = [None; 2];
+            self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
             self.speaker(false, Why::Off);
             log(b"sat on, khz ", f / 100);
         }

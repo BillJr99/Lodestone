@@ -16,6 +16,7 @@ impl Radio {
                 }
             }
             self.tuned = [None; 2];
+            self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
             self.live.mode = ModeLive::Off;
             self.speaker(false, Why::Off);
             log(b"xb off", 0);
@@ -32,6 +33,7 @@ impl Radio {
         let a = self.save.activity(now_ms());
         self.apply(a).await;
         self.tuned = [None; 2];
+        self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
         self.speaker(false, Why::Off);
         let rep = Repeater::new(cfg, now);
         self.live.mode = ModeLive::Xb(rep.live);
@@ -49,6 +51,7 @@ impl Radio {
         x.rep.hold(on, now);
         if !on {
             self.tuned = [None; 2]; // back on the sides on the next tick
+            self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
         }
         self.xb = Some(x);
     }
@@ -280,6 +283,7 @@ impl Radio {
     fn xb_after_unkey(&mut self, _x: &XbRun) {
         if let Some(n) = self.tx.chip.take() {
             self.tuned[n as usize] = None;
+            self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
         }
         self.tx.data = None;
         self.live.tx.keyed = false;
