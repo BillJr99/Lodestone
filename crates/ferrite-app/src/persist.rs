@@ -299,7 +299,7 @@ macro_rules! settings_fields {
             scope_mode, spare_colour, aprs_mode, predictive, lpm, lpm_below, spare_tokens, backlight,
             keypad_light, leds, auto_off, auto_lock, dtmf_sidetone, arrival_tone,
         } bits {
-            show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, acars_text_old, sstv_watch,
+            show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, acars_text_old, sstv_watch, dual_scan,
         } then {
             pon, pon_text, tone_level, scan_resume, scan_prio, tail_mode, tail_phase, end_tone, dtmf_ms,
             dtmf_delay, cw_id, gps, gps_rxtx, arrival, kiss_port, pocsag_on, pocsag_freq, pocsag_cap,
@@ -1106,7 +1106,7 @@ mod tests {
             scope_dwell, scope_trig, scope_line, scope_wf, scope_mode, spare_colour,
             aprs_mode, predictive,
             lpm, lpm_below, spare_tokens, backlight, keypad_light, leds, auto_off, auto_lock, dtmf_sidetone, arrival_tone,
-        } bits { show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, dual_scan, acars_text_old, sstv_watch } then { pon, pon_text, tone_level, scan_resume, scan_prio, tail_mode, tail_phase, end_tone, dtmf_ms, dtmf_delay, cw_id, gps, gps_rxtx, arrival, kiss_port, pocsag_on, pocsag_freq, pocsag_cap, popups, key_beep, beep_vol, alert_tones, vox, vox_level, vox_tail, fm_sleep, brightness, brightness_night, tx_light, wake_on, spare_temp, mic_gain, tx_timeout, menu_timeout, pause_time, spare_lock, busy_default, smeter_dbm, ch_display, scan_down, scan_return_hit, msg_vol, mcu_fixed, sq_chip_old, aprs_mute, dtmf_rx, aprs_share, spare_local, sat_min_el, decode_log, sq_soft, tracker, kiss_via, mic_v2, pocsag_fast, acars_freq_old, resume_tool, roles, favourites, theme_hue, sat_doppler, remote_keys, peak_hold, sstv_profile, spk_gain } audio { snd15_tx_hpf, snd15_preemph, snd15_rx_hpf, snd15_deemph, snd16_rx_gate } tail { rx_ppm });
+        } bits { show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, acars_text_old, sstv_watch, dual_scan } then { pon, pon_text, tone_level, scan_resume, scan_prio, tail_mode, tail_phase, end_tone, dtmf_ms, dtmf_delay, cw_id, gps, gps_rxtx, arrival, kiss_port, pocsag_on, pocsag_freq, pocsag_cap, popups, key_beep, beep_vol, alert_tones, vox, vox_level, vox_tail, fm_sleep, brightness, brightness_night, tx_light, wake_on, spare_temp, mic_gain, tx_timeout, menu_timeout, pause_time, spare_lock, busy_default, smeter_dbm, ch_display, scan_down, scan_return_hit, msg_vol, mcu_fixed, sq_chip_old, aprs_mute, dtmf_rx, aprs_share, spare_local, sat_min_el, decode_log, sq_soft, tracker, kiss_via, mic_v2, pocsag_fast, acars_freq_old, resume_tool, roles, favourites, theme_hue, sat_doppler, remote_keys, peak_hold, sstv_profile, spk_gain } audio { snd15_tx_hpf, snd15_preemph, snd15_rx_hpf, snd15_deemph, snd16_rx_gate } tail { rx_ppm });
     }
 
     fn saved(p: &dyn Persist) -> std::vec::Vec<u8> {

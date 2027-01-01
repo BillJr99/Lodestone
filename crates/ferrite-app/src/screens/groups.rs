@@ -1963,6 +1963,7 @@ mod golden_tests {
          Priority check|Every 2 s\n\
          Range presets|4 presets\n\
          Skip list|Empty\n\
+         Dual scan|Off\n\
          Advanced|",
         "Browse|\n\
          Add repeater|\n\
