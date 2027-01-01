@@ -32,4 +32,14 @@ class RxCALTest {
         assertNull(RxCAL.ppm(1, 0))
         assertNull(RxCAL.ppm(1, -5))
     }
+
+    /** The stored correction is already applied when the offset is measured, so the saved value is the sum. */
+    @Test fun correctedAddsTheStoredCorrectionToTheMeasuredOffset() {
+        assertEquals(12, RxCAL.corrected(10, 20, 10_000_000))
+        assertEquals(-12, RxCAL.corrected(-10, -20, 10_000_000))
+        assertEquals(0, RxCAL.corrected(-2, 20, 10_000_000))
+        assertEquals(50, RxCAL.corrected(30, 200, 10_000_000))
+        assertNull(RxCAL.corrected(48, 200, 10_000_000))
+        assertNull(RxCAL.corrected(-48, -200, 10_000_000))
+    }
 }

@@ -20,4 +20,12 @@ object RxCAL {
         val ppm = (num + if (num < 0) -(refHz / 2) else refHz / 2) / refHz
         return ppm.toInt().takeIf { it in -PPM_MAX..PPM_MAX }
     }
+
+    /** The correction to store: [stored] is already applied when [offsetHz] is measured at [refHz], so the saved
+     * value is their sum. Null when the measured part or the sum is outside ±[PPM_MAX]. */
+    fun corrected(stored: Int, offsetHz: Long, refHz: Long): Int? {
+        val measured = ppm(offsetHz, refHz) ?: return null
+        val next = stored + measured
+        return next.takeIf { it in -PPM_MAX..PPM_MAX }
+    }
 }

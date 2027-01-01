@@ -332,23 +332,29 @@ fun RadioSettingsScreen(c: ConnectionUi, a: AppActions) {
             var offsetText by remember(session, g10.rxPpm) { mutableStateOf("") }
             val refHz = refText.trim().toDoubleOrNull()?.takeIf { it > 0 }?.let { Math.round(it * 1_000_000) }
             val offsetHz = offsetText.trim().toLongOrNull()
-            val ppm = if (refHz != null && offsetHz != null) RxCAL.ppm(offsetHz, refHz) else null
+            val measured = if (refHz != null && offsetHz != null) RxCAL.ppm(offsetHz, refHz) else null
+            val corrected = if (refHz != null && offsetHz != null) RxCAL.corrected(g10.rxPpm, offsetHz, refHz) else null
+            val present = g10.rxPpmPresent
             NumberRow("Reference carrier (MHz)", refText, "WWV/WWVH 5, 10 or 15") { refText = it }
-            NumberRow("Measured offset (Hz)", offsetText, "shown minus true") { offsetText = it }
+            NumberRow("Measured offset (Hz)", offsetText, "shown minus true, with the stored correction applied") { offsetText = it }
             Text(
                 when {
                     refHz == null || offsetHz == null -> "Enter the reference frequency and the measured offset."
-                    ppm == null -> "The correction is outside +/-${RxCAL.PPM_MAX} ppm; it is not saved."
-                    else -> "Correction: $ppm ppm (the radio holds ${g10.rxPpm} ppm now)."
+                    measured == null -> "The measured offset is outside +/-${RxCAL.PPM_MAX} ppm; it is not saved."
+                    corrected == null -> "The stored ${g10.rxPpm} ppm plus the measured $measured ppm is outside +/-${RxCAL.PPM_MAX} ppm; it is not saved."
+                    else -> "Measured $measured ppm; the radio holds ${g10.rxPpm} ppm, so the saved correction is $corrected ppm."
                 },
                 style = small(), modifier = Modifier.padding(top = 4.dp),
             )
-            val savePpm = ppm
-            Button(enabled = !saving && savePpm != null, onClick = {
+            if (!present) {
+                Text("This radio firmware has no receive correction", style = small(), modifier = Modifier.padding(top = 4.dp))
+            }
+            val savePpm = corrected
+            Button(enabled = !saving && present && savePpm != null, onClick = {
                 val next = g10.withRxPpm(savePpm!!)
                 save(SettingWhat.SETTINGS, g10.record, next.record, next.validate()) { saved(SettingWhat.SETTINGS, it) }
             }) { Text("Save correction") }
-            Button(enabled = !saving, onClick = {
+            Button(enabled = !saving && present, onClick = {
                 val next = g10.withRxPpm(0)
                 save(SettingWhat.SETTINGS, g10.record, next.record, next.validate()) { saved(SettingWhat.SETTINGS, it) }
             }) { Text("Reset to 0") }
