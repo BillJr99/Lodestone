@@ -55,7 +55,7 @@ impl Radio {
             }
         }
         let freq = [0, 1, 2].map(|s| t.app.slot(s).freq());
-        let cfg = watch::Cfg { set: self.set, active: self.active, freq, muted: self.mute, off: 0, held: 0, prio: 0, aprs: 0, scan: 0, steps: 0, first: false, swap: 0 };
+        let cfg = watch::Cfg { set: self.set, active: self.active, freq, muted: self.mute, off: 0, held: 0, prio: 0, aprs: 0, scan: 0, steps: 0, first: false, swap: 0, both: false };
         let sq = self.on_chip.map(|o| o.is_some_and(|s| heard & 1 << s != 0));
         let out = self.w.tick(t.t, &cfg, sq, false);
         self.on_chip = out.chip;
@@ -165,6 +165,47 @@ fn flags_round_trip_around_the_spare_bits() {
     assert_eq!((b.show_hidden, b.chan_only, b.scan_tx), (d.show_hidden, d.chan_only, d.scan_tx));
     let n = save(&d).len();
     assert!(n <= crate::link::RECORD_MAX, "the link writes the settings as one record: {n} bytes");
+}
+
+/// SCAN-30, MENU 0 1 6: Dual scan is off by default and in a record from before it; it is saved, told to the Radio task
+/// when it changes and at start-up, and its help says what it costs.
+#[test]
+fn dual_scan_is_off_until_turned_on() {
+    use ferrite_core::msg::RadioCmd;
+    struct V(Vec<u8>);
+    impl Sink for V {
+        fn put(&mut self, b: &[u8]) {
+            self.0.extend_from_slice(b);
+        }
+    }
+    let d = crate::settings::Settings::DEFAULT;
+    assert!(!d.dual_scan);
+    let mut v = V(Vec::new());
+    crate::settings::Settings { dual_scan: true, ..d }.save(&mut v);
+    let load = |b: &[u8]| {
+        let mut s = d;
+        s.load(&mut SliceSource(b));
+        s
+    };
+    assert!(load(&v.0).dual_scan);
+    // A record from before the setting has the flag byte's new bit clear: save a default beside it and take that
+    // byte, which is the only one the two saves differ in.
+    let mut base = V(Vec::new());
+    d.save(&mut base);
+    let at = v.0.iter().zip(&base.0).position(|(a, b)| a != b).expect("one flag byte differs");
+    let mut old = v.0.clone();
+    old[at] = base.0[at];
+    let old = load(&old);
+    assert!(!old.dual_scan, "an older record: Off, its other settings kept");
+
+    let mut t = T::new();
+    let sent = |t: &mut T| core::iter::from_fn(|| t.app.pop_cmd()).filter_map(|c| if let RadioCmd::DualScan(on) = c { Some(on) } else { None }).collect::<Vec<_>>();
+    sent(&mut t);
+    assert!(crate::screens::groups::change(&mut t.app, &[1, 6], 1));
+    assert!(t.app.set.dual_scan);
+    assert_eq!(sent(&mut t), [true]);
+    t.app.send_radio_settings();
+    assert_eq!(sent(&mut t), [true]);
 }
 
 /// Power-on message (0 7 3 2): mode and text round trip after the flag byte; a record without them keeps the

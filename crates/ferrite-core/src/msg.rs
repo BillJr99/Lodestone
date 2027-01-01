@@ -107,8 +107,11 @@ pub enum RadioCmd {
     /// [`RANGE_SKIP`]. The next `Scan { on: true }` scans it instead of the band; a band scan after that is a band's.
     ScanRangeSet { slot: u8, what: u8, f: Freq10 },
     /// Channel scans also listen on each channel's transmit frequency when it has a shift or split (SCAN-22,
-    /// 0 1 6 3; sent at start-up and when it changes).
+    /// 0 1 7 3; sent at start-up and when it changes).
     ScanTx(bool),
+    /// A channel scan spanning both bands walks them on both chips at once (SCAN-30, 0 1 6; sent at start-up and when
+    /// it changes).
+    DualScan(bool),
     /// The CTCSS/DCS level sent: 0 low, 1 the calibration's, 2 high (TONE-16, 0 8 8 1; sent at start-up and when
     /// it changes).
     ToneLevel(u8),
@@ -176,7 +179,7 @@ pub enum RadioCmd {
     /// stop with them and puts the slot's own back when it ends. Alex Harvey's upstream SCAN-28.
     ScanEntryLook { slot: u8, pos: u16, mode: u8, rx_tone: u16 },
     /// Its transmit frequency when it has a shift or split, after its [`RadioCmd::ScanEntry`] (SCAN-22, only while
-    /// 0 1 6 3 is on).
+    /// 0 1 7 3 is on).
     ScanEntryTx { slot: u8, pos: u16, tx: Freq10 },
     /// While keyed: the tone burst (PTT + SIDE2) at 1750 Hz for as long as SIDE2 is held (TONE-13, TONE-13.1).
     ToneBurst { on: bool },
@@ -507,6 +510,8 @@ pub struct LiveAll {
     /// position, 0 for none (so the default is none); the UI answers with [`RadioCmd::ScanEntry`]. Read it with
     /// [`LiveAll::wanted`].
     pub want: u16,
+    /// SCAN-30: the one after it, for a dual scan, whose two chips use up more than one answer a snapshot.
+    pub want_too: u16,
 }
 
 /// Transmit now (TX-22).
@@ -1091,7 +1096,7 @@ impl LiveAll {
     /// `old`, with no squelch open, no scan, nothing keyed and no exclusive mode: nothing the UI acts on at once (the
     /// levels are drawn on its next pass).
     pub fn levels_only(&self, old: &LiveAll) -> bool {
-        let Self { slots, rx_asleep: _, chips, tx, watch_flags, aprs_sq, mode, lease_drops, relay_held, want } = self;
+        let Self { slots, rx_asleep: _, chips, tx, watch_flags, aprs_sq, mode, lease_drops, relay_held, want, want_too } = self;
         if tx.keyed || !matches!((mode, &old.mode), (ModeLive::Off, ModeLive::Off)) {
             return false;
         }
@@ -1102,6 +1107,7 @@ impl LiveAll {
             && *lease_drops == old.lease_drops
             && *relay_held == old.relay_held
             && *want == old.want
+            && *want_too == old.want_too
             && slots.iter().zip(&old.slots).all(|(s, o)| {
                 !s.squelch_open && !s.scanning && SlotLive { rssi: o.rssi, ..*s } == *o
             })
@@ -1121,11 +1127,24 @@ impl LiveAll {
 
     /// The (slot, position) a channel scan asks for, if any ([`LiveAll::want`]).
     pub fn wanted(&self) -> Option<(u8, u16)> {
-        self.want.checked_sub(1).map(|w| ((w >> 12) as u8, w & crate::scan::POS_MAX))
+        Self::ask(self.want)
+    }
+
+    /// The one after it ([`LiveAll::want_too`]).
+    pub fn wanted_too(&self) -> Option<(u8, u16)> {
+        Self::ask(self.want_too)
+    }
+
+    fn ask(w: u16) -> Option<(u8, u16)> {
+        w.checked_sub(1).map(|w| ((w >> 12) as u8, w & crate::scan::POS_MAX))
     }
 
     pub fn set_want(&mut self, w: Option<(u8, u16)>) {
-        self.want = w.map_or(0, |(slot, pos)| 1 + ((slot as u16 % 3) << 12 | pos & crate::scan::POS_MAX));
+        self.set_wants([w, None]);
+    }
+
+    pub fn set_wants(&mut self, w: [Option<(u8, u16)>; 2]) {
+        [self.want, self.want_too] = w.map(|w| w.map_or(0, |(slot, pos)| 1 + ((slot as u16 % 3) << 12 | pos & crate::scan::POS_MAX)));
     }
 
     /// One slot as the single-receiver [`Live`].
@@ -1498,8 +1517,10 @@ mod tests {
         assert_eq!(l.wanted(), Some((2, 4095)));
         l.set_want(Some((1, 41)));
         assert_eq!((l.want, l.wanted()), (1 + 4096 + 41, Some((1, 41))));
+        l.set_wants([Some((0, 7)), Some((0, 9))]);
+        assert_eq!((l.wanted(), l.wanted_too()), (Some((0, 7)), Some((0, 9))));
         l.set_want(None);
-        assert_eq!((l.want, l.wanted()), (0, None));
+        assert_eq!((l.want, l.wanted(), l.wanted_too()), (0, None, None));
     }
 
     #[test]

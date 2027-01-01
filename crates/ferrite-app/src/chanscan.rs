@@ -14,6 +14,7 @@
 use crate::chan::{Channel, ChannelStore, ZoneId, FLAG_PRIORITY, NO_ZONE};
 use crate::App;
 use ferrite_core::msg::{LiveAll, RadioCmd};
+use ferrite_core::scan::dual::DUAL_MAX;
 use ferrite_core::scan::{Resume, POS_MAX, PRIO_MAX};
 
 /// A channel scan being started (`full`: the resume rule and the start follow) or its list sent again after a
@@ -134,6 +135,16 @@ pub fn feed(app: &mut App, store: &impl ChannelStore) {
     for (k, pos) in priorities(app, f.slot, n, store).into_iter().enumerate().filter(|x| x.1 != u16::MAX) {
         app.out.push(RadioCmd::ScanPrio { slot: f.slot, k: k as u8, pos });
     }
+    let dual = app.set.dual_scan && f.slot == app.active && app.scan_mask & !(1 << f.slot) == 0 && both_bands(app, f.slot, n, store);
+    let paused = app.dual_pause((dual && !app.aprs_c()).then_some((f.slot, app.now)));
+    if f.full && dual && !app.toast_up() {
+        // SCAN-30.5: what it costs, or why it is an ordinary scan
+        if app.aprs_c() {
+            app.show_toast(b"Dual scan off", b"slot C is in use", false);
+        } else if paused {
+            app.show_toast(b"Dual scan", b"Watch paused", false);
+        }
+    }
     if f.full {
         let sl = app.slot(f.slot);
         let from = if sl.ch.is_some() { sl.pos.min(n.saturating_sub(1)) } else { 0 };
@@ -149,11 +160,17 @@ pub fn feed(app: &mut App, store: &impl ChannelStore) {
 /// (SCAN-28); its transmit frequency too while scan inputs are on (SCAN-22). A zone priority channel is answered
 /// whatever its Skip flag (SCAN-12).
 pub fn answer(app: &mut App, live: &LiveAll, store: &impl ChannelStore) {
-    if live.want == app.radio.want_seen {
+    let asked = [live.want, live.want_too];
+    if asked == app.radio.want_seen {
         return;
     }
-    app.radio.want_seen = live.want;
-    let Some((slot, pos)) = live.wanted() else { return };
+    app.radio.want_seen = asked;
+    for (slot, pos) in [live.wanted(), live.wanted_too()].into_iter().flatten() {
+        answer_one(app, slot, pos, store);
+    }
+}
+
+fn answer_one(app: &mut App, slot: u8, pos: u16, store: &impl ChannelStore) {
     let n = len(app, slot, store);
     let c = at(app, slot, pos, store).filter(|c| {
         c.flags & crate::nearby::FLAG_MANAGED == 0
@@ -171,6 +188,20 @@ pub fn answer(app: &mut App, live: &LiveAll, store: &impl ChannelStore) {
             app.out.push(RadioCmd::ScanEntryTx { slot, pos, tx });
         }
     }
+}
+
+/// SCAN-30.1: whether both receivers can share this list: stops on both bands, no channel received on one band
+/// whose input, scanned too, is on the other, and no more than [`DUAL_MAX`].
+fn both_bands(app: &App, slot: u8, n: u16, store: &impl ChannelStore) -> bool {
+    let chip = |f| ferrite_core::freq::band(f).1;
+    let mut seen = 0u8;
+    for c in (0..n).filter_map(|p| at(app, slot, p, store)).filter(|c| stop(c)) {
+        if app.set.scan_tx && chip(c.cfg.tx_of(c.rx)) != chip(c.rx) {
+            return false;
+        }
+        seen |= 1 << chip(c.rx);
+    }
+    seen == 0b11 && n <= DUAL_MAX
 }
 
 /// The resume rule a frequency scan takes: a range preset's own, or the radio's (SCAN-24).

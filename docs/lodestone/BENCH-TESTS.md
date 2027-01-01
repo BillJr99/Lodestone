@@ -693,3 +693,22 @@ Use a speaker and a synthetic 45.45 baud ITA2 recording of repeated RYRY TEST li
 2. Play the sample with a 2125 Hz mark and 2295 Hz space. Check that complete lines appear. Stop, enable Reverse and play the same sample with the tones swapped. Listen again and check for the same text.
 3. Leave RTTY and start FT8. Check that the microphone switches to FT8. Return to RTTY and check that listening stays off until you start it again.
 4. While listening, put the app in the background. Check that capture stops. Restart the app with a fresh process and check that the decoded lines are gone.
+
+## B51. Dual scan walks both bands and pauses Watch
+
+Receive only: the transmitter is never keyed and no transmit register is written. A zone (or a slot's zone with
+digits) needs at least one stop on VHF and one on UHF, none needing the HF relay, and no more than 512 stops.
+
+1. Open the Scan group, turn Dual scan on (0 1 6), and start a channel scan over the mixed zone. Watch the card:
+   both chips are walked, and the scan stops on a call on either band without retuning the other chip away.
+2. Press PTT. The scan stops and the radio keys the slot as a normal PTT would; the second receive path is off
+   while keyed and comes back after the unkey.
+3. While the scan runs, open any menu or another screen. The scan keeps its place, Dual scan keeps its setting,
+   and Watch stays paused; leaving the screen does not leave the receiver on the other band.
+4. Stop the scan and start it again on a single-band zone. It behaves as an ordinary scan, and Watch is not
+   paused.
+5. With APRS mode holding C on one chip and a slot on the other, listen: both receive paths stay on, each chip
+   takes turns among its own slots, and the speaker takes the first slot that opens until it closes.
+
+Record the commit and the results. Host tests cover stopping on either chip, the wrong-tone memory, a PTT and a
+menu during the scan, and that no transmit command is issued. No agent keys a radio; nothing is sent over the air.

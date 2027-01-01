@@ -2789,7 +2789,7 @@ fn remote_keys_off_refuses_xb_start() {
 #[test]
 fn remote_keys_off_refuses_set_of_arm_rows() {
     let mut pc = Pc::off();
-    for line in ["set 0 5 7 1 On", "set 0 5 7 2 On", "set 0 5 6 1 Auto", "set 0 8 2 1 On", "set 0 1 6 3 On"] {
+    for line in ["set 0 5 7 1 On", "set 0 5 7 2 On", "set 0 5 6 1 Auto", "set 0 8 2 1 On", "set 0 1 7 3 On"] {
         let (_, why) = pc.cmd(line).unwrap_err();
         assert!(why.contains("remote keys are off"), "{line}: {why}");
     }
@@ -2896,7 +2896,7 @@ fn remote_keys_do_not_enable_automatic_transmit() {
     let mut pc = Pc::tx();
     pc.app.remote_in = true;
     let (vox, scan_tx, kiss) = (pc.app.set.vox, pc.app.set.scan_tx, pc.app.set.kiss_port);
-    for p in [&[8u8, 2, 1][..], &[1, 6, 3], &[9, 4]] {
+    for p in [&[8u8, 2, 1][..], &[1, 7, 3], &[9, 4]] {
         assert!(!groups::change(&mut pc.app, p, 1), "{p:?}");
     }
     assert_eq!((pc.app.set.vox, pc.app.set.scan_tx, pc.app.set.kiss_port), (vox, scan_tx, kiss));
@@ -2933,7 +2933,7 @@ fn remote_keys_cannot_confirm_extend_warning() {
 fn remote_keys_reset_paths_never_arm() {
     let mut pc = Pc::tx();
     pc.app.remote_in = true;
-    for p in [[5u8, 6, 1], [5, 6, 2], [5, 7, 1], [5, 7, 2], [8, 2, 1], [1, 6, 3], [8, 8, 4]] {
+    for p in [[5u8, 6, 1], [5, 6, 2], [5, 7, 1], [5, 7, 2], [8, 2, 1], [1, 7, 3], [8, 8, 4]] {
         let was = (*pc.app.aprs_cfg(), pc.app.set.vox, pc.app.set.scan_tx);
         groups::reset(&mut pc.app, &p);
         assert_eq!((*pc.app.aprs_cfg(), pc.app.set.vox, pc.app.set.scan_tx), was, "{p:?}");
