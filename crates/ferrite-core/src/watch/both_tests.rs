@@ -283,14 +283,14 @@ fn calls_are_caught_wherever_they_start() {
 }
 
 /// APRS-21.1, WATCH-3 with both chips open: the one that opened first is heard until it closes, as it kept the path; so a
-/// packet isn't cut by a call, nor a call by a packet. The path (and so the unmuted chip, `audioout`) goes with it.
+/// packet isn't cut by a call, nor a call by a packet. The path (and so the unmuted chip) goes with it.
 #[test]
 fn who_opened_first_keeps_the_audio() {
-    use crate::audioout::{home, Home};
+    // firmware/src/tasks/radio/tick.rs: the decoded chip is the one the watch's slot is tuned to, else the held one
     let out = |x: &Step| {
         let on = |n: usize| x.tuned[n].map(|t| t.0);
-        let hold = (x.open & 1 << C != 0).then_some(0);
-        home(&Home { tuned: [on(0), on(1)], toned: [true; 2], watch_audio: x.audio, hold, ..Home::default() })
+        let hold = (x.open & 1 << C != 0).then_some(0u8);
+        (0..2u8).find(|&n| on(n as usize) == x.audio).or(hold)
     };
     for muted in [0, 1 << C] {
         // the packet first
@@ -298,20 +298,20 @@ fn who_opened_first_keeps_the_audio() {
         r.air = std::vec![(APRS, 2_000, 3_000), (U1, 2_400, 5_000)];
         r.run(6_000);
         for x in r.log.iter().filter(|x| (2_000..3_000).contains(&x.t)) {
-            assert_eq!((x.audio, x.path, out(x).decode_chip), ((muted == 0).then_some(C), Some(0), Some(0)), "{x:?}");
+            assert_eq!((x.audio, x.path, out(x)), ((muted == 0).then_some(C), Some(0), Some(0)), "{x:?}");
         }
         assert!(r.log.iter().any(|x| x.t < 3_000 && x.open == 0b101), "A open meanwhile");
         let a = r.log.iter().find(|x| x.audio == Some(0)).unwrap().t;
         assert!((3_000..=3_000 + PRIO_TAIL_MS + 2 * TICK).contains(&a), "A heard at {a}, the packet and its tail over");
-        assert_eq!(r.log.iter().find(|x| x.t == 4_000).map(|x| (x.path, out(x).decode_chip)), Some((Some(1), Some(1))));
+        assert_eq!(r.log.iter().find(|x| x.t == 4_000).map(|x| (x.path, out(x))), Some((Some(1), Some(1))));
         // the call first: C muted (its route shut) to the end, then C heard
         let mut r = Radio::new(Cfg { muted, ..cfg([U1, U2, APRS]) }, true);
         r.air = std::vec![(U1, 2_000, 4_000), (APRS, 2_500, 5_000)];
         r.run(6_000);
         for x in r.log.iter().filter(|x| (2_500..4_000).contains(&x.t)) {
-            assert_eq!((x.audio, x.path, out(x).decode_chip), (Some(0), Some(1), Some(1)), "{x:?}");
+            assert_eq!((x.audio, x.path, out(x)), (Some(0), Some(1), Some(1)), "{x:?}");
         }
-        assert_eq!(r.log.iter().find(|x| x.t == 4_500).map(|x| out(x).decode_chip), Some(Some(0)));
+        assert_eq!(r.log.iter().find(|x| x.t == 4_500).map(|x| out(x)), Some(Some(0)));
     }
     // C the active slot, the call on A first: A still keeps it
     let mut r = Radio::new(Cfg { active: C, ..cfg([U1, U2, APRS]) }, true);

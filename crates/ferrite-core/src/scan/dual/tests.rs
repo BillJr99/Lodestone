@@ -221,7 +221,7 @@ impl Radio {
         let ended = now + 3;
         let of = |n: Option<u8>| n.map(|n| self.at[n as usize]);
         let look = self.hop.chip().filter(|_| self.scans[0].listening());
-        let p = step_period(10, ended, of(look)).min(step_period(10, ended, of(self.air.map(|a| a.0))));
+        let p = step_period(10, now, ended, of(look)).min(step_period(10, now, ended, of(self.air.map(|a| a.0))));
         let next = ended + p as u32;
         let s = self.hop.chip().and_then(|n| self.tuned[n as usize]).map(|t| t.0);
         if let Some(s) = s.filter(|&s| (s as usize) < SLOTS) {

@@ -1909,7 +1909,7 @@ mod sim {
         const CH_A: Freq10 = mhz(446);
         const CH_B: Freq10 = mhz(446) + 2_500;
         const CH_C: Freq10 = mhz(446) + 5_000;
-        let c = Cfg { set: 0b111, active: 0, freq: [CH_A, CH_B, CH_C], muted: 0, off: 0, held: 0, prio: 0, aprs: 0, scan: 0, steps: 0, first: false, swap: 0 };
+        let c = Cfg { set: 0b111, active: 0, freq: [CH_A, CH_B, CH_C], muted: 0, off: 0, held: 0, prio: 0, aprs: 0, scan: 0, steps: 0, first: false, swap: 0, both: false };
         let a = Carrier { freq: CH_A, start: 0, end: 3_000 };
         for (s, f) in [(1u8, CH_B), (2, CH_C)] {
             let st = run(&c, &[a, Carrier { freq: f, start: 3_100, end: 6_000 }], settle(0b111), 7_000);
