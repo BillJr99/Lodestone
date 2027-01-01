@@ -217,7 +217,7 @@ class SettingsRecordsTest {
         val g = GeneralSettings.parse(rec)
         assertEquals(-42, g.rxPpm)
         assertEquals(37, GeneralSettings.parse(g.withRxPpm(37).record).rxPpm)
-        assertEquals(0, GeneralSettings.parse(ByteArray(441)).rxPpm, "an older, shorter record reads 0")
+        assertEquals("an older, shorter record reads 0", 0, GeneralSettings.parse(ByteArray(441)).rxPpm)
         assertEquals("receive correction out of range", g.withRxPpm(RxCAL.PPM_MAX + 1).validate())
         assertEquals("receive correction out of range", g.withRxPpm(-RxCAL.PPM_MAX - 1).validate())
     }
