@@ -6,7 +6,7 @@
 //! list) are kept as they were when a record is rewritten.
 
 use crate::{crc16, u16_at, u32_at, SECTOR};
-use ferrite_app::chan::{Channel, Name, ZoneId, NO_ZONE};
+use ferrite_app::chan::{Channel, Name, ZoneId, MAX_CHANNELS, NO_ZONE};
 use ferrite_app::data::{Dtmf, Pos, RangePreset, ZoneCfg, DTMF_MEMS};
 use ferrite_app::slot::{band_near, SlotCfg, BANDS, DEFAULT_CFG, SQ_GLOBAL};
 use ferrite_core::layout::{CHANNELS, PRESETS, ZONES};
@@ -42,6 +42,16 @@ pub const CH_PER_SECTOR: u32 = 63;
 pub fn ch_addr(num: u16) -> u32 {
     let n = num as u32;
     CHANNELS.start + n / CH_PER_SECTOR * SECTOR + n % CH_PER_SECTOR * CH_LEN as u32
+}
+
+/// The channel whose record starts at `addr`, if `addr` is one: [`ch_addr`] backwards.
+pub fn ch_num(addr: u32) -> Option<u16> {
+    if !CHANNELS.contains(&addr) {
+        return None;
+    }
+    let rel = addr - CHANNELS.start;
+    let num = rel / SECTOR * CH_PER_SECTOR + rel % SECTOR / CH_LEN as u32;
+    (num < MAX_CHANNELS as u32).then(|| num as u16)
 }
 
 /// LINK-71: the lists' flash sectors, hashed one by one: 64 of channels (63 a sector), 5 of zones (127 a sector),

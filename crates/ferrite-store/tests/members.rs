@@ -479,7 +479,7 @@ fn a_cut_in_a_zones_delete_loses_no_channel() {
         g.ops - start
     };
     assert!(total > 40, "{total} ops");
-    let marks: Vec<u64> = (0..9).map(|k| start + total * k / 8).collect();
+    let marks: Vec<u64> = (start..start + total).collect();
     for &cut in &marks {
         let s = Store::mount(base.clone(), NoData);
         s.set_deferred(true);
@@ -506,4 +506,37 @@ fn a_cut_in_a_zones_delete_loses_no_channel() {
         }
         assert_eq!(s.zone_len(3), 0, "cut at {cut}");
     }
+}
+
+/// A sector rewrite that merges a queued write for the same channel must move a kept cursor and the counts once,
+/// not once for the merged write and again for the initiating one.
+#[test]
+fn a_merged_write_moves_a_kept_cursor_once() {
+    let s = Store::mount(SimFlash::new(), NoData);
+    zones(&s, 1);
+    for n in [10u16, 20, 30, 40, 50] {
+        assert!(s.apply(ChanWrite::Put { ch: ch(n, NO_ZONE), from: None }));
+    }
+    // the cursor on NO_ZONE at index 2 (channel 30)
+    assert_eq!(s.zone_at(NO_ZONE, 2).map(|c| c.num), Some(30));
+    s.set_deferred(true);
+    // move 10 into zone 0, then a rename of 40, then another plain put of 10 into zone 0: the rename keeps the
+    // two channel-10 writes from coalescing, so the first merges the other two
+    assert!(s.apply(ChanWrite::Put { ch: ch(10, 0), from: None }));
+    assert!(s.apply(ChanWrite::Put { ch: ch(40, NO_ZONE), from: None }));
+    assert!(s.apply(ChanWrite::Put { ch: ch(10, 0), from: None }));
+    let j = s.next_job().expect("the first write");
+    assert!(s.run(j));
+    while let Some(j) = s.next_job() {
+        s.run(j);
+    }
+    s.set_deferred(false);
+    assert_eq!(s.zone_len(NO_ZONE), 4, "the loose count");
+    assert_eq!(s.zone_at(NO_ZONE, 0).map(|c| c.num), Some(20), "the cursor's row");
+    assert_eq!(s.zone_at(NO_ZONE, 1).map(|c| c.num), Some(30));
+    assert_eq!(s.zone_at(NO_ZONE, 2).map(|c| c.num), Some(40));
+    assert_eq!(s.zone_at(NO_ZONE, 3).map(|c| c.num), Some(50));
+    assert_eq!(s.zone_len(0), 1);
+    assert_eq!(s.get(10).map(|c| c.zone), Some(0));
+    assert_eq!(s.get(40).map(|c| c.zone), Some(NO_ZONE));
 }

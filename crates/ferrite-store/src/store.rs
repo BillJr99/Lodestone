@@ -1554,6 +1554,9 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
     pub(crate) fn splice(&self, addr: u32, new: Option<&[u8]>, len: u32) -> Result {
         let sector = addr - addr % SECTOR;
         let off = addr - sector;
+        // The initiating record, if it is a channel: its flash state before the rewrite, for its one note.
+        let init = if CHANNELS.contains(&sector) && len == CH_LEN as u32 { ch_num(addr) } else { None };
+        let init_old = match init { Some(num) => Some(self.raw_ch(num)?), None => None };
         // Decision 227: channel writes queued behind this one for the same sector go in the same rewrite.
         let mut more = [None; QUEUE];
         let n = if CHANNELS.contains(&sector) { self.take_merges(sector, &mut more)? } else { 0 };
@@ -1571,8 +1574,26 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
                 }
             }
         })?;
+        // Each affected channel is noted exactly once, from its flash state before the rewrite to its final
+        // record: a merged job and the initiating write for the same channel must not each move a kept cursor (or
+        // the counts) for one transition. The merged jobs for a channel are in queue order, so the first's old and
+        // the last's record are that channel's original and final membership.
+        let mut done: [u16; QUEUE + 1] = [u16::MAX; QUEUE + 1];
+        let mut dn = 0;
         for &(num, rec, old) in more[..n].iter().flatten() {
-            self.note(num, old, rec.map_or(FREE, |r| key(&r)));
+            if done[..dn].contains(&num) {
+                continue;
+            }
+            done[dn] = num;
+            dn += 1;
+            let last = more[..n].iter().flatten().rev().find(|m| m.0 == num).unwrap().1;
+            self.note(num, old, last.map_or(FREE, |r| key(&r)));
+        }
+        if let (Some(num), Some(old)) = (init, init_old) {
+            if !done[..dn].contains(&num) {
+                let final_rec: [u8; CH_LEN] = new.map_or([0xFF; CH_LEN], |r| r.try_into().unwrap_or([0xFF; CH_LEN]));
+                self.note(num, key(&old), key(&final_rec));
+            }
         }
         Ok(())
     }
@@ -1751,10 +1772,17 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
 
     fn write_ch(&self, num: u16, rec: &[u8; CH_LEN]) -> Result {
         let was = self.raw_ch(num)?;
-        if *rec != was {
+        if *rec == was {
+            self.note(num, key(&was), key(rec));
+        } else {
+            // a rewrite notes the channel once, with its flash old and final membership; a blank record is
+            // programmed directly, so it is noted here
+            let spliced = !self.f.blank(ch_addr(num), CH_LEN as u32)?;
             self.put_rec(ch_addr(num), rec)?;
+            if !spliced {
+                self.note(num, key(&was), key(rec));
+            }
         }
-        self.note(num, key(&was), key(rec));
         Ok(())
     }
 
@@ -1763,8 +1791,11 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
             return Err(NorError);
         }
         let was = key(&self.raw_ch(num)?);
+        let spliced = !self.f.blank(ch_addr(num), CH_LEN as u32)?;
         self.clear(ch_addr(num), CH_LEN as u32)?;
-        self.note(num, was, FREE);
+        if !spliced {
+            self.note(num, was, FREE);
+        }
         Ok(())
     }
 
