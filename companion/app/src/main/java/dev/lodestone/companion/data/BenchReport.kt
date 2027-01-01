@@ -24,6 +24,7 @@ data class BenchCheckRecord(
     val note: String,
     val before: String,
     val after: String,
+    val safety: String = "",
 )
 
 /** The whole saved bench file, parsed back. */
@@ -60,6 +61,7 @@ private fun record(
     note = if (state.note.isBlank()) "" else safeBenchText(state.note),
     before = if (state.before.isBlank()) "unknown" else safeBenchText(state.before, max = 600),
     after = if (state.after.isBlank()) "unknown" else safeBenchText(state.after, max = 600),
+    safety = if (needsTx) TX_SAFETY else "",
 )
 
 private fun JSONObject.checkRecords(key: String): List<BenchCheckRecord> {
@@ -76,6 +78,7 @@ private fun JSONObject.checkRecords(key: String): List<BenchCheckRecord> {
             note = o.optString("note"),
             before = o.optString("before").ifBlank { "unknown" },
             after = o.optString("after").ifBlank { "unknown" },
+            safety = o.optString("safety"),
         )
     }
 }
@@ -90,6 +93,7 @@ private fun BenchCheckRecord.toJson(): JSONObject = JSONObject().apply {
     put("note", note)
     put("before", before)
     put("after", after)
+    put("safety", safety)
 }
 
 private fun countsOf(lists: List<List<BenchCheckRecord>>): Map<String, Int> {

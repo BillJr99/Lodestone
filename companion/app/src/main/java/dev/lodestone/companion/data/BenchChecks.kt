@@ -33,22 +33,25 @@ data class BenchCaseState(
  */
 data class BenchCheck(val id: String, val title: String, val needsTx: Boolean, val steps: String, val pass: String)
 
+/** The one safety line every transmit check shows first, in the app card and in the saved and shared report. */
+const val TX_SAFETY = "Transmits. Rated dummy load, never an antenna. Power Low first."
+
 /** The 18 radio-side bench checks (docs/lodestone/BENCH-TESTS.md lists the same checks). */
 val benchChecks: List<BenchCheck> = listOf(
     BenchCheck("B01", "Boot, themes, clock and LCD timing", false, "Boot the radio, step through the themes (MENU 0 7 3 4), set the clock, wake it from sleep.", "Clean boot, crisp display across redraws and sleep, themes readable."),
     BenchCheck("B02", "10-minute GPS overrun watch", false, "Run the GPS with a fix for 10 minutes in the normal screens.", "The GPS overrun and drop counters stay flat."),
-    BenchCheck("B03", "Long cable and Bluetooth dumps", false, "Run help, ui radio and dump over the cable and over Bluetooth.", "Every line arrives and the terminal drop count stays 0."),
+    BenchCheck("B03", "Long cable and Bluetooth dumps (help, ui radio, dump)", false, "Run help, ui radio and dump over the cable and over Bluetooth.", "Every line arrives and the terminal drop count stays 0."),
     BenchCheck("B04", "Receive diagnostics, peak hold, B Tracking", false, "Open Status, Receive; check the 3 s peak hold and B Tracking hits.", "Mute and hear reasons match the audio."),
     BenchCheck("B05", "Modulation pickers, HF patch, CW practice", false, "Open the modulation picker, HF modes with the SSB patch, and CW practice; press PTT in each.", "Modes show correctly, the patch loads, PTT is refused in pickers and practice."),
     BenchCheck("B06", "SSTV watch and forced capture profile", false, "Turn the SSTV watch on, pick a capture profile, play SSTV audio outside the SSTV screen.", "The watch captures in the chosen profile and re-arms after squelch closes."),
-    BenchCheck("B07", "Retired: RAD950 receive left the radio", false, "Nothing to run. Mark this check Skip.", "Marked Skip."),
-    BenchCheck("B08", "Retired: radiosonde receive left the radio", false, "Nothing to run. Mark this check Skip.", "Marked Skip."),
+    BenchCheck("B07", "Retired: RAD950 receive left the radio (mark Skip)", false, "Nothing to run. Mark this check Skip.", "Marked Skip."),
+    BenchCheck("B08", "Retired: radiosonde receive left the radio (mark Skip)", false, "Nothing to run. Mark this check Skip.", "Marked Skip."),
     BenchCheck("B09", "Satellite Doppler tracking", false, "Arm a loaded pass and watch the downlink step; try a remote PTT while the Sat screen is open.", "The downlink tracks, LOS restores the slot unkeyed, remote PTT is refused."),
     BenchCheck("B10", "APRS receive, Car Radar, schedule, SAME", false, "Receive Compressed and Mic-E packets; open Car Radar and the beacon schedule.", "Decoded positions match the packets; the schedule matches the next beacon."),
     BenchCheck("B11", "Keypad, K1 speaker-mic, Link RAM", false, "Press every key in Key test; plug and unplug the K1 speaker-mic.", "Every key matches its label; the Link keeps working."),
     BenchCheck("B12", "PA unkey, DAC source, TX quieting", true, "Into a dummy load at low power, key by hand and release; listen on a monitor receiver.", "RF drops to 0 W at release with no tail and no hum."),
     BenchCheck("B13", "TX interlocks, cancel, Dry TX, lockouts", true, "Try Dry TX, cancel while keyed, the PIN lock and the console lockouts.", "No RF in Dry TX; cancel unkeys at once; lockouts refuse TX."),
-    BenchCheck("B14", "Shared audio DMA, TX and receive cycling", true, "Follow docs/lodestone/AUDIO-DMA-BENCH.md: 20 or more rapid TX and receive cycles.", "No timeouts and the DMA fail, recovered and wedged counts stay 0."),
+    BenchCheck("B14", "Shared audio DMA, TX and receive cycling (see AUDIO-DMA-BENCH.md)", true, "Follow docs/lodestone/AUDIO-DMA-BENCH.md: 20 or more rapid TX and receive cycles.", "No timeouts and the DMA fail, recovered and wedged counts stay 0."),
     BenchCheck("B15", "SSTV PD120 send and mid-send cancel", true, "Send a PD120 test picture into a dummy load, decode it on a second receiver, cancel one send.", "A clean picture; RF stops at once on cancel."),
     BenchCheck("B16", "APRS beacon send and ARISS hold", true, "Send a Compressed and a Mic-E beacon on 144.390 into a dummy load; decode on a local TNC.", "Positions decode exactly; the ARISS profile holds automatic beacons."),
     BenchCheck("B17", "KISS TNC and connected-mode AX.25", true, "Connect a KISS client; send a malformed frame; run a connected-mode exchange against a real TNC.", "Nothing keys on bad KISS; 0xFF exits; recovery from a lost frame is clean."),
@@ -69,9 +72,10 @@ val pendingChecks: List<BenchCheck> = listOf(
     BenchCheck("B23", "Contact log fill and ADIF share", false, "On a handset, fill a contact from a decoded APRS station and save it, then open the ADIF share sheet.", "The fill and save round-trip and the ADIF share sheet opens."),
     BenchCheck("B24", "RAD950 timing calibration on hardware", false, "Run the README bench calibration procedure against a known UTC reference (a 1PPS measurement or the bounded offset sweep) and confirm three consecutive known-timed windows.", "Residual |decode_dt_ms| <= 40 ms across the confirmed windows, or the item stays UNKNOWN."),
     BenchCheck("B25", "K1 Live View keypad and remote key", false, "Open Live View beside the physical K1 keypad, press keys on the handset and on the hardware keypad, and confirm the screen identity and the remote key confirmation.", "Every key matches its label, the remote key confirmation works, and Live View shows the radio's own screen."),
-    BenchCheck("B26", "Bluetooth ordinary data throughput", false, "Over Bluetooth, time an ordinary data readback (a large ui radio or dump) and record only the whole byte count and the duration in milliseconds. Never record or share the dump contents.", "The whole byte count and the positive duration in milliseconds are recorded, and the computed B/s is reported; a missing or invalid field reads unknown."),
+    BenchCheck("B26", "Bluetooth ordinary data throughput (record bytes and ms)", false, "Over Bluetooth, time an ordinary data readback (a large ui radio or dump) and record only the whole byte count and the duration in milliseconds. Never record or share the dump contents.", "The whole byte count and the positive duration in milliseconds are recorded, and the computed B/s is reported; a missing or invalid field reads unknown."),
     BenchCheck("B27", "HF band outlook against WWV", false, "Open the HF outlook and tap Refresh with the radio on a quiet band, and compare the rough low, mid and high band estimates with what you hear.", "The estimates match band conditions within their rough tolerance, including after a failed refresh that keeps the last good numbers."),
     BenchCheck("B29", "SSTV receive Martin M2, Scottie S2, Scottie DX and PD50", false, "Into a dummy load or a second receiver, send one picture in each of Martin M2, Scottie S2, Scottie DX and PD50 from a bench encoder, and let the radio receive it with the SSTV screen open on Auto.", "Each picture saves whole in its own mode, with its lines and colours right; Scottie DX takes about four and a half minutes."),
+    BenchCheck("B30", "RTTY reception in Companion", false, "Open More, RTTY and turn on Listen; deny the microphone and check the screen explains how to allow it, then grant it. Play a synthetic 45.45 baud ITA2 recording (2125 Hz mark, 2295 Hz space) and check that complete lines appear; enable Reverse and play the same sample with the tones swapped and check for the same text. Leave RTTY for FT8 and back, and background the app while listening.", "Every step as written: the permission message, the decoded RYRY lines, the reversed tones, the FT8 microphone switch and the capture stop on backgrounding."),
     BenchCheck("B31", "FM broadcast settings from the phone", false, "Connect over Link, open More, Radio settings, group 2, and change the FM step, AGC, monitor and sleep; save, then open the radio's MENU 0 2 5 and compare. Change one value on the radio, save another from the phone, and confirm the radio's value stays.", "The radio's MENU 0 2 5 matches what the phone saved, and a value changed on the radio is not reverted by a phone save."),
     BenchCheck("B32", "Transmit timeout at 300 s", true, "Into a dummy load, never an antenna, set the timeout to 300 s and key up on an unused frequency. Watch the heat throughout.", "The radio unkeys at five minutes by its own timeout, the beep sounds after the unkey, and nothing is hot enough to worry about."),
     BenchCheck("B33", "SI4732 heard-frequency error against WWV", false, "Open HF mode in USB with the SSB patch loaded and leave the transmitter off, tune to WWV on 5, 10, 15 or 20 MHz or another carrier of known frequency, zero-beat it in 10 Hz steps, and record the shown and true frequencies. Repeat at several tuned kHz across the band, including the lowest and the highest you use and more than one band. The correction is shown minus true.", "The offsets repeat within a few Hz on a second run, every implied correction is inside the BFO's +/-16383 Hz range, and the tuned frequency is unchanged by the correction."),
@@ -225,6 +229,7 @@ fun benchReport(
             append("${c.id} ${mark(c).word}")
             appendDetail(c.id, seconds, evidence)
             append("\n")
+            if (c.needsTx) append(TX_SAFETY).append("\n")
         }
     }
 }
@@ -246,6 +251,7 @@ fun pendingReport(
             append("${c.id} ${mark(c).word}")
             appendDetail(c.id, seconds, evidence)
             append("\n")
+            if (c.needsTx) append(TX_SAFETY).append("\n")
         }
         append(throughputReport(throughput))
         append("\n")

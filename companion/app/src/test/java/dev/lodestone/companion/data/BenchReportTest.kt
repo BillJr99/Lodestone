@@ -124,4 +124,13 @@ class BenchReportTest {
         assertNull(parseBenchJson("{\"format\":\"lodestone-bench\",\"version\":2}"))
         assertNull(parseBenchJson("not json"))
     }
+
+    @Test
+    fun the_saved_file_carries_the_safety_line_for_transmit_checks_only() {
+        val data = parseBenchJson(report())!!
+        for (c in data.radio.filter { it.needsTx }) assertEquals("${c.id} safety", TX_SAFETY, c.safety)
+        for (c in data.radio.filter { !it.needsTx }) assertEquals("${c.id} safety empty", "", c.safety)
+        for (c in data.pending.filter { it.needsTx }) assertEquals("${c.id} safety", TX_SAFETY, c.safety)
+        for (c in data.pending.filter { !it.needsTx }) assertEquals("${c.id} safety empty", "", c.safety)
+    }
 }
