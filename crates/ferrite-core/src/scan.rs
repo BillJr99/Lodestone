@@ -46,8 +46,9 @@ pub const NUISANCE: usize = 8;
 pub const WRONG_TONE_MS: u32 = 10_000;
 /// A stop that had one such wait: its tone may only have been missed (a mobile's flutter), so it gets another.
 const ONCE: u16 = 0x8000;
-/// How many such stops are remembered (4 B each).
-const WRONG: usize = 8;
+/// How many such stops are remembered. Four at 8 bytes each (a 12-bit position with the once flag, and a
+/// full-ms stamp) keep `Scan` at its 92 bytes; eight truncated stamps were 32 bytes too but wrapped every 69.9 min.
+const WRONG: usize = 4;
 /// SCAN-20.4 (decision 585): how long a carrier on a stop with a receive CTCSS tone holds the step for the tone, from
 /// the moment it counted (SCAN-20.1). The chip's CTCSS response time is 75-125 ms (BK4829 datasheet, CTRES); twice
 /// its worst, to confirm on the bench.
@@ -1263,12 +1264,21 @@ impl ChanScans {
         if let Some(w) = self.dual_want(scans) {
             return w;
         }
+        self.want_from(scans, None)
+    }
+
+    /// The next ask after `but`, already answered. The dual-scan lane builds on this.
+    pub fn want_past(&self, scans: &[Scan; 3], but: (u8, u16)) -> Option<(u8, u16)> {
+        self.want_from(scans, Some(but))
+    }
+
+    fn want_from(&self, scans: &[Scan; 3], skip: Option<(u8, u16)>) -> Option<(u8, u16)> {
         for i in 0..3 {
             if !self.on[i] {
                 continue;
             }
             let here = chan_at(&scans[i], self.tx);
-            if self.spans[i].valid(here) && self.cache.get(i as u8, here).is_none() {
+            if self.spans[i].valid(here) && self.cache.get(i as u8, here).is_none() && Some((i as u8, here)) != skip {
                 return Some((i as u8, here));
             }
         }
@@ -1277,15 +1287,30 @@ impl ChanScans {
                 continue;
             }
             if let Some(p) = (0..PRIO_MAX as u8).filter_map(|k| self.spans[i].prio(k)).find(|&p| self.cache.get(i as u8, p).is_none()) {
-                return Some((i as u8, p));
+                if Some((i as u8, p)) != skip {
+                    return Some((i as u8, p));
+                }
             }
         }
         for i in 0..3 {
             if !self.on[i] {
                 continue;
             }
-            if let Some(p) = want_but(&scans[i], i as u8, &self.spans[i], &self.cache, self.tx, NO_WANT) {
-                return Some((i as u8, p));
+            let here = chan_at(&scans[i], self.tx);
+            let n = self.spans[i].len as u32;
+            if n == 0 {
+                continue;
+            }
+            let mut at = here as u32 % n;
+            for _ in 0..AHEAD {
+                at = if scans[i].up() { (at + 1) % n } else { (at + n - 1) % n };
+                if at == here as u32 {
+                    break;
+                }
+                let p = at as u16;
+                if self.spans[i].valid(p) && self.cache.get(i as u8, p).is_none() && Some((i as u8, p)) != skip {
+                    return Some((i as u8, p));
+                }
             }
         }
         None
@@ -2044,6 +2069,21 @@ mod tests {
             assert!(w[1].0 - w[0].0 >= STEP_MS, "each stop listened a full step: {:?}", w);
         }
         assert!(asked >= 6, "fetched as needed");
+    }
+
+    /// SCAN-19: an ordinary scan can ask for two channels at a time, the second past the first.
+    #[test]
+    fn an_ordinary_scan_asks_two_at_a_time() {
+        let mut cs = ChanScans::new();
+        cs.on[0] = true;
+        cs.spans[0] = ChanSpan { len: 40, ..ChanSpan::new() };
+        let mut s = Scan::new();
+        s.start(0, 0);
+        let scans = [s, Scan::new(), Scan::new()];
+        let first = cs.want(&scans);
+        let [a, b] = cs.wants(&scans);
+        assert_eq!(a, first);
+        assert!(a.is_some() && b.is_some() && b != a, "{a:?} {b:?}");
     }
 
     /// SCAN-19: a slot's own stop is asked for before any lookahead, so one slot's prefetch cannot starve another's

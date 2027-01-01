@@ -216,6 +216,7 @@ class ScreenshotTest {
         val synthetic = LogRecord(4, 12, 0, 0, 1, 14_652_000, 3735928559L, 0, 0, 515074000, -1278000, "Tower", "synthetic check")
         add("report-1-default", connected.copy(report = ReportSeed(did = "Opened the report from More.", expected = "A text preview.", got = "The preview matched.")), reportNav)
         add("report-2-all", connected.copy(report = ReportSeed(records = listOf(synthetic), includeLog = true, callsign = true, names = true, eventText = true, did = "Turned on every switch.", expected = "Synthetic fields only.", got = "No live station.")), reportNav)
+        add("bench-1-tests", connected, Nav(Tab.More, Route.Bench))
         return l
     }
 
@@ -244,7 +245,7 @@ class ScreenshotTest {
     /** Long screens are drawn in a tall window so nothing is cut off; the rest at a normal phone height. */
     private val tall = setOf("eibi-2-list", "eibi-3-search", "eibi-4-manual", "radio-1-receiving", "radio-2-transmitting", "radio-4-slot-b-active", "radio-5-vfo-slot-c", "connect-4-connected", "settings-1",
         "settings-2-token-saved", "repeaters-2-list-and-subset", "kiss-3-active", "backups-1", "firmware-1", "sstv-4-prepare", "sstv-5-prepared", "update-4-available",
-        "report-1-default", "report-2-all", "liveview-3-pages", "net-control-active")
+        "report-1-default", "report-2-all", "liveview-3-pages", "net-control-active", "bench-1-tests")
 
     @Test @Config(sdk = [34], qualifiers = "w411dp-h1500dp-hdpi") fun rendersLongScreensInFull() = renderAll(tall = true)
 
