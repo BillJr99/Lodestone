@@ -611,9 +611,25 @@ struct Tx {
     #[cfg(feature = "tx")]
     ssb: Option<ssb::SsbRun>,
     /// Card lode-pa-cal: the armed calibration point and its DAC. `Some` while the person may press PTT;
-    /// the firmware keys at most [`ussb::cal::POINTS`] for three seconds through the SSB unkey path.
+    /// the firmware takes it at the key-up and holds its own gap and session end.
     #[cfg(feature = "tx")]
     pa_cal_arm: Option<(u8, u8)>,
+    /// A calibration session runs: set with the first arm, cleared on cancel or a fault. While set, no
+    /// remote or automatic key-up is allowed (lode-pa-cal H2).
+    #[cfg(feature = "tx")]
+    pa_cal_active: bool,
+    /// The slot the plan was made for, and the session's own clock.
+    #[cfg(feature = "tx")]
+    pa_cal_slot: u8,
+    #[cfg(feature = "tx")]
+    pa_cal_started_us: u32,
+    #[cfg(feature = "tx")]
+    pa_cal_last_key_us: u32,
+    #[cfg(feature = "tx")]
+    pa_cal_had_key: bool,
+    /// The stored user table, or the default curve when no record checks out (lode-pa-cal H5).
+    #[cfg(feature = "tx")]
+    pa_table: [u8; 17],
     #[cfg(feature = "tx")]
     ssb_mode: [u8; SLOTS],
     /// The transmit lifecycle (SSB and FT8 sequencers, the pending cleanup, the stall latch), shared
@@ -1094,6 +1110,18 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
             ssb: None,
             #[cfg(feature = "tx")]
             pa_cal_arm: None,
+            #[cfg(feature = "tx")]
+            pa_cal_active: false,
+            #[cfg(feature = "tx")]
+            pa_cal_slot: 0,
+            #[cfg(feature = "tx")]
+            pa_cal_started_us: 0,
+            #[cfg(feature = "tx")]
+            pa_cal_last_key_us: 0,
+            #[cfg(feature = "tx")]
+            pa_cal_had_key: false,
+            #[cfg(feature = "tx")]
+            pa_table: ussb::pa::DEFAULT_LUT,
             #[cfg(feature = "tx")]
             ssb_mode: [0; SLOTS],
             #[cfg(feature = "tx")]

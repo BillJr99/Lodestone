@@ -1030,7 +1030,8 @@ class RadioSession(
 
     suspend fun paCalReset(): String? = paCal(Requests.paCalReset())
 
-    suspend fun paCalWatts(point: Int, watts: Int): String? = paCal(Requests.paCalWatts(point, watts))
+    /** Record hundredths of a watt read at [point] (0..5). */
+    suspend fun paCalWatts(point: Int, centiwatts: Int): String? = paCal(Requests.paCalWatts(point, centiwatts))
 
     suspend fun paCalSkip(point: Int): String? = paCal(Requests.paCalSkip(point))
 

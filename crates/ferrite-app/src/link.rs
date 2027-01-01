@@ -321,12 +321,16 @@ impl Session {
     fn pa_cal<S: ChannelStore>(&mut self, app: &mut App, st: &S, p: &[u8], o: &mut Out) -> Status {
         let now = self.now;
         if p.first() == Some(&1) {
-            // A fresh screen shows the stored record; a running session keeps its own readings.
-            if !self.pa_cal.state().active {
+            // A saved table may claim Calibrated only once the store reads it back; a fresh screen shows
+            // the stored record; a running session keeps its own readings.
+            let s = self.pa_cal.state();
+            if s.pending_save {
+                self.pa_cal.record_read_back(st.data().pacal());
+            } else if !s.active {
                 self.pa_cal.record_loaded(st.data().pacal());
             }
             let s = self.pa_cal.state();
-            let mut b = [0u8; 8];
+            let mut b = [0u8; 10];
             o.put(b"pa active=");
             o.put(&[b'0' + s.active as u8]);
             o.put(b" point=");
@@ -334,7 +338,7 @@ impl Session {
             o.put(b" keyed=");
             o.put(&[b'0' + s.keyed as u8]);
             o.put(b" gate=");
-            let n = num(s.gate as u16, &mut b);
+            let n = num(u32::from(s.gate), &mut b);
             o.put(&b[..n]);
             o.put(b" calibrated=");
             o.put(&[b'0' + s.calibrated as u8]);
@@ -362,14 +366,17 @@ impl Session {
                 if i > 0 {
                     o.put(b",");
                 }
-                let n = num(*v as u16, &mut b);
+                let n = num(u32::from(*v), &mut b);
                 o.put(&b[..n]);
             }
             return Status::Ok;
         }
         let cmd = match p {
             [0, confirmed] => PaCmd::Start { confirmed: *confirmed != 0 },
-            [2, point, w0, w1] => PaCmd::Watts { point: *point, watts: u16::from_le_bytes([*w0, *w1]) },
+            [2, point, c0, c1, c2, c3] => PaCmd::Watts {
+                point: *point,
+                centiwatts: u32::from_le_bytes([*c0, *c1, *c2, *c3]),
+            },
             [3, point] => PaCmd::Skip { point: *point },
             [4] => PaCmd::Save,
             [5] => PaCmd::Reset,
@@ -415,6 +422,11 @@ impl Session {
         core::mem::take(&mut self.reboot)
     }
 
+    /// Card lode-pa-cal: whether a calibration session is running. The UI gates keys and local PTT on it.
+    pub fn pa_cal_active(&self) -> bool {
+        self.pa_cal.state().active
+    }
+
     /// `STOCK_RESTORE`'s `START` accepted, once, with its seq: the caller stops the radio, answers it and serves the
     /// restore from then on ([`ferrite_core::restore`]); this session sent no answer.
     pub fn take_restore(&mut self) -> Option<u8> {
@@ -431,26 +443,30 @@ impl Session {
         self.now = now;
         // Card lode-pa-cal: the phone arms a point; the person’s PTT keys it. The session tracks the radio’s
         // key state, drops the arm between points for the ten-second gap, and ends on a front-panel key or a fault.
-        if live.pa_cal == ferrite_core::msg::PA_CAL_STOPPED && self.pa_cal.state().active {
-            // A front-panel key or a refused key-up ended the session; drop the arm at once.
+        // A front-panel key or a refused key-up ended the session; drop the arm at once. The first 250 ms
+        // after a Start ignores a STOPPED left over from an earlier key, so a new session is not killed by it.
+        let cur = self.pa_cal.state();
+        let just_started = cur.active && now.wrapping_sub(cur.started_ms) < 250;
+        if live.pa_cal == ferrite_core::msg::PA_CAL_STOPPED && cur.active && !just_started {
             self.pa_cal.key();
             self.pa_cal_armed = None;
             app.out.push(ferrite_core::msg::RadioCmd::PaCalArm(None));
         }
-        // The tick still ends a five-minute session (and the three-second limit) even with no live frame change.
-        let _ = self.pa_cal.tick(now);
+        // The tick ends a five-minute session and the three-second limit, and only clears the key once the
+        // radio reports it unkeyed.
+        let _ = self.pa_cal.tick(now, live.tx.keyed);
+        ferrite_core::msg::PA_CAL_ACTIVE.store(self.pa_cal.state().active, core::sync::atomic::Ordering::Relaxed);
         let s = self.pa_cal.state();
         let want = if !s.active {
             None
-        } else if s.keyed {
-            self.pa_cal_armed // hold the point through the person's key-up
+        } else if s.keyed || s.last_key_ms != 0 && now.wrapping_sub(s.last_key_ms) < BETWEEN_MS {
+            // Hold the armed point through the key-up and the ten-second gap: the firmware took the arm at
+            // its key-up and refuses another one inside the gap.
+            self.pa_cal_armed
+        } else if (s.point as usize) < POINTS.len() {
+            Some((s.point, POINTS[s.point as usize]))
         } else {
-            let gap_ok = !s.had_key || now.wrapping_sub(s.last_key_ms) >= BETWEEN_MS;
-            if gap_ok && (s.point as usize) < POINTS.len() {
-                Some((s.point, POINTS[s.point as usize]))
-            } else {
-                None
-            }
+            None
         };
         if want != self.pa_cal_armed {
             if want.is_some() {
@@ -1583,7 +1599,7 @@ fn pa_cal_plan(app: &App) -> ferrite_core::msg::RadioCmd {
 }
 
 /// Decimal `n` into `b`, most significant first; the bytes written.
-fn num(mut n: u16, b: &mut [u8]) -> usize {
+fn num(mut n: u32, b: &mut [u8]) -> usize {
     if n == 0 {
         b[0] = b'0';
         return 1;

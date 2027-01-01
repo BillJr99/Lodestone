@@ -594,7 +594,7 @@ fun MoreScreen(c: ConnectionUi, unread: Int, onOpen: (Route) -> Unit) {
             Route.Status to "Status" to "Battery, GPS, slots and radio-wide flags",
             Route.Bench to "Bench tests" to "Preloaded pending checks, safe one-tap diagnostics, timings and a redacted share report",
             Route.RadioSettings to "Radio settings" to "Read and change the radio's own settings, in its nine menu groups",
-            Route.PaCal to "Amplifier calibration" to "Measure the PA into a dummy load and store the curve, receive only",
+            Route.PaCal to "Amplifier calibration" to "Transmits into a rated dummy load only when you press PTT on the radio, never an antenna",
             Route.CounterTone to "Counter and tone search" to "The radio's frequency counter and tone-search results",
             Route.Pocsag to "POCSAG" to "Decode POCSAG pages from the microphone or a USB-C audio adapter",
             Route.Acars to "ACARS" to "Decode ACARS messages from the microphone or a USB-C audio adapter",

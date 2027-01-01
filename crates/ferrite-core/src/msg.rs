@@ -6,6 +6,7 @@
 //! use them without an executor.
 
 use crate::freq::Freq10;
+use core::sync::atomic::AtomicBool;
 
 /// One of the two BK4829s: 0 = VHF and 200-300 MHz, 1 = 300 MHz up and HF.
 pub type Chip = u8;
@@ -279,7 +280,22 @@ pub enum RadioCmd {
     PaCalArm(Option<(u8, u8)>),
     /// Card lode-pa-cal: a front-panel key (not PTT) pressed. A running calibration arm stops.
     PaCalKey,
+    /// Card lode-pa-cal: the person's local PTT on `slot`. The only command that may key an armed
+    /// calibration point; remote, VOX, beacon, crossband and other automatic key-ups are refused while
+    /// a session runs.
+    PaCalPtt { slot: u8 },
 }
+
+/// Card lode-pa-cal: a calibration session is running. The UI keeps every non-local key-up off it and
+/// turns a person's local PTT into [`RadioCmd::PaCalPtt`].
+pub static PA_CAL_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// One calibration key-up's most, in milliseconds.
+pub const PA_CAL_KEY_MAX_MS: u32 = 3_000;
+/// The least time between two calibration key-ups, in milliseconds.
+pub const PA_CAL_BETWEEN_MS: u32 = 10_000;
+/// The whole calibration session's most, in milliseconds.
+pub const PA_CAL_SESSION_MAX_MS: u32 = 5 * 60_000;
 
 /// [`RadioCmd::SatRx`]: satellite mode on with nothing tuned (no pass open yet).
 pub const SAT_IDLE: Freq10 = 1;

@@ -12,11 +12,11 @@ use ussb::cal;
 pub use ussb::cal::POINTS;
 
 /// One key-up's most, in milliseconds.
-pub const KEY_MAX_MS: u32 = 3_000;
+pub const KEY_MAX_MS: u32 = ferrite_core::msg::PA_CAL_KEY_MAX_MS;
 /// The least time between two key-ups, in milliseconds.
-pub const BETWEEN_MS: u32 = 10_000;
+pub const BETWEEN_MS: u32 = ferrite_core::msg::PA_CAL_BETWEEN_MS;
 /// The whole session's most, in milliseconds.
-pub const SESSION_MAX_MS: u32 = 5 * 60_000;
+pub const SESSION_MAX_MS: u32 = ferrite_core::msg::PA_CAL_SESSION_MAX_MS;
 /// The six fixed DAC points.
 pub const POINT_COUNT: usize = 6;
 /// The speech gate the record keeps (ussb::pa::DEFAULT_GATE): the calibrated table does not change it.
@@ -29,8 +29,8 @@ const DEFAULT_LUT: [u8; 17] = [0, 56, 115, 170, 183, 191, 197, 203, 209, 216, 22
 pub enum Cmd {
     /// Start a session. The dummy load must be confirmed first.
     Start { confirmed: bool },
-    /// Record the watts read on the wattmeter for `point`.
-    Watts { point: u8, watts: u16 },
+    /// Record the hundredths of a watt read on the wattmeter for `point`.
+    Watts { point: u8, centiwatts: u32 },
     /// Skip `point`: no reading, the default shape keeps its place.
     Skip { point: u8 },
     /// Build the table and save the record.
@@ -92,8 +92,9 @@ pub struct State {
     pub gate: u8,
     /// The point the next PTT keys, 0..6; 6 when every point is handled.
     pub point: u8,
-    /// The six readings: `None` not taken or skipped, `Some(0)` under the meter's floor.
-    pub readings: [Option<u16>; POINT_COUNT],
+    /// The six readings, hundredths of a watt: `None` not taken or skipped, `Some(0)` under
+    /// the meter's floor.
+    pub readings: [Option<u32>; POINT_COUNT],
     pub skipped: [bool; POINT_COUNT],
     pub keyed: bool,
     pub started_ms: u32,
@@ -101,6 +102,9 @@ pub struct State {
     /// Whether a key-up has happened this session (the gap check’s first pass).
     pub had_key: bool,
     pub calibrated: bool,
+    /// A save was handed to the store and has not been read back yet: the screen keeps showing
+    /// the old curve until the stored record actually holds it.
+    pub pending_save: bool,
     pub table: [u8; 17],
 }
 
@@ -118,6 +122,7 @@ impl State {
         last_key_ms: 0,
         had_key: false,
         calibrated: false,
+        pending_save: false,
         table: [0; 17],
     };
 }
@@ -156,6 +161,14 @@ impl PaCalSession {
         }
     }
 
+    /// The stored record as read back after a save: only now may the screen say Calibrated.
+    pub fn record_read_back(&mut self, cal: Option<PaCal>) {
+        self.record_loaded(cal);
+        if self.st.pending_save && self.st.calibrated {
+            self.st.pending_save = false;
+        }
+    }
+
     /// A phone command.
     pub fn cmd(&mut self, c: Cmd, now_ms: u32) -> Action {
         match c {
@@ -175,9 +188,10 @@ impl PaCalSession {
                 self.st.started_ms = now_ms;
                 self.st.last_key_ms = 0;
                 self.st.had_key = false;
+                self.st.pending_save = false;
                 Action::None
             }
-            Cmd::Watts { point, watts } => {
+            Cmd::Watts { point, centiwatts } => {
                 if !self.st.active {
                     return Action::Refuse(Refusal::NotActive);
                 }
@@ -187,7 +201,7 @@ impl PaCalSession {
                 if point as usize >= POINT_COUNT {
                     return Action::Refuse(Refusal::BadPoint);
                 }
-                self.st.readings[point as usize] = Some(watts);
+                self.st.readings[point as usize] = Some(centiwatts);
                 self.st.skipped[point as usize] = false;
                 self.advance();
                 Action::None
@@ -216,8 +230,11 @@ impl PaCalSession {
                 }
                 match cal::table(&self.st.readings) {
                     Ok(table) => {
-                        self.st.calibrated = true;
-                        self.st.table = table;
+                        // The record is written and read back before the screen may say Calibrated:
+                        // `pending_save` waits for the next state read to see it stored.
+                        self.st.active = false;
+                        self.st.keyed = false;
+                        self.st.pending_save = true;
                         Action::Save { gate: self.gate, table }
                     }
                     Err(cal::Refusal::TooFewPoints) => Action::Refuse(Refusal::TooFewPoints),
@@ -225,7 +242,11 @@ impl PaCalSession {
                 }
             }
             Cmd::Reset => {
+                if self.st.keyed {
+                    return Action::Refuse(Refusal::Keyed);
+                }
                 self.st.calibrated = false;
+                self.st.pending_save = false;
                 self.st.table = ussb::pa::DEFAULT_LUT;
                 Action::Reset
             }
@@ -269,7 +290,9 @@ impl PaCalSession {
     }
 
     /// The caller's regular tick: the three-second key-up limit and the five-minute session end.
-    pub fn tick(&mut self, now_ms: u32) -> Action {
+    /// The limit only clears the session's key once the radio reports it unkeyed, so an early
+    /// release ends at once and a late report cannot count a second key-up.
+    pub fn tick(&mut self, now_ms: u32, radio_keyed: bool) -> Action {
         if !self.st.active {
             return Action::None;
         }
@@ -277,9 +300,11 @@ impl PaCalSession {
         if now_ms.wrapping_sub(self.st.started_ms) >= SESSION_MAX_MS {
             return self.end(now_ms, Refusal::SessionEnded);
         }
-        if self.st.keyed && now_ms.wrapping_sub(self.st.last_key_ms) >= KEY_MAX_MS {
+        if self.st.keyed && !radio_keyed {
+            // An early release ends at once; at the limit the session unkeys and the caller drops the arm.
+            let at_limit = now_ms.wrapping_sub(self.st.last_key_ms) >= KEY_MAX_MS;
             self.st.keyed = false;
-            return Action::Unkey;
+            return if at_limit { Action::Unkey } else { Action::None };
         }
         Action::None
     }
@@ -356,7 +381,7 @@ mod tests {
         assert_eq!(s.cmd(Cmd::Start { confirmed: true }, 0), Action::None);
         assert_eq!(s.ptt(0), Action::KeyUp { point: 0, dac: POINTS[0] });
         // The phone recording a reading without a PTT keys nothing.
-        assert_eq!(s.cmd(Cmd::Watts { point: 0, watts: 1 }, 1), Action::None);
+        assert_eq!(s.cmd(Cmd::Watts { point: 0, centiwatts: 100 }, 1), Action::None);
         assert!(!s.state().keyed);
     }
 
@@ -378,7 +403,7 @@ mod tests {
         let mut s = started();
         assert_eq!(s.ptt(0), Action::KeyUp { point: 0, dac: POINTS[0] });
         s.key_down(1_000);
-        assert_eq!(s.tick(1_000 + KEY_MAX_MS), Action::Unkey);
+        assert_eq!(s.tick(1_000 + KEY_MAX_MS, false), Action::Unkey);
         assert!(!s.state().keyed);
     }
 
@@ -388,22 +413,23 @@ mod tests {
         let mut s = started();
         assert_eq!(s.ptt(0), Action::KeyUp { point: 0, dac: POINTS[0] });
         s.key_down(0);
-        assert_eq!(s.cmd(Cmd::Watts { point: 0, watts: 1 }, 1), Action::Refuse(Refusal::Keyed));
+        assert_eq!(s.cmd(Cmd::Watts { point: 0, centiwatts: 100 }, 1), Action::Refuse(Refusal::Keyed));
         assert_eq!(s.cmd(Cmd::Skip { point: 0 }, 1), Action::Refuse(Refusal::Keyed));
+        assert_eq!(s.cmd(Cmd::Reset, 1), Action::Refuse(Refusal::Keyed), "no erase while keyed");
     }
 
     /// A set that falls, or has fewer than four real readings, is refused.
     #[test]
     fn a_falling_or_thin_set_is_refused() {
         let mut s = started();
-        for (p, w) in [(0, 9u16), (1, 4), (2, 16), (3, 25)] {
-            assert_eq!(s.cmd(Cmd::Watts { point: p, watts: w }, 0), Action::None);
+        for (p, w) in [(0, 9u32), (1, 4), (2, 16), (3, 25)] {
+            assert_eq!(s.cmd(Cmd::Watts { point: p, centiwatts: w * 100 }, 0), Action::None);
         }
         assert_eq!(s.cmd(Cmd::Save, 0), Action::Refuse(Refusal::NotRising));
 
         let mut t = started();
-        for (p, w) in [(0, 1u16), (1, 4), (2, 9)] {
-            assert_eq!(t.cmd(Cmd::Watts { point: p, watts: w }, 0), Action::None);
+        for (p, w) in [(0, 1u32), (1, 4), (2, 9)] {
+            assert_eq!(t.cmd(Cmd::Watts { point: p, centiwatts: w * 100 }, 0), Action::None);
         }
         assert_eq!(t.cmd(Cmd::Save, 0), Action::Refuse(Refusal::TooFewPoints));
     }
@@ -412,17 +438,24 @@ mod tests {
     #[test]
     fn save_and_reset() {
         let mut s = started();
-        for (p, w) in [(0, 1u16), (1, 4), (2, 9), (3, 16), (4, 25), (5, 36)] {
-            assert_eq!(s.cmd(Cmd::Watts { point: p, watts: w }, 0), Action::None);
+        for (p, w) in [(0, 1u32), (1, 4), (2, 9), (3, 16), (4, 25), (5, 36)] {
+            assert_eq!(s.cmd(Cmd::Watts { point: p, centiwatts: w * 100 }, 0), Action::None);
         }
-        match s.cmd(Cmd::Save, 0) {
+        let saved = match s.cmd(Cmd::Save, 0) {
             Action::Save { gate, table } => {
                 assert_eq!(gate, 10);
                 assert!(table.windows(2).all(|w| w[0] <= w[1]));
+                table
             }
             other => panic!("save refused: {other:?}"),
-        }
+        };
+        // A save ends the session and does not claim Calibrated before the store reads back.
+        assert!(!s.state().active);
+        assert!(s.state().pending_save);
+        assert!(!s.state().calibrated);
+        s.record_read_back(Some(PaCal::new(10, saved)));
         assert!(s.state().calibrated);
+        assert!(!s.state().pending_save);
         assert_eq!(s.cmd(Cmd::Reset, 0), Action::Reset);
         assert!(!s.state().calibrated);
         assert_eq!(s.state().table, ussb::pa::DEFAULT_LUT);
@@ -434,11 +467,11 @@ mod tests {
         let mut s = started();
         assert_eq!(s.ptt(0), Action::KeyUp { point: 0, dac: POINTS[0] });
         s.key_down(0);
-        assert_eq!(s.tick(KEY_MAX_MS), Action::Unkey);
+        assert_eq!(s.tick(KEY_MAX_MS, false), Action::Unkey);
         assert_eq!(s.ptt(BETWEEN_MS - 1), Action::Refuse(Refusal::Between));
         assert_eq!(s.ptt(BETWEEN_MS), Action::KeyUp { point: 0, dac: POINTS[0] });
         s.key_down(BETWEEN_MS);
-        assert_eq!(s.tick(BETWEEN_MS + SESSION_MAX_MS), Action::Unkey, "the session ends keyed");
+        assert_eq!(s.tick(BETWEEN_MS + SESSION_MAX_MS, false), Action::Unkey, "the session ends keyed");
         assert!(!s.state().active);
     }
 
@@ -447,8 +480,8 @@ mod tests {
     fn a_skipped_point_keeps_its_place() {
         let mut s = started();
         assert_eq!(s.cmd(Cmd::Skip { point: 1 }, 0), Action::None);
-        for (p, w) in [(0, 1u16), (2, 9), (3, 16), (4, 25), (5, 36)] {
-            assert_eq!(s.cmd(Cmd::Watts { point: p, watts: w }, 0), Action::None);
+        for (p, w) in [(0, 1u32), (2, 9), (3, 16), (4, 25), (5, 36)] {
+            assert_eq!(s.cmd(Cmd::Watts { point: p, centiwatts: w * 100 }, 0), Action::None);
         }
         assert!(matches!(s.cmd(Cmd::Save, 0), Action::Save { .. }));
         assert!(s.state().skipped[1]);

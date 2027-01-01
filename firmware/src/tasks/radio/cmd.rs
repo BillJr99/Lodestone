@@ -28,8 +28,27 @@ impl Radio {
         ferrite_radio::life::command(self, c, active).await.is_some()
     }
 
+    /// Card lode-pa-cal H3: end a running calibration key-up by the complete exit path.
+    #[cfg(feature = "tx")]
+    async fn pa_cal_exit(&mut self) {
+        if self.tx.ssb.as_ref().is_some_and(|r| r.cal_point.is_some()) {
+            ferrite_radio::life::finalize(self).await;
+        }
+    }
+
     /// One admitted command.
     pub(super) async fn cmd(&mut self, c: RadioCmd) {
+        // Card lode-pa-cal H2: while a session runs only the person's local PTT may key it. Every remote
+        // or automatic key-up (PTT from the link, VOX, beacon, crossband, FT8, APRS and satellite) waits.
+        #[cfg(feature = "tx")]
+        if self.tx.pa_cal_active && cal_blocks(&c) {
+            let slot = match c {
+                RadioCmd::Transmit { slot, .. } | RadioCmd::TransmitData { slot, .. } => slot,
+                _ => self.active,
+            };
+            self.refuse(slot, Refusal::CalSession);
+            return;
+        }
         let managed = matches!(c, RadioCmd::TuneManaged { .. });
         let Some(c) = self.cmd_now(c) else { return };
         match c {
@@ -178,20 +197,62 @@ impl Radio {
             RadioCmd::Ft8Tx(gen) => self.ft8_key(gen).await,
             #[cfg(feature = "tx")]
             RadioCmd::PaCalArm(arm) => {
-                // Card lode-pa-cal: the phone arms a point; the person’s PTT keys it. A front-panel key
-                // disarms it (the calibration screen’s session ends).
-                self.tx.pa_cal_arm = arm;
-                self.live.pa_cal = match arm {
-                    Some(_) => ferrite_core::msg::PA_CAL_ARMED,
-                    None => ferrite_core::msg::PA_CAL_NONE,
-                };
+                // Card lode-pa-cal: the phone arms a point; the person’s local PTT keys it. The first arm
+                // starts the session clock; a disarm ends the session and drops any running carrier.
+                match arm {
+                    Some(_) => {
+                        if !self.tx.pa_cal_active {
+                            self.tx.pa_cal_started_us = super::ssb::now_us();
+                            self.tx.pa_cal_had_key = false;
+                        }
+                        self.tx.pa_cal_slot = self.active;
+                        self.tx.pa_cal_active = true;
+                        self.tx.pa_cal_arm = arm;
+                        self.live.pa_cal = ferrite_core::msg::PA_CAL_ARMED;
+                    }
+                    None => {
+                        self.tx.pa_cal_arm = None;
+                        if self.tx.pa_cal_active {
+                            self.tx.pa_cal_active = false;
+                            self.pa_cal_exit().await;
+                        }
+                        self.live.pa_cal = ferrite_core::msg::PA_CAL_NONE;
+                    }
+                }
             }
             #[cfg(feature = "tx")]
             RadioCmd::PaCalKey => {
-                // Any front-panel key except PTT stops the calibration: disarm and tell the UI. The session
-                // flag lives here too, so a key between points (no arm) still ends it.
+                // Any front-panel key except PTT stops the calibration: disarm, drop the carrier and tell
+                // the UI. It arrives only while a session runs (the UI gates it).
                 self.tx.pa_cal_arm.take();
+                if self.tx.pa_cal_active {
+                    self.tx.pa_cal_active = false;
+                    self.pa_cal_exit().await;
+                }
                 self.live.pa_cal = ferrite_core::msg::PA_CAL_STOPPED;
+            }
+            #[cfg(feature = "tx")]
+            RadioCmd::PaCalPtt { slot } => {
+                // The person’s local PTT on the planned slot: the firmware holds its own gap and session
+                // end, and takes the arm at the key-up (lode-pa-cal H4).
+                if !self.tx.pa_cal_active {
+                    return;
+                }
+                let now = super::ssb::now_us();
+                if slot != self.tx.pa_cal_slot || self.tx.pa_cal_arm.is_none() {
+                    return self.refuse(slot, Refusal::CalSession);
+                }
+                if now.wrapping_sub(self.tx.pa_cal_started_us) >= PA_CAL_SESSION_MAX_US {
+                    self.tx.pa_cal_active = false;
+                    self.tx.pa_cal_arm = None;
+                    self.pa_cal_exit().await;
+                    self.live.pa_cal = ferrite_core::msg::PA_CAL_STOPPED;
+                    return self.refuse(slot, Refusal::CalSession);
+                }
+                if self.tx.pa_cal_had_key && now.wrapping_sub(self.tx.pa_cal_last_key_us) < PA_CAL_BETWEEN_US {
+                    return self.refuse(slot, Refusal::CalSession);
+                }
+                self.ssb_key(slot).await;
             }
             #[cfg(feature = "tx")]
             RadioCmd::Ft8Stop => {}
@@ -477,7 +538,7 @@ impl Radio {
             RadioCmd::SatTone { tone, hd, power } => self.sat_tone(tone, hd, power),
             // Transmit code is out of this build: the UI refuses first (RX-only build).
             #[cfg(not(feature = "tx"))]
-            RadioCmd::Transmit { .. } | RadioCmd::TxCut { .. } | RadioCmd::TransmitData { .. } | RadioCmd::TxPlan { .. } | RadioCmd::DigiKey { .. } | RadioCmd::DigiUnkey(_) | RadioCmd::Ft8Tx(_) | RadioCmd::Ft8Stop | RadioCmd::PaCalArm(_) | RadioCmd::PaCalKey => {}
+            RadioCmd::Transmit { .. } | RadioCmd::TxCut { .. } | RadioCmd::TransmitData { .. } | RadioCmd::TxPlan { .. } | RadioCmd::DigiKey { .. } | RadioCmd::DigiUnkey(_) | RadioCmd::Ft8Tx(_) | RadioCmd::Ft8Stop | RadioCmd::PaCalArm(_) | RadioCmd::PaCalKey | RadioCmd::PaCalPtt { .. } => {}
             #[cfg(feature = "tx")]
             RadioCmd::NearbyCheck { freq, token } => self.nearby_check(freq, token),
             #[cfg(feature = "tx")]
@@ -492,8 +553,31 @@ impl Radio {
             #[cfg(feature = "tx")]
             RadioCmd::Crossband(_) | RadioCmd::Transmit { .. } | RadioCmd::TxCut { .. }
             | RadioCmd::TransmitData { .. } | RadioCmd::DigiKey { .. } | RadioCmd::DigiUnkey(_)
-            | RadioCmd::Ft8Tx(_) | RadioCmd::Ft8Stop | RadioCmd::PaCalArm(_) | RadioCmd::PaCalKey => return Some(c),
+            | RadioCmd::Ft8Tx(_) | RadioCmd::Ft8Stop | RadioCmd::PaCalArm(_) | RadioCmd::PaCalKey | RadioCmd::PaCalPtt { .. } => return Some(c),
         }
         None
     }
 }
+
+/// Card lode-pa-cal H2: the commands that would key the radio while a calibration session runs.
+#[cfg(feature = "tx")]
+fn cal_blocks(c: &RadioCmd) -> bool {
+    matches!(
+        c,
+        RadioCmd::Transmit { on: true, .. }
+            | RadioCmd::TransmitData { on: true, .. }
+            | RadioCmd::Ft8Tx(_)
+            | RadioCmd::DigiKey { .. }
+            | RadioCmd::SatUp(_)
+            | RadioCmd::SatTone { .. }
+            | RadioCmd::CwCall { .. }
+            | RadioCmd::TxTones { .. }
+    )
+}
+
+/// The whole calibration session's most, in microseconds (the firmware's own limit).
+#[cfg(feature = "tx")]
+const PA_CAL_SESSION_MAX_US: u32 = ferrite_core::msg::PA_CAL_SESSION_MAX_MS * 1_000;
+/// The least time between two calibration key-ups, in microseconds.
+#[cfg(feature = "tx")]
+const PA_CAL_BETWEEN_US: u32 = ferrite_core::msg::PA_CAL_BETWEEN_MS * 1_000;

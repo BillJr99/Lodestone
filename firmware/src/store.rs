@@ -24,6 +24,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::once_lock::OnceLock;
 use embassy_sync::signal::Signal;
 use embassy_time::Timer;
+use ferrite_app::data::Data;
 use ferrite_app::radio_data::RadioData;
 #[cfg(not(feature = "bringup"))]
 use ferrite_core::layout::WRITABLE;
@@ -330,11 +331,25 @@ pub fn work() -> bool {
     }
     match store.next_job() {
         Some(job) => {
+            #[cfg(feature = "tx")]
+            let pa_cal = matches!(&job, ferrite_store::store::Job::PaCal(_));
             store.run(job);
+            // Card lode-pa-cal H5: publish the stored table after a save or erase.
+            #[cfg(feature = "tx")]
+            if pa_cal {
+                publish_pa_table(store);
+            }
             true
         }
         None => false,
     }
+}
+
+/// Card lode-pa-cal H5: hand the Radio task the stored table, or the default curve with no record.
+#[cfg(feature = "tx")]
+fn publish_pa_table(store: &'static Store) {
+    let table = store.pacal().map(|c| c.table).unwrap_or(ussb::pa::DEFAULT_LUT);
+    crate::chan::PA_TABLE.signal(table);
 }
 
 /// The UI task's requests (boot, and CAL-20's check), out of `work`'s frame: the write path's stack stays short.
@@ -343,6 +358,8 @@ fn asks(store: &'static Store) {
     let ask = ASK.swap(0, Relaxed);
     if ask & ASK_MOUNT != 0 {
         store.mount_now();
+        #[cfg(feature = "tx")]
+        publish_pa_table(store);
         MOUNTED.signal(());
     }
     if ask & ASK_CAL != 0 {

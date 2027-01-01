@@ -284,7 +284,7 @@ pub async fn command(d: &mut impl Driver, c: RadioCmd, active: u8) -> Option<Rad
         Active(a) => a as usize % SLOTS != active as usize % SLOTS,
         Beep { .. } | Chime { .. } | BootSound { .. } => return None,
         SlotOff(mask) => mask & 1 << slot != 0,
-        Transmit { on: true, .. } => life.ft8_active(),
+        Transmit { on: true, .. } | PaCalPtt { .. } => life.ft8_active(),
         Ft8Tx(_) => !pending,
         Transmit { on: false, .. } | TransmitData { on: false, .. } | TxCut { .. } | Ft8Stop | Shutdown |
         Broadcast(_) | Hf { .. } | Crossband(_) | SatRx(_) | SatUp(_) |
@@ -303,7 +303,7 @@ pub async fn command(d: &mut impl Driver, c: RadioCmd, active: u8) -> Option<Rad
         PaCalArm(_) | PaCalKey => false,
     };
     let request = match c {
-        Transmit { slot, on: true } | TransmitData { slot, on: true, .. } => Some(slot),
+        Transmit { slot, on: true } | TransmitData { slot, on: true, .. } | PaCalPtt { slot } => Some(slot),
         Ft8Tx(_) | DigiKey { .. } => Some(active),
         _ => None,
     };

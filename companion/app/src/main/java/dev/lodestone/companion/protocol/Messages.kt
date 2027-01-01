@@ -409,9 +409,9 @@ object Requests {
 
     fun paCalState(): ByteArray = byteArrayOf(Msg.PA_CAL_STATE.toByte())
 
-    /** Record the watts read at [point] (0..5). */
-    fun paCalWatts(point: Int, watts: Int): ByteArray =
-        Writer().u8(Msg.PA_CAL_WATTS).u8(point).u16(watts).toBytes()
+    /** Record the hundredths of a watt read at [point] (0..5). */
+    fun paCalWatts(point: Int, centiwatts: Int): ByteArray =
+        Writer().u8(Msg.PA_CAL_WATTS).u8(point).u32(centiwatts.toLong()).toBytes()
 
     fun paCalSkip(point: Int): ByteArray = Writer().u8(Msg.PA_CAL_SKIP).u8(point).toBytes()
 

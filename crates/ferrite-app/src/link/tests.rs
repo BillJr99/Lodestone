@@ -1153,13 +1153,42 @@ fn pa_cal_from_the_link() {
     }
     assert_eq!(armed, Some(Some((0, crate::pacal::POINTS[0]))));
     // One reading, then a save: fewer than four points is refused with the reason.
-    assert_eq!(pc.ask(msg::PA_CAL, &[2, 0, 1, 0]).0, Status::Ok as u8);
+    assert_eq!(pc.ask(msg::PA_CAL, &[2, 0, 100, 0, 0, 0]).0, Status::Ok as u8);
     let (s, a) = pc.ask(msg::PA_CAL, &[4]);
     assert_eq!(s, Status::Invalid as u8);
     assert!(text(&a).contains("fewer than four"), "{}", text(&a));
     // The state line answers; the sample store takes no calibration record, so a save or reset is busy here.
     let (s, _) = pc.ask(msg::PA_CAL, &[1]);
     assert_eq!(s, Status::Ok as u8, "the state line answers");
+    // End the session so the shared PA_CAL_ACTIVE flag is clear for the other tests.
+    assert_eq!(pc.ask(msg::PA_CAL, &[6]).0, Status::Ok as u8);
+    while pc.app.pop_cmd().is_some() {}
+    ferrite_core::msg::PA_CAL_ACTIVE.store(false, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Card lode-pa-cal M1: a front-key STOPPED left over from before a Start must not kill the new session.
+#[test]
+fn a_stopped_before_start_does_not_kill_the_session() {
+    use ferrite_core::msg::RadioCmd;
+    let mut pc = Pc::new(true);
+    let mut stale = LiveAll::default();
+    stale.pa_cal = ferrite_core::msg::PA_CAL_STOPPED;
+    assert_eq!(pc.ask(msg::PA_CAL, &[0, 1]).0, Status::Ok as u8);
+    let mut out = Wire(Vec::new());
+    pc.now += 10;
+    pc.link.poll(&mut pc.app, &pc.st, &pc.dev, &stale, pc.now, &mut out);
+    let (_, state) = pc.ask(msg::PA_CAL, &[1]);
+    assert!(text(&state).starts_with("pa active=1"), "{}", text(&state));
+    let mut armed = false;
+    while let Some(c) = pc.app.pop_cmd() {
+        if let RadioCmd::PaCalArm(Some(_)) = c {
+            armed = true;
+        }
+    }
+    assert!(armed, "the first point is still armed");
+    assert_eq!(pc.ask(msg::PA_CAL, &[6]).0, Status::Ok as u8);
+    while pc.app.pop_cmd().is_some() {}
+    ferrite_core::msg::PA_CAL_ACTIVE.store(false, core::sync::atomic::Ordering::Relaxed);
 }
 
 // ---- CMD and MORE (LINK-34) ----
