@@ -366,6 +366,7 @@ impl Screen {
         matches!(self, Screen::CwPractice(_) | Screen::Text(text::Text { to: text::TextFor::CwDraft, .. }))
     }
 
+    #[inline(never)]
     pub fn name(self) -> crate::text::Txt {
         each!(self, s => s.name())
     }

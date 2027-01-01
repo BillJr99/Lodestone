@@ -73,14 +73,52 @@ const POSITION_HEAD: usize = 20;
 const WATTS10_VHF: [u8; 3] = [5, 25, 90];
 const WATTS10_NOMINAL: [u8; 3] = [10, 50, 100];
 
+/// A callsign kept: 10 bytes, zero padded (a [`Buf`] is 16 with its length).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Call([u8; 10]);
+
+impl Call {
+    fn of(b: &Buf<10>) -> Call {
+        let mut c = [0; 10];
+        c[..b.len()].copy_from_slice(b.as_bytes());
+        Call(c)
+    }
+
+    fn as_bytes(&self) -> &[u8] {
+        &self.0[..self.0.iter().position(|&c| c == 0).unwrap_or(10)]
+    }
+
+    fn buf(&self) -> Buf<10> {
+        Buf::from(self.as_bytes())
+    }
+}
+
+/// A position or none in 8 bytes (`Option<Pos>` is 12): no latitude is `i32::MIN`.
+#[derive(Clone, Copy)]
+struct Place(Pos);
+
+impl Place {
+    const NONE: Place = Place(Pos { lat: i32::MIN, lon: 0 });
+
+    fn get(self) -> Option<Pos> {
+        Some(self.0).filter(|p| p.lat != i32::MIN)
+    }
+}
+
+impl From<Option<Pos>> for Place {
+    fn from(p: Option<Pos>) -> Place {
+        p.map_or(Place::NONE, Place)
+    }
+}
+
 /// A station heard, as the heard list keeps it in RAM (APRS-4.5): what the list and its counts need. The rest
 /// (path, course, altitude, comment, FX.25) is in [`Det`] for the stations heard most recently, else in the
 /// station's last stored row, which the store reads from SPI flash when the station is shown ([`AprsLive::row_of`]).
 #[derive(Clone, Copy)]
 struct Heard {
-    call: Buf<10>,
+    call: Call,
     sym: Sym,
-    pos: Option<Pos>,
+    pos: Place,
     at_s: u32,
     times: u16,
     /// APRS-4: the minute (seconds / 60, wrapping) its last stored row went this power-on ([`NO_ROW`]: not yet),
@@ -98,10 +136,10 @@ struct Heard {
 /// its frames gave (`known`, a bit per field), the rest from its stored row.
 #[derive(Clone, Copy)]
 struct Det {
-    call: Buf<10>,
+    call: Call,
     known: u8,
     /// The digipeater it came through (the last used one), empty when heard direct.
-    via: Buf<10>,
+    via: Call,
     course: Option<(u16, u16)>,
     alt_m: Option<i32>,
     /// APRS-5.2: the radio its Mic-E codes named (with the course: a position report's).
@@ -569,7 +607,7 @@ pub struct AprsLive {
     last_auto: Cell<Option<u32>>,
     /// APRS-57: the auto reply waiting (to whom, the second it goes), and the stations replied to lately (when).
     reply_due: Cell<Option<(Buf<10>, u32)>>,
-    replied: [Cell<Option<(Buf<10>, u32)>>; REPLIED],
+    replied: [Cell<Option<(Call, u32)>>; REPLIED],
     replied_at: Cell<u8>,
     beacon_last: Cell<Option<LastBeacon>>,
     beacon_now: Cell<bool>,
@@ -747,14 +785,14 @@ impl AprsLive {
         let d = self.det_of(&h.call);
         let known = d.map_or(0, |d| d.known);
         let mut via = Buf::<24>::new();
-        if let Some(d) = d.filter(|d| !d.via.is_empty()) {
+        if let Some(d) = d.filter(|d| !d.via.as_bytes().is_empty()) {
             via.push(d.via.as_bytes());
             via.push(b"*");
         }
         Some(Station {
-            call: h.call,
+            call: h.call.buf(),
             sym: h.sym,
-            pos: h.pos,
+            pos: h.pos.get(),
             ago_s: if h.flags & HEARD_UNKNOWN != 0 { AGO_UNKNOWN } else { self.now_s.get().wrapping_sub(h.at_s) },
             via,
             course: d.filter(|_| known & DET_COURSE != 0).and_then(|d| d.course),
@@ -779,14 +817,14 @@ impl AprsLive {
 
     /// APRS-4.5: the store wrote `call`'s row as `seq`.
     pub fn row_stored(&self, call: &Buf<10>, seq: u32) {
-        if let Some(c) = self.heard.iter().find(|c| c.get().is_some_and(|o| o.call == *call)) {
+        if let Some(c) = self.heard.iter().find(|c| c.get().is_some_and(|o| o.call == Call::of(call))) {
             let mut h = c.get().unwrap();
             h.seq = seq;
             c.set(Some(h));
         }
     }
 
-    fn det_of(&self, call: &Buf<10>) -> Option<Det> {
+    fn det_of(&self, call: &Call) -> Option<Det> {
         self.det.iter().find_map(|d| d.get().filter(|d| d.call == *call))
     }
 
@@ -818,7 +856,7 @@ impl AprsLive {
         f.src.emit(&mut |c| {
             call.push(&[c]);
         });
-        if let Some(c) = self.det.iter().find(|c| c.get().is_some_and(|o| o.call == call)) {
+        if let Some(c) = self.det.iter().find(|c| c.get().is_some_and(|o| o.call == Call::of(&call))) {
             let mut d = c.get().unwrap();
             (d.fx25, d.known) = (corrected.saturating_add(1), d.known | DET_FX25);
             c.set(Some(d));
@@ -831,7 +869,7 @@ impl AprsLive {
     pub fn restore(&self, s: &Station, seq: u32, now_s: u32) {
         let known = s.ago_s != AGO_UNKNOWN;
         let at_s = now_s.wrapping_sub(if known { s.ago_s } else { 0 });
-        if let Some(c) = self.heard.iter().find(|c| c.get().is_some_and(|o| o.call == s.call)) {
+        if let Some(c) = self.heard.iter().find(|c| c.get().is_some_and(|o| o.call == Call::of(&s.call))) {
             let mut h = c.get().unwrap();
             if known && h.flags & (HEARD_UNKNOWN | HEARD_NOW) == HEARD_UNKNOWN {
                 (h.at_s, h.flags) = (at_s, h.flags & HEARD_DIRECT);
@@ -842,9 +880,9 @@ impl AprsLive {
         let Some(c) = self.heard.iter().find(|c| c.get().is_none()) else { return };
         let direct = if s.via.is_empty() { HEARD_DIRECT } else { 0 };
         c.set(Some(Heard {
-            call: s.call,
+            call: Call::of(&s.call),
             sym: s.sym,
-            pos: s.pos,
+            pos: s.pos.into(),
             at_s,
             times: s.times,
             row_at: NO_ROW,
@@ -914,14 +952,14 @@ impl AprsLive {
         let old = self.heard.iter().position(|c| c.get().is_some_and(|o| o.call == h.call));
         if let Some(o) = old.and_then(|i| self.heard[i].get()) {
             h.times = o.times.saturating_add(1);
-            if h.pos.is_none() {
+            if h.pos.get().is_none() {
                 (h.pos, h.sym) = (o.pos, o.sym);
             }
             (h.row_at, h.row_key, h.seq) = (o.row_at, o.row_key, o.seq);
         }
         self.det_put(d);
         let comment = self.det_of(&h.call).filter(|d| d.known & DET_COMMENT != 0).map(|d| d.comment);
-        let key = row_key(h.pos, comment.as_ref(), h.row_key);
+        let key = row_key(h.pos.get(), comment.as_ref(), h.row_key);
         let now_min = (h.at_s / 60) as u16;
         // Minutes since its last row, kept in 16 bits (wrapping every 45 days; a row at minute 0xFFFF reads as none:
         // one row more).
@@ -1035,6 +1073,7 @@ impl AprsLive {
 
     /// A frame from the decoder. `me` is our callsign (empty: none set, nothing is acked or digipeated, APRS-8);
     /// `cfg` has the digipeater's settings (0 5 7, off by default: APRS-12, APRS-26).
+    #[inline(never)]
     pub fn receive(&self, frame: &[u8], now_s: u32, me: &[u8], cfg: &AprsCfg) -> Rx {
         self.now_s.set(now_s);
         // A row's age may have crossed what its text shows (APRS-59.6): that alone is a change the store reports.
@@ -1056,7 +1095,7 @@ impl AprsLive {
             }
             // APRS-53.1: a copy of our last beacon (its information field, unchanged by digipeaters): every
             // digipeater heard repeating it is kept with its Sent entry
-            if station.is_some() && f.info.iter().fold(0xFFFF, |h, &b| crc16(h, b)) == self.sent_key.get() {
+            if station.is_some() && f.info.iter().fold(0xFFFF, |h, &b| ferrite_core::link::crc16_step(h, b)) == self.sent_key.get() {
                 rx.changed |= self.sent.heard_by(by.as_bytes());
             }
             if station.is_some() && self.echo.get() {
@@ -1087,8 +1126,8 @@ impl AprsLive {
             });
         }
         let direct = if via.is_empty() { HEARD_DIRECT } else { 0 };
-        let mut h = Heard { call, sym: Sym::Ht, pos: None, at_s: now_s, times: 1, row_at: NO_ROW, row_key: 0, seq: NO_SEQ, flags: HEARD_NOW | direct };
-        let mut d = Det { call, known: DET_VIA | DET_FX25, via, course: None, alt_m: None, device: None, comment: Buf::new(), fx25: 0 };
+        let mut h = Heard { call: Call::of(&call), sym: Sym::Ht, pos: Place::NONE, at_s: now_s, times: 1, row_at: NO_ROW, row_key: 0, seq: NO_SEQ, flags: HEARD_NOW | direct };
+        let mut d = Det { call: Call::of(&call), known: DET_VIA | DET_FX25, via: Call::of(&via), course: None, alt_m: None, device: None, comment: Buf::new(), fx25: 0 };
         let mut dest = [0u8; 6];
         let dc = f.dest.call();
         dest[..dc.len()].copy_from_slice(dc);
@@ -1135,10 +1174,10 @@ impl AprsLive {
                 // so its row is the one stored now.
                 let ip = parse::parse(t.dest, t.info);
                 if let (Some(from), Ok(p @ (Packet::Position { .. } | Packet::Object { .. } | Packet::Item { .. } | Packet::Status { .. }))) = (inner, &ip) {
-                    let mut ih = Heard { call: from, flags: HEARD_NOW, ..h };
-                    ih.pos = None;
+                    let mut ih = Heard { call: Call::of(&from), flags: HEARD_NOW, ..h };
+                    ih.pos = Place::NONE;
                     ih.sym = Sym::Ht;
-                    let mut id = Det { call: from, via: call, comment: Buf::new(), course: None, alt_m: None, device: None, ..d };
+                    let mut id = Det { call: Call::of(&from), via: Call::of(&call), comment: Buf::new(), course: None, alt_m: None, device: None, ..d };
                     station_details(p, &mut ih, &mut id);
                     rx.row = self.hear(ih, id);
                     rx.row_igate = igate_row;
@@ -1172,7 +1211,7 @@ impl AprsLive {
             && !base(from.as_bytes()).as_bytes().eq_ignore_ascii_case(base(me).as_bytes())
             && crate::screens::contacts::service(from.as_bytes()).is_none()
             && self.reply_due.get().is_none()
-            && !self.replied.iter().any(|r| r.get().is_some_and(|(c, at)| c == *from && now_s.wrapping_sub(at) < REPLY_HOLD_S));
+            && !self.replied.iter().any(|r| r.get().is_some_and(|(c, at)| c == Call::of(from) && now_s.wrapping_sub(at) < REPLY_HOLD_S));
         if ok {
             self.reply_due.set(Some((*from, now_s.wrapping_add(cfg.reply_delay_s() as u32))));
         }
@@ -1187,7 +1226,7 @@ impl AprsLive {
         }
         self.reply_due.set(None);
         let i = self.replied_at.get() as usize % REPLIED;
-        self.replied[i].set(Some((to, now_s)));
+        self.replied[i].set(Some((Call::of(&to), now_s)));
         self.replied_at.set(((i + 1) % REPLIED) as u8);
         Some(to)
     }
@@ -1269,7 +1308,7 @@ impl AprsLive {
         } else if is(b"?APRSD") {
             b.push(b"Directs=");
             for h in self.heard.iter().filter_map(|h| h.get()).filter(|h| h.flags & HEARD_DIRECT != 0) {
-                if b.len() + 1 + h.call.len() > 67 {
+                if b.len() + 1 + h.call.as_bytes().len() > 67 {
                     break;
                 }
                 b.push(b" ");
@@ -1367,7 +1406,7 @@ impl AprsLive {
     /// The duplicate check: source and information seen within [`DUPE_S`].
     fn dupe(&self, f: &Frame, now_s: u32) -> bool {
         let mut h = 0xFFFFu16;
-        let mut add = |b: u8| h = crc16(h, b);
+        let mut add = |b: u8| h = ferrite_core::link::crc16_step(h, b);
         f.src.call().iter().for_each(|&b| add(b));
         add(f.src.ssid);
         f.info.iter().for_each(|&b| add(b));
@@ -1678,7 +1717,7 @@ impl AprsLive {
         let len = Frame::new(me, dest, &path[..names.len().min(2)], info).and_then(|f| f.write(out)).unwrap_or(0);
         self.echo.set(self.echo.get() || len > 0);
         if what == "Beacon" && len > 0 {
-            self.sent_key.set(info.iter().fold(0xFFFF, |h, &b| crc16(h, b))); // APRS-53.1
+            self.sent_key.set(ferrite_core::link::crc16(info)); // APRS-53.1
         }
         Tick { len, what, ..t }
     }
@@ -1928,15 +1967,6 @@ fn last_digi<'a>(f: &'a Frame) -> Option<&'a Address> {
     used().find(|d| !d.call().starts_with(b"WIDE")).or_else(|| used().next())
 }
 
-/// CRC-16/CCITT, one byte.
-fn crc16(mut crc: u16, b: u8) -> u16 {
-    crc ^= (b as u16) << 8;
-    for _ in 0..8 {
-        crc = if crc & 0x8000 != 0 { (crc << 1) ^ 0x1021 } else { crc << 1 };
-    }
-    crc
-}
-
 /// APRS-56: the event log's words for a packet heard but not decoded (0 5 9 8 on): the sender's best guess as
 /// the name (`?` for each character a bit error spoiled), and "Not decoded: 84 B, peak 35%, >APRS,WIDE1-1" (its
 /// length with the FCS, the audio's peak then as a share of full scale, its destination and path). Only a miss
@@ -1992,7 +2022,7 @@ fn station_details(p: &Packet, h: &mut Heard, d: &mut Det) {
                 Packet::Position { mic_e: Some(m), .. } => m.device,
                 _ => None,
             };
-            h.pos = Some(Pos { lat: pos.lat.saturating_mul(10), lon: pos.lon.saturating_mul(10) });
+            h.pos = Place(Pos { lat: pos.lat.saturating_mul(10), lon: pos.lon.saturating_mul(10) });
             h.sym = sym(pos.table, pos.code);
             d.course = pos.course.map(|c| (c, pos.speed.map_or(0, |k| (k as u32 * 1852 / 1000) as u16)));
             // in i64: `/A=999999` (any 6 digits) times 3048 passes i32 (found by fuzzing, Oct 31)
