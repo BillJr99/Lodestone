@@ -49,6 +49,9 @@ fn default_walks_give_number_order() {
     assert!(s.by_number(4).is_none());
     assert_eq!(s.by_num(7).map(|(c, i)| (c.name().to_vec(), i)), Some((b"Seven".to_vec(), 1)));
     assert_eq!(s.zone_of(5), Some(NO_ZONE));
+    // LINK-39: which of the next 8 numbers hold a channel, one bit each (channels 1, 2, 5 and 7 here).
+    assert_eq!(s.held8(0), 0b1010_0110);
+    assert_eq!(s.held8(2), 0b0000_0101);
     assert_eq!(s.free_num(1, 1), Some(3));
     assert!(!s.queue_write(ChanWrite::EraseAll), "no queue of its own: the App's way");
     assert_eq!(s.zone_label(NO_ZONE, b"none", b"?").as_bytes(), b"none");

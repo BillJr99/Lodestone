@@ -32,6 +32,18 @@ pub fn kiss_txdelay(asked: u8) -> u8 {
     asked.max(10)
 }
 
+/// KISS-4: a heard frame to the client, whole or (false) not at all when its bytes don't fit `room`: KISS has no
+/// checksum, so the client took a frame cut short for a good one, and the next frame's start with it.
+pub fn kiss_out(frame: &[u8], room: usize, out: &mut dyn FnMut(u8)) -> bool {
+    let mut n = 0;
+    uaprs::kiss::encode(0, frame, |_| n += 1);
+    if n > room {
+        return false;
+    }
+    uaprs::kiss::encode(0, frame, out);
+    true
+}
+
 /// Our messages being tried at once, the acks owed, and the frames remembered for the digipeater's duplicate
 /// check.
 const OUT: usize = 4;
