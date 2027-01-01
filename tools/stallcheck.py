@@ -43,6 +43,8 @@ ALLOWED = {
                                       "lost (BOOT-18)"),
     ("hw.rs", "wait_ms"): (1, 0, "the path sequencer's fixed steps; the longest, UNKEY_WAIT_MS (100), follows a transmission "
                                  "and is inside SAME's 245 ms"),
+    ("hw.rs", "wait_us"): (1, 0, "the sequencers' microsecond waits: the 50 us pre-key gap and the unkey wait "
+                                 "(UNKEY_WAIT_MS, 100), both keyed, after a transmission (the decoders don't receive while keyed)"),
     ("shadow.rs", "delay_us"): (1, 0, "the three-wire bus's own bit timing, microseconds"),
     ("tune.rs", "tune_chip"): (1, 0, "PWR-21's settle after waking a chip, a few ms (Settle::wake_ms)"),
     ("tx.rs", "tail_elim"): (1, 0, "keyed: the tail tone before the unkey (the decoders don't receive while keyed)"),

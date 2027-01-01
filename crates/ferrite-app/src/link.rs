@@ -762,7 +762,7 @@ impl Session {
             msg::STOCK_RESTORE if app.radio.keyed.is_some() || live.tx.keyed || self.other_writing => Status::Busy,
             msg::STOCK_RESTORE if p != [ferrite_core::restore::START] => Status::BadArg,
             msg::STOCK_RESTORE => Status::Ok,
-            msg::KEY => key(app, st, self.by, now, p, &mut o),
+            msg::KEY => key(app, st, self.by, self.pin_ok, now, p, &mut o),
             msg::SLOT => slot(app, st, p, &mut o),
             // LINK-67: the radio state record; LINK-68: a slot tuned by command
             msg::STATE if !p.is_empty() => Status::BadArg,
@@ -1270,7 +1270,7 @@ impl Out<'_> {
 }
 
 /// `KEY`: a keypad or side key, or the knob (LINK-19), or remote PTT (LINK-20).
-fn key<S: ChannelStore>(app: &mut App, st: &S, by: u8, now: u32, p: &[u8], o: &mut Out) -> Status {
+fn key<S: ChannelStore>(app: &mut App, st: &S, by: u8, pin_ok: bool, now: u32, p: &[u8], o: &mut Out) -> Status {
     use crate::remote::{KeyRefusal, Press};
     use ferrite_core::link::key as k;
     let off = !app.set.remote_keys; // Remote keys (0 9 2 5): off refuses keypad and knob; PTT has its own gate
@@ -1282,7 +1282,7 @@ fn key<S: ChannelStore>(app: &mut App, st: &S, by: u8, now: u32, p: &[u8], o: &m
         },
         (Some(k::KNOB), Some(_), 2) if off => return Status::Refused,
         (Some(k::KNOB), Some(n), 2) => keypad(app, st, |app| app.remote_knob(n as i8, now, st)),
-        (Some(k::PTT), ..) => return remote_ptt(app, st, by, self.pin_ok, now, p, o),
+        (Some(k::PTT), ..) => return remote_ptt(app, st, by, pin_ok, now, p, o),
         _ => return Status::BadArg,
     };
     match res {

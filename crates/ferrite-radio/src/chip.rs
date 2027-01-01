@@ -7,6 +7,23 @@ use ferrite_core::freq::{mhz, Freq10};
 use ferrite_core::same_rx;
 use ferrite_core::settle::Settle;
 
+/// A target can be reused only while the chip still has the recorded setup.
+pub fn tune_unchanged(old: Option<(u8, Freq10)>, want: Option<(u8, Freq10)>, asleep: bool, kept: bool) -> bool {
+    old == want && (want.is_some() || asleep || kept)
+}
+
+/// POWER off invalidates both receive setups. Only the microphone exit turns off its LDO.
+pub fn release_rx<T>(
+    tuned: &mut [Option<(u8, Freq10)>; 2], sq_key: &mut [Option<(u8, Freq10)>; 2],
+    rx_set: &mut [Option<T>; 2], woke: &mut [Option<u32>; 2], awake: &mut u8, mic: Option<u8>,
+) {
+    *tuned = [None; 2];
+    *sq_key = [None; 2];
+    *rx_set = [None, None];
+    *woke = [None; 2];
+    if let Some(n) = mic { *awake &= !(1 << n); }
+}
+
 /// What a chip needs to receive a slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RxSetup {

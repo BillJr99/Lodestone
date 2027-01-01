@@ -402,6 +402,7 @@ dependencies = [
  "st7789",
  "ufmt",
  "uradio-bus",
+ "ussb",
  "usstv",
  "w25q",
 ]

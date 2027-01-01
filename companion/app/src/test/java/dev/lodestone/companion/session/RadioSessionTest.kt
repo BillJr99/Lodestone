@@ -490,13 +490,17 @@ class RadioSessionTest {
     }
 
     @Test fun aQuickTapCannotKeyAfterTheFingerIsGone() = runTest(UnconfinedTestDispatcher()) {
-        val t = pttTransport(); val s = mirrorSession(t); s.connect(dev)
+        val mock = pttTransport(); val gate = Gate(mock, Msg.READ); val s = mirrorSession(gate); s.connect(dev)
         now = 1_000
         val press = PttPress()
+        // Hold the hold-cap read so pttDown is still waiting when the gesture releases: the ON must not go out.
+        gate.armed = true
         val down = async { s.pttDown(press, Msg.PTT_ACTIVE) { true } }
-        s.pttUp(press)   // the gesture releases before pttDown's ON goes out
         runCurrent()
-        assertTrue(t.radio.keys.isEmpty())
+        s.pttUp(press)   // the gesture releases before pttDown's ON goes out
+        gate.release.complete(Unit)
+        runCurrent()
+        assertTrue(mock.radio.keys.isEmpty())
         assertTrue(down.await() is KeyResult.NotSent)
     }
 
@@ -540,14 +544,13 @@ class RadioSessionTest {
         assertArrayEquals(byteArrayOf(Msg.KEY_PTT.toByte(), Msg.PTT_OFF.toByte()), t.ptt[1])
     }
 
-    @Test fun aStaleFingerTokenStopsTheKeepaliveAndLetsGo() = runTest(UnconfinedTestDispatcher()) {
+    @Test fun aStaleFingerTokenBeforeOnSendsNothing() = runTest(UnconfinedTestDispatcher()) {
         val t = pttTransport(); val s = mirrorSession(t); s.connect(dev)
         now = 1_000
-        async { s.pttDown(PttPress(), Msg.PTT_ACTIVE) { false } }   // the gesture is already gone
+        val down = async { s.pttDown(PttPress(), Msg.PTT_ACTIVE) { false } }   // the gesture is already gone
         runCurrent()
-        now += 500; advanceTimeBy(500); runCurrent()
-        assertEquals("ON then OFF: the loop stopped on the stale token", 2, t.radio.keys.size)
-        assertArrayEquals(byteArrayOf(Msg.KEY_PTT.toByte(), Msg.PTT_OFF.toByte()), t.radio.keys.last())
+        assertTrue(t.radio.keys.isEmpty())
+        assertTrue(down.await() is KeyResult.NotSent)
     }
 
     @Test fun twoRefusedKeepalivesLetGoAndShowWhy() = runTest(UnconfinedTestDispatcher()) {

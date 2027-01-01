@@ -80,8 +80,11 @@ impl Log {
 /// list, which is why it is data rather than calls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// Write `reg` with `value`.
+    /// Write `reg` with `value` on the transmitting chip.
     Reg(u8, u16),
+    /// Write `reg` with `value` on the microphone chip (the idle one the microphone comes from). The two chips
+    /// have separate register banks, so a microphone step must name its chip: a single-bank mock hid the bug.
+    MicReg(u8, u16),
     /// PA drive (`DAC2`) to this value. 0 is 0 V.
     Pa(u8),
     /// A wait, microseconds.
@@ -239,9 +242,10 @@ impl Ssb {
         // The bias 0 V by hand, and the internal driver muted.
         out.push(Step::Pa(0));
         out.push(Step::Reg(reg::PA, val::PA_MUTED));
-        // Wake the idle chip that carries the microphone.
-        out.push(Step::Reg(reg::LDO, val::LDO_ON));
-        out.push(Step::Reg(reg::POWER, val::POWER_TONE & !0x4008));
+        // Wake the idle chip that carries the microphone: every one of these steps names the microphone chip,
+        // whose register bank is separate from the transmitting chip's.
+        out.push(Step::MicReg(reg::LDO, val::LDO_ON));
+        out.push(Step::MicReg(reg::POWER, val::POWER_TONE & !0x4008));
         // The deviation field's starting value, so the first step has a base.
         out.push(Step::Reg(reg::DEVIATION, val::DEV_KEEP | val::DEV_EXPONENT << 8));
         // Arm the step timer.
@@ -300,9 +304,13 @@ impl Ssb {
         out.push(Step::Reg(reg::POWER, val::POWER_OFF));
         out.push(Step::ChipRx(k.tx_chip));
         out.push(Step::WaitUs(u32::from(crate::path::UNKEY_WAIT_MS) * 1_000));
+        // The receive path back: the HF TX select cleared and the receiver unmuted, after the unkey wait, so a
+        // released SSB leaves the receiver as it was.
+        out.push(Step::Sel(Sel::HfTx, false));
+        out.push(Step::Mute(false));
         // The mic chip back to receive, then asleep.
-        out.push(Step::Reg(reg::POWER, reg30_save));
-        out.push(Step::Reg(reg::LDO, val::LDO_SLEEP));
+        out.push(Step::MicReg(reg::POWER, reg30_save));
+        out.push(Step::MicReg(reg::LDO, val::LDO_SLEEP));
         self.active = false;
     }
 
