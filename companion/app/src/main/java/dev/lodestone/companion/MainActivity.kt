@@ -86,17 +86,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** The memory dump the editor has open, so Save can write it back over itself. */
-    private var memoryUri: android.net.Uri? = null
-
     private val pickMemory = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
         runCatching {
             val text = contentResolver.openInputStream(uri)?.use {
                 it.readBytes().take(8 * 1024 * 1024).toByteArray().toString(Charsets.UTF_8)
             } ?: ""
-            memoryUri = uri
-            vm.openMemoryEditor(uri.lastPathSegment?.substringAfterLast('/') ?: "memory.txt", text)
+            // The destination is kept in the view model with the editor, so an activity recreate keeps it.
+            vm.openMemoryEditor(uri.lastPathSegment?.substringAfterLast('/') ?: "memory.txt", text, uri)
             vm.openRoute?.invoke(Route.MemoryEditor)
         }
     }
@@ -113,7 +110,10 @@ class MainActivity : ComponentActivity() {
     /** Writes the open dump back over itself: the old bytes are backed up, the new bytes are staged in the
      * cache first, and a failed write rolls the file back. */
     private fun saveMemoryInPlace() {
-        val uri = memoryUri ?: return
+        val uri = vm.memoryUri ?: run {
+            vm.memorySaveFailed("No file is open to write back. Use Save as to choose where it goes.")
+            return
+        }
         val text = vm.memoryEditorText() ?: run {
             vm.memorySaveFailed("The file could not be read, so nothing was written."); return
         }

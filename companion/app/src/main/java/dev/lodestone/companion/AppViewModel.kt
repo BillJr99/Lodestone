@@ -515,9 +515,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Opens a memory dump the owner chose. A file that cannot be read whole is shown, never changed. */
-    fun openMemoryEditor(name: String, text: String) {
+    fun openMemoryEditor(name: String, text: String, uri: Uri? = null) {
         memoryEditor = dev.lodestone.companion.data.MemoryEditor(text)
         memoryFileName = name
+        // The destination lives here, with the editor, so an activity recreate cannot lose it.
+        memoryUri = uri
         publishMemoryEditor()
     }
 
@@ -1076,7 +1078,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 mailUi.value = mailUi.value.copy(busy = true, note = null, failure = null)
                 val m = mail()
                 val ok = m.sendLine(line)
-                mailUi.value = mailSnapshot(m).copy(busy = false, line = "", note = if (ok) "Line sent." else null)
+                // A line that did not go leaves the draft in the field, so a rejection does not eat it.
+                mailUi.value = mailSnapshot(m).copy(busy = false, line = if (ok) "" else line, note = if (ok) "Line sent." else null)
             }
         }
 
@@ -1204,10 +1207,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             publishMemoryEditor(refused, refused != null)
         }
         override fun saveMemoryEditorAs() { memorySaver?.invoke() }
-        override fun saveMemoryEditor() { memorySaverInPlace?.invoke() }
+        override fun saveMemoryEditor() {
+            if (memoryUri == null && memoryEditor?.dirty == true) {
+                memorySaveFailed("No file is open to write back. Use Save as to choose where it goes.")
+                return
+            }
+            memorySaverInPlace?.invoke()
+        }
         override fun closeMemoryEditor() {
             memoryEditor = null
             memoryFileName = null
+            memoryUri = null
             publishMemoryEditor()
         }
         override fun openEibi() { openRoute?.invoke(Route.Eibi) }
