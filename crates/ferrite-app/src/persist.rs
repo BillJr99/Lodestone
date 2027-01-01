@@ -1232,6 +1232,29 @@ mod tests {
         }
     }
 
+    /// M15 row 95: a record written by master 668839b6, before the ppm tail existed, loads whole: every other
+    /// setting keeps its value and the correction reads 0. The 441-byte record is this build's save without its
+    /// last byte, which is byte for byte what master wrote for the same settings.
+    #[test]
+    fn a_master_record_without_the_ppm_tail_loads_whole() {
+        let mut s = Settings::DEFAULT;
+        s.mic_gain = 7;
+        s.theme_hue = 9;
+        s.snd16_rx_gate = true;
+        s.rx_ppm = 33;
+        let mut v = Vec2(std::vec::Vec::new());
+        s.save(&mut v);
+        assert_eq!(v.0.len(), 442, "this build's record carries the ppm byte");
+        let master = &v.0[..v.0.len() - 1];
+        assert_eq!(master.len(), 441, "master 668839b6's record length");
+        let mut got = Settings::DEFAULT;
+        got.load(&mut SliceSource(master));
+        let mut want = s;
+        want.rx_ppm = 0;
+        assert_eq!(got, want, "every other setting unchanged, the correction at its default");
+        assert_eq!(got.rx_ppm, 0, "an old record reads no correction");
+    }
+
     /// The v0.1.0 settings encoder (commit 4ba3dc9b), kept as a test-only reference. It writes the same field
     /// order as the table, with the three names v0.1.0 used (`acars_text`, `local`, `acars_freq`), no
     /// `sstv_profile` at the end, and `HfMem` field by field with no `HF_STEP_V2` tag: the tag and the SSB step
