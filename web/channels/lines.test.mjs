@@ -186,6 +186,21 @@ test("the band tables match tools/lodestone/chirp-convert.py", () => {
   assert.deepEqual(CW_ONLY, pairs(table("CW_ONLY")));
 });
 
+test("transmit in the 50.0 to 50.1 MHz CW-only corner goes receive-only", () => {
+  const mk = (txHz) => ({
+    format: "radio-channels", version: 1, zones: [],
+    channels: [
+      { id: "c1", name: "Six", rxHz: 50050000, txHz, mode: "FM", rxTone: null, txTone: null, power: "low", scan: true, squelch: 4, digital: null, extra: null },
+    ],
+  });
+  const inside = toLines(mk(50050000));
+  assert.match(inside.lines[0], /rxonly/);
+  assert.equal(inside.locked.length, 1);
+  const edge = toLines(mk(50100000));
+  assert.ok(!edge.lines[0].includes("rxonly"));
+  assert.deepEqual(edge.locked, []);
+});
+
 test("transmit in the 144.0 to 144.1 MHz CW-only corner goes receive-only", () => {
   const mk = (txHz) => ({
     format: "radio-channels", version: 1, zones: [],

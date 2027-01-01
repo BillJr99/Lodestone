@@ -40,7 +40,7 @@ export const US_BANDS = [
 
 // US sub-bands where FM has no privilege (CW only), copied exactly from the same converter in
 // the same units. The check below keeps the converter's half-open edges.
-export const CW_ONLY = [[500000, 510000], [14400000, 14410000]];
+export const CW_ONLY = [[5000000, 5010000], [14400000, 14410000]];
 
 function bandOf(f10) {
   for (let i = 0; i < US_BANDS.length; i++) {
