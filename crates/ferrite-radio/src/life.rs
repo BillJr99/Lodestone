@@ -31,6 +31,8 @@ enum Phase {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Life {
     phase: Phase,
+    retry_at: Option<u32>,
+    battery_at: u32,
     slot: u8,
 }
 
@@ -94,6 +96,7 @@ impl Life {
         let mut up = Log::new();
         seq.start_at(req, now_ms, path_keyed, chip, base_pa, &mut up)?;
         self.slot = slot;
+        self.battery_at = now_ms;
         self.phase = Phase::Setup(Run::Ft8(seq));
         Ok(up)
     }
@@ -127,7 +130,7 @@ pub trait Driver {
     fn life(&mut self) -> &mut Life;
     fn cancelled(&mut self, slot: u8) -> bool;
     fn guard(&mut self, ft8: Option<Ft8Guard>);
-    fn beat(&mut self, now: u32) -> bool;
+    fn beat(&mut self, now: u32, sample_battery: bool) -> bool;
     fn reject(&mut self, slot: u8);
     fn disable_ssb(&mut self, index: usize);
     fn retire(&mut self);
@@ -206,6 +209,7 @@ pub async fn finalize(d: &mut impl Driver) -> bool {
         ok
     };
     d.release(e.ssb.then_some(e.mic_chip)).await;
+    d.life().retry_at = None;
     d.life().phase = if ok { Phase::Idle } else { Phase::CleanupPending(e) };
     ok
 }
@@ -228,8 +232,16 @@ pub enum Turn { Owned, Hf, Receive }
 /// Reserve the entire turn, including the last one, before HF, watch or sleep can run.
 pub async fn service(d: &mut impl Driver, now: u32, ptt: bool, hf: bool) -> Turn {
     if !d.life().owns(false) { return if hf { Turn::Hf } else { Turn::Receive }; }
-    if d.life().ft8_active() {
-        if ptt || !d.beat(now) { finalize(d).await; } else { tick(d, now).await; }
+    if d.life().cleanup().is_some() {
+        // A command can retry sooner. Otherwise leave a full interval between bus attempts.
+        let last = *d.life().retry_at.get_or_insert(now);
+        if now.wrapping_sub(last) >= 100 && !finalize(d).await {
+            d.life().retry_at = Some(now);
+        }
+    } else if d.life().ft8_active() {
+        let sample = now.wrapping_sub(d.life().battery_at) >= 250;
+        if sample { d.life().battery_at = now; }
+        if ptt || !d.beat(now, sample) { finalize(d).await; } else { tick(d, now).await; }
     }
     Turn::Owned
 }

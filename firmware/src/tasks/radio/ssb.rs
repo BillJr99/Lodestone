@@ -303,7 +303,8 @@ impl life::Driver for Radio {
             self.ssb_timer_start();
         }
     }
-    fn beat(&mut self, now: u32) -> bool {
+    fn beat(&mut self, now: u32, sample_battery: bool) -> bool {
+        if sample_battery && !self.battery_ok() { return false; }
         critical_section::with(|cs| {
             let cell = FT8.borrow(cs);
             let Some(mut g) = cell.get() else { return false };
@@ -313,7 +314,7 @@ impl life::Driver for Radio {
         })
     }
     fn disable_ssb(&mut self, index: usize) { self.tx.ssb_mode[index] = 0; }
-    fn reject(&mut self, slot: u8) { self.refuse(slot, Refusal::InProgress); }
+    fn reject(&mut self, slot: u8) { self.refuse(slot, Refusal::CleanupPending); }
     fn retire(&mut self) {
         critical_section::with(|cs| {
             FT8.borrow(cs).set(None);
@@ -328,13 +329,14 @@ impl life::Driver for Radio {
         self.tx.ssb = None;
         if let Some(n) = mic { self.ssb_mic_off(n); }
         radio_chip::release_rx(&mut self.tuned, &mut self.sq_key, &mut self.rx_set, &mut self.woke, &mut self.maybe_awake, mic);
+        // release_rx invalidates both tunes. Put every kept receiver and supply to sleep
+        // before clearing its bookkeeping. Wake uses the next tick to tune again.
+        self.ldo_release();
         self.save.activity(now_ms());
-        self.live.rx_asleep = false;
+        self.live.rx_asleep = self.save.asleep();
         self.hf_resume = self.hf.is_some();
         self.light = [None; 2];
         self.sq_regs = [None; 2];
-        self.rx_kept = 0;
-        self.ldo_kept = 0;
         self.live.tx.mic_src = 0;
         self.live.tx.keyed = false;
         self.tx.chip = None;

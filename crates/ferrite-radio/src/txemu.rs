@@ -440,11 +440,13 @@ impl life::Driver for Emu {
         }
         self.ssb_cancelled()
     }
-    fn guard(&mut self, ft8: Option<life::Ft8Guard>) { self.timer = true; self.ft8_guard = ft8; }
-    fn beat(&mut self, now: u32) -> bool { !self.hw.stop && self.ft8_guard.as_mut().is_some_and(|g| g.beat(now)) }
+    fn guard(&mut self, ft8: Option<life::Ft8Guard>) { self.timer = ft8.is_none(); self.ft8_guard = ft8; }
+    fn beat(&mut self, now: u32, sample_battery: bool) -> bool {
+        (!sample_battery || self.batt_ok) && !self.hw.stop && self.ft8_guard.as_mut().is_some_and(|g| g.beat(now))
+    }
     fn disable_ssb(&mut self, index: usize) { self.ssb_mode[index] = 0; }
     fn reject(&mut self, slot: u8) {
-        self.refuse(slot, Refusal::InProgress);
+        self.refuse(slot, Refusal::CleanupPending);
     }
     fn retire(&mut self) { self.ft8_guard = None; self.timer = false; self.hw.stop = false; }
     async fn release(&mut self, mic: Option<u8>) {
@@ -966,6 +968,7 @@ mod tests {
         use RadioCmd::*;
         let cases = [
             Tune(DIAL),
+            RxPpm(7),
             Squelch(0),
             BatterySave(ferrite_core::rxsleep::Level::L1),
             Activity,
@@ -1185,6 +1188,7 @@ mod tests {
                 assert!(e.live_keyed, "{param:?}");
             }
             assert!(e.dispatch(RadioCmd::Squelch(1)));
+            assert!(e.dispatch(RadioCmd::RxPpm(7)));
             assert!(e.dispatch(RadioCmd::LowPower(true)));
             assert!(e.dispatch(RadioCmd::BatterySave(ferrite_core::rxsleep::Level::L1)));
             e.dispatch(RadioCmd::Active(slot));
@@ -1227,13 +1231,13 @@ mod tests {
         let mut e = Emu::new();
         e.ready();
         e.ft8_key().unwrap();
-        assert!(e.timer);
+        assert!(!e.timer && e.ft8_guard.is_some());
         e.hw.reg_fail = Some((bk4829::reg::POWER, 99));
         assert!(!e.ft8_stop());
-        assert!(e.timer);
+        assert!(!e.timer && e.ft8_guard.is_some());
         e.hw.reg_fail = None;
         assert!(e.ft8_stop());
-        assert!(!e.timer);
+        assert!(!e.timer && e.ft8_guard.is_none());
         e.hw.during_wait = Some(1);
         let start = e.hw.log.len();
         assert!(e.ft8_key().is_err());
@@ -1286,8 +1290,98 @@ mod tests {
             e.hw.pa_zero();
         }));
         assert_eq!(e.state().0, 0);
-        assert!(e.timer);
+        assert!(!e.timer && e.ft8_guard.is_some());
         e.ft8_tick(t.wrapping_add(251));
         assert_eq!(e.state(), (0, None, false));
+    }
+
+    #[test]
+    fn cleanup_recovers_from_five_ldo_failures_without_a_command() {
+        let mut e = Emu::new();
+        keyed_usb(&mut e);
+        let r = ferrite_core::ssbtx::reg::LDO;
+        e.hw.reg_writes[MIC as usize][r as usize] = 0;
+        e.hw.reg_fail = Some((r, 5));
+        e.ssb_stop();
+        assert!(e.life.cleanup().is_some());
+        let t = u32::MAX - 50;
+        let mut last = None;
+        for ms in 0..=700 {
+            let count = e.hw.reg_calls;
+            let turn = block_on(life::service(&mut e, t.wrapping_add(ms), false, false));
+            if e.hw.reg_calls != count {
+                if let Some(prev) = last { assert!(ms - prev >= 100); }
+                last = Some(ms);
+            }
+            if turn == life::Turn::Receive {
+                assert!(!e.life.owns(false));
+                assert_eq!(e.state(), (0, None, false));
+                return;
+            }
+        }
+        panic!("no receive tick after the LDO recovered");
+    }
+
+    #[test]
+    fn persistent_cleanup_failure_is_rate_limited() {
+        let mut e = Emu::new();
+        keyed_usb(&mut e);
+        e.hw.reg_fail = Some((ferrite_core::ssbtx::reg::LDO, 99));
+        e.ssb_stop();
+        let mut attempts = 0;
+        for now in 0..=350 {
+            let before = e.hw.reg_calls;
+            assert_eq!(block_on(life::service(&mut e, now, false, false)), life::Turn::Owned);
+            if e.hw.reg_calls != before {
+                attempts += 1;
+                assert_eq!(now, attempts * 100);
+            }
+            assert_eq!(e.state().0, 0);
+        }
+        assert_eq!(attempts, 3);
+        assert!(e.life.cleanup().is_some());
+    }
+
+    #[test]
+    fn stop_behind_ft8_start_inhibits_tone_power() {
+        use ferrite_core::cmdq::{CmdRing, Unkeys};
+        let mut q = CmdRing::<4>::new();
+        q.push(RadioCmd::Ft8Tx(1));
+        q.push(RadioCmd::Ft8Stop);
+        let mut taken = Unkeys::default();
+        taken.take(&q.pop().unwrap());
+        assert!(taken.over(q.unkeys()));
+        let mut e = Emu::new();
+        e.ready();
+        e.unkeys_published = q.unkeys() as u32;
+        assert!(e.ft8_key().is_err());
+        assert!(!e.hw.log.iter().any(|(_, v)| matches!(v, Ev::Key(_) | Ev::Pa(1..))));
+        assert!(!e.hw.reg_log.iter().any(|&(_, r, v)| r == bk4829::reg::POWER && v == ferrite_core::ssbtx::val::POWER_TONE));
+        taken.take(&q.pop().unwrap());
+        assert!(!taken.over(q.unkeys()));
+    }
+
+    #[test]
+    fn battery_drop_during_ft8_stops_the_slot() {
+        let mut e = Emu::new();
+        e.ready();
+        e.ft8_key().unwrap();
+        e.batt_ok = false;
+        e.ft8_tick(100);
+        e.ft8_tick(200);
+        assert!(e.life.ft8_active());
+        e.ft8_tick(250);
+        assert!(!e.life.owns(false));
+        assert_eq!(e.state(), (0, None, false));
+    }
+
+    #[test]
+    fn failed_cleanup_is_not_an_active_transmission() {
+        let mut e = Emu::new();
+        keyed_usb(&mut e);
+        e.hw.reg_fail = Some((bk4829::reg::POWER, 99));
+        assert!(!e.dispatch(RadioCmd::Broadcast(ferrite_core::msg::BroadcastCmd::Off)));
+        assert!(e.life.cleanup().is_some());
+        assert_eq!(e.refused, Some(Refusal::CleanupPending));
     }
 }

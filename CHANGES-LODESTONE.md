@@ -1,5 +1,7 @@
 # Lodestone downstream changes
 
+- SSB and FT8 retry failed cleanup automatically, release kept receiver supplies and report pending receive recovery. FT8 now checks battery voltage under load. See the B36 and B39 checks in `docs/lodestone/BENCH-TESTS.md`.
+
 - FT8 now has a watchdog deadline and runs its slot clock in HF mode. SSB and FT8 defer receive work and restore receive after release. Updated the host tests and the B36 and B39 checks. See `crates/ferrite-radio/src/{chip,ft8seq,life,txemu}.rs`, `firmware/src/board.rs`, `firmware/src/tasks/radio/{beep,cmd,mod,nearby,sat,ssb,tick,tune,tx}.rs`, `tools/tests/test_late_keyup.py`, `README.md` and `docs/lodestone/BENCH-TESTS.md`.
 
 - SSB and FT8 now share one transmit owner and one cleanup routine. Retuning the active slot ends SSB. A failed exit blocks another transmission until cleanup succeeds. Added watchdog protection, simulated command and fault tests, and B39 checks. See `ferrite-radio/src/{life,mock,txemu}.rs`, `firmware/src/main.rs`, `tasks/radio/{cmd,crossband,mod,ssb,tx}.rs`, `tools/tests/test_late_keyup.py`, `README.md` and `docs/lodestone/BENCH-TESTS.md`.

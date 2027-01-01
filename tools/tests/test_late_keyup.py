@@ -21,6 +21,16 @@ def body(path, name):
 
 
 class LateKeyUp(unittest.TestCase):
+    def test_release_accounts_for_kept_supplies_and_wake(self):
+        release = body("radio/ssb.rs", "release")
+        self.assertLess(release.index("release_rx("), release.index("ldo_release()"))
+        self.assertNotIn("self.ldo_kept = 0", release)
+        self.assertIn("self.save.asleep()", release)
+        self.assertIn("adc::read(adc::CH_PA1)", body("radio/tx.rs", "battery_ok"))
+        self.assertIn("self.battery_ok()", body("radio/ssb.rs", "ssb_edge"))
+        self.assertIn("self.battery_ok()", body("radio/ssb.rs", "beat"))
+
+
     def test_owner_before_receive_and_detection_independent_stop(self):
         tick = body("radio/tick.rs", "tick")
         for op in ("mcu_temp(", "seek_poll(", "fm_poll(", "sq_cal(", "vox_poll(", "if hf {", "self.save.tick("):
