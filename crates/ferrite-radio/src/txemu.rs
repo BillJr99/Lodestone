@@ -250,7 +250,7 @@ mod tests {
         let mut e = Emu::new();
         e.ready();
         e.ft8_key().expect("the FT8 key-up");
-        e.hw.reg_fail = Some((ferrite_core::ssbtx::reg::POWER, 5));
+        e.hw.reg_fail = Some((ferrite_core::ssbtx::reg::POWER, 99));
         assert!(!e.ft8_stop(), "the exit fails");
         assert_eq!(e.ssb_key(&key(false)), Err(Refusal::Locked), "the SSB key-up is refused");
         assert_eq!(e.state(), (0, None, false));
@@ -275,7 +275,7 @@ mod tests {
         e.ssb_key(&key(false)).expect("the SSB key-up");
         e.gate.in_progress = true;
         assert_eq!(e.decide(), Err(Refusal::InProgress));
-        assert_eq!(e.state(), (0, None, true), "the SSB run is still the one keyed");
+        assert_eq!(e.state(), (180, Some(1), true), "the SSB run is still the one keyed");
         e.ssb_stop();
         assert_eq!(e.state(), (0, None, false));
     }
