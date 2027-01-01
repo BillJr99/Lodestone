@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 package dev.lodestone.companion.ui
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
@@ -16,21 +20,27 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import dev.lodestone.companion.data.BenchCaseState
 import dev.lodestone.companion.data.BenchCheck
 import dev.lodestone.companion.data.BenchMark
 import dev.lodestone.companion.data.BenchSnapshot
 import dev.lodestone.companion.data.BluetoothThroughput
+import dev.lodestone.companion.data.PrefsBenchStoreIo
 import dev.lodestone.companion.data.RecoveryTelemetry
 import dev.lodestone.companion.data.RestoreBudget
 import dev.lodestone.companion.data.SafeCheck
@@ -39,27 +49,30 @@ import dev.lodestone.companion.data.StorageProbe
 import dev.lodestone.companion.data.StorageReading
 import dev.lodestone.companion.data.TelemetrySharing
 import dev.lodestone.companion.data.benchChecks
+import dev.lodestone.companion.data.buildBenchJson
 import dev.lodestone.companion.data.pendingChecks
+import dev.lodestone.companion.data.persistBench
 import dev.lodestone.companion.data.recoveryChecks
 import dev.lodestone.companion.data.runSafeChecks
 import dev.lodestone.companion.data.safeChecks
 import dev.lodestone.companion.data.shareReport
 import dev.lodestone.companion.data.evaluateStorage
+import dev.lodestone.companion.data.loadPersistedBench
 import dev.lodestone.companion.data.needsStorageRecheck
 import dev.lodestone.companion.data.storageReportLine
+import dev.lodestone.companion.data.summarizeUiRadio
 import dev.lodestone.companion.session.Stage
 import dev.lodestone.companion.session.monotonicMs
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-/** One check's mark, its recorded seconds, the running manual timer, and the redacted evidence shown with it. */
-private data class BenchCaseState(
-    val mark: BenchMark = BenchMark.Unrun,
-    val seconds: Long = 0L,
-    val startedAt: Long? = null,
-    val evidence: String = "",
-)
-
-/** Bench marks, timings and the last safe run for one app session. Nothing here is persisted to disk. */
-private class BenchStore {
+/**
+ * Bench marks, timings, notes and readbacks for one radio, kept in memory for the session and written through to
+ * [io] on every change so an app kill or rotation loses nothing until the user clears it.
+ */
+private class BenchStore(private val key: String, private val io: dev.lodestone.companion.data.BenchStoreIo?) {
     val ids: List<String> = safeChecks.map { it.id } + benchChecks.map { it.id } + pendingChecks.map { it.id } + recoveryChecks.map { it.id }
     val safeIds: Set<String> = safeChecks.map { it.id }.toSet()
     val cases = mutableStateMapOf<String, BenchCaseState>()
@@ -69,8 +82,41 @@ private class BenchStore {
     /** The hand-recorded B26 Bluetooth throughput: only a byte count and a duration, never the dump contents. */
     var throughput by mutableStateOf(BluetoothThroughput())
     var note by mutableStateOf("Pending checks are preloaded. Run safe diagnostics, then complete the manual checks by hand.")
+    /** True when the last write-through failed, so the screen can say the marks may not survive a kill. */
+    var persistFailed by mutableStateOf(false)
 
-    init { ids.forEach { cases[it] = BenchCaseState() } }
+    init {
+        io?.load(key)?.let { stored ->
+            loadPersistedBench(stored)?.let { p ->
+                elapsed = p.elapsed
+                note = p.note
+                telemetry = p.telemetry
+                throughput = p.throughput
+                for ((id, c) in p.cases) if (ids.contains(id)) cases[id] = c
+            }
+        }
+        ids.forEach { cases.putIfAbsent(it, BenchCaseState()) }
+    }
+
+    /** Write the whole session through. Returns false when the store refused the write. */
+    fun persist(): Boolean {
+        val json = persistBench(elapsed, note, telemetry, throughput, cases.toMap())
+        val ok = io?.save(key, json) ?: true
+        persistFailed = !ok
+        return ok
+    }
+
+    fun clear() {
+        cases.clear()
+        ids.forEach { cases[it] = BenchCaseState() }
+        elapsed = 0L
+        lastSafe = null
+        telemetry = RecoveryTelemetry()
+        throughput = BluetoothThroughput()
+        note = "Pending checks are preloaded. Run safe diagnostics, then complete the manual checks by hand."
+        io?.clear(key)
+        persistFailed = false
+    }
 }
 
 /**
@@ -84,11 +130,11 @@ private object BenchSession {
     private const val ANONYMOUS = "anonymous"
     private val stores = java.util.WeakHashMap<Any, MutableMap<String, BenchStore>>()
 
-    fun of(app: Any, id: String?): BenchStore {
+    fun of(app: Any, id: String?, io: dev.lodestone.companion.data.BenchStoreIo?): BenchStore {
         val byRadio = stores[app] ?: mutableMapOf<String, BenchStore>().also { stores[app] = it }
-        val key = id?.takeIf { it.isNotBlank() } ?: return byRadio.getOrPut(ANONYMOUS) { BenchStore() }
+        val key = id?.takeIf { it.isNotBlank() } ?: return byRadio.getOrPut(ANONYMOUS) { BenchStore(ANONYMOUS, io) }
         byRadio.remove(ANONYMOUS)
-        return byRadio.getOrPut(key) { BenchStore() }
+        return byRadio.getOrPut(key) { BenchStore(key, io) }
     }
 }
 
@@ -104,11 +150,23 @@ private object BenchSession {
  * count and a duration for a non-transmit Bluetooth throughput measurement; the dump contents are never recorded.
  */
 @Composable
-fun BenchScreen(u: AppUiState, share: (String) -> Unit, clock: () -> Long = ::monotonicMs, storage: StorageProbe? = null) {
+fun BenchScreen(
+    u: AppUiState,
+    share: (String) -> Unit,
+    clock: () -> Long = ::monotonicMs,
+    storage: StorageProbe? = null,
+    /** Reads the radio's own read-only `bench`/`ui radio` readback; null when it cannot be read. */
+    readTelemetry: suspend () -> String? = { null },
+    /** Sends the saved JSON file, when one has been written this session. */
+    shareFile: (Uri) -> Unit = {},
+    io: dev.lodestone.companion.data.BenchStoreIo? = null,
+) {
     // The radio identity is only a map key here; it is never rendered, shared or persisted.
     val sessionId = u.connection.device?.id?.takeIf { it.isNotBlank() }
         ?: u.connection.info?.uid?.takeIf { it.isNotBlank() }
-    val store = BenchSession.of(LocalContext.current.applicationContext, sessionId)
+    val appContext = LocalContext.current.applicationContext
+    val storeIo = io ?: remember(appContext) { PrefsBenchStoreIo(appContext) }
+    val store = BenchSession.of(appContext, sessionId, storeIo)
     val cases = store.cases
     val hello = u.connection.hello
     val firmware = hello?.version ?: "unknown"
@@ -124,6 +182,17 @@ fun BenchScreen(u: AppUiState, share: (String) -> Unit, clock: () -> Long = ::mo
     var restorePathVerified by remember(sessionId) { mutableStateOf(false) }
     var recoveryIndependent by remember(sessionId) { mutableStateOf(false) }
     var restoreConsent by remember(sessionId) { mutableStateOf(false) }
+    var savedUri by remember(sessionId) { mutableStateOf<Uri?>(null) }
+    var saveMessage by remember(sessionId) { mutableStateOf<String?>(null) }
+    var confirmClear by remember(sessionId) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    // Every change goes to disk at once. A failed write is shown, not swallowed.
+    LaunchedEffect(store) {
+        snapshotFlow { persistBench(store.elapsed, store.note, store.telemetry, store.throughput, store.cases.toMap()) }
+            .collect { store.persist() }
+    }
 
     // The firmware status line drives the budget: the recorded full backup size is what must fit on the phone, and a
     // restore works on a copy of that size. A settings snapshot is never entered here.
@@ -140,6 +209,65 @@ fun BenchScreen(u: AppUiState, share: (String) -> Unit, clock: () -> Long = ::mo
         recoveryIndependent = recoveryIndependent,
         consent = restoreConsent,
     )
+
+    val safeSection = safeChecks.map { it to (cases[it.id] ?: BenchCaseState()) }
+    val radioSection = benchChecks.map { it to (cases[it.id] ?: BenchCaseState()) }
+    val pendingSection = pendingChecks.map { it to (cases[it.id] ?: BenchCaseState()) }
+    val recoverySection = recoveryChecks.map { it to (cases[it.id] ?: BenchCaseState()) }
+    fun storageNote(): String? =
+        if (storageReading.availableBytes != null && !needsStorageRecheck(storageReading, clock()))
+            storageReportLine(firmware, build, storageVerdict) else null
+
+    fun currentJson(): String = buildBenchJson(
+        appVersion = appVersion,
+        firmware = firmware,
+        build = build,
+        timeMs = System.currentTimeMillis(),
+        elapsedSeconds = store.elapsed + (runStartedAt?.let { ((clock() - it) / 1000L).coerceAtLeast(0L) } ?: 0L),
+        safe = safeSection,
+        radio = radioSection,
+        pending = pendingSection,
+        recovery = recoverySection,
+        throughput = store.throughput,
+        telemetry = store.telemetry,
+        sharing = sharing,
+        storageNote = storageNote(),
+    )
+
+    fun suggestedName(): String {
+        val fmt = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US)
+        return "lodestone-bench-${fmt.format(Date())}.json"
+    }
+
+    fun writeUri(uri: Uri, text: String): Boolean {
+        val out = runCatching { context.contentResolver.openOutputStream(uri, "wt") }.getOrNull() ?: return false
+        return runCatching { out.use { it.write(text.toByteArray()) } }.isSuccess
+    }
+
+    val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri == null) {
+            saveMessage = "Save cancelled."
+        } else {
+            val ok = writeUri(uri, currentJson())
+            savedUri = if (ok) uri else null
+            saveMessage = if (ok) "Saved ${uri.lastPathSegment ?: "file"}." else "Could not write the file."
+        }
+    }
+
+    fun capture(id: String, after: Boolean) {
+        scope.launch {
+            val raw = runCatching { readTelemetry() }.getOrNull()
+            val summary = summarizeUiRadio(raw?.lines() ?: emptyList())
+            val cur = store.cases[id] ?: BenchCaseState()
+            store.cases[id] = if (after) cur.copy(after = summary) else cur.copy(before = summary)
+        }
+    }
+
+    fun clearAll() {
+        store.clear()
+        savedUri = null
+        saveMessage = null
+    }
 
     fun setMark(id: String, to: BenchMark) {
         val cur = cases[id] ?: BenchCaseState()
@@ -192,7 +320,6 @@ fun BenchScreen(u: AppUiState, share: (String) -> Unit, clock: () -> Long = ::mo
         store.note = "Safe diagnostics finished. No TX, RF or hardware write was sent."
     }
 
-    val context = LocalContext.current
     fun measureStorage() {
         val bytes = try {
             if (storage == null) context.filesDir.usableSpace else storage.availableAppPrivateBytes()
@@ -216,7 +343,10 @@ fun BenchScreen(u: AppUiState, share: (String) -> Unit, clock: () -> Long = ::mo
         // Exclude stale measurements from shared reports.
         val storageSection = if (storageReading.availableBytes != null &&
             !needsStorageRecheck(storageReading, clock())) storageVerdict else null
-        share(shareReport(firmware, build, appVersion, marks, seconds, evidence, store.telemetry, sharing, store.lastSafe, total, storageSection, store.throughput).trimEnd())
+        val text = shareReport(firmware, build, appVersion, marks, seconds, evidence, store.telemetry, sharing, store.lastSafe, total, storageSection, store.throughput).trimEnd()
+        // A file written this session is the thing to hand back; before one exists, the text report is.
+        val uri = savedUri
+        if (uri != null) shareFile(uri) else share(text)
     }
 
     val ids = store.ids
@@ -245,7 +375,16 @@ fun BenchScreen(u: AppUiState, share: (String) -> Unit, clock: () -> Long = ::mo
             Button(onClick = ::runBench, enabled = !running, modifier = Modifier.testTag("bench-run")) {
                 Text(if (running) "Running..." else "Run bench tests")
             }
+            Button(onClick = { saveLauncher.launch(suggestedName()) }, modifier = Modifier.testTag("bench-save")) { Text("Save results") }
             Button(onClick = ::shareNow, modifier = Modifier.testTag("bench-share")) { Text("Share report") }
+            OutlinedButton(onClick = { confirmClear = true }, modifier = Modifier.testTag("bench-clear")) { Text("Clear") }
+        }
+        saveMessage?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("bench-save-message"))
+        }
+        if (store.persistFailed) {
+            Text("The last change could not be written to this phone; it may not survive closing the app.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("bench-persist-warning"))
         }
         Text(store.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("bench-note"))
         Text(
@@ -262,12 +401,18 @@ fun BenchScreen(u: AppUiState, share: (String) -> Unit, clock: () -> Long = ::mo
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         for (c in safeChecks) {
-            SafeCaseCard(c, cases[c.id] ?: BenchCaseState())
+            SafeCaseCard(
+                c, cases[c.id] ?: BenchCaseState(),
+                onNote = { cases[c.id] = (cases[c.id] ?: BenchCaseState()).copy(note = it) },
+                onBefore = { capture(c.id, after = false) }, onAfter = { capture(c.id, after = true) },
+            )
         }
 
         Text("Radio bench checks", style = MaterialTheme.typography.titleMedium)
         for (c in benchChecks) {
-            BenchCaseCard(c, cases[c.id] ?: BenchCaseState(), allowUnknown = false, onStart = { startCase(c.id) }) { setMark(c.id, it) }
+            BenchCaseCard(c, cases[c.id] ?: BenchCaseState(), allowUnknown = false,
+                onStart = { startCase(c.id) }, onNote = { cases[c.id] = (cases[c.id] ?: BenchCaseState()).copy(note = it) },
+                onBefore = { capture(c.id, after = false) }, onAfter = { capture(c.id, after = true) }) { setMark(c.id, it) }
         }
 
         Text("Further pending checks", style = MaterialTheme.typography.titleMedium)
@@ -277,7 +422,9 @@ fun BenchScreen(u: AppUiState, share: (String) -> Unit, clock: () -> Long = ::mo
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         for (c in pendingChecks) {
-            BenchCaseCard(c, cases[c.id] ?: BenchCaseState(), allowUnknown = c.id == "B24", onStart = { startCase(c.id) }) { setMark(c.id, it) }
+            BenchCaseCard(c, cases[c.id] ?: BenchCaseState(), allowUnknown = c.id == "B24",
+                onStart = { startCase(c.id) }, onNote = { cases[c.id] = (cases[c.id] ?: BenchCaseState()).copy(note = it) },
+                onBefore = { capture(c.id, after = false) }, onAfter = { capture(c.id, after = true) }) { setMark(c.id, it) }
         }
 
         Text("Bluetooth throughput (B26)", style = MaterialTheme.typography.titleMedium)
@@ -293,7 +440,9 @@ fun BenchScreen(u: AppUiState, share: (String) -> Unit, clock: () -> Long = ::mo
         Banner("Recovery checks are manual. The app issues no cable, flash or RF command.")
         Text("Cable rescue and stock recovery", style = MaterialTheme.typography.titleMedium)
         for (c in recoveryChecks) {
-            BenchCaseCard(c, cases[c.id] ?: BenchCaseState(), allowUnknown = true, onStart = { startCase(c.id) }) { setMark(c.id, it) }
+            BenchCaseCard(c, cases[c.id] ?: BenchCaseState(), allowUnknown = true,
+                onStart = { startCase(c.id) }, onNote = { cases[c.id] = (cases[c.id] ?: BenchCaseState()).copy(note = it) },
+                onBefore = { capture(c.id, after = false) }, onAfter = { capture(c.id, after = true) }) { setMark(c.id, it) }
         }
 
         Text("Local telemetry", style = MaterialTheme.typography.titleMedium)
@@ -313,11 +462,24 @@ fun BenchScreen(u: AppUiState, share: (String) -> Unit, clock: () -> Long = ::mo
         TelemetryField("Stock restore image bytes", store.telemetry.stockRestoreBytes, "bench-tel-stock_restore_bytes") { store.telemetry = store.telemetry.copy(stockRestoreBytes = it) }
         TelemetryField("Verified recovery path", store.telemetry.recoveryPath, "bench-tel-recovery_path") { store.telemetry = store.telemetry.copy(recoveryPath = it) }
         TelemetryField("ui radio calibration state", store.telemetry.calibration, "bench-tel-calibration") { store.telemetry = store.telemetry.copy(calibration = it) }
+        if (confirmClear) {
+            AlertDialog(
+                onDismissRequest = { confirmClear = false },
+                title = { Text("Clear bench results?") },
+                text = { Text("This forgets every mark, note and reading recorded for this radio on this phone.") },
+                confirmButton = {
+                    TextButton(onClick = { confirmClear = false; clearAll() }, modifier = Modifier.testTag("bench-clear-confirm")) { Text("Clear") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
+                },
+            )
+        }
     }
 }
 
 @Composable
-private fun SafeCaseCard(c: SafeCheck, s: BenchCaseState) {
+private fun SafeCaseCard(c: SafeCheck, s: BenchCaseState, onNote: (String) -> Unit, onBefore: () -> Unit, onAfter: () -> Unit) {
     Card(Modifier.fillMaxWidth().testTag("bench-${c.id}")) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("${c.id}  ${c.title}", style = MaterialTheme.typography.titleSmall)
@@ -326,12 +488,32 @@ private fun SafeCaseCard(c: SafeCheck, s: BenchCaseState) {
             Text("Mark: ${s.mark.word}", modifier = Modifier.testTag("bench-${c.id}-mark"))
             Text("Time: ${s.seconds}s", modifier = Modifier.testTag("bench-${c.id}-time"))
             if (s.evidence.isNotBlank()) Text("Evidence: ${s.evidence}", modifier = Modifier.testTag("bench-${c.id}-evidence"))
+            OutlinedTextField(
+                s.note, onNote,
+                modifier = Modifier.fillMaxWidth().testTag("bench-${c.id}-note"),
+                label = { Text("Note") },
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onBefore, modifier = Modifier.testTag("bench-${c.id}-before-button")) { Text("Read before") }
+                OutlinedButton(onClick = onAfter, modifier = Modifier.testTag("bench-${c.id}-after-button")) { Text("Read after") }
+            }
+            Text("Before: ${s.before.ifBlank { "unknown" }}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("bench-${c.id}-before"))
+            Text("After: ${s.after.ifBlank { "unknown" }}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("bench-${c.id}-after"))
         }
     }
 }
 
 @Composable
-private fun BenchCaseCard(c: BenchCheck, s: BenchCaseState, allowUnknown: Boolean, onStart: () -> Unit, mark: (BenchMark) -> Unit) {
+private fun BenchCaseCard(
+    c: BenchCheck,
+    s: BenchCaseState,
+    allowUnknown: Boolean,
+    onStart: () -> Unit,
+    onNote: (String) -> Unit,
+    onBefore: () -> Unit,
+    onAfter: () -> Unit,
+    mark: (BenchMark) -> Unit,
+) {
     Card(Modifier.fillMaxWidth().testTag("bench-${c.id}")) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("${c.id}  ${c.title}" + if (c.needsTx) "  (TX, by hand)" else "", style = MaterialTheme.typography.titleSmall)
@@ -340,6 +522,17 @@ private fun BenchCaseCard(c: BenchCheck, s: BenchCaseState, allowUnknown: Boolea
             Text("Mark: ${s.mark.word}", modifier = Modifier.testTag("bench-${c.id}-mark"))
             Text("Time: ${s.seconds}s", modifier = Modifier.testTag("bench-${c.id}-time"))
             if (s.evidence.isNotBlank()) Text("Evidence: ${s.evidence}", modifier = Modifier.testTag("bench-${c.id}-evidence"))
+            OutlinedTextField(
+                s.note, onNote,
+                modifier = Modifier.fillMaxWidth().testTag("bench-${c.id}-note"),
+                label = { Text("Note") },
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onBefore, modifier = Modifier.testTag("bench-${c.id}-before-button")) { Text("Read before") }
+                OutlinedButton(onClick = onAfter, modifier = Modifier.testTag("bench-${c.id}-after-button")) { Text("Read after") }
+            }
+            Text("Before: ${s.before.ifBlank { "unknown" }}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("bench-${c.id}-before"))
+            Text("After: ${s.after.ifBlank { "unknown" }}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("bench-${c.id}-after"))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onStart, modifier = Modifier.testTag("bench-${c.id}-start")) {
                     Text(if (s.startedAt == null) "Start" else "Started")
