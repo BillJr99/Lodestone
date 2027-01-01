@@ -327,11 +327,27 @@ class MemoryEditor(text: String) {
             val rx = MemoryFileRules.freq10(items.getOrElse(1) { "" }) ?: 0L
             val vals = HashMap<String, String>()
             val flags = HashSet<String>()
+            // term/cmd.rs on_off(): a bare flag is on, `off` or `no` is off (any other word is refused there).
+            val flagOn = { v: String? -> v != null && !v.equals("off", true) && !v.equals("no", true) }
+            // Skip and Priority exclude each other and the last one wins (cmd.rs field's `flag`).
+            var skip = ""
             for (t in items.drop(2)) {
                 val k = t.substringBefore('=')
-                if (k.length == t.length) flags += k else vals[k] = t.substringAfter('=', "")
+                if (k.length == t.length) {
+                    flags += k
+                    when (k) {
+                        "skip" -> skip = "skip"
+                        "priority" -> skip = "priority"
+                    }
+                } else {
+                    vals[k] = t.substringAfter('=', "")
+                    when (k) {
+                        "skip" -> if (flagOn(vals[k])) skip = "skip" else if (skip == "skip") skip = ""
+                        "priority" -> if (flagOn(vals[k])) skip = "priority" else if (skip == "priority") skip = ""
+                    }
+                }
             }
-            val rxOnly = flags.contains("rxonly") || vals["rxonly"]?.isNotEmpty() == true
+            val rxOnly = flags.contains("rxonly") || flagOn(vals["rxonly"])
             val offset = vals["offset"] ?: "simplex"
             val tx = when {
                 rxOnly -> rx
@@ -356,11 +372,7 @@ class MemoryEditor(text: String) {
                 txTone = vals["txtone"] ?: vals["tone"] ?: "off",
                 rxTone = vals["rxtone"] ?: vals["tone"] ?: "off",
                 power = vals["power"] ?: "low",
-                skip = when {
-                    flags.contains("skip") || vals["skip"] != null -> "skip"
-                    flags.contains("priority") || vals["priority"] != null -> "priority"
-                    else -> ""
-                },
+                skip = skip,
                 zone = zone, editable = reason == null, reason = reason,
             )
         }
