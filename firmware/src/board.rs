@@ -174,6 +174,16 @@ pub fn init() {
     pin(GPIOC, 7).config(Mode::InPu);
     pin(GPIOC, 8).config(Mode::InPu);
     // BK4829 data line idle as an input; the SI4732 bus idle high.
+    // Watchdog reset leaves both radios powered. Stop both before the restart limit
+    // can halt boot. Writes need no ID detection or read alignment.
+    #[cfg(feature = "tx")]
+    {
+        use crate::bus::{BusyDelay, Io, Out};
+        let mut wire = bk4829::wire::ThreeWire::new(Out(BK_SCK), Io(BK_SDA), BusyDelay);
+        for cs in BK_CS {
+            wire.write(&mut Out(cs), bk4829::reg::POWER, 0);
+        }
+    }
     BK_SDA.config(Mode::InPu);
     SI_SCL.config(Mode::InPu);
     SI_SDA.config(Mode::InPu);

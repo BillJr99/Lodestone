@@ -78,6 +78,8 @@ pub struct Emu {
     /// The fake clock, milliseconds (the FT8 slot clock and the regular tick).
     pub now_ms: u32,
     timer: bool,
+    ft8_guard: Option<life::Ft8Guard>,
+    tuned: [Option<(u8, Freq10)>; 2],
     batt_us: u32,
     pub live_keyed: bool,
     pub live_slot: u8,
@@ -112,7 +114,7 @@ impl Emu {
             hw: RecHw::new(),
             now_us: 0,
             now_ms: 0,
-            timer: false, batt_us: 0,
+            timer: false, ft8_guard: None, tuned: [None; 2], batt_us: 0,
             live_keyed: false,
             live_slot: 0,
             refused: None,
@@ -178,6 +180,7 @@ impl Emu {
 
     /// The Radio task's `refuse`: a transmission that is actually running keeps its live state.
     pub fn refuse(&mut self, slot: u8, why: Refusal) {
+        self.plan = None;
         self.refusals = self.refusals.wrapping_add(1);
         let active = self.live_keyed || self.life.ssb_active() || self.life.ft8_active();
         if why == Refusal::InProgress || active {
@@ -202,6 +205,7 @@ impl Emu {
 
     /// The chip set-up the firmware does before it keys: the chip tuned to the approved carrier.
     fn tune_chip(&mut self, chip: u8, dial_hz: u32) {
+        self.tuned[chip as usize] = Some((self.live_slot, dial_hz / 10));
         self.hw.tuned[chip as usize] = Some(dial_hz);
         self.hw.want_freq[chip as usize] = Some(dial_hz);
     }
@@ -279,7 +283,7 @@ impl Emu {
 
     /// The TMR5 interrupt: latch the stop and drive DAC2 to 0 V itself.
     pub fn interrupt(&mut self) {
-        if !self.timer { return; }
+        if !self.timer || self.ft8_guard.is_some() { return; }
         self.hw.stop = true;
         self.hw.pa_zero();
     }
@@ -354,11 +358,8 @@ impl Emu {
     /// The FT8 slot clock: a local PTT press ends it at once; a fault runs the exit and keeps the
     /// cleanup.
     pub fn ft8_tick(&mut self, now_ms: u32) {
-        if self.ptt_pressed {
-            let _ = self.ft8_stop();
-            return;
-        }
-        block_on(life::tick(self, now_ms));
+        let ptt = self.ptt_pressed;
+        block_on(life::service(self, now_ms, ptt, false));
     }
 
     fn dispatch(&mut self, c: RadioCmd) -> bool {
@@ -439,9 +440,15 @@ impl life::Driver for Emu {
         }
         self.ssb_cancelled()
     }
-    fn guard(&mut self) { self.timer = true; }
-    fn retire(&mut self) { self.timer = false; self.hw.stop = false; }
+    fn guard(&mut self, ft8: Option<life::Ft8Guard>) { self.timer = true; self.ft8_guard = ft8; }
+    fn beat(&mut self, now: u32) -> bool { !self.hw.stop && self.ft8_guard.as_mut().is_some_and(|g| g.beat(now)) }
+    fn disable_ssb(&mut self, index: usize) { self.ssb_mode[index] = 0; }
+    fn reject(&mut self, slot: u8) {
+        self.refuse(slot, Refusal::InProgress);
+    }
+    fn retire(&mut self) { self.ft8_guard = None; self.timer = false; self.hw.stop = false; }
     async fn release(&mut self, mic: Option<u8>) {
+        crate::chip::release_rx(&mut self.tuned, &mut [None; 2], &mut [Some(true); 2], &mut [Some(1); 2], &mut 3, mic);
         if mic.is_some() {
             self.mic_off = true;
             self.mic_owner = false;
@@ -594,7 +601,9 @@ mod tests {
         e.hw.reg_fail = None;
         assert!(e.ft8_stop(), "the recovery exit succeeds");
         assert!(e.life.cleanup().is_none(), "a verified recovery clears the inhibit");
-        e.ssb_key(1).expect("SSB keys after the recovery");
+        assert!(e.plan.is_none());
+        e.ready();
+        e.ssb_key(1).expect("SSB keys with a fresh plan after recovery");
         assert_eq!(e.state(), (0, Some(CHIP), true), "the SSB run is keyed");
         e.ssb_stop();
         assert_eq!(e.state(), (0, None, false));
@@ -1161,5 +1170,124 @@ mod tests {
         let t = u32::MAX - 123;
         assert!(!life::overdue(t.wrapping_add(250_000), t));
         assert!(life::overdue(t.wrapping_add(250_001), t));
+    }
+
+    #[test]
+    fn settings_do_not_interrupt_voice_or_a_slot() {
+        for voice in [false, true] {
+            let mut e = Emu::new();
+            e.ready();
+            if voice { keyed_usb(&mut e); } else { e.ft8_key().unwrap(); }
+            let slot = e.live_slot;
+            for param in [Param::Power, Param::TxTone, Param::EndTone, Param::Squelch,
+                Param::BusyLock, Param::RxOnly, Param::Offset, Param::Reverse, Param::Split, Param::Tail, Param::SsbTx] {
+                assert!(e.dispatch(RadioCmd::SlotParam { slot, param, value: 1 }));
+                assert!(e.live_keyed, "{param:?}");
+            }
+            assert!(e.dispatch(RadioCmd::Squelch(1)));
+            assert!(e.dispatch(RadioCmd::LowPower(true)));
+            assert!(e.dispatch(RadioCmd::BatterySave(ferrite_core::rxsleep::Level::L1)));
+            e.dispatch(RadioCmd::Active(slot));
+            assert!(e.live_keyed);
+        }
+    }
+
+    #[test]
+    fn no_speaker_work_while_transmitting() {
+        let mut e = Emu::new();
+        keyed_usb(&mut e);
+        for c in [RadioCmd::Beep { hz: 1000, ms: 100 }, RadioCmd::Chime { sound: 1, level: 1 }, RadioCmd::BootSound { at: 0 }] {
+            assert!(!e.dispatch(c));
+            assert!(e.live_keyed);
+        }
+    }
+
+    #[test]
+    fn failed_exit_preserves_disable_and_rejects_a_new_plan() {
+        let mut e = Emu::new();
+        keyed_usb(&mut e);
+        e.hw.reg_fail = Some((bk4829::reg::POWER, 99));
+        e.cmd(Cmd::SsbtxOff(1));
+        assert_eq!(e.ssb_mode[1], 0);
+        e.ready();
+        assert!(!e.dispatch(RadioCmd::Transmit { slot: 1, on: true }));
+        assert_eq!(e.refusals, 1);
+        assert!(e.plan.is_none());
+        assert!(e.dispatch(RadioCmd::Shutdown));
+        assert!(e.life.cleanup().is_some());
+        e.hw.reg_fail = None;
+        e.cmd(Cmd::Release);
+        assert!(e.life.cleanup().is_none());
+        assert_eq!(e.ssb_mode[1], 0);
+        assert_eq!(e.state(), (0, None, false));
+    }
+
+    #[test]
+    fn ft8_requires_a_guard_and_rechecks_cut_before_power() {
+        let mut e = Emu::new();
+        e.ready();
+        e.ft8_key().unwrap();
+        assert!(e.timer);
+        e.hw.reg_fail = Some((bk4829::reg::POWER, 99));
+        assert!(!e.ft8_stop());
+        assert!(e.timer);
+        e.hw.reg_fail = None;
+        assert!(e.ft8_stop());
+        assert!(!e.timer);
+        e.hw.during_wait = Some(1);
+        let start = e.hw.log.len();
+        assert!(e.ft8_key().is_err());
+        assert!(!e.hw.log[start..].iter().any(|(_, v)| matches!(v, Ev::Key(_) | Ev::Pa(1..))));
+    }
+
+    #[test]
+    fn owner_defers_watch_and_trim_until_a_full_same_frequency_tune() {
+        for ssb in [true, false] {
+            let mut e = Emu::new();
+            e.ready();
+            if ssb { keyed_usb(&mut e); } else { e.ft8_key().unwrap(); }
+            let want = Some((e.live_slot, DIAL));
+            e.tuned[CHIP as usize] = want;
+            let mut trim = Some(42);
+            let mut watched = false;
+            for now in (0..=12_700).step_by(100) {
+                assert!(e.life.owns(false));
+                if block_on(life::service(&mut e, now, false, !ssb)) != life::Turn::Owned {
+                    watched = true;
+                    trim.take();
+                }
+            }
+            assert!(!watched);
+            assert_eq!(trim, Some(42));
+            if ssb { e.ssb_stop(); }
+            assert!(!e.life.owns(false));
+            assert!(e.life.owns(true));
+            assert_eq!(block_on(life::service(&mut e, 12_800, false, !ssb)), if ssb { life::Turn::Receive } else { life::Turn::Hf });
+            assert_eq!(trim.take(), Some(42));
+            assert!(!crate::chip::tune_unchanged(e.tuned[CHIP as usize], want, false, false));
+        }
+    }
+
+    #[test]
+    fn independent_ft8_deadline_survives_wrap_and_a_stopped_task() {
+        let mut e = Emu::new();
+        e.ready();
+        let t = u32::MAX - 100;
+        e.now_ms = t;
+        e.ft8_key().unwrap();
+        let mut g = e.ft8_guard.unwrap();
+        assert!(!g.expired(t.wrapping_add(250)));
+        assert!(g.expired(t.wrapping_add(251)));
+        assert!(!g.beat(t.wrapping_add(251)));
+        for dt in (100..=12_800).step_by(100) { assert!(g.beat(t.wrapping_add(dt))); }
+        assert!(g.expired(t.wrapping_add(12_891)));
+        assert!(!e.ft8_guard.unwrap().watchdog_ok(t.wrapping_add(251), e.hw.stop, || {
+            e.hw.stop = true;
+            e.hw.pa_zero();
+        }));
+        assert_eq!(e.state().0, 0);
+        assert!(e.timer);
+        e.ft8_tick(t.wrapping_add(251));
+        assert_eq!(e.state(), (0, None, false));
     }
 }

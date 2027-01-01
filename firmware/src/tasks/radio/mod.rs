@@ -1059,17 +1059,24 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
 }
 
 impl Radio {
+    fn tx_owns(&self) -> bool {
+        let keyed = self.path.keyed().is_some();
+        #[cfg(feature = "tx")]
+        let keyed = self.tx.life.owns(keyed);
+        keyed
+    }
+
     #[inline(never)]
     fn tick_at(&self, started: u64, ticked: u64) -> (u64, Option<u64>) {
         // Wake for the next command, the next Battery Save phase change, or (awake) the next tick. HF mode's tick
         // never steps Battery Save, so its deadline isn't waited on there (decision 163: a deadline the tick doesn't
         // move goes past and the wait fires every 1 ms, starving the UI and the link).
-        let mut at = self.save.deadline().filter(|_| self.hf.is_none()).unwrap_or(u64::MAX); // satellite mode steps it (busy)
+        let mut at = self.save.deadline().filter(|_| self.hf.is_none() && !self.tx_owns()).unwrap_or(u64::MAX); // satellite mode steps it (busy)
         // Broadcast FM's report (fm_poll) runs on the tick, also while Battery Save has the BK4829s asleep (BCR-19).
         // SCAN-21: a fast scan step's end ticks on time too (on the 10 ms tick alone a step waited for the next), but
         // only a due time still ahead of the last tick's start, and never within MIN_GAP_MS of its end
         // (`scan::tick_wake`, decision 165: a due time the tick didn't move woke it every 1 ms and hung the radio).
-        let tick_at = (!self.save.asleep() || self.kept() != 0 || self.hf.is_some() || self.sat.is_some() || self.fm.is_some() || self.seek.is_some()).then(|| {
+        let tick_at = (self.tx_owns() || !self.save.asleep() || self.kept() != 0 || self.hf.is_some() || self.sat.is_some() || self.fm.is_some() || self.seek.is_some()).then(|| {
             let period = if self.busy() { TICK_MS } else { POLL_MS };
             crate::tasks::dsp::TICK_PERIOD_MS.store(period as u32, core::sync::atomic::Ordering::Relaxed); // APRS-56.4
             ferrite_core::scan::tick_wake(started, ticked, period, self.scan_due(now_ms()))

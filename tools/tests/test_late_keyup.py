@@ -21,6 +21,19 @@ def body(path, name):
 
 
 class LateKeyUp(unittest.TestCase):
+    def test_owner_before_receive_and_detection_independent_stop(self):
+        tick = body("radio/tick.rs", "tick")
+        for op in ("mcu_temp(", "seek_poll(", "fm_poll(", "sq_cal(", "vox_poll(", "if hf {", "self.save.tick("):
+            self.assertLess(tick.index("life::service("), tick.index(op))
+        cal = body("radio/tick.rs", "sq_cal")
+        self.assertLess(cal.index("tx_owns()"), cal.index("SQ_CAL.try_take"))
+        boot = body("../board.rs", "init")
+        self.assertIn("for cs in BK_CS", boot)
+        self.assertIn("reg::POWER, 0", boot)
+        main = body("../main.rs", "main")
+        self.assertLess(main.index("board::init()"), main.index("restart::at_start"))
+        self.assertIn("NVIC_ICPR", body("../hal/edge.rs", "stop"))
+
     def test_the_count_goes_out_before_any_command(self):
         src = body("ui.rs", "to_radio")
         self.assertIn("app.unkeys_asked()", src)

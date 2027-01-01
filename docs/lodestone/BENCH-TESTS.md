@@ -576,7 +576,9 @@ is sent over the air.
 
 With the same dummy load attached and power set to Low, have the operator repeat B39 for PTT release, an active-slot retune, disabling SSB and a link cut. Check for zero output before the receive settling delay, one 100 ms delay per exit, microphone release and no automatic restart. Check that a new request is required after FT8 ends and after a stop retry.
 
-Keep fault injection in the emulator. With the radio disconnected, run `cargo test -p ferrite-radio txemu`. Check the command and cleanup matrix, cancellation during setup, FT8 followed by an SSB timeout, and the 250 ms watchdog threshold across clock wrap. Record the build revision, test output and any differences from the operator's measurements.
+For B39 and B36, keep the rated dummy load attached and power on Low. Have the operator enable watch and change squelch during a run. Check that the speaker stays quiet, the carrier stays on frequency and receive returns on the same channel after release. For B36 repeat in HF mode and measure the 12.64-second slot. Record any delay before receive resumes.
+
+Keep fault injection in the emulator. With the radio disconnected, run `cargo test -p ferrite-radio txemu`. Check the command and cleanup matrix, cancellation during setup, FT8 followed by an SSB timeout, a stalled FT8 task, delayed trim updates and the 250 ms watchdog threshold across clock wrap. Verify that both chip selects get a POWER-off write at boot even when ID detection fails. Record the build revision, test output and any differences from the operator's measurements.
 
 ## FT8 transmit sequencer on the host
 

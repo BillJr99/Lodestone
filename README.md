@@ -643,6 +643,8 @@ Releasing PTT, retuning the transmitting slot or disabling it ends the transmiss
 
 If the radio task misses three SSB samples, the timer interrupt sets PA drive to zero. If the chip still has not confirmed transmit off after 250 ms, the main loop stops feeding the watchdog. The watchdog reset takes several more seconds. The timer interrupt never uses the chip bus.
 
+During SSB or FT8, the radio holds off receive tuning, calibration changes and speaker sounds. After release it sets up receive again even on the same frequency. The FT8 clock runs in HF mode too. If the task misses more than 250 ms of ticks or runs more than 250 ms past the 12.64-second slot, the main loop cuts PA drive and withholds watchdog feeds until the chip confirms transmit off.
+
 ### FT8 transmit
 
 The FT8 screen also sends. Enter a message, the USB dial frequency in MHz and the measured slope in milli-Hz per gain step, and press **Send**. The radio plans the 79 tones, keys the transmitter and runs the 12.64 s slot; **Stop** ends it at once, as does a link loss, a PTT press or the slot's own end. Nothing transmits until you press Send, and the radio refuses with no measured slope entered, outside a US data segment, while busy, PIN locked, on a console or with Dry TX on.

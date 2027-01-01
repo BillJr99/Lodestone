@@ -1,5 +1,7 @@
 # Lodestone downstream changes
 
+- FT8 now has a watchdog deadline and runs its slot clock in HF mode. SSB and FT8 defer receive work and restore receive after release. Updated the host tests and the B36 and B39 checks. See `crates/ferrite-radio/src/{chip,ft8seq,life,txemu}.rs`, `firmware/src/board.rs`, `firmware/src/tasks/radio/{beep,cmd,mod,nearby,sat,ssb,tick,tune,tx}.rs`, `tools/tests/test_late_keyup.py`, `README.md` and `docs/lodestone/BENCH-TESTS.md`.
+
 - SSB and FT8 now share one transmit owner and one cleanup routine. Retuning the active slot ends SSB. A failed exit blocks another transmission until cleanup succeeds. Added watchdog protection, simulated command and fault tests, and B39 checks. See `ferrite-radio/src/{life,mock,txemu}.rs`, `firmware/src/main.rs`, `tasks/radio/{cmd,crossband,mod,ssb,tx}.rs`, `tools/tests/test_late_keyup.py`, `README.md` and `docs/lodestone/BENCH-TESTS.md`.
 
 - Added the APRSLink (WLNK-1) email screen in Companion: login challenge, line-by-line compose with each line acknowledged before the next, /EX to send, then list and read the inbox, over the radio's existing APRS transmit path. The MSG_SEND answer now carries the radio's message number so an ack matches its line (HF-19.2). See `AprsMail.kt`, `SessionAprsMail.kt`, `AprsMailScreen.kt`, `AppViewModel.kt`, `AprsMailTest.kt`, `docs/lodestone/APRSLINK.md`, `docs/lodestone/BENCH-TESTS.md` and `README.md`. Simulation only.

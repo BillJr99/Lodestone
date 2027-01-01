@@ -58,9 +58,22 @@ pub fn on_interrupt() {
     EDGE.signal(());
 }
 
+// Only the slot tick refreshes this clock. The main executor can sample it without the bus.
+static FT8: critical_section::Mutex<core::cell::Cell<Option<life::Ft8Guard>>> =
+    critical_section::Mutex::new(core::cell::Cell::new(None));
+
 /// The independent watchdog must expire if the radio task cannot complete the unkey.
 pub(crate) fn watchdog_ok() -> bool {
-    !STOP.load(core::sync::atomic::Ordering::Acquire) || !life::overdue(now_us(), STALLED_AT.load(Relaxed))
+    critical_section::with(|cs| {
+        if let Some(g) = FT8.borrow(cs).get() {
+            g.watchdog_ok(now_ms() as u32, stopped(), || {
+                STOP.store(true, Relaxed);
+                crate::hal::pa::zero();
+            })
+        } else {
+            !stopped() || !life::overdue(now_us(), STALLED_AT.load(Relaxed))
+        }
+    })
 }
 
 pub(crate) fn stopped() -> bool {
@@ -283,18 +296,46 @@ impl life::Driver for Radio {
     fn io(&mut self) -> &mut Self { self }
     fn life(&mut self) -> &mut life::Life { &mut self.tx.life }
     fn cancelled(&mut self, slot: u8) -> bool { self.ssb_cancelled(slot) }
-    fn guard(&mut self) { self.ssb_timer_start(); }
+    fn guard(&mut self, ft8: Option<life::Ft8Guard>) {
+        if ft8.is_some() {
+            critical_section::with(|cs| FT8.borrow(cs).set(ft8));
+        } else {
+            self.ssb_timer_start();
+        }
+    }
+    fn beat(&mut self, now: u32) -> bool {
+        critical_section::with(|cs| {
+            let cell = FT8.borrow(cs);
+            let Some(mut g) = cell.get() else { return false };
+            if stopped() || !g.beat(now) { return false; }
+            cell.set(Some(g));
+            true
+        })
+    }
+    fn disable_ssb(&mut self, index: usize) { self.tx.ssb_mode[index] = 0; }
+    fn reject(&mut self, slot: u8) { self.refuse(slot, Refusal::InProgress); }
     fn retire(&mut self) {
-        critical_section::with(|_| {
-            crate::hal::edge::stop();
-            ARMED.store(false, Relaxed);
+        critical_section::with(|cs| {
+            FT8.borrow(cs).set(None);
+            if ARMED.swap(false, Relaxed) {
+                crate::hal::edge::stop();
+                EDGE.reset();
+            }
             STOP.store(false, Relaxed);
-            EDGE.reset();
         });
     }
     async fn release(&mut self, mic: Option<u8>) {
         self.tx.ssb = None;
         if let Some(n) = mic { self.ssb_mic_off(n); }
+        radio_chip::release_rx(&mut self.tuned, &mut self.sq_key, &mut self.rx_set, &mut self.woke, &mut self.maybe_awake, mic);
+        self.save.activity(now_ms());
+        self.live.rx_asleep = false;
+        self.hf_resume = self.hf.is_some();
+        self.light = [None; 2];
+        self.sq_regs = [None; 2];
+        self.rx_kept = 0;
+        self.ldo_kept = 0;
+        self.live.tx.mic_src = 0;
         self.live.tx.keyed = false;
         self.tx.chip = None;
         self.gate_busy_clear();

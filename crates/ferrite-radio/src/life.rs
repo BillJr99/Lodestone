@@ -2,7 +2,7 @@
 use crate::{ft8seq, ssbseq, Hw};
 use ferrite_core::ft8tx::{self, Req};
 use ferrite_core::msg::{Param, RadioCmd, SLOTS};
-use ferrite_core::ssbtx::{KeyUp, Log, Refusal, Step};
+use ferrite_core::ssbtx::{reg, KeyUp, Log, Refusal, Step};
 
 #[derive(Clone, Copy, Debug)]
 enum Run {
@@ -34,7 +34,41 @@ pub struct Life {
     slot: u8,
 }
 
+/// The independent feeder checks both clocks even if Radio never runs again.
+#[derive(Clone, Copy)]
+pub struct Ft8Guard {
+    start: u32,
+    last: u32,
+}
+
+impl Ft8Guard {
+    pub fn new(start: u32) -> Self { Self { start, last: start } }
+
+    pub fn expired(self, now: u32) -> bool {
+        now.wrapping_sub(self.last) > 250
+            || now.wrapping_sub(self.start) > ft8tx::TONE_COUNT as u32 * ft8tx::SYMBOL_MS + 250
+    }
+
+    pub fn watchdog_ok(self, now: u32, stopped: bool, cut: impl FnOnce()) -> bool {
+        if stopped || self.expired(now) {
+            cut();
+            return false;
+        }
+        true
+    }
+
+    pub fn beat(&mut self, now: u32) -> bool {
+        if self.expired(now) { return false; }
+        self.last = now;
+        true
+    }
+}
+
 impl Life {
+    pub fn owns(&self, path_keyed: bool) -> bool {
+        path_keyed || !matches!(self.phase, Phase::Idle)
+    }
+
     pub fn new() -> Self { Self::default() }
 
     pub fn cleanup(&self) -> Option<Exit> {
@@ -92,7 +126,10 @@ pub trait Driver {
     fn io(&mut self) -> &mut Self::Io;
     fn life(&mut self) -> &mut Life;
     fn cancelled(&mut self, slot: u8) -> bool;
-    fn guard(&mut self);
+    fn guard(&mut self, ft8: Option<Ft8Guard>);
+    fn beat(&mut self, now: u32) -> bool;
+    fn reject(&mut self, slot: u8);
+    fn disable_ssb(&mut self, index: usize);
     fn retire(&mut self);
     async fn release(&mut self, mic: Option<u8>);
 }
@@ -109,7 +146,7 @@ pub async fn setup(d: &mut impl Driver, up: &Log) -> bool {
                         ok = false;
                         break;
                     }
-                    d.guard();
+                    d.guard(None);
                 }
                 if ssbseq::step(d.io(), s.chip(), s.mic_chip(), step, ssbseq::Mode::KeyUp).await.is_err() {
                     ok = false;
@@ -118,7 +155,22 @@ pub async fn setup(d: &mut impl Driver, up: &Log) -> bool {
             }
             ok
         }
-        Run::Ft8(f) => ft8seq::run(d.io(), f.chip, up, ft8seq::Mode::KeyUp).await.is_ok(),
+        Run::Ft8(f) => {
+            let slot = d.life().slot;
+            let mut armed = false;
+            for step in up.iter() {
+                if matches!(step, Step::Reg(reg::POWER, ferrite_core::ssbtx::val::POWER_TONE)) {
+                    if d.cancelled(slot) { break; }
+                    d.guard(Some(Ft8Guard::new(f.start_ms)));
+                    armed = true;
+                }
+                if ft8seq::run_steps(d.io(), f.chip, core::slice::from_ref(step), ft8seq::Mode::KeyUp).await.is_err() {
+                    armed = false;
+                    break;
+                }
+            }
+            armed
+        }
     };
     if ok {
         d.life().phase = Phase::Keyed(run);
@@ -145,7 +197,13 @@ pub async fn finalize(d: &mut impl Driver) -> bool {
         }
         ok && verified
     } else {
-        ft8seq::run(d.io(), e.chip, &e.log, ft8seq::Mode::Exit).await.is_ok()
+        let mut ok = true;
+        for step in e.log.iter() {
+            let done = ft8seq::run_steps(d.io(), e.chip, core::slice::from_ref(step), ft8seq::Mode::Exit).await.is_ok();
+            if done && matches!(step, Step::Reg(reg::POWER, 0)) { d.retire(); }
+            ok &= done;
+        }
+        ok
     };
     d.release(e.ssb.then_some(e.mic_chip)).await;
     d.life().phase = if ok { Phase::Idle } else { Phase::CleanupPending(e) };
@@ -164,7 +222,19 @@ pub async fn edge(d: &mut impl Driver, now: u32, pcm: i16, bias: u8, m: u8) {
     finalize(d).await;
 }
 
-pub async fn tick(d: &mut impl Driver, now: u32) {
+#[derive(PartialEq, Eq, Debug)]
+pub enum Turn { Owned, Hf, Receive }
+
+/// Reserve the entire turn, including the last one, before HF, watch or sleep can run.
+pub async fn service(d: &mut impl Driver, now: u32, ptt: bool, hf: bool) -> Turn {
+    if !d.life().owns(false) { return if hf { Turn::Hf } else { Turn::Receive }; }
+    if d.life().ft8_active() {
+        if ptt || !d.beat(now) { finalize(d).await; } else { tick(d, now).await; }
+    }
+    Turn::Owned
+}
+
+async fn tick(d: &mut impl Driver, now: u32) {
     let Phase::Keyed(Run::Ft8(f)) = &mut d.life().phase else { return };
     let out = f.tick(now);
     let chip = f.chip;
@@ -192,18 +262,23 @@ pub async fn command(d: &mut impl Driver, c: RadioCmd, active: u8) -> Option<Rad
     let slot = life.slot;
     let end = match c {
         Tune(_) | TuneManaged { .. } => unreachable!(),
-        TuneSlot { slot: s, .. } => s == slot,
-        SlotParam { slot: s, param: Param::SsbTx, value } =>
-            s as usize % SLOTS == slot as usize % SLOTS && (value == 0 || life.ssb_active()),
-        SlotParam { slot: s, .. } => s == slot,
+        TuneSlot { slot: s, .. } => s == slot || s as usize % SLOTS == slot as usize,
+        SlotParam { slot: s, param, value } => match param {
+            Param::SsbTx => s as usize % SLOTS == slot as usize % SLOTS && value == 0,
+            Param::Mode | Param::Bandwidth | Param::RxTone | Param::Clarifier => s == slot,
+            Param::Squelch | Param::Power | Param::TxTone | Param::EndTone | Param::BusyLock |
+            Param::RxOnly | Param::Offset | Param::Reverse | Param::Split | Param::Tail => false,
+        },
+        Active(a) => a as usize % SLOTS != active as usize % SLOTS,
+        Beep { .. } | Chime { .. } | BootSound { .. } => return None,
         SlotOff(mask) => mask & 1 << slot != 0,
         Transmit { on: true, .. } => life.ft8_active(),
         Ft8Tx(_) => !pending,
-        Transmit { on: false, .. } | TransmitData { on: false, .. } | TxCut { .. } | Ft8Stop | Shutdown | BatterySave(_) |
-        LowPower(_) | Broadcast(_) | Hf { .. } | Crossband(_) | SatRx(_) | SatUp(_) |
-        Active(_) | Sweep { .. } | ScopeListen { .. } | Counter(_) | Scan { .. } |
-        HfSeek { .. } | NearbyCheck { .. } | ToneSearch { .. } => true,
-        Squelch(_) | Activity | BcastSlot(_) | NearbyRelease(_) | Watch(_) | Awake(_) |
+        Transmit { on: false, .. } | TransmitData { on: false, .. } | TxCut { .. } | Ft8Stop | Shutdown |
+        Broadcast(_) | Hf { .. } | Crossband(_) | SatRx(_) | SatUp(_) |
+        Sweep { .. } | ScopeListen { .. } | Counter(_) | Scan { .. } |
+        HfSeek { .. } | ToneSearch { .. } => true,
+        BatterySave(_) | LowPower(_) | Squelch(_) | Activity | BcastSlot(_) | NearbyCheck { .. } | NearbyRelease(_) | Watch(_) | Awake(_) |
         AprsSlot(_) | ScanRangeSet { .. } | ScanTx(_) | ToneLevel(_) | TxTimeout(_) |
         MicGain(..) | AudioFilters(_) | BeepVol(_) | Vox { .. } | VoxScreen(_) |
         PauseWatch(_) | TransmitData { on: true, .. } | DigiKey { .. } | DigiUnkey(_) | TxPlan { .. } |
@@ -211,15 +286,34 @@ pub async fn command(d: &mut impl Driver, c: RadioCmd, active: u8) -> Option<Rad
         ScanResume { .. } | ScanEntry { .. } | ScanEntryLook { .. } | ScanEntryTx { .. } |
         ToneBurst { .. } | Dtmf { .. } | Monitor { .. } | Mute(_) | ScanDir { .. } |
         ScopeCfg { .. } | SweepHold | Lease | Same(_) | DtmfRx(_) | SiOpts(_) |
-        Beep { .. } | Chime { .. } | BootSound { .. } | TxTones { .. } | CwCall { .. } |
+        TxTones { .. } | CwCall { .. } |
         DtmfTiming { .. } | DtmfSeq { .. } | DtmfSend { .. } | Accessory(_) | SatTone { .. } => false,
     };
+    let request = match c {
+        Transmit { slot, on: true } | TransmitData { slot, on: true, .. } => Some(slot),
+        Ft8Tx(_) | DigiKey { .. } => Some(active),
+        _ => None,
+    };
     if end {
-        if !finalize(d).await || matches!(c, Transmit { on: false, .. } | TransmitData { on: false, .. } | TxCut { .. } | Ft8Stop) {
+        // Store the disable before the first bus operation, even if shutdown stalls.
+        if let SlotParam { slot, param: Param::SsbTx, value: 0 } = c {
+            d.disable_ssb(slot as usize % SLOTS);
+        }
+        let ok = finalize(d).await;
+        match c {
+            Transmit { on: false, .. } | TransmitData { on: false, .. } | TxCut { .. } | Ft8Stop => return None,
+            SlotParam { param: Param::SsbTx, value: 0, .. } | Shutdown => return Some(c),
+            _ if !ok => {
+                d.reject(request.unwrap_or(slot));
+                return None;
+            }
+            _ => {}
+        }
+    } else if pending {
+        if let Some(s) = request {
+            d.reject(s);
             return None;
         }
-    } else if pending && matches!(c, Transmit { on: true, .. } | Ft8Tx(_) | TransmitData { on: true, .. } | DigiKey { .. }) {
-        return None;
     }
     Some(c)
 }

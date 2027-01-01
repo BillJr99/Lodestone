@@ -45,13 +45,14 @@ impl Radio {
                 self.chans_off(i);
                 let sl = &mut self.live.slots[i];
                 (sl.freq, sl.scanning) = (freq, false);
-                if slot == self.active && self.hf.is_none() {
+                if slot == self.active && self.hf.is_none() && !self.tx_owns() {
                     self.select_rx(freq, Cause::ActiveSlot).await; // the active slot may move the relay
                 }
                 self.retune(slot);
                 self.save.activity(now_ms());
             }
             RadioCmd::Active(a) => {
+                if self.tx_owns() && self.active == a % SLOTS as u8 { return; }
                 self.active = a % SLOTS as u8;
                 if self.hf.is_none() {
                     let f = self.slots[self.active as usize].freq;
@@ -259,7 +260,7 @@ impl Radio {
                 // APRS-55: a slot that gains or loses APRS retunes, for the receive set-up (the unkey retunes anyway).
                 let changed = self.aprs_slots ^ m;
                 self.aprs_slots = m;
-                if self.path.keyed().is_none() {
+                if !self.tx_owns() {
                     (0..SLOTS as u8).filter(|s| changed & 1 << s != 0).for_each(|s| self.retune(s));
                 }
             }
@@ -311,6 +312,7 @@ impl Radio {
                 let rx_off = radio_chip::rx_voice_off(&f);
                 if self.rx_af_off != rx_off {
                     self.rx_af_off = rx_off;
+                    if self.tx_owns() { return None; }
                     // SND-15.2: each chip receiving now takes only REG_2B's voice bits live (no retune: no click,
                     // a packet not cut), where they change; a chip asleep or keyed has no receive set-up and takes
                     // them at its next tune.

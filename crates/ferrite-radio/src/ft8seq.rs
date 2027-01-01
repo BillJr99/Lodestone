@@ -43,8 +43,12 @@ pub fn ptt_refused(exit_ok: bool) -> bool {
 /// receive). `ChipTx`/`ChipRx` are deliberately no-ops: the sequencer's own `POWER` writes key and unkey the chip,
 /// so a microphone key-up never clobbers the tone mode.
 pub async fn run<H: Hw>(hw: &mut H, chip: u8, log: &Log, mode: Mode) -> Result<(), Fault> {
+    run_steps(hw, chip, log.as_slice(), mode).await
+}
+
+pub(crate) async fn run_steps<H: Hw>(hw: &mut H, chip: u8, steps: &[Step], mode: Mode) -> Result<(), Fault> {
     let mut first: Option<Fault> = None;
-    for &s in log.iter() {
+    for &s in steps {
         match s {
             Step::Reg(r, v) => {
                 // An exit writes each register up to five times until it reads back; a key-up writes once and

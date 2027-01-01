@@ -149,7 +149,7 @@ impl Radio {
             && cfg!(feature = "digi-eval") && id != 0 && DIGI_TX_PERMIT.load(Acquire) == id
             && expected_route != 0 && crate::chan::DIGI_RX_EPOCH.load(Acquire) == expected_route
             && !crate::chan::DRY_TX.load(Acquire) && elapsed < 1_500
-            && self.digi_tx.is_none() && self.path.keyed().is_none()
+            && self.digi_tx.is_none() && !self.tx_owns()
             && self.hf.is_none() && self.sat.is_none()
             && self.xb.is_none() && self.scope.is_none()
             && self.counter.is_none() && self.tsearch.is_none()
@@ -709,6 +709,7 @@ impl Radio {
     }
 
     pub(super) fn refuse(&mut self, slot: u8, why: Refusal) {
+        self.tx.plan = None;
         let refusals = self.live.tx.refusals.wrapping_add(1); // TX-50
         // TX-24.2: refused because a transmission is under way: that one carries on, still keyed (reporting it
         // unkeyed stopped an SSTV picture when an APRS frame or a PTT came due during it). The same holds for
@@ -750,12 +751,12 @@ impl Radio {
 pub(super) async fn ft8_key(&mut self, gen: u32) {
     let Some(p) = ferrite_core::ft8tx::take(gen) else {
         log(b"ft8 stale ", gen);
-        return;
+        return self.refuse(self.active, Refusal::Locked);
     };
     // The region comes with the request (M1): no US default when it is unknown.
     let Some(region) = ferrite_core::ft8tx::region_of(p.region) else {
         log(b"ft8 no region ", p.region as u32);
-        return;
+        return self.refuse(self.active, Refusal::Locked);
     };
     let extend = self.tx.region.map(|(_, e)| e).unwrap_or(false);
     let slot = self.active as usize % SLOTS;
@@ -814,13 +815,6 @@ pub(super) async fn ft8_key(&mut self, gen: u32) {
     self.live.tx.keyed = true;
 }
 
-pub(super) async fn ft8_tick(&mut self, now: u32) {
-    if ptt_pressed() != 0 {
-        ferrite_radio::life::finalize(self).await;
-    } else {
-        ferrite_radio::life::tick(self, now).await;
-    }
-}
 }
 
 /// The PTT inputs pressed now (low when pressed): `ferrite_radio::ptt`'s PTT A (PE3), PTT B (PE2), the connector's

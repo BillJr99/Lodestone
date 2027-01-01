@@ -52,7 +52,7 @@ impl Radio {
             self.speaker(false, Why::Off);
             log(b"sat on, khz ", f / 100);
         }
-        if self.path.keyed().is_none() || self.tx_chip() != Some(Sel::rx(f).chip()) {
+        if !self.tx_owns() || self.path.keyed().is_some() && self.tx_chip() != Some(Sel::rx(f).chip()) {
             self.sat_tune().await;
         }
     }
@@ -80,7 +80,7 @@ impl Radio {
         if self.tx_chip() != Some(n) {
             self.tune_chip(n, Some((SAT_TUNED, r.down))).await;
         }
-        if self.path.keyed().is_none() {
+        if !self.tx_owns() {
             if self.tx_chip() != Some(n ^ 1) {
                 self.tune_chip(n ^ 1, None).await;
             }
@@ -95,7 +95,7 @@ impl Radio {
         let a = self.save.tick(now_ms(), true);
         self.apply(a).await;
         let now = now_ms() as u32;
-        let keyed = self.path.keyed().is_some();
+        let keyed = self.tx_owns();
         #[cfg(feature = "tx")]
         if keyed {
             self.tx_tick(now).await;
