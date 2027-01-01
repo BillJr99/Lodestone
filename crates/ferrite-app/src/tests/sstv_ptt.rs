@@ -83,3 +83,20 @@ fn ptt_during_a_data_key_up_is_refused_before_the_radio() {
     t.app.key_down(Key::PTT, t.t, &s);
     assert!(matches!(t.app.screen(), Screen::Transmit(_)), "{:?}", t.app.screen());
 }
+
+/// HOME-15.4 (80bae8f8): a picture never goes out on a slot turned off.
+#[test]
+fn a_picture_never_sends_on_a_slot_turned_off() {
+    let mut t = T::new();
+    t.app.radio.tx_built = true;
+    t.app.set_region(Some(Region::Us), false);
+    for &b in b"VE7GPL" {
+        t.app.set.callsign.push(b);
+    }
+    t.open(Dest::Sstv);
+    t.cmds();
+    t.app.off = 0b010; // B off
+    assert!(!sstv_key(&mut t.app, 1, 0), "HOME-15.4: never key an off slot");
+    let c = t.cmds();
+    assert!(!c.iter().any(|x| matches!(x, RadioCmd::TransmitData { .. })), "{c:?}");
+}
