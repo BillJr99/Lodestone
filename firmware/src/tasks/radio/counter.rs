@@ -18,8 +18,8 @@ impl Radio {
                 self.run(&s).await;
             }
         }
+        self.tail_reset_cancel(); // SQL-22: a cleared chip forgets its tail mute; a scan’s wait ends
         self.tuned = [None; 2]; // the counter, or the engines afterwards, tune them again
-        self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
         let first = (0..2u8).find(|&n| self.has(n)).unwrap_or(0);
         let both = self.has(0) && self.has(1);
         self.counter = on.then_some(Counter { both, held: false, chip: first, since: 0, last: None, pair: Default::default() });
@@ -52,8 +52,8 @@ impl Radio {
                 } else {
                     // Refused (the relay energised by a slot, say): one chip at a time, as before.
                     c.both = false;
+                    self.tail_reset_cancel(); // SQL-22: a cleared chip forgets its tail mute; a scan’s wait ends
                     self.tuned = [None; 2];
-                    self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
                     log(b"counter: both chips ", 0);
                 }
                 self.counter = Some(c);
@@ -111,8 +111,8 @@ impl Radio {
                     self.tune_chip(n, None).await;
                     c.chip = other;
                 }
+                self.tail_reset_cancel(); // SQL-22: a cleared chip forgets its tail mute; a scan’s wait ends
                 self.tuned[c.chip as usize] = None; // starts its scan on the next tick
-                self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
             }
         }
         self.counter = Some(c);
@@ -121,8 +121,8 @@ impl Radio {
     /// Tone search on or off (TSRCH-1, TSRCH-3): an exclusive mode like the counter; watch and scans pause. Off,
     /// the engines tune the chips again, so the slot's own tone detector is back (`tune_finish`).
     pub(super) fn tone_search(&mut self, slot: u8, on: bool) {
+        self.tail_reset_cancel(); // SQL-22: a cleared chip forgets its tail mute; a scan’s wait ends
         self.tuned = [None; 2]; // tuned below, or by the engines afterwards
-        self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
         let slot = slot.min(SLOTS as u8 - 1);
         self.tsearch = on.then_some((slot, ferrite_core::tonesearch::Search::new()));
         let f = self.slots[slot as usize].rx_freq();

@@ -21,21 +21,54 @@ def body(path, name):
 
 
 class LateKeyUp(unittest.TestCase):
+    def test_release_accounts_for_kept_supplies_and_wake(self):
+        release = body("radio/ssb.rs", "release")
+        self.assertLess(release.index("release_rx("), release.index("ldo_release()"))
+        self.assertNotIn("self.ldo_kept = 0", release)
+        self.assertIn("self.save.asleep()", release)
+        self.assertIn("adc::read(adc::CH_PA1)", body("radio/tx.rs", "battery_ok"))
+        self.assertIn("self.battery_ok()", body("radio/ssb.rs", "ssb_edge"))
+        self.assertIn("self.battery_ok()", body("radio/ssb.rs", "beat"))
+
+
+    def test_owner_before_receive_and_detection_independent_stop(self):
+        tick = body("radio/tick.rs", "tick")
+        for op in ("mcu_temp(", "seek_poll(", "fm_poll(", "sq_cal(", "vox_poll(", "if hf {", "self.save.tick("):
+            self.assertLess(tick.index("life::service("), tick.index(op))
+        cal = body("radio/tick.rs", "sq_cal")
+        self.assertLess(cal.index("tx_owns()"), cal.index("SQ_CAL.try_take"))
+        self.assertIn("radio::boot_tx_off()", body("../board.rs", "init"))
+        boot = body("radio/mod.rs", "boot_tx_off")
+        self.assertIn("for cs in BK_CS", boot)
+        self.assertIn("reg::POWER, 0", boot)
+        main = body("../main.rs", "main")
+        self.assertLess(main.index("board::init()"), main.index("restart::at_start"))
+        self.assertIn("NVIC_ICPR", body("../hal/edge.rs", "stop"))
+
     def test_the_count_goes_out_before_any_command(self):
         src = body("ui.rs", "to_radio")
         self.assertIn("app.unkeys_asked()", src)
         self.assertLess(src.index("app.unkeys_asked()"), src.index("RADIO.try_send("))
 
     def test_every_command_is_counted_before_it_runs(self):
-        src = body("radio/cmd.rs", "cmd")
-        self.assertIn("self.tx.unkeys.take(&c);", src)
-        self.assertLess(src.index("self.tx.unkeys.take(&c);"), src.index("match c {"))
+        src = body("radio/cmd.rs", "admit")
+        self.assertLess(src.index("self.tx.unkeys.take(&c);"), src.index("life::command("))
+        task = body("radio/mod.rs", "task")
+        self.assertLess(task.index("r.admit(c).await"), task.index("r.route_begin()"))
+        self.assertLess(task.index("r.admit(c).await"), task.index("r.cmd(c).await"))
+        lease = body("radio/cmd.rs", "lease_check")
+        self.assertLess(lease.index("self.admit(c).await"), lease.index("self.cmd(c).await"))
 
     def test_both_key_ups_look_before_they_key(self):
-        for path, name in (("radio/tx.rs", "transmit"), ("radio/sat.rs", "sat_key")):
-            src = body(path, name)
-            self.assertRegex(src, r"if self\.key_up_over\(\w+\) \{\s*return;", name)
-            self.assertLess(src.index("key_up_over("), src.index("self.tx.plan.take()"), name)
+        # transmit() takes its plan in the shared gate; sat_key() takes it inline.
+        src = body("radio/tx.rs", "transmit")
+        self.assertRegex(src, r"if self\.key_up_over\(\w+\) \{\s*return;", "transmit")
+        self.assertLess(src.index("key_up_over("), src.index("self.tx_gate("), "transmit")
+        gate = body("radio/tx.rs", "tx_gate")
+        self.assertLess(gate.index("self.tx.plan.take()"), gate.index("txgate::check"), "tx_gate")
+        src = body("radio/sat.rs", "sat_key")
+        self.assertRegex(src, r"if self\.key_up_over\(\w+\) \{\s*return;", "sat_key")
+        self.assertLess(src.index("key_up_over("), src.index("self.tx_gate("), "sat_key")
         # after the crossband's own unkey, which can wait too
         src = body("radio/cmd.rs", "cmd")
         self.assertLess(src.index("self.xb_hold(true)"), src.index("self.transmit(slot, on, None)"))

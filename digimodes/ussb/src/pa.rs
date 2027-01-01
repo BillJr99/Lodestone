@@ -16,7 +16,9 @@ pub const LUT_STEPS: usize = 16;
 /// them: [`DEFAULT_LUT`] is the starting table, and `PaBias::new` takes any other.
 ///
 /// Ported from `js8_psk.rs` (PolyForm Noncommercial 1.0.0), where it is `PA_INV_LUT`.
-pub const DEFAULT_LUT: [u8; 17] = [
+/// A named `static`, not a `const`: the Radio task reads it every key-up, and an unnamed constant would land in
+/// `.slow_rodata` (the fast-flash audit fails).
+pub static DEFAULT_LUT: [u8; 17] = [
     0, 56, 115, 170, 183, 191, 197, 203, 209, 216, 222, 227, 232, 237, 242, 248, 255,
 ];
 

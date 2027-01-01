@@ -1639,11 +1639,12 @@ mod sim {
                     heard[i] += 10;
                     open = call == Some(i) && t - since >= 50;
                     scan.quiet = settled && call != Some(i);
-                    if open {
+                    scan.heard_from(since);
+                    let o = scan.tick(&walk, t, open);
+                    if o.hit.is_some() {
                         hit += 1;
                     }
-                    scan.heard_from(since);
-                    if let Some(f) = scan.tick(&walk, t, open).tune {
+                    if let Some(f) = o.tune {
                         c.freq[0] = f;
                     }
                 } else if s == 1 && settled {

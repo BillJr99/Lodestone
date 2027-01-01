@@ -12,14 +12,24 @@ impl Radio {
         }
         let Some(h) = self.lease.expired(now_ms() as u32) else { return };
         log(b"mode lease ran out, stopped ", h as u32);
-        self.cmd(h.stop_cmd()).await;
+        let c = h.stop_cmd();
+        #[cfg(feature = "tx")]
+        if !self.admit(c).await { return; }
+        self.cmd(c).await;
         self.live.lease_drops = self.live.lease_drops.wrapping_add(1);
     }
 
-    /// One command from the UI.
+    /// Account for every release, including one consumed by cleanup. The gate
+    /// checks the normalized target. Keep the original managed flag for routing.
+    #[cfg(feature = "tx")]
+    pub(super) async fn admit(&mut self, c: RadioCmd) -> bool {
+        self.tx.unkeys.take(&c);
+        let active = self.active;
+        ferrite_radio::life::command(self, c, active).await.is_some()
+    }
+
+    /// One admitted command.
     pub(super) async fn cmd(&mut self, c: RadioCmd) {
-        #[cfg(feature = "tx")]
-        self.tx.unkeys.take(&c); // TX-L1
         let managed = matches!(c, RadioCmd::TuneManaged { .. });
         let Some(c) = self.cmd_now(c) else { return };
         match c {
@@ -35,13 +45,14 @@ impl Radio {
                 self.chans_off(i);
                 let sl = &mut self.live.slots[i];
                 (sl.freq, sl.scanning) = (freq, false);
-                if slot == self.active && self.hf.is_none() {
+                if slot == self.active && self.hf.is_none() && !self.tx_owns() {
                     self.select_rx(freq, Cause::ActiveSlot).await; // the active slot may move the relay
                 }
                 self.retune(slot);
                 self.save.activity(now_ms());
             }
             RadioCmd::Active(a) => {
+                if self.tx_owns() && self.active == a % SLOTS as u8 { return; }
                 self.active = a % SLOTS as u8;
                 if self.hf.is_none() {
                     let f = self.slots[self.active as usize].freq;
@@ -137,9 +148,22 @@ impl Radio {
             }
             #[cfg(feature = "tx")]
             RadioCmd::Transmit { slot, on } => {
-                // M16 slice 3: a local PTT takes the path at once; the FT8 slot stops first.
-                if on && self.ft8.is_some() {
-                    self.ft8_stop().await;
+                // The SSB polar path: the user's PTT on a USB/LSB slot whose SsbTx parameter is on. Off by
+                // default; the caller refuses an unknown region and a non-phone segment. The published-unkey
+                // check comes first: a release that already happened must not key the radio afterwards.
+                if on && self.tx.ssb_mode[slot as usize % SLOTS] != 0 {
+                    if self.key_up_over(slot) {
+                        return;
+                    }
+                    self.xb_hold(true).await;
+                    self.ssb_key(slot).await;
+                    if !self.ssb_active() { self.xb_hold(false).await; }
+                    return;
+                }
+                // L2: an SSB run owns the transmit path. A PTT on a slot that is not the SSB slot is
+                // refused with a clear message before the normal transmit path is touched.
+                if on && ferrite_radio::ssbseq::ptt_refused(self.ssb_active(), self.tx.ssb_mode[slot as usize % SLOTS]) {
+                    return self.refuse(slot, Refusal::InProgress);
                 }
                 // XB-14: local PTT interrupts a pass (unkeyed first) and holds the repeater until it's released.
                 if on {
@@ -153,13 +177,10 @@ impl Radio {
             #[cfg(feature = "tx")]
             RadioCmd::Ft8Tx(gen) => self.ft8_key(gen).await,
             #[cfg(feature = "tx")]
-            RadioCmd::Ft8Stop => self.ft8_stop().await,
+            RadioCmd::Ft8Stop => {}
             #[cfg(feature = "tx")]
             RadioCmd::TxCut { .. } => {
                 // LINK-20, TX-47: a remote key-up lost: unkeyed as a cut, the carrier dropped at once.
-                if self.ft8.is_some() {
-                    self.ft8_stop().await;
-                }
                 self.transmit_cut().await;
                 self.xb_hold(false).await;
             }
@@ -182,7 +203,7 @@ impl Radio {
                             let tx_keyed = self.tx.seq.keyed();
                             #[cfg(not(feature = "tx"))]
                             let tx_keyed = false;
-                            if ferrite_core::msg::rx_ppm_retunes(self.path.keyed().is_some(), tx_keyed) {
+                            if ferrite_core::msg::rx_ppm_retunes(self.tx_owns(), tx_keyed) {
                                 self.hf(h.freq, h.mode, true).await;
                             }
                         }
@@ -259,7 +280,7 @@ impl Radio {
                 // APRS-55: a slot that gains or loses APRS retunes, for the receive set-up (the unkey retunes anyway).
                 let changed = self.aprs_slots ^ m;
                 self.aprs_slots = m;
-                if self.path.keyed().is_none() {
+                if !self.tx_owns() {
                     (0..SLOTS as u8).filter(|s| changed & 1 << s != 0).for_each(|s| self.retune(s));
                 }
             }
@@ -314,6 +335,7 @@ impl Radio {
                 let rx_off = radio_chip::rx_voice_off(&f);
                 if self.rx_af_off != rx_off {
                     self.rx_af_off = rx_off;
+                    if self.tx_owns() { return None; }
                     // SND-15.2: each chip receiving now takes only REG_2B's voice bits live (no retune: no click,
                     // a packet not cut), where they change; a chip asleep or keyed has no receive set-up and takes
                     // them at its next tune.

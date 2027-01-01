@@ -160,10 +160,11 @@ pub const fn allowed(armed: bool, exclusive: bool, keyed: bool) -> bool {
     armed && !exclusive && !keyed
 }
 
-/// SQL-22: an open squelch reads every 10 ms tick so a carrier's drop is seen at once, beside whatever else keeps
-/// the engines ticking. Kept here so it has a test.
-pub const fn fast_tick(busy: bool, open: bool) -> bool {
-    busy || open
+/// SQL-22: a call whose drop is watched reads every 10 ms tick, beside whatever else keeps the engines ticking.
+/// Squelch alone is not enough: squelch 0, a latched monitor, AM and the APRS slot stay open without a tail mute,
+/// and would hold the fast tick for ever. Kept here so it has a test.
+pub const fn fast_tick(busy: bool, watched: bool) -> bool {
+    busy || watched
 }
 
 /// SQL-18.8: a tone match held through a short loss while the squelch is open.
@@ -524,9 +525,9 @@ mod tests {
         assert!(!super::allowed(false, false, false), "no call");
     }
 
-    /// SQL-22: an open squelch takes the fast tick; without one the usual poll stands.
+    /// SQL-22: a watched call takes the fast tick; an always-open squelch with no tail mute does not.
     #[test]
-    fn an_open_squelch_takes_the_fast_tick() {
+    fn a_watched_call_takes_the_fast_tick() {
         assert!(!super::fast_tick(false, false));
         assert!(super::fast_tick(false, true), "the drop is looked for between ticks");
         assert!(super::fast_tick(true, false));

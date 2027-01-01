@@ -15,8 +15,8 @@ impl Radio {
                     self.xb_unkey(&x, false, now).await;
                 }
             }
+            self.tail_reset_cancel(); // SQL-22: a cleared chip forgets its tail mute; a scan’s wait ends
             self.tuned = [None; 2];
-            self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
             self.live.mode = ModeLive::Off;
             self.speaker(false, Why::Off);
             log(b"xb off", 0);
@@ -32,8 +32,8 @@ impl Radio {
         // XB-13: Battery Save's receivers awake; watch and scans simply don't run while it does.
         let a = self.save.activity(now_ms());
         self.apply(a).await;
+        self.tail_reset_cancel(); // SQL-22: a cleared chip forgets its tail mute; a scan’s wait ends
         self.tuned = [None; 2];
-        self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
         self.speaker(false, Why::Off);
         let rep = Repeater::new(cfg, now);
         self.live.mode = ModeLive::Xb(rep.live);
@@ -50,8 +50,8 @@ impl Radio {
         }
         x.rep.hold(on, now);
         if !on {
+            self.tail_reset_cancel(); // SQL-22: a cleared chip forgets its tail mute; a scan’s wait ends
             self.tuned = [None; 2]; // back on the sides on the next tick
-            self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
         }
         self.xb = Some(x);
     }
@@ -184,12 +184,9 @@ impl Radio {
     /// chip transmits): the key-up selects `from`'s receiver first (XB-5, decision 163), and the tick listens
     /// there until the pass ends, then hops again.
     async fn xb_key(&mut self, x: &mut XbRun, from: u8, now: u32) {
-        if Self::nearby_locked() || x.sides.iter().any(|&slot| self.slots[slot as usize].managed) {
+        if x.sides.iter().any(|&slot| self.slots[slot as usize].managed) {
             x.rep.refused(now);
             return;
-        }
-        if let Some(c) = crate::chan::TX_CAL.try_take() {
-            (self.tx.cal, self.tx.gauge) = c;
         }
         let to = x.sides[1 - from as usize];
         let rx = self.slots[x.sides[from as usize] as usize].freq;
@@ -199,42 +196,33 @@ impl Radio {
             x.rep.refused(now);
             return log(b"xb refused: no region from the UI", 0);
         };
-        let req = Req {
-            tx: f,
-            rx,
-            kind: TxKind::Voice,
-            person: false,
-            confirmed: false,
-            am: self.slots[to as usize].am,
-            rx_only: self.slots[to as usize].rx_only,
-            busy: false, // the repeater relays what it hears; its own tone gate decides (XB-*)
-            hf_si: false,
-            si_on: self.si.mode().is_some(),
-            region,
-            extend,
-            cal_ok: self.tx.cal.is_some(),
-            cal_window: self.tx.cal.is_some_and(|c| c.in_window(f)),
-            batt_ok: self.battery_ok(),
-            power,
+        // The shared gate: the same checks as every other key-up (another transmission, the nearby lockout,
+        // battery, receive-only, calibration) and the sequencer's own check. A crossband pass is automatic
+        // (no person's PTT), so it carries neither the boot-PTT interlock nor the PIN lock; it has no queued
+        // plan of its own. It also marks RF_STATE busy.
+        let (_plan, req) = match self.tx_gate(to, false, false, false, f, region, extend, 0, TxKind::Voice, power, Some(rx)) {
+            Ok(v) => v,
+            Err(r) => {
+                x.rep.refused(now);
+                self.refuse(to, r);
+                return log(b"xb refused ", r as u32);
+            }
         };
-        if let Err(r) = self.tx.seq.check(&req, &self.path, now) {
-            x.rep.refused(now);
-            return log(b"xb refused ", r as u32);
-        }
         // TX-11 (TX audit F16): the PA lookup refuses outside its rows.
         // CAL-6.1: a band whose curves failed a check refuses as one without a curve does
         let Some(pa) = self.tx.cal.and_then(|c| c.pa(f, power).ok()) else {
             x.rep.refused(now);
+            self.refuse(to, Refusal::NotCalibrated);
             return log(b"xb refused: no PA curve there", 0);
         };
         let n = Sel::tx(f).chip();
         if !self.has(n) {
             x.rep.refused(now);
+            self.refuse(to, Refusal::Locked);
             return;
         }
         let tone = self.tx.tone[to as usize % 4];
         // TX-43 (TX audit F9): the cable stops before the pass keys; the snapshot after this tick corrects it.
-        crate::chan::RF_STATE.fetch_or(crate::chan::RF_BUSY_KEYED, core::sync::atomic::Ordering::Relaxed);
         self.ldo_on(n);
         // Decision 95: the TX side's own bandwidth (stock takes the receiving channel's).
         let narrow = self.slots[to as usize].narrow;
@@ -252,6 +240,7 @@ impl Radio {
         let mut st = Steps::default();
         if let Err(r) = self.tx.seq.key_xb(&req, &mut self.path, now, &mut st) {
             x.rep.refused(now);
+            self.refuse(to, r);
             return log(b"xb refused ", r as u32);
         }
         self.run(&st).await;
@@ -261,6 +250,7 @@ impl Radio {
             self.run(&st).await;
             x.rep.cut(now);
             self.xb_after_unkey(x);
+            self.refuse(to, Refusal::Locked);
             return log(b"xb read-back failed", 0);
         }
         self.tx.chip = Some(n);
@@ -282,8 +272,8 @@ impl Radio {
     /// After any unkey of a pass: the transmitting chip back to its side's receive settings on the next tick.
     fn xb_after_unkey(&mut self, _x: &XbRun) {
         if let Some(n) = self.tx.chip.take() {
+            self.tail_reset_cancel(); // SQL-22: a cleared chip forgets its tail mute; a scan’s wait ends
             self.tuned[n as usize] = None;
-            self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
         }
         self.tx.data = None;
         self.live.tx.keyed = false;

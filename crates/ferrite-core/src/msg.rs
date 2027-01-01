@@ -334,6 +334,8 @@ pub enum Param {
     Tail,
     /// 1: the slot is on a receive-only channel (CHAN-4): the Radio task refuses its key-ups too (TX audit F11).
     RxOnly,
+    /// 0 off, 1 on: the slot's USB/LSB key-up is the SSB polar transmit path (off by default; the `tx` image only).
+    SsbTx,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
