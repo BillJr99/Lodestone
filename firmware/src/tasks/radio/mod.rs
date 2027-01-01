@@ -857,6 +857,16 @@ fn si_apply(si: &mut Si4732<SiBus>, o: SiOpts) -> Result<(), si4732::Error> {
     }
 }
 
+/// An MCU reset can leave either radio powered. Stop both before the restart
+/// limit can halt boot. Writes need no ID detection or read alignment.
+#[cfg(feature = "tx")]
+pub(crate) fn boot_tx_off() {
+    let mut wire = ThreeWire::new(Out(BK_SCK), Io(BK_SDA), BusyDelay);
+    for cs in BK_CS {
+        wire.write(&mut Out(cs), bk4829::reg::POWER, 0);
+    }
+}
+
 /// Each chip: find the read alignment from its ID, then stock's start-up. Once at power-on; not inlined, so
 /// tools/slowcheck.py can tell its register tables (unnamed constants, in the slow flash) from the hot ones.
 #[inline(never)]
