@@ -991,14 +991,23 @@ class RadioSession(
         pttProblem()?.let { return KeyResult.NotSent(it) }
         if (press.released) return KeyResult.NotSent("The push to talk gesture ended.")
         val generation = session
-        // The hold cap is read before ON, so the first ALIVE is not delayed past the radio's dead man.
-        val maxHold = pttMaxHoldMs()
+        // Register the press before the hold-cap read: a release while that read is in flight (an incoming call, a
+        // window focus loss, ON_PAUSE) must find it, or the ON would go out after the gesture is gone.
         synchronized(pttLock) {
             if (press.released) return KeyResult.NotSent("The push to talk gesture ended.")
             pttPress = press
             pttGen = generation
             pttJob?.cancel() // a previous press's loop must not outlive this one
             pttJob = null
+        }
+        // A new press clears the last cut's message.
+        if (_connection.value.pttMessage != null) _connection.update { it.copy(pttMessage = null) }
+        val maxHold = try {
+            // The hold cap is read before ON, so the first ALIVE is not delayed past the radio's dead man.
+            pttMaxHoldMs()
+        } catch (e: CancellationException) {
+            synchronized(pttLock) { if (pttPress === press) { pttPress = null; pttUi(false) } }
+            throw e
         }
         val result = try {
             pttMutex.withLock {
@@ -1015,14 +1024,14 @@ class RadioSession(
                 }
             }
         } catch (e: CancellationException) {
-            if (pttPress === press) { pttPress = null; pttUi(false) }
+            synchronized(pttLock) { if (pttPress === press) { pttPress = null; pttUi(false) } }
             throw e
         }
         if (result == KeyResult.Ok) {
             // A quick tap may have released during the ON: let go at once, no keepalive.
             if (press.released) {
                 bestEffort { pttMutex.withLock { sendPttOff(generation) } }
-                if (pttPress === press) { pttPress = null; pttUi(false) }
+                synchronized(pttLock) { if (pttPress === press) { pttPress = null; pttUi(false) } }
                 return KeyResult.NotSent("The push to talk gesture ended.")
             }
             synchronized(pttLock) {
@@ -1036,7 +1045,7 @@ class RadioSession(
                 // The ON may have reached the radio: let go at once, best effort, after its answer or timeout.
                 bestEffort { pttMutex.withLock { sendPttOff(generation) } }
             }
-            if (pttPress === press) { pttPress = null; pttUi(false) }
+            synchronized(pttLock) { if (pttPress === press) { pttPress = null; pttUi(false) } }
         }
         return result
     }

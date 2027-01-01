@@ -504,6 +504,47 @@ class RadioSessionTest {
         assertTrue(down.await() is KeyResult.NotSent)
     }
 
+    @Test fun aReleaseWhileTheHoldCapIsReadSendsNoOn() = runTest(UnconfinedTestDispatcher()) {
+        val mock = pttTransport(); val gate = Gate(mock, Msg.READ); val s = mirrorSession(gate); s.connect(dev)
+        now = 1_000
+        gate.armed = true
+        val press = PttPress()
+        val down = async { s.pttDown(press, Msg.PTT_ACTIVE) { true } }
+        runCurrent()   // pttDown is held reading the hold cap
+        s.pttUp(press) // the gesture releases while that read is in flight
+        gate.release.complete(Unit)
+        runCurrent()
+        assertTrue("no ON after the release", mock.radio.keys.none { it.size == 3 && it[1] == Msg.PTT_ON.toByte() })
+        assertTrue(down.await() is KeyResult.NotSent)
+    }
+
+    @Test fun aCancelWhileTheHoldCapIsReadSendsNoOn() = runTest(UnconfinedTestDispatcher()) {
+        val mock = pttTransport(); val gate = Gate(mock, Msg.READ); val s = mirrorSession(gate); s.connect(dev)
+        now = 1_000
+        gate.armed = true
+        val down = async { s.pttDown(PttPress(), Msg.PTT_ACTIVE) { true } }
+        runCurrent()
+        down.cancel()
+        gate.release.complete(Unit)
+        runCurrent()
+        assertTrue("no ON after a cancel", mock.radio.keys.none { it.size == 3 && it[1] == Msg.PTT_ON.toByte() })
+    }
+
+    @Test fun aNewPressClearsTheOldCutMessage() = runTest(UnconfinedTestDispatcher()) {
+        val t = pttTransport(); val s = mirrorSession(t); s.connect(dev)
+        now = 1_000
+        async { s.pttDown(PttPress(), Msg.PTT_ACTIVE) { true } }
+        runCurrent()
+        t.radio.refuseKeys = true
+        now += 500; advanceTimeBy(500); runCurrent()
+        now += 500; advanceTimeBy(500); runCurrent()
+        assertNotNull("the cut left a message", s.connection.value.pttMessage)
+        t.radio.refuseKeys = false
+        async { s.pttDown(PttPress(), Msg.PTT_ACTIVE) { true } }
+        runCurrent()
+        assertNull("a new press clears the old message", s.connection.value.pttMessage)
+    }
+
     @Test fun aSecondPressReplacesTheFirstAndTheOldLoopStops() = runTest(UnconfinedTestDispatcher()) {
         val t = pttTransport(); val s = mirrorSession(t); s.connect(dev)
         now = 1_000

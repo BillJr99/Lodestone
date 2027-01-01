@@ -693,7 +693,7 @@ fn phone_ptt_off_ends_and_late_alive_never_keys() {
     assert!(!keyed(&pc.cmds()), "a late ALIVE after a cut never keys");
 }
 
-/// LINK-20, TX-22: hold BACK on the Transmit screen ends a remote transmission before going home.
+/// B41: hold BACK with PTT held stays on the Transmit screen and keeps the remote transmission.
 #[test]
 fn hold_exit_with_ptt_held_stays_on_transmit() {
     let mut pc = Pc::tx();
