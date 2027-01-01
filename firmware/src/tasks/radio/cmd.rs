@@ -171,7 +171,8 @@ impl Radio {
             RadioCmd::DigiUnkey(id) => self.digi_unkey(id).await,
             RadioCmd::RxPpm(ppm) => {
                 // M15 row 95: store the correction, and retune a live SSB/CW HF receiver at once so the new
-                // value is heard now. Never while keyed: a key-up retunes on its own and takes the new value.
+                // value is heard now. Never while keyed: the unkey retunes HF on the next tick (tx.rs:610 sets
+                // hf_resume, tick.rs:118 retunes), so the new value is taken then.
                 let changed = self.rx_ppm != ppm;
                 self.rx_ppm = ppm;
                 if changed {

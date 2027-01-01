@@ -206,7 +206,7 @@ macro_rules! persist {
                 } else {
                     $(self.$a = d.$a;)*
                 }
-                $(self.$h = d.$h; self.$h.load(r);)*
+                $(self.$h.load(r);)*
             }
         }
     };
@@ -1074,7 +1074,8 @@ mod tests {
     const SPK_GAIN_BYTES: usize = 1;
     /// SND-15: the four voice filters, one byte after the speaker mic gain, the record's last.
     const AUDIO_BYTES: usize = 1;
-    const AFTER_SPARE: usize = 27 + FAVOURITE_BYTES + THEME_HUE_BYTES + SAT_DOPPLER_BYTES + REMOTE_KEYS_BYTES + PEAK_HOLD_BYTES + SSTV_PROFILE_BYTES + SPK_GAIN_BYTES + AUDIO_BYTES;
+    const RX_PPM_BYTES: usize = 1;
+    const AFTER_SPARE: usize = 27 + FAVOURITE_BYTES + THEME_HUE_BYTES + SAT_DOPPLER_BYTES + REMOTE_KEYS_BYTES + PEAK_HOLD_BYTES + SSTV_PROFILE_BYTES + SPK_GAIN_BYTES + AUDIO_BYTES + RX_PPM_BYTES;
 
     /// The field-by-field `persist!` the settings' table replaced (ferrite#470), kept as the reference.
     mod old {
@@ -1531,10 +1532,10 @@ mod tests {
 
         let mut bytes = Vec2(std::vec::Vec::new());
         save_legacy_010(&s, &mut bytes);
-        // v0.1.0's record is three bytes shorter: it has no sstv_profile, spk_gain or the voice filters.
+        // v0.1.0's record is four bytes shorter: it has no sstv_profile, spk_gain, the voice filters or the ppm correction.
         let mut current = Vec2(std::vec::Vec::new());
         s.save(&mut current);
-        assert_eq!(current.0.len(), bytes.0.len() + 3, "v0.1.0 has no sstv_profile, spk_gain or voice filters");
+        assert_eq!(current.0.len(), bytes.0.len() + 4, "v0.1.0 has no sstv_profile, spk_gain, voice filters or the ppm correction");
 
         // The HF migration the current loader applies to a legacy record.
         let mut hf = s.hf;
@@ -1567,7 +1568,7 @@ mod tests {
             current.load(&mut SliceSource(&v.0));
             assert_eq!((current.sat_doppler, current.theme_hue, current.sstv_watch), (sat_doppler, 9, true));
             let mut old = Settings::DEFAULT;
-            old.load(&mut SliceSource(&v.0[..v.0.len() - SAT_DOPPLER_BYTES - REMOTE_KEYS_BYTES - PEAK_HOLD_BYTES - SSTV_PROFILE_BYTES - SPK_GAIN_BYTES - AUDIO_BYTES]));
+            old.load(&mut SliceSource(&v.0[..v.0.len() - SAT_DOPPLER_BYTES - REMOTE_KEYS_BYTES - PEAK_HOLD_BYTES - SSTV_PROFILE_BYTES - SPK_GAIN_BYTES - AUDIO_BYTES - RX_PPM_BYTES]));
             assert_eq!((old.sat_doppler, old.theme_hue, old.sstv_watch), (0, 9, true));
         }
     }
@@ -1583,7 +1584,7 @@ mod tests {
             current.load(&mut SliceSource(&v.0));
             assert_eq!(current.sstv_profile, sstv_profile);
             let mut old = Settings::DEFAULT;
-            old.load(&mut SliceSource(&v.0[..v.0.len() - SSTV_PROFILE_BYTES - SPK_GAIN_BYTES - AUDIO_BYTES]));
+            old.load(&mut SliceSource(&v.0[..v.0.len() - SSTV_PROFILE_BYTES - SPK_GAIN_BYTES - AUDIO_BYTES - RX_PPM_BYTES]));
             assert_eq!(old.sstv_profile, 0);
         }
     }
@@ -1598,7 +1599,7 @@ mod tests {
         assert_eq!(fresh.favourites, settings.favourites);
         let mut old = Settings::DEFAULT;
         old.load(&mut SliceSource(
-            &bytes.0[..bytes.0.len() - FAVOURITE_BYTES - THEME_HUE_BYTES - SAT_DOPPLER_BYTES - REMOTE_KEYS_BYTES - PEAK_HOLD_BYTES - SSTV_PROFILE_BYTES - SPK_GAIN_BYTES - AUDIO_BYTES],
+            &bytes.0[..bytes.0.len() - FAVOURITE_BYTES - THEME_HUE_BYTES - SAT_DOPPLER_BYTES - REMOTE_KEYS_BYTES - PEAK_HOLD_BYTES - SSTV_PROFILE_BYTES - SPK_GAIN_BYTES - AUDIO_BYTES - RX_PPM_BYTES],
         ));
         assert_eq!(old.favourites, Settings::DEFAULT.favourites);
     }
@@ -1615,7 +1616,7 @@ mod tests {
         assert_eq!((b.tracker, b.kiss_via, b.aprs_select()), (true, 1, 1));
         let mut old = Settings::DEFAULT;
         old.load(&mut SliceSource(
-            &v.0[..v.0.len() - 7 - FAVOURITE_BYTES - THEME_HUE_BYTES - SAT_DOPPLER_BYTES - REMOTE_KEYS_BYTES - PEAK_HOLD_BYTES - SSTV_PROFILE_BYTES - SPK_GAIN_BYTES - AUDIO_BYTES],
+            &v.0[..v.0.len() - 7 - FAVOURITE_BYTES - THEME_HUE_BYTES - SAT_DOPPLER_BYTES - REMOTE_KEYS_BYTES - PEAK_HOLD_BYTES - SSTV_PROFILE_BYTES - SPK_GAIN_BYTES - AUDIO_BYTES - RX_PPM_BYTES],
         )); // 0.9.5's: no Tracker, KISS port, 0.9.6 mark, 0 4 1 4, ACARS frequency, tool, slot roles or peak hold
         assert_eq!((old.tracker, old.kiss_via, old.aprs_select()), (false, 2, 0));
     }
@@ -1672,7 +1673,7 @@ mod tests {
             let mut b = Settings::DEFAULT;
             b.mic_v2 = false; // as the store's loader sets it
             b.load(&mut SliceSource(
-                &v.0[..v.0.len() - 5 - FAVOURITE_BYTES - THEME_HUE_BYTES - SAT_DOPPLER_BYTES - REMOTE_KEYS_BYTES - PEAK_HOLD_BYTES - SSTV_PROFILE_BYTES - SPK_GAIN_BYTES - AUDIO_BYTES],
+                &v.0[..v.0.len() - 5 - FAVOURITE_BYTES - THEME_HUE_BYTES - SAT_DOPPLER_BYTES - REMOTE_KEYS_BYTES - PEAK_HOLD_BYTES - SSTV_PROFILE_BYTES - SPK_GAIN_BYTES - AUDIO_BYTES - RX_PPM_BYTES],
             )); // before `mic_v2`, 0 4 1 4's speed, the ACARS frequency, the resumed tool, slot roles and peak hold
             b.mic_upgrade();
             assert_eq!((b.mic_gain, b.mic_v2), (want, true), "old record at {stored}");

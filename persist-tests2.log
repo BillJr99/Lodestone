@@ -1,0 +1,52 @@
+test persist::tests::old_local_zone_byte_is_ignored ... ok
+test persist::tests::old_lock_covers_is_ignored ... ok
+test persist::tests::old_mcu_temp_offset_is_ignored ... ok
+test persist::tests::old_records_keep_sstv_watch_off ... ok
+test persist::tests::old_terminal_colour_is_ignored ... ok
+test persist::tests::quick_panel_favourites_survive_save_and_older_records_keep_defaults ... ok
+test persist::tests::record_fits_the_store ... ok
+test persist::tests::record_from_the_layout_with_the_local_zone_keeps_later_settings ... ok
+test persist::tests::record_without_mic_gain_loads_the_default ... ok
+test persist::tests::removed_local_zone_in_a_saved_slot_reads_as_no_zone ... ok
+test persist::tests::satellite_doppler_round_trip_defaults_for_an_older_record ... ok
+test persist::tests::scan_priority_out_of_range_loads_as_the_default ... ok
+test persist::tests::settings_round_trip_and_short_records_keep_defaults ... ok
+test persist::tests::snd_16_gate_bit_keeps_the_record_and_reads_off_for_legacy ... ok
+test persist::tests::sstv_profile_round_trips_and_older_records_read_auto ... ok
+test persist::tests::temporary_b_recall_preserves_the_original_vfo_state_and_other_slot_edits ... ok
+test persist::tests::the_table_saves_and_loads_as_the_fields_did ... ok
+test persist::tests::tracker_and_kiss_port_round_trip ... ok
+test persist::tests::tx_timeout_300s_round_trips_and_old_values_hold ... ok
+test persist::fuzz::fuzz_settings_knob ... ok
+test persist::fuzz::fuzz_slot_state ... ok
+test persist::fuzz::fuzz_settings_record ... ok
+
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 1400 filtered out; finished in 2.44s
+
+===LINK===
+test link::tests::tune_keeps_the_screen_and_channel_only ... ok
+test link::tests::tune_mute_and_off ... ok
+test link::tests::ui_aprs_card_reads_its_text ... ok
+test link::tests::ui_radio_report ... ok
+test link::tests::ui_readback_screens ... ok
+test link::tests::ui_status_line ... ok
+test link::tests::ui_status_shows_data_key_ups ... ok
+test link::tests::ui_texts_are_the_screen_as_drawn ... ok
+test link::tests::fuzz::fuzz_link_frames ... ok
+test link::tests::write_many_channels ... ok
+test link::tests::write_many_holds_the_port ... ok
+test link::tests::write_session_progress_and_cancel ... ok
+test link::tests::xb_command_starts_and_stops_the_repeater ... ok
+test link::tests::xb_over_bluetooth_needs_the_pin ... ok
+test link::tests::zone_deleted_over_the_link_leaves_no_slot_in_it ... ok
+test screens::cov::groups::dry_tx_not_from_the_link ... ok
+test screens::cov::misc::link_pages ... ok
+test screens::cov::transmit::cable_link_blocks_the_radios_ptt ... ok
+test tests::d::link_prompts ... ok
+test link::tests::used_maps_channels ... ok
+test link::tests::stream_answers_back_to_back ... ok
+test link::tests::fuzz::fuzz_link_session ... ok
+
+test result: ok. 147 passed; 0 failed; 0 ignored; 0 measured; 1283 filtered out; finished in 4.25s
+
+[bill-dockrun dockrun-20270101-054907-839802 exit 0]

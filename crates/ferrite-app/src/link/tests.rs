@@ -2687,9 +2687,9 @@ fn remote_keys_setting_survives_a_record() {
     back.load(&mut Rd { b: &out[..n], n: 0 });
     assert!(back.remote_keys);
     let mut old = Settings::DEFAULT;
-    // remote_keys is saved fifth to last now: 0 7 3 5 peak hold, 0 4 2 SSTV capture profile, 0 8 3 2 speaker mic gain
-    // and SND-15's four voice filters follow it, so a record from before the filters is 5 bytes shorter.
-    old.load(&mut Rd { b: &out[..n - 5], n: 0 }); // spk_gain and the filters: five trailing bytes
+    // remote_keys is saved sixth to last now: 0 7 3 5 peak hold, 0 4 2 SSTV capture profile, 0 8 3 2 speaker mic gain,
+    // SND-15's four voice filters and the M15 ppm correction follow it, so a record from before them is 6 bytes shorter.
+    old.load(&mut Rd { b: &out[..n - 6], n: 0 }); // spk_gain, the filters and the ppm: six trailing bytes
     assert!(!old.remote_keys, "an older, shorter record loads the default");
 }
 
