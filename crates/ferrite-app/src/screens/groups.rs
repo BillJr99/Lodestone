@@ -2129,7 +2129,8 @@ mod golden_tests {
          Link status|\n\
          Cable port|Auto\n\
          CAT control|Off\n\
-         Remote keys|Off",
+         Remote keys|Off\n\
+         Phone PTT|Off",
         "PIN lock|Off\n\
          Channel-only mode|Off\n\
          Change PIN|None",

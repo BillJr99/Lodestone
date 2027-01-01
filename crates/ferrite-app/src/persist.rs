@@ -1120,6 +1120,8 @@ mod tests {
                     let (mut a, mut b) = (start, old::Old(start));
                     a.load(&mut SliceSource(&rec[..n]));
                     b.load(&mut SliceSource(&rec[..n]));
+                    // the legacy record has no eighth flag bit: the new table reads it, the old code cannot
+                    a.phone_ptt = b.0.phone_ptt;
                     assert!(a == b.0, "a record cut to {n} bytes loads differently");
                 }
             }

@@ -295,6 +295,7 @@ fn one_remote_keyer() {
     use ferrite_core::link::{key, Ptt};
     let mut r = Rig::new();
     r.app.radio.tx_built = true;
+    r.app.set.phone_ptt = true; // the remote PTT tests turn it off for the gate
     r.app.set_region(Some(ferrite_core::txplan::Region::Us), false);
     while r.app.pop_cmd().is_some() {}
     let ptt = |p: Ptt| {

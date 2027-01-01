@@ -52,7 +52,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val notifications = MessageNotifications(app)
     private val audio = getApplication<Application>().getSystemService(AudioManager::class.java)
     /** An incoming call or another app taking audio focus ends a hold-to-talk press. */
-    private val audioFocus = AudioManager.OnAudioFocusChangeListener { change ->
+    private val audioFocus: AudioManager.OnAudioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
         if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) actions.pttUp(null)
     }
     /** Every new inbound message, for the APRSLink exchange's gateway; the notification is the same event. */
