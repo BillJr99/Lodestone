@@ -196,8 +196,21 @@ class MemoryFileEditorTest {
         assertNotNull(e.edit(1, edit(rx = 5_005_000L, tx = 5_005_000L, mode = "FM")))
         // 50.5 MHz is in the 6 m band but past the 50.0-50.1 MHz CW-only part: FM is allowed there.
         assertNull(e.edit(1, edit(rx = 5_050_000L, tx = 5_050_000L, mode = "FM")))
-        assertNull(e.edit(1, edit(rx = 14_405_000L, tx = 14_405_000L, mode = "CW")))
+        // CW is not one of the non-HF slot modes, so the radio would refuse it above 6.4 MHz (H1).
+        assertNotNull(e.edit(1, edit(rx = 14_405_000L, tx = 14_405_000L, mode = "CW")))
         assertNull(e.edit(1, edit(rx = 5_005_000L, tx = 5_005_000L, mode = "AM")))
+    }
+
+    @Test fun aNonHfChannelRefusesUsbLsbAndCw() {
+        for (mode in listOf("USB", "LSB", "CW")) {
+            val e = MemoryEditor(area)
+            val reason = e.edit(1, edit(rx = 14_652_000L, tx = 14_652_000L, mode = mode))
+            assertNotNull("$mode on 2 m must be refused", reason)
+            assertTrue(reason, reason!!.contains("not accepted"))
+            assertEquals(area, e.render())
+        }
+        val ok = MemoryEditor(area)
+        assertNull(ok.edit(1, edit(rx = 14_652_000L, tx = 14_652_000L, mode = "NAM")))
     }
 
     @Test fun aHugeToneDoesNotThrow() {
