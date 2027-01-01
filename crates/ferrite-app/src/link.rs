@@ -683,7 +683,7 @@ impl Session {
             msg::AUTH => self.auth(app, p),
             // LINK-30: on Bluetooth with the PIN lock on, nothing else until AUTH.
             _ if !self.authorised(app) => Status::NotAuthorised,
-            msg::INFO => info(app, st, dev, &mut o),
+            msg::INFO => info(app, st, dev, self.by, self.pin_ok, &mut o),
             msg::READ => read(app, st.data().fix(), p, &mut o),
             msg::USED => used(st, p, &mut o),
             msg::READ_MANY => read_many(st, p, &mut o),
@@ -1282,7 +1282,7 @@ fn key<S: ChannelStore>(app: &mut App, st: &S, by: u8, now: u32, p: &[u8], o: &m
         },
         (Some(k::KNOB), Some(_), 2) if off => return Status::Refused,
         (Some(k::KNOB), Some(n), 2) => keypad(app, st, |app| app.remote_knob(n as i8, now, st)),
-        (Some(k::PTT), ..) => return remote_ptt(app, st, by, now, p, o),
+        (Some(k::PTT), ..) => return remote_ptt(app, st, by, self.pin_ok, now, p, o),
         _ => return Status::BadArg,
     };
     match res {
@@ -1309,7 +1309,7 @@ fn keypad<S: ChannelStore>(app: &mut App, st: &S, f: impl FnOnce(&mut App) -> Re
 ///
 /// LINK-28: one keyer at a time. `on` and keepalives from the port that didn't key are refused; `off` from either
 /// port unkeys (stopping a transmission is always allowed).
-fn remote_ptt<S: ChannelStore>(app: &mut App, st: &S, by: u8, now: u32, p: &[u8], o: &mut Out) -> Status {
+fn remote_ptt<S: ChannelStore>(app: &mut App, st: &S, by: u8, pin_ok: bool, now: u32, p: &[u8], o: &mut Out) -> Status {
     let res = match Ptt::decode(p) {
         None => return Status::BadArg,
         Some(Ptt::Off) => {
@@ -1317,6 +1317,11 @@ fn remote_ptt<S: ChannelStore>(app: &mut App, st: &S, by: u8, now: u32, p: &[u8]
             return Status::Ok;
         }
         Some(Ptt::On(_) | Ptt::Alive) if !(app.set.remote_keys && app.set.phone_ptt) => return Status::Refused,
+        // The BT513 bridge pairs with no bond, so a Bluetooth press needs the PIN lock on and the session's PIN.
+        Some(Ptt::On(_) | Ptt::Alive) if by == crate::remote::BY_BT && !(app.pin_required() && pin_ok) => {
+            o.put(crate::text::load(txt!("Set a PIN lock on the radio to talk over Bluetooth")).as_bytes());
+            return Status::Refused;
+        }
         Some(Ptt::On(slot)) => app.remote_key(slot, by, now, st).map(|s| o.put(&[s])),
         Some(Ptt::Alive) => app.remote_keepalive(by, now),
     };
@@ -1462,7 +1467,7 @@ fn tune<S: ChannelStore>(app: &mut App, st: &S, p: &[u8], o: &mut Out) -> Status
     slot(app, st, &[s], o)
 }
 
-fn info<S: ChannelStore>(app: &App, st: &S, dev: &Device, o: &mut Out) -> Status {
+fn info<S: ChannelStore>(app: &App, st: &S, dev: &Device, by: u8, pin_ok: bool, o: &mut Out) -> Status {
     o.text(VERSION.as_bytes());
     o.put(&st.count().to_le_bytes());
     o.put(&st.zones().to_le_bytes());
@@ -1473,8 +1478,9 @@ fn info<S: ChannelStore>(app: &App, st: &S, dev: &Device, o: &mut Out) -> Status
     o.put(&[build_byte(app, dev)]); // LINK-35, TX-48, SELF-5.1
     o.put(&ferrite_core::uid::bytes(dev.selftest.uid)); // LINK-35.1: the unique ID, zeros until read
     layouts(st, o); // LINK-62
+    let bt_ptt = by == crate::remote::BY_BT && !(app.pin_required() && pin_ok);
     o.put(&[(if app.set.remote_keys { ferrite_core::link::INFO_FLAG_REMOTE_KEYS } else { 0 })
-        | (if app.set.remote_keys && app.set.phone_ptt { ferrite_core::link::INFO_FLAG_PHONE_PTT } else { 0 })]); // flags
+        | (if app.set.remote_keys && app.set.phone_ptt && !bt_ptt { ferrite_core::link::INFO_FLAG_PHONE_PTT } else { 0 })]); // flags
     Status::Ok
 }
 

@@ -161,6 +161,7 @@ private fun PttButton(actions: AppActions, ptt: PttUi, pttMessage: String?) {
     var message by remember { mutableStateOf<String?>(null) }
     val tick = remember { java.util.concurrent.atomic.AtomicLong(monotonicMs()) }
     val enabled = ptt.disabledReason == null && !ptt.active
+    val currentPtt by rememberUpdatedState(ptt)
     Column {
         Surface(
             color = if (ptt.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
@@ -168,10 +169,11 @@ private fun PttButton(actions: AppActions, ptt: PttUi, pttMessage: String?) {
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) {
                 role = Role.Button
                 if (!enabled) disabled()
-            }.pointerInput(enabled) {
-                if (!enabled) return@pointerInput
+            }.pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown().consume()
+                    // Read the reason at press time: the gesture is not keyed on active, so Ok cannot cancel it.
+                    if (currentPtt.disabledReason != null || currentPtt.active) return@awaitEachGesture
                     // The press token is made synchronously, so a quick tap releases it before pttDown sends ON.
                     val press = PttPress()
                     // The session's keepalive loop sends only while this token is fresh, so a hung UI thread stops it.

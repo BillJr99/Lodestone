@@ -951,6 +951,32 @@ fn remote_ptt_refuses_other_port_and_locked_keepalives() {
     assert!(!pc.app.remote_keyed(), "the locked keepalive left the dead man to cut it");
 }
 
+/// LINK-20, LINK-30: a Bluetooth remote press needs the PIN lock on and the session's PIN; the cable is unchanged,
+/// and turning the PIN lock off while keyed over Bluetooth ends it. INFO's bit 1 is clear on that port.
+#[test]
+fn remote_ptt_bluetooth_needs_the_pin_lock() {
+    let mut bt = Pc::tx();
+    bt.link = Session::new(false);
+    let (s, a) = bt.ptt(Ptt::On(key::ACTIVE));
+    assert_eq!((s, text(&a)), (Status::Refused as u8, "Set a PIN lock on the radio to talk over Bluetooth"));
+    assert!(!keyed(&bt.cmds()) && !bt.app.remote_keyed());
+    let (_, a) = bt.ask(msg::INFO, &[]);
+    assert_eq!(a[a.len() - 1] & ferrite_core::link::INFO_FLAG_PHONE_PTT, 0, "Bluetooth without the PIN reports no phone PTT");
+    let mut cable = Pc::tx();
+    assert_eq!(cable.ptt(Ptt::On(key::ACTIVE)).0, 0, "the cable is unchanged");
+    assert!(keyed(&cable.cmds()));
+    let mut bt = Pc::tx();
+    bt.link = Session::new(false);
+    (bt.app.set.pin, bt.app.set.pin_len, bt.app.set.pin_mode) = (1234, 4, 1);
+    assert_eq!(bt.ptt(Ptt::On(key::ACTIVE)).0, Status::NotAuthorised as u8);
+    assert_eq!(bt.ask(msg::AUTH, b"1234").0, 0);
+    assert_eq!(bt.ptt(Ptt::On(key::ACTIVE)).0, 0);
+    bt.cmds();
+    (bt.app.set.pin, bt.app.set.pin_len, bt.app.set.pin_mode) = (0, 0, 0);
+    bt.pass(100, &LiveAll::default());
+    assert!(!bt.app.remote_keyed() && unkeyed(&bt.cmds()), "turning the PIN lock off ends it");
+}
+
 // ---- SLOT (LINK-33) ----
 
 /// LINK-33: `SLOT` reads a slot, changes it through the keypad's paths (as the terminal's `slot`, TERM-35) and

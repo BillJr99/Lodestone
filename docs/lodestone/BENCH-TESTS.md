@@ -620,23 +620,28 @@ Companion unit tests cover the hold, the 500 ms keepalive, every release path an
 
 Who may key over the link: the cable is trusted (LINK-7). The BT513 BLE bridge takes a connection with no pairing
 or bond (`companion/app/src/main/java/dev/lodestone/companion/transport/BleTransport.kt:126` `connectGatt`, no
-`createBond`), so with the PIN lock off anyone in Bluetooth range can key while Remote keys (0 9 2 5) and Phone PTT
-(0 9 2 6) are on. With the PIN lock on, a Bluetooth client must give the PIN before any request: `Session::authorised`
-(`crates/ferrite-app/src/link.rs:234`) and the `NotAuthorised` arm at `crates/ferrite-app/src/link.rs:685`. Remote PTT
-then needs both settings on, checked at `crates/ferrite-app/src/link.rs:1319`.
+`createBond`), so a Bluetooth press is refused unless the PIN lock is on and the session gave the PIN: `remote_ptt`
+checks `by == BY_BT && !(pin_required && pin_ok)` (`crates/ferrite-app/src/link.rs`), and INFO bit 1 is clear on
+that port so the app can show why. With the PIN lock off only the cable (and the terminal) keys; with it on, a
+Bluetooth client gives the PIN over `AUTH` (LINK-30) and the press keys. Turning the PIN lock off while keyed over
+Bluetooth ends it (`remote_tick`).
 
 Off-air bench, with a rated dummy load and no antenna, power low:
 
 1. On the radio, set Remote keys (MENU 0 9 2 5) and Phone PTT (MENU 0 9 2 6) to On. Connect the Companion over
-   cable or Bluetooth and open Live View. Confirm the hold-to-talk button is shown.
-2. Hold the button. Check the carrier into the dummy load, and that the Transmit screen names the link (Remote BT
-   or Remote cable). The radio's own microphone is the audio source.
+   cable and open Live View. Confirm the hold-to-talk button is shown.
+2. Hold the button. Check the carrier into the dummy load, and that the Transmit screen names the link (Remote
+   cable). The radio's own microphone is the audio source.
 3. Release the button. Check the carrier is gone at once.
-4. Hold again, then background the app, rotate the screen, open another page, and close the link. Check the carrier
+4. Connect over Bluetooth with the PIN lock off. Check a press is refused with the reason and nothing keys.
+5. Set the PIN lock on, connect over Bluetooth, give the PIN, and check the button is shown and a press keys
+   (the Transmit screen says Remote BT).
+6. Hold again, then background the app, rotate the screen, open another page, and close the link. Check the carrier
    is gone on each path.
-5. Hold again, then press the radio's own PTT. Check the remote transmission ends and the PTT keys the radio.
-6. Hold again, then hold BACK on the radio's Transmit screen. Check the transmission ends and the radio goes home.
-7. Leave the button held with the app's screen off or the link silent for more than 2 s. Check the radio unkeys by
+7. Hold again, then press the radio's own PTT. Check the remote transmission ends and the PTT keys the radio.
+8. Hold again, then hold BACK on the radio's Transmit screen. Check the transmission ends and the radio goes home.
+9. While keyed over Bluetooth, turn the PIN lock off. Check the carrier is gone.
+10. Leave the button held with the app's screen off or the link silent for more than 2 s. Check the radio unkeys by
    its keepalive dead man.
 
 Record the commit and the results. No agent keys a radio; the operator confirms the transmit limits and attaches

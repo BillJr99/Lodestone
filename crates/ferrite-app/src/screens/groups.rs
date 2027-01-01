@@ -368,7 +368,7 @@ pub(crate) const SUBS: [((u8, u8), Items); 23] = [
         "Cable port|", common!("Auto"), "|", txtc!("Auto, link or terminal; KISS is 0 5 8."), "\0",
         "CAT control|", common!("Off"), "|", txtc!("FT-817 CAT on cable or Bluetooth; off at boot."), "\0",
         "Remote keys|", common!("Off"), "|", txtc!("Let a cable or Bluetooth client press keys. Never transmits."), "\0",
-        "Phone PTT|", common!("Off"), "|", txtc!("Hold to talk. With no PIN lock, anyone in Bluetooth range can key."), "\0",
+        "Phone PTT|", common!("Off"), "|", txtc!("Hold to talk. Over Bluetooth only with the PIN lock on."), "\0",
     ))),
     ((9, 3), Items(concat!(
         "PIN lock|", common!("Off"), "|", txtc!("Ask for the PIN at power on, or unlock too."), "\0",

@@ -942,8 +942,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         override fun enterLiveView() { mirrorNote.value = null; cur().enterLiveView() }
         override fun leaveLiveView() { cur().leaveLiveView() }
         override suspend fun pttDown(press: PttPress, slot: Int, finger: () -> Boolean): KeyResult? {
-            audio?.requestAudioFocus(audioFocus, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
-            return cur().pttDown(press, slot, finger)
+            val s = cur()
+            val granted = audio?.requestAudioFocus(audioFocus, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN) ==
+                AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            if (!granted) return KeyResult.NotSent("A call is using the audio. Try again.")
+            s.onPttEnd = { audio?.abandonAudioFocus(audioFocus) }
+            val result = s.pttDown(press, slot, finger)
+            if (result != KeyResult.Ok) audio?.abandonAudioFocus(audioFocus)
+            return result
         }
         override fun pttUp(press: PttPress?) {
             viewModelScope.launch { cur().pttUp(press) }

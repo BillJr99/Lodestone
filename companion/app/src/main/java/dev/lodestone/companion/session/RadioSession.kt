@@ -73,10 +73,13 @@ class RadioSession(
     private var pttJob: Job? = null
     private var pttPress: PttPress? = null
     @Volatile private var pttGen = 0L
-    /** Writes in flight (a backup, a file transfer, a flash): the button is disabled with a reason. */
+    /** Writes in flight (a backup, a file transfer, a flash): the button is disabled with a reason. Only touched
+     * under [pttLock] (the [writing] wrapper), so the [pttDisabledReason] read is consistent. */
     @Volatile private var writesActive = 0
     /** The radio's transmit timeout in ms, read once and cached so the first ALIVE is not delayed. */
     @Volatile private var txTimeoutMs: Long? = null
+    /** Set by the app: called when a hold ends by itself (a stale token, the cap or two refused keepalives). */
+    @Volatile var onPttEnd: (() -> Unit)? = null
     private var refreshJob: Job? = null
     private val _kiss = MutableStateFlow(KissUi())
     val kiss: StateFlow<KissUi> = _kiss
@@ -257,6 +260,7 @@ class RadioSession(
         clearMirror()
         mode = nextMode
         assembler = FrameAssembler()
+        txTimeoutMs = null
         pending.values.forEach { it.cancel() }
         pending.clear()
         resetCodecs()
@@ -635,7 +639,7 @@ class RadioSession(
         if (_connection.value.stage != Stage.Ready) return "Connect to the radio first."
         if (session != generation) return "The radio connection changed."
         if (!ready(LinkMode.Link)) return "The link to the radio is not ready. Nothing was written."
-        return writing {
+        val result = writing {
             try {
                 sendSettingsRecord(what, record, generation)?.let { return@writing "The radio refused the $label record: $it" }
                 if (SettingsKeep.matches(what, record, readSettingsRecord(what, generation), region)) null
@@ -646,6 +650,8 @@ class RadioSession(
                 describe(e)
             }
         }
+        txTimeoutMs = null // the record may have changed the transmit timeout
+        return result
     }
 
     /** Every channel record the radio holds, as raw 41-byte records by number. Null when a page stalls. */
@@ -972,8 +978,8 @@ class RadioSession(
             pttMutex.withLock {
                 try {
                     pttResult(ask(Msg.KEY, byteArrayOf(Msg.KEY_PTT.toByte(), Msg.PTT_ON.toByte(), slot.toByte()), generation) {
-                        // A late key-down is dropped: the gesture ended or the session changed while we waited for the lock.
-                        if (press.released || generation != session) throw RadioError("The push to talk gesture ended.")
+                        // A late key-down is dropped: the gesture ended, the finger token went stale or the session changed.
+                        if (press.released || !finger() || generation != session) throw RadioError("The push to talk gesture ended.")
                         pttProblem()?.let { throw RadioError(it) }
                     })
                 } catch (e: NoAnswer) {
@@ -1022,6 +1028,7 @@ class RadioSession(
         pttJob?.cancel()
         pttJob = null
         pttUi(false)
+        onPttEnd = null
         bestEffort { pttMutex.withLock { sendPttOff(generation) }
         }
     }
@@ -1084,6 +1091,7 @@ class RadioSession(
         }
         // A stale finger token, the hold cap or two failed keepalives lets go; a release ([pttUp]) already sent its OFF.
         if (!press.released) bestEffort { pttMutex.withLock { sendPttOff(generation) } }
+        onPttEnd?.invoke()
         synchronized(pttLock) {
             if (pttPress === press) { pttPress = null; pttUi(false) }
         }
@@ -1100,7 +1108,9 @@ class RadioSession(
             null
         }
         val timeout = if (record == null) -1 else try { GeneralSettings.parse(record).txTimeout } catch (_: Exception) { -1 }
-        val ms = if (timeout in 1..20) timeout * 30_000L else PTT_DEFAULT_MAX_HOLD_MS
+        // A failed read keeps the default without caching it, so a later press tries the radio again.
+        if (timeout !in 1..20) return PTT_DEFAULT_MAX_HOLD_MS
+        val ms = timeout * 30_000L
         txTimeoutMs = ms
         return ms
     }
