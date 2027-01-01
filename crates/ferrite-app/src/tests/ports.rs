@@ -305,6 +305,10 @@ fn one_remote_keyer() {
     };
     assert_eq!(r.ask(Port::Cable, msg::KEY, &ptt(Ptt::On(key::ACTIVE))), 0);
     assert!(r.app.remote_keyed());
+    r.app.set.pin = 1234;
+    r.app.set.pin_len = 4;
+    r.app.set.pin_mode = 1;
+    assert_eq!(r.ask(Port::Bt, msg::AUTH, b"1234"), 0);
     let (s, a) = r.ask_full(Port::Bt, msg::KEY, &ptt(Ptt::On(key::ACTIVE)));
     assert_eq!((s, a.as_slice()), (Status::Invalid as u8, crate::remote::OTHER_PORT.as_bytes()));
     let (s, a) = r.ask_full(Port::Bt, msg::KEY, &ptt(Ptt::Alive));

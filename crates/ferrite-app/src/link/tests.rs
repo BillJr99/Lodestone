@@ -695,7 +695,7 @@ fn phone_ptt_off_ends_and_late_alive_never_keys() {
 
 /// LINK-20, TX-22: hold BACK on the Transmit screen ends a remote transmission before going home.
 #[test]
-fn transmit_exit_key_ends_remote_transmission() {
+fn hold_exit_with_ptt_held_stays_on_transmit() {
     let mut pc = Pc::tx();
     assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0);
     pc.cmds();
@@ -703,9 +703,8 @@ fn transmit_exit_key_ends_remote_transmission() {
     pc.app.key_down(Key::Exit, pc.now, &pc.st);
     pc.now += 800;
     pc.app.key_up(Key::Exit, pc.now, &pc.st);
-    assert!(!pc.app.remote_keyed(), "the exit key ends it");
-    assert!(unkeyed(&pc.cmds()));
-    assert_eq!(pc.app.screen(), Screen::Home);
+    assert!(pc.app.remote_keyed(), "hold BACK with PTT held stays on Transmit (B41)");
+    assert!(matches!(pc.app.screen(), Screen::Transmit(_)));
 }
 
 /// LINK-20.4: no keepalive for 2 s, no transmit, and the carrier drops at once (a cut, TX-47.3: no 400 ms hold); the
@@ -732,7 +731,9 @@ fn remote_ptt_ends_with_the_session() {
     let mut pc = Pc::tx();
     assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0);
     pc.cmds();
+    (pc.app.set.pin, pc.app.set.pin_len, pc.app.set.pin_mode) = (1234, 4, 1);
     pc.link.set_port(false, 115_200); // Bluetooth took the session, or the cable took it back
+    assert_eq!(pc.ask(msg::AUTH, b"1234").0, 0); // the new port needs the PIN before its ALIVE is answered
     pc.pass(50, &LiveAll::default());
     assert!(cut(&pc.cmds()) && !pc.app.remote_keyed());
     assert_eq!(text(&pc.ptt(Ptt::Alive).1), crate::text::load(RemoteEnd::Session.text()).as_str());
@@ -938,6 +939,8 @@ fn remote_ptt_refuses_other_port_and_locked_keepalives() {
     assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0);
     pc.cmds();
     pc.link = Session::new(false); // a Bluetooth session: the other port
+    (pc.app.set.pin, pc.app.set.pin_len, pc.app.set.pin_mode) = (1234, 4, 1);
+    assert_eq!(pc.ask(msg::AUTH, b"1234").0, 0); // the PIN lock on, so the ALIVE reaches the other-port rule
     let (s, a) = pc.ptt(Ptt::Alive);
     assert_eq!((s, text(&a)), (Status::Invalid as u8, "keyed from the other port"));
     pc.pass(2_100, &LiveAll::default());
@@ -959,7 +962,7 @@ fn remote_ptt_bluetooth_needs_the_pin_lock() {
     let mut bt = Pc::tx();
     bt.link = Session::new(false);
     let (s, a) = bt.ptt(Ptt::On(key::ACTIVE));
-    assert_eq!((s, text(&a)), (Status::Refused as u8, "Set a PIN lock on the radio to talk over Bluetooth"));
+    assert_eq!((s, text(&a)), (Status::Invalid as u8, "Set a PIN lock on the radio to talk over Bluetooth"));
     assert!(!keyed(&bt.cmds()) && !bt.app.remote_keyed());
     let (_, a) = bt.ask(msg::INFO, &[]);
     assert_eq!(a[a.len() - 1] & ferrite_core::link::INFO_FLAG_PHONE_PTT, 0, "Bluetooth without the PIN reports no phone PTT");
@@ -2748,6 +2751,11 @@ fn remote_keys_off_still_unkeys_from_either_port() {
     for cable in [true, false] {
         let mut pc = Pc::tx();
         pc.link.set_port(cable, 115_200);
+        if !cable {
+            // Bluetooth needs the PIN lock and the session's PIN before it may key.
+            (pc.app.set.pin, pc.app.set.pin_len, pc.app.set.pin_mode) = (1234, 4, 1);
+            assert_eq!(pc.ask(msg::AUTH, b"1234").0, 0);
+        }
         assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0);
         pc.cmds();
         pc.app.set.remote_keys = false;

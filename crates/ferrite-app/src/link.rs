@@ -1320,7 +1320,7 @@ fn remote_ptt<S: ChannelStore>(app: &mut App, st: &S, by: u8, pin_ok: bool, now:
         // The BT513 bridge pairs with no bond, so a Bluetooth press needs the PIN lock on and the session's PIN.
         Some(Ptt::On(_) | Ptt::Alive) if by == crate::remote::BY_BT && !(app.pin_required() && pin_ok) => {
             o.put(crate::text::load(txt!("Set a PIN lock on the radio to talk over Bluetooth")).as_bytes());
-            return Status::Refused;
+            return Status::Invalid;
         }
         Some(Ptt::On(slot)) => app.remote_key(slot, by, now, st).map(|s| o.put(&[s])),
         Some(Ptt::Alive) => app.remote_keepalive(by, now),
