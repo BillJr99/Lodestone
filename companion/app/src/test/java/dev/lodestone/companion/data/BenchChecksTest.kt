@@ -93,9 +93,9 @@ class BenchChecksTest {
         val tx = pendingChecks.single { it.id == "B32" }
         assertEquals("Transmit timeout at 300 s", tx.title)
         assertTrue(tx.needsTx)
-        assertEquals(((19..27) + listOf(29, 31, 32, 33, 34, 35, 36, 37, 38)).map { "B%02d".format(it) }, pendingChecks.map { it.id })
+        assertEquals(((19..27) + listOf(29, 31, 32, 33, 34, 35, 36, 37, 38, 50)).map { "B%02d".format(it) }, pendingChecks.map { it.id })
         assertTrue(pendingChecks.all { it.steps.isNotBlank() && it.pass.isNotBlank() })
-        assertEquals(listOf("B20", "B21", "B32", "B35", "B36", "B37"), pendingChecks.filter { it.needsTx }.map { it.id })
+        assertEquals(listOf("B20", "B21", "B32", "B35", "B36", "B37", "B50"), pendingChecks.filter { it.needsTx }.map { it.id })
         val titles = pendingChecks.joinToString("\n") { it.title.lowercase() }
         for (topic in listOf("stored message", "register changes", "dac control", "chirp", "contact log", "rad950", "live view", "bluetooth", "sstv receive", "fm broadcast", "timeout", "si4732", "hf band outlook", "shortwave guide", "ft8 transmit")) {
             assertTrue("pending checks miss $topic", titles.contains(topic))

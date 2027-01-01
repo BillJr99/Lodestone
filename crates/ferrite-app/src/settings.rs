@@ -367,8 +367,12 @@ pub struct Settings {
     pub sat_min_el: u8,
     /// Satellite Auto-track (bit 0) and open-squelch RX step (bits 1 and 2).
     pub sat_doppler: u8,
-    /// 0 9 2 5 Remote keys: a cable or Bluetooth client may press keys, turn the knob and use remote PTT. Off by default; local only.
+    /// 0 9 2 5 Remote keys: a cable or Bluetooth client may press keys, turn the knob and (with 0 9 2 6) hold to
+    /// talk. Off by default; local only.
     pub remote_keys: bool,
+    /// 0 9 2 6 Phone PTT: a cable or Bluetooth client may hold to talk over LINK-20, with Remote keys on. Off by
+    /// default; local only, never set from the link.
+    pub phone_ptt: bool,
     /// 0 5 9 8 Decode log (APRS-56): each packet heard but not decoded goes to the event log. Off by default.
     pub decode_log: bool,
     /// 0 5 3 (APRS-29.2): Tracker, timed or smart beacons only on slot C, with APRS mode and KISS off.
@@ -676,6 +680,7 @@ impl Settings {
         sat_min_el: SAT_MIN_EL_START,
         sat_doppler: 0,
         remote_keys: false,
+        phone_ptt: false,
         decode_log: false,
         tracker: false,
         kiss_via: 2,

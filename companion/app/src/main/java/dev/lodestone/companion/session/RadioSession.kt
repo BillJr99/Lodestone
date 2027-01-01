@@ -67,6 +67,12 @@ class RadioSession(
     private val mirrorSeq = java.util.concurrent.atomic.AtomicLong()
     private val keyLock = Any()
     private var keyInflight: CompletableDeferred<KeyResult>? = null
+    /** Hold-to-talk (LINK-20): one request at a time, the keepalive job, and whether the finger is still down. */
+    private val pttMutex = Mutex()
+    private val pttLock = Any()
+    private var pttJob: Job? = null
+    @Volatile private var pttHeld = false
+    @Volatile private var pttGen = 0L
     private var refreshJob: Job? = null
     private val _kiss = MutableStateFlow(KissUi())
     val kiss: StateFlow<KissUi> = _kiss
@@ -910,6 +916,137 @@ class RadioSession(
         return keyRequest(byteArrayOf(KEY_KNOB.toByte(), steps.toByte()), tapped)
     }
 
+    /** Why a hold-to-talk press cannot go now, or null when it can (0 9 2 6 reported on). */
+    private fun pttProblem(): String? = when (_connection.value.info?.phonePtt) {
+        false -> "Phone PTT is off on the radio."
+        null -> "The radio did not report Phone PTT."
+        else -> null
+    }
+
+    /**
+     * A hold-to-talk press (LINK-20, 0 9 2 6): `KEY` PTT `ON` once, then `ALIVE` every 500 ms while the finger stays
+     * down. [finger] is the UI's fresh token: it returns false once the gesture is gone, so a hung UI thread stops
+     * the loop. No latch and no retry: a refused or unanswered `ON` sends nothing more (an `Unknown` also sends
+     * `OFF`, because the `ON` may have reached the radio).
+     */
+    suspend fun pttDown(slot: Int, finger: () -> Boolean = { true }): KeyResult {
+        if (mode != LinkMode.Link) return KeyResult.NotSent("Push to talk is only available in a connected Link session.")
+        if (!ready(LinkMode.Link)) return KeyResult.NotSent("The link to the radio is not ready. Nothing was sent.")
+        pttProblem()?.let { return KeyResult.NotSent(it) }
+        val generation = session
+        synchronized(pttLock) {
+            if (pttHeld) return KeyResult.NotSent("Push to talk is already held.")
+            pttHeld = true
+            pttGen = generation
+        }
+        val result = try {
+            pttMutex.withLock {
+                try {
+                    pttResult(ask(Msg.KEY, byteArrayOf(Msg.KEY_PTT.toByte(), Msg.PTT_ON.toByte(), slot.toByte()), generation) {
+                        // A late key-down is dropped: the gesture ended or the session changed while we waited for the lock.
+                        if (!pttHeld || generation != session) throw RadioError("The push to talk gesture ended.")
+                        pttProblem()?.let { throw RadioError(it) }
+                    })
+                } catch (e: NoAnswer) {
+                    KeyResult.Unknown
+                } catch (e: RadioError) {
+                    KeyResult.NotSent(e.message ?: "The push to talk was not sent.")
+                }
+            }
+        } catch (e: CancellationException) {
+            synchronized(pttLock) {
+                if (pttGen == generation) { pttHeld = false; pttGen = 0 }
+            }
+            throw e
+        }
+        if (result == KeyResult.Ok) {
+            pttJob = scope.launch { pttKeepalive(generation, finger, pttMaxHoldMs()) }
+        } else {
+            if (result == KeyResult.Unknown) {
+                // The ON may have reached the radio: let go at once, best effort, after its answer or timeout.
+                bestEffort { pttMutex.withLock { sendPttOff(generation) } }
+            }
+            synchronized(pttLock) {
+                if (pttGen == generation) { pttHeld = false; pttGen = 0 }
+            }
+        }
+        return result
+    }
+
+    /** Lets go of a hold-to-talk press: the keepalive stops and one `OFF` follows, after any `ON` in flight. */
+    suspend fun pttUp() {
+        val generation = synchronized(pttLock) {
+            if (!pttHeld) null else { pttHeld = false; pttGen }
+        } ?: return
+        pttJob?.cancel()
+        pttJob = null
+        bestEffort { pttMutex.withLock { sendPttOff(generation) } }
+    }
+
+    private fun pttResult(a: Answer): KeyResult = when (a.status) {
+        Status.Ok -> KeyResult.Ok
+        Status.Refused -> KeyResult.Refused
+        Status.Busy -> KeyResult.Busy
+        Status.BadArg -> KeyResult.BadArg
+        Status.Invalid -> if (a.data.isEmpty()) KeyResult.BadArg else KeyResult.Invalid(String(a.data, Charsets.US_ASCII))
+        else -> KeyResult.Invalid(a.reason())
+    }
+
+    private suspend fun sendPttOff(generation: Long) {
+        if (generation != session) return
+        try {
+            ask(Msg.KEY, byteArrayOf(Msg.KEY_PTT.toByte(), Msg.PTT_OFF.toByte()), generation) {
+                if (generation != session) throw RadioError("The radio connection changed.")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
+    private suspend fun pttKeepalive(generation: Long, finger: () -> Boolean, maxHoldMs: Long) {
+        val start = clock()
+        var released = false
+        while (currentCoroutineContext()[Job]?.isActive == true && generation == session) {
+            delay(PTT_KEEPALIVE_MS)
+            if (!finger() || currentCoroutineContext()[Job]?.isActive != true || generation != session) break
+            synchronized(pttLock) {
+                if (!pttHeld) released = true
+            }
+            if (released) break
+            if (clock() - start >= maxHoldMs) break
+            try {
+                pttMutex.withLock {
+                    if (generation != session || !pttHeld) return@withLock
+                    ask(Msg.KEY, byteArrayOf(Msg.KEY_PTT.toByte(), Msg.PTT_ALIVE.toByte()), generation) {
+                        if (generation != session || !pttHeld) throw RadioError("The push to talk gesture ended.")
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
+        // A stale finger token or the hold cap lets go; a release ([pttUp]) has already sent its OFF.
+        if (!released) bestEffort { pttMutex.withLock { sendPttOff(generation) } }
+        synchronized(pttLock) {
+            if (pttGen == generation) { pttHeld = false; pttGen = 0 }
+        }
+    }
+
+    /** The app's longest hold: the radio's own transmit timeout, or the 120 s default when the record is unavailable. */
+    private suspend fun pttMaxHoldMs(): Long {
+        val record = try {
+            readSettingsRecord(SettingsRecords.WHAT_SETTINGS)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } ?: return PTT_DEFAULT_MAX_HOLD_MS
+        val timeout = try { GeneralSettings.parse(record).txTimeout } catch (_: Exception) { -1 }
+        return if (timeout in 1..20) timeout * 30_000L else PTT_DEFAULT_MAX_HOLD_MS
+    }
+
     private suspend fun keyRequest(payload: ByteArray, tapped: Snapshot?): KeyResult {
         val mine = CompletableDeferred<KeyResult>()
         val running = synchronized(keyLock) { keyInflight ?: run { keyInflight = mine; null } }
@@ -1690,6 +1827,10 @@ class RadioSession(
 private const val KEY_LAST_CODE = 21
 internal const val KEY_KNOB = 0x81
 private const val KNOB_MAX = 20
+/** Remote PTT keepalive cadence (LINK-20): the radio releases 2 s after the last one. */
+private const val PTT_KEEPALIVE_MS = 500L
+/** The longest hold when the radio's settings record is unavailable: the default transmit timeout. */
+private const val PTT_DEFAULT_MAX_HOLD_MS = 120_000L
 /** MORE continuations Live View reads after the first UI answer, before it calls the text partial. */
 private const val SCREEN_MORE_MAX = 8
 

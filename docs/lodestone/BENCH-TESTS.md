@@ -52,8 +52,9 @@ Checks B12 to B18, B20, B21 and B32 key the transmitter. Do them by hand into a 
 | B36 | FT8 transmit from Companion on the bench | yes |
 | B37 | SI4732 drift after transmitting | yes |
 | B38 | AGC gain in the audio sent to the Companion | no |
+| B50 | Phone PTT from Companion on the bench | yes |
 
-B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. B29 is the receive check for the four modes this slice added (Martin M2, Scottie S2, Scottie DX, PD50): a picture in each, from a bench encoder into a dummy load or a second receiver, saved whole on the radio. Follow [B31](#fm-broadcast-settings-from-the-phone) to compare the phone's FM broadcast settings with the radio menu. Record [HF-SI4732-01](#hf-mode-change-and-si4732-recovery) separately because it has no Companion checklist entry. B32 is the 300 s transmit timeout: key up into a dummy load with the timeout at 300 s and confirm the radio unkeys at five minutes with the beep after, and watch the heat throughout. B33 is the receive-only check for the SI4732 heard-frequency error: zero-beat WWV or another known carrier, record the offset, and keep every correction inside the BFO's range. Each stays open until it is run on a radio or a handset. B34 checks that the shortwave guide names WWV or WWVH from the radio's counter. B35 is the APRSLink email check: into a dummy load, never an antenna, with the callsign set and APRS mode on, log in to WLNK-1, send a short message and read the reply; it keys the transmitter by hand. B36 is the FT8 transmit check: into a dummy load, never an antenna, with the measured slope entered on the Companion's FT8 screen, send a message and check the eight tone levels and the 12.64 s run, then the Stop, link-loss, PTT and slot-end exits (the steps are the [FT8 transmit from Companion](#ft8-transmit-from-companion-firmware-caller) section); it keys the transmitter by hand. B37 is the drift check after transmitting: key into a dummy load, then measure the heard-frequency offset against B33 and confirm the correction stays inside the BFO's range. B38 is the receive-only gain check: compare the audio the Companion receives while the HF gain changes.
+B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. B29 is the receive check for the four modes this slice added (Martin M2, Scottie S2, Scottie DX, PD50): a picture in each, from a bench encoder into a dummy load or a second receiver, saved whole on the radio. Follow [B31](#fm-broadcast-settings-from-the-phone) to compare the phone's FM broadcast settings with the radio menu. Record [HF-SI4732-01](#hf-mode-change-and-si4732-recovery) separately because it has no Companion checklist entry. B32 is the 300 s transmit timeout: key up into a dummy load with the timeout at 300 s and confirm the radio unkeys at five minutes with the beep after, and watch the heat throughout. B33 is the receive-only check for the SI4732 heard-frequency error: zero-beat WWV or another known carrier, record the offset, and keep every correction inside the BFO's range. Each stays open until it is run on a radio or a handset. B34 checks that the shortwave guide names WWV or WWVH from the radio's counter. B35 is the APRSLink email check: into a dummy load, never an antenna, with the callsign set and APRS mode on, log in to WLNK-1, send a short message and read the reply; it keys the transmitter by hand. B36 is the FT8 transmit check: into a dummy load, never an antenna, with the measured slope entered on the Companion's FT8 screen, send a message and check the eight tone levels and the 12.64 s run, then the Stop, link-loss, PTT and slot-end exits (the steps are the [FT8 transmit from Companion](#ft8-transmit-from-companion-firmware-caller) section); it keys the transmitter by hand. B37 is the drift check after transmitting: key into a dummy load, then measure the heard-frequency offset against B33 and confirm the correction stays inside the BFO's range. B38 is the receive-only gain check: compare the audio the Companion receives while the HF gain changes. B50 is the phone push-to-talk check: into a dummy load, never an antenna, with power low, enable Phone PTT (MENU 0 9 2 6) with Remote keys on, hold the Companion hold-to-talk button and confirm carrier into the load, then walk every release (finger up, app background, page change, disconnect, keepalive silence, the radio's own PTT and the exit key) and confirm no carrier after each; it keys the transmitter by hand and the operator confirms the load before any step.
 The steps and pass criteria for each are in `companion/app/src/main/java/dev/lodestone/companion/data/BenchChecks.kt`.
 
 ## HF band outlook against WWV
@@ -609,3 +610,32 @@ Use a speaker and a synthetic 45.45 baud ITA2 recording of repeated RYRY TEST li
 2. Play the sample with a 2125 Hz mark and 2295 Hz space. Check that complete lines appear. Stop, enable Reverse and play the same sample with the tones swapped. Listen again and check for the same text.
 3. Leave RTTY and start FT8. Check that the microphone switches to FT8. Return to RTTY and check that listening stays off until you start it again.
 4. While listening, put the app in the background. Check that capture stops. Restart the app with a fresh process and check that the decoded lines are gone.
+
+## B50. Phone PTT from Companion on the bench
+
+Host, no radio: `cargo test -p ferrite-app link::tests::phone_ptt` covers the gate (Phone PTT off refuses a
+remote key-up and keepalive), the INFO bit, the settings round trip, a late ALIVE after a cut or an OFF never
+re-keying, turning Phone PTT off ending a transmission, and the exit key ending it on the Transmit screen; the
+Companion unit tests cover the hold, the 500 ms keepalive, every release path and the button's hiding.
+
+Who may key over the link: the cable is trusted (LINK-7). A Bluetooth client must be paired with the radio at the
+platform level and, when the radio's PIN lock is on, must give the PIN before any request: `Session::authorised`
+(`crates/ferrite-app/src/link.rs:234`) and the `NotAuthorised` arm at `crates/ferrite-app/src/link.rs:685`. Remote PTT
+then needs Remote keys (0 9 2 5) and Phone PTT (0 9 2 6) on, checked at `crates/ferrite-app/src/link.rs:1319`.
+
+Off-air bench, with a rated dummy load and no antenna, power low:
+
+1. On the radio, set Remote keys (MENU 0 9 2 5) and Phone PTT (MENU 0 9 2 6) to On. Connect the Companion over
+   cable or Bluetooth and open Live View. Confirm the hold-to-talk button is shown.
+2. Hold the button. Check the carrier into the dummy load, and that the Transmit screen names the link (Remote BT
+   or Remote cable). The radio's own microphone is the audio source.
+3. Release the button. Check the carrier is gone at once.
+4. Hold again, then background the app, rotate the screen, open another page, and close the link. Check the carrier
+   is gone on each path.
+5. Hold again, then press the radio's own PTT. Check the remote transmission ends and the PTT keys the radio.
+6. Hold again, then hold BACK on the radio's Transmit screen. Check the transmission ends and the radio goes home.
+7. Leave the button held with the app's screen off or the link silent for more than 2 s. Check the radio unkeys by
+   its keepalive dead man.
+
+Record the commit and the results. No agent keys a radio; the operator confirms the transmit limits and attaches
+the load before any check, and nothing is sent over the air.

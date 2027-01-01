@@ -1316,7 +1316,7 @@ fn remote_ptt<S: ChannelStore>(app: &mut App, st: &S, by: u8, now: u32, p: &[u8]
             app.remote_unkey(RemoteEnd::Off, now, st);
             return Status::Ok;
         }
-        Some(Ptt::On(_) | Ptt::Alive) if !app.set.remote_keys => return Status::Refused,
+        Some(Ptt::On(_) | Ptt::Alive) if !(app.set.remote_keys && app.set.phone_ptt) => return Status::Refused,
         Some(Ptt::On(slot)) => app.remote_key(slot, by, now, st).map(|s| o.put(&[s])),
         Some(Ptt::Alive) => app.remote_keepalive(by, now),
     };
@@ -1473,7 +1473,8 @@ fn info<S: ChannelStore>(app: &App, st: &S, dev: &Device, o: &mut Out) -> Status
     o.put(&[build_byte(app, dev)]); // LINK-35, TX-48, SELF-5.1
     o.put(&ferrite_core::uid::bytes(dev.selftest.uid)); // LINK-35.1: the unique ID, zeros until read
     layouts(st, o); // LINK-62
-    o.put(&[if app.set.remote_keys { ferrite_core::link::INFO_FLAG_REMOTE_KEYS } else { 0 }]); // flags
+    o.put(&[(if app.set.remote_keys { ferrite_core::link::INFO_FLAG_REMOTE_KEYS } else { 0 })
+        | (if app.set.remote_keys && app.set.phone_ptt { ferrite_core::link::INFO_FLAG_PHONE_PTT } else { 0 })]); // flags
     Status::Ok
 }
 
@@ -1795,6 +1796,7 @@ fn keep_protected(new: &mut Settings, old: &Settings) {
     new.setup_done = old.setup_done;
     new.cable_port = old.cable_port;
     new.remote_keys = old.remote_keys; // 0 9 2 5: changed on the radio only
+    new.phone_ptt = old.phone_ptt; // 0 9 2 6: changed on the radio only
     new.kiss_port = old.kiss_port; // KISS-7: turning KISS on is the owner's consent, made on the radio
     new.spare_tokens = [0; 30];
     new.spare_temp = 0;

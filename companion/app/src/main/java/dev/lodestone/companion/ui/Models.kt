@@ -148,6 +148,10 @@ open class AppActions {
         press: dev.lodestone.companion.session.Press,
         steps: Int,
     ): dev.lodestone.companion.session.KeyResult? = null
+    /** Live View hold-to-talk (0 9 2 6): [finger] is the UI's fresh token, false once the gesture is gone. */
+    open suspend fun pttDown(slot: Int, finger: () -> Boolean): dev.lodestone.companion.session.KeyResult? = null
+    /** Lets go of a hold-to-talk press. */
+    open fun pttUp() {}
     /** Live View opened or closed: a visit's mirror is torn down when it ends. */
     open fun enterLiveView() {}
     open fun leaveLiveView() {}

@@ -1972,7 +1972,13 @@ impl App {
         // One BACK rule (KEY-5): short BACK is the screen's, and goes back one level ([`App::back`]); hold BACK
         // goes home from anywhere but the modal screens. Hold # toggles the lock (KEY-13).
         match (e.key, e.press) {
-            (Key::Exit, Long) => return self.go_home(),
+            (Key::Exit, Long) => {
+                // LINK-20: leaving the Transmit screen while a remote transmission runs ends it, before going home.
+                if matches!(self.screen, Screen::Transmit(_)) && self.remote_keyed() {
+                    self.remote_unkey(crate::remote::RemoteEnd::Stopped, self.now, store);
+                }
+                return self.go_home();
+            }
             // BOOT-14: the armed reset's hold # is the reset's, not the key lock
             (Key::Hash, Long) if matches!(self.screen, Screen::Confirm(c) if c.ask == screens::confirm::Ask::Reset { armed: true }) => return,
             (Key::Hash, Long) if self.set.chan_only => return self.leave_chan_only(), // PIN-5

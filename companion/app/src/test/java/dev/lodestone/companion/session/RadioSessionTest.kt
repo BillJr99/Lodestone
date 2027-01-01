@@ -17,6 +17,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
@@ -467,7 +468,106 @@ class RadioSessionTest {
         assertEquals(1, t.radio.keys.size)
     }
 
+    @Test fun holdToTalkSendsOnThenAliveAndReleaseSendsOneOff() = runTest(UnconfinedTestDispatcher()) {
+        val t = pttTransport(); val s = mirrorSession(t); s.connect(dev)
+        now = 1_000
+        val down = async { s.pttDown(Msg.PTT_ACTIVE) { true } }
+        runCurrent()
+        assertEquals(1, t.radio.keys.size)
+        assertArrayEquals(byteArrayOf(Msg.KEY_PTT.toByte(), Msg.PTT_ON.toByte(), Msg.PTT_ACTIVE.toByte()), t.radio.keys.single())
+        now += 500; advanceTimeBy(500); runCurrent()
+        now += 500; advanceTimeBy(500); runCurrent()
+        assertEquals("ON then two ALIVEs", 3, t.radio.keys.size)
+        s.pttUp(); runCurrent()
+        assertEquals(4, t.radio.keys.size)
+        assertArrayEquals(byteArrayOf(Msg.KEY_PTT.toByte(), Msg.PTT_OFF.toByte()), t.radio.keys.last())
+        now += 2_000; advanceTimeBy(2_000); runCurrent()
+        assertEquals("the keepalive stopped", 4, t.radio.keys.size)
+        assertSame(KeyResult.Ok, down.await())
+    }
+
+    @Test fun aRefusedOnDoesNotLatchAndALaterPressWorks() = runTest(UnconfinedTestDispatcher()) {
+        val t = pttTransport(); val s = mirrorSession(t); s.connect(dev)
+        now = 1_000
+        t.radio.keyAnswer = Status.Refused
+        assertSame(KeyResult.Refused, s.pttDown(Msg.PTT_ACTIVE) { true })
+        now += 2_000; advanceTimeBy(2_000); runCurrent()
+        assertEquals("no keepalive after a refusal", 1, t.radio.keys.size)
+        t.radio.keyAnswer = null
+        assertSame(KeyResult.Ok, s.pttDown(Msg.PTT_ACTIVE) { true })
+        s.pttUp(); runCurrent()
+    }
+
+    @Test fun anUnansweredOnSendsOffAtOnce() = runTest(UnconfinedTestDispatcher()) {
+        val t = SilentKeyTransport(MockTransport(MockRadio().apply { remoteKeys = true; phonePtt = true }))
+        val s = mirrorSession(t); s.connect(dev)
+        now = 1_000
+        assertSame(KeyResult.Unknown, s.pttDown(Msg.PTT_ACTIVE) { true })
+        assertEquals("ON then OFF", 2, t.ptt.size)
+        assertArrayEquals(byteArrayOf(Msg.KEY_PTT.toByte(), Msg.PTT_ON.toByte(), Msg.PTT_ACTIVE.toByte()), t.ptt[0])
+        assertArrayEquals(byteArrayOf(Msg.KEY_PTT.toByte(), Msg.PTT_OFF.toByte()), t.ptt[1])
+    }
+
+    @Test fun aStaleFingerTokenStopsTheKeepaliveAndLetsGo() = runTest(UnconfinedTestDispatcher()) {
+        val t = pttTransport(); val s = mirrorSession(t); s.connect(dev)
+        now = 1_000
+        async { s.pttDown(Msg.PTT_ACTIVE) { false } }   // the gesture is already gone
+        runCurrent()
+        now += 500; advanceTimeBy(500); runCurrent()
+        assertEquals("ON then OFF: the loop stopped on the stale token", 2, t.radio.keys.size)
+        assertArrayEquals(byteArrayOf(Msg.KEY_PTT.toByte(), Msg.PTT_OFF.toByte()), t.radio.keys.last())
+    }
+
+    @Test fun disconnectStopsTheKeepaliveAndSendsNothingMore() = runTest(UnconfinedTestDispatcher()) {
+        val t = pttTransport(); val s = mirrorSession(t); s.connect(dev)
+        now = 1_000
+        async { s.pttDown(Msg.PTT_ACTIVE) { true } }
+        runCurrent()
+        now += 500; advanceTimeBy(500); runCurrent()
+        val held = t.radio.keys.size
+        s.disconnect()
+        now += 2_000; advanceTimeBy(2_000); runCurrent()
+        assertEquals("no ALIVE or OFF after the session is gone", held, t.radio.keys.size)
+    }
+
+    @Test fun aSlowRadioStillGetsItsAliveInTime() = runTest(UnconfinedTestDispatcher()) {
+        val mock = MockTransport(MockRadio().apply { remoteKeys = true; phonePtt = true })
+        val t = DelayedKeyTransport(mock, 600)
+        val s = mirrorSession(t); s.connect(dev)
+        now = 1_000
+        async { s.pttDown(Msg.PTT_ACTIVE) { true } }
+        runCurrent()
+        now += 600; advanceTimeBy(600); runCurrent()   // the ON lands, the keepalive starts
+        now += 600; advanceTimeBy(600); runCurrent()   // the first ALIVE follows
+        val ptt = mock.radio.keys
+        assertTrue("ON then ALIVE: ${ptt.size}", ptt.size >= 2)
+        assertArrayEquals(byteArrayOf(Msg.KEY_PTT.toByte(), Msg.PTT_ALIVE.toByte()), ptt[1])
+    }
+
     private fun keypadTransport() = MockTransport(MockRadio().apply { remoteKeys = true })
+
+    private fun pttTransport() = MockTransport(MockRadio().apply { remoteKeys = true; phonePtt = true })
+
+    /** Records the KEY payloads and answers none of them, so a hold times out. */
+    private class SilentKeyTransport(private val mock: MockTransport) : RadioTransport by mock {
+        val ptt = ArrayList<ByteArray>()
+        override suspend fun write(bytes: ByteArray) {
+            val f = FrameAssembler().feed(bytes).firstOrNull()
+            if (f != null && f.type == Msg.KEY) { ptt += f.payload; return }
+            mock.write(bytes)
+        }
+    }
+
+    /** Delays every KEY answer, so a hold's keepalive queues behind an ON still in flight. */
+    private class DelayedKeyTransport(private val mock: MockTransport, val delayMs: Long) : RadioTransport by mock {
+        override suspend fun write(bytes: ByteArray) {
+            val f = FrameAssembler().feed(bytes).firstOrNull()
+            if (f != null && f.type == Msg.KEY) {
+                delay(delayMs)
+                mock.write(bytes)
+            } else mock.write(bytes)
+        }
+    }
 
     @Test fun keypadSecondTapWritesOnce() = runTest(UnconfinedTestDispatcher()) {
         val mock = keypadTransport()

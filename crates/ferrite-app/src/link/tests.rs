@@ -37,6 +37,7 @@ impl Pc {
     fn new(trusted: bool) -> Self {
         let mut app = App::new(crate::tests::set(), crate::tests::alert());
         app.set.remote_keys = true; // the shipping default is Off; the gate's tests turn it off
+        app.set.phone_ptt = true; // remote PTT's tests turn it off for the gate
         while app.pop_cmd().is_some() {}
         Pc { app, st: Sample::new(), link: Session::new(trusted), now: 1000, seq: 0, dev: Device::default() }
     }
@@ -202,6 +203,7 @@ fn hello_and_info_give_the_build() {
         (false, true, false, 0),    // no transmit: nothing to hold
     ] {
         let mut pc = Pc::new(true);
+        pc.app.set.phone_ptt = false; // the flags byte here is Remote keys' alone
         (pc.dev.tx_built, pc.dev.bench) = (tx, bench);
         pc.app.set_dry_tx(on);
         assert_eq!(build::dry(b), tx && on, "dry {b:#x}");
@@ -651,6 +653,58 @@ fn remote_ptt_keys_and_unkeys() {
     for bad in [&[0x50u8, 1][..], &[22, 2], &[24, 2], &[25, 1], &[26, 1], &[6, 9], &[6], &[6, 2, 0]] {
         assert_eq!(pc.ask(msg::KEY, bad).0, Status::BadArg as u8, "{bad:?}: not a key (the PTTs are LINK-20's alone)");
     }
+}
+
+/// LINK-20, 0 9 2 6: Phone PTT off refuses a remote key-up and keepalive even with Remote keys on; both on keys.
+#[test]
+fn phone_ptt_gate() {
+    let mut pc = Pc::tx();
+    pc.app.set.phone_ptt = false;
+    assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, Status::Refused as u8);
+    assert_eq!(pc.ptt(Ptt::Alive).0, Status::Refused as u8);
+    assert!(!keyed(&pc.cmds()) && !pc.app.remote_keyed());
+    assert_eq!(pc.ptt(Ptt::Off).0, Status::Ok as u8, "off is always ok");
+    pc.app.set.phone_ptt = true;
+    assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0);
+    assert!(pc.cmds().contains(&RadioCmd::Transmit { slot: 0, on: true }));
+    pc.pass(500, &LiveAll::default());
+    assert_eq!(pc.ptt(Ptt::Alive).0, 0, "both on: keepalives hold");
+}
+
+/// LINK-20, 0 9 2 6: turning Phone PTT off ends a remote transmission at the next tick, and a late ALIVE is
+/// refused without re-keying, after a cut too.
+#[test]
+fn phone_ptt_off_ends_and_late_alive_never_keys() {
+    let mut pc = Pc::tx();
+    assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0);
+    pc.cmds();
+    pc.app.set.phone_ptt = false;
+    pc.pass(100, &LiveAll::default());
+    assert!(!pc.app.remote_keyed() && unkeyed(&pc.cmds()), "off ends it");
+    assert_eq!(pc.ptt(Ptt::Alive).0, Status::Refused as u8);
+    assert!(!keyed(&pc.cmds()), "a late ALIVE never keys");
+    let mut pc = Pc::tx();
+    assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0);
+    pc.cmds();
+    pc.pass(2_100, &LiveAll::default());
+    assert!(cut(&pc.cmds()) && !pc.app.remote_keyed());
+    assert_eq!(pc.ptt(Ptt::Alive).0, Status::Invalid as u8);
+    assert!(!keyed(&pc.cmds()), "a late ALIVE after a cut never keys");
+}
+
+/// LINK-20, TX-22: hold BACK on the Transmit screen ends a remote transmission before going home.
+#[test]
+fn transmit_exit_key_ends_remote_transmission() {
+    let mut pc = Pc::tx();
+    assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0);
+    pc.cmds();
+    assert!(matches!(pc.app.screen(), Screen::Transmit(_)) && pc.app.remote_keyed());
+    pc.app.key_down(Key::Exit, pc.now, &pc.st);
+    pc.now += 800;
+    pc.app.key_up(Key::Exit, pc.now, &pc.st);
+    assert!(!pc.app.remote_keyed(), "the exit key ends it");
+    assert!(unkeyed(&pc.cmds()));
+    assert_eq!(pc.app.screen(), Screen::Home);
 }
 
 /// LINK-20.4: no keepalive for 2 s, no transmit, and the carrier drops at once (a cut, TX-47.3: no 400 ms hold); the
@@ -2692,6 +2746,20 @@ fn remote_keys_setting_survives_a_record() {
     assert!(!old.remote_keys, "an older, shorter record loads the default");
 }
 
+/// 0 9 2 6 lives in the flag byte's eighth bit: a save and load round-trips it.
+#[test]
+fn phone_ptt_setting_survives_a_record() {
+    let mut s = Settings::DEFAULT;
+    s.phone_ptt = true;
+    let mut out = std::vec![0u8; RECORD_MAX];
+    let mut w = Window { b: &mut out, from: 0, n: 0 };
+    s.save(&mut w);
+    let n = w.n;
+    let mut back = Settings::DEFAULT;
+    back.load(&mut Rd { b: &out[..n], n: 0 });
+    assert!(back.phone_ptt);
+}
+
 #[test]
 fn remote_keys_not_term_settable() {
     assert!(!groups::is_settable(&[9, 2, 5]));
@@ -2724,15 +2792,50 @@ fn remote_keys_not_link_settings_writable() {
     }
 }
 
+/// 0 9 2 6: no record, cable or Bluetooth after AUTH, turns Phone PTT On or Off.
+#[test]
+fn phone_ptt_not_link_settings_writable() {
+    for cable in [true, false] {
+        let mut pc = Pc::new(true);
+        pc.link.set_port(cable, 115_200);
+        pc.app.set.phone_ptt = false;
+        let mut s = pc.settings();
+        s.phone_ptt = true;
+        assert_eq!(pc.put_settings(&s), 0);
+        assert!(!pc.app.set.phone_ptt, "a record can't turn it On (cable {cable})");
+        pc.app.set.phone_ptt = true;
+        s.phone_ptt = false;
+        assert_eq!(pc.put_settings(&s), 0);
+        assert!(pc.app.set.phone_ptt, "a record with the field clear leaves it On (cable {cable})");
+    }
+}
+
 #[test]
 fn remote_keys_info_flag() {
     for on in [false, true] {
         let mut pc = Pc::new(true);
         pc.app.set.remote_keys = on;
+        pc.app.set.phone_ptt = false; // bit 0 only here
         let (s, a) = pc.ask(msg::INFO, &[]);
         assert_eq!(s, 0);
         let n = a.len();
         assert_eq!(a[n - 1], on as u8, "bit 0 only");
+        assert_eq!(a[n - 3..n - 1], [3, 3], "the layouts stay");
+    }
+}
+
+/// LINK-20, 0 9 2 6: INFO's bit 1 reports Phone PTT only while Remote keys is on too.
+#[test]
+fn phone_ptt_info_flag() {
+    for (keys, ptt) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut pc = Pc::new(true);
+        pc.app.set.remote_keys = keys;
+        pc.app.set.phone_ptt = ptt;
+        let (s, a) = pc.ask(msg::INFO, &[]);
+        assert_eq!(s, 0);
+        let n = a.len();
+        assert_eq!(a[n - 1] & ferrite_core::link::INFO_FLAG_REMOTE_KEYS, keys as u8, "bit 0");
+        assert_eq!(a[n - 1] & ferrite_core::link::INFO_FLAG_PHONE_PTT, if keys && ptt { 2 } else { 0 }, "bit 1");
         assert_eq!(a[n - 3..n - 1], [3, 3], "the layouts stay");
     }
 }

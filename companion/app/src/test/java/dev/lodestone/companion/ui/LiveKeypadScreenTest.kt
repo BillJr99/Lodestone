@@ -39,6 +39,24 @@ class LiveKeypadScreenTest {
         rule.onNodeWithText("Knob left").assertIsEnabled()
     }
 
+    @Test fun phonePttOnShowsTheHoldToTalkButton() {
+        showKeypad(remoteKeys = true, phonePtt = true)
+        rule.onNodeWithText("Remote keypad").assertIsDisplayed()
+        rule.onNodeWithText("Hold to talk").assertIsDisplayed()
+    }
+
+    @Test fun phonePttOffHidesTheHoldToTalkButton() {
+        showKeypad(remoteKeys = true, phonePtt = false)
+        rule.onNodeWithText("Remote keypad").assertIsDisplayed()
+        rule.onNodeWithText("Hold to talk").assertDoesNotExist()
+    }
+
+    @Test fun phonePttUnreportedHidesTheHoldToTalkButton() {
+        showKeypad(remoteKeys = true, phonePtt = null)
+        rule.onNodeWithText("Remote keypad").assertIsDisplayed()
+        rule.onNodeWithText("Hold to talk").assertDoesNotExist()
+    }
+
     @Test fun disconnectedLiveViewDoesNotShowAnUnreportedFlag() {
         rule.setContent {
             LodestoneTheme(false) { LiveViewScreen(emptyList(), ConnectionUi(), AppActions()) }
@@ -48,12 +66,12 @@ class LiveKeypadScreenTest {
         assertControlsAreAbsent()
     }
 
-    private fun showKeypad(remoteKeys: Boolean?) {
+    private fun showKeypad(remoteKeys: Boolean?, phonePtt: Boolean? = null) {
         val now = 1_000L
         val snapshot = Snapshot(listOf("Menu"), partial = false, session = 1L, routeEpoch = 1L, seq = 1L, observedAt = now)
         rule.setContent {
             LodestoneTheme(false) {
-                LiveKeypad(remoteKeys, snapshot, now, AppActions())
+                LiveKeypad(remoteKeys, phonePtt, snapshot, now, AppActions())
             }
         }
     }

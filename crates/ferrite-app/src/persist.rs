@@ -260,7 +260,7 @@ macro_rules! settings_fields {
             scope_mode, spare_colour, aprs_mode, predictive, lpm, lpm_below, spare_tokens, backlight,
             keypad_light, leds, auto_off, auto_lock, dtmf_sidetone, arrival_tone,
         } bits {
-            show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, acars_text_old, sstv_watch,
+            show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, acars_text_old, sstv_watch, phone_ptt,
         } then {
             pon, pon_text, tone_level, scan_resume, scan_prio, tail_mode, tail_phase, end_tone, dtmf_ms,
             dtmf_delay, cw_id, gps, gps_rxtx, arrival, kiss_port, pocsag_on, pocsag_freq, pocsag_cap,
@@ -802,6 +802,7 @@ mod tests {
             sat_min_el: 4,
             sat_doppler: 147,
             remote_keys: true,
+            phone_ptt: false,
             decode_log: true,
             tracker: true,
             kiss_via: 148,
@@ -894,6 +895,22 @@ mod tests {
         assert!(set.sstv_watch);
         set.load(&mut SliceSource(&old.0));
         assert!(!set.sstv_watch);
+    }
+
+    #[test]
+    fn phone_ptt_is_the_eighth_flag_bit() {
+        let mut old = Vec2(std::vec::Vec::new());
+        Settings::DEFAULT.save(&mut old);
+        let mut enabled = Vec2(std::vec::Vec::new());
+        Settings { phone_ptt: true, ..Settings::DEFAULT }.save(&mut enabled);
+        assert_eq!(enabled.0.len(), old.0.len(), "the eighth bit costs no record byte");
+        let shifts: std::vec::Vec<_> = old.0.iter().zip(&enabled.0).filter_map(|(a, b)| (a != b).then_some(a ^ b)).collect();
+        assert_eq!(shifts, [1 << 7]);
+        let mut set = Settings::DEFAULT;
+        set.load(&mut SliceSource(&enabled.0));
+        assert!(set.phone_ptt);
+        set.load(&mut SliceSource(&old.0));
+        assert!(!set.phone_ptt);
     }
 
     #[test]
@@ -1121,6 +1138,7 @@ mod tests {
             theme_hue: 7,
             sat_doppler: 5,
             remote_keys: true,
+            phone_ptt: false,
             peak_hold: false, // the default is On
             sstv_profile: 3,
             spk_gain: ferrite_core::vox::SPK_DEFAULT,
@@ -1252,7 +1270,8 @@ mod tests {
         s.auto_lock.save(out);
         s.dtmf_sidetone.save(out);
         s.arrival_tone.save(out);
-        // The flag byte: show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, acars_text, sstv_watch.
+        // The flag byte: show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, acars_text, sstv_watch. Phone PTT
+        // (0 9 2 6) is not written: an older record reads it as its default, off.
         let d = Settings::DEFAULT;
         let mut v = 0u8;
         v |= (s.show_hidden != d.show_hidden) as u8;

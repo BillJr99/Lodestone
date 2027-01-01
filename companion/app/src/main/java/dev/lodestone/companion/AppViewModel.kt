@@ -935,6 +935,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         override fun enterLiveView() { mirrorNote.value = null; cur().enterLiveView() }
         override fun leaveLiveView() { cur().leaveLiveView() }
+        override suspend fun pttDown(slot: Int, finger: () -> Boolean): KeyResult? = cur().pttDown(slot, finger)
+        override fun pttUp() { viewModelScope.launch { cur().pttUp() } }
         override fun screenshot() {
             val s = cur()
             val snap = s.mirror.value ?: return
