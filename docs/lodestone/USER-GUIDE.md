@@ -165,9 +165,9 @@ Do not use `--stock-btf` here. That option is only for loading the backup reader
 
 What a backup cannot protect against: physical flash damage, a damaged stock bootloader, and an interrupted migration of the external flash can still need service or a separate SPI restore. None of the backup, flash or recovery steps has been run on a real radio by the Lodestone authors; they are tested against simulated radios. See "What is untested" in BACKUP.md.
 
-## What a current release reads correctly
+## Weather, CHIRP and KISS details
 
-Three things a reader of an older guide would get wrong, all verified in the code that ships:
+These three cases behave as follows:
 
 - **A three-digit APRS humidity.** Some stations send `h100` for 100 percent. The radio now reads the number as it was sent, so `h100` is 100% and `h50` is 50%.
 - **A CHIRP Duplex of off.** The transmit is inhibited for that row, so it imports as a receive-only channel rather than simplex or split. An off flag word such as "OFF" in a CHIRP header now reads as off instead of being taken for on.
