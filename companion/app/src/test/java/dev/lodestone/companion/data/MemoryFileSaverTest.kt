@@ -65,4 +65,24 @@ class MemoryFileSaverTest {
         assertEquals(listOf("new"), io.writes)
         assertEquals("old", backup())
     }
+
+    @Test fun aBackupThatCannotBeWrittenLeavesTheFileUntouched() {
+        val io = FakeIo { MemoryFileSaver.Write.WROTE }
+        val notAFolder = tmp.newFile("memory-backups")
+        assertEquals(
+            MemoryFileSaver.Result.UNCHANGED,
+            MemoryFileSaver(io, notAFolder, tmp.root).save(uri, "memory.txt", old, bytes),
+        )
+        assertEquals(emptyList<String>(), io.writes)
+    }
+
+    @Test fun aStagedCopyThatCannotBeWrittenLeavesTheFileUntouched() {
+        val io = FakeIo { MemoryFileSaver.Write.WROTE }
+        val missing = File(tmp.root, "no-such-folder")
+        assertEquals(
+            MemoryFileSaver.Result.UNCHANGED,
+            MemoryFileSaver(io, File(tmp.root, "memory-backups"), missing).save(uri, "memory.txt", old, bytes),
+        )
+        assertEquals(emptyList<String>(), io.writes)
+    }
 }
