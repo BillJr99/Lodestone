@@ -790,6 +790,7 @@ impl App {
             return;
         }
         self.c_settled();
+        crate::screens::xb::held(self);
         if self.aprs_c() && self.off & 1 << APRS_SLOT != 0 {
             self.off &= !(1 << APRS_SLOT); // HOME-15.1: the APRS slot is never off
             self.out.push(RadioCmd::SlotOff(self.off));

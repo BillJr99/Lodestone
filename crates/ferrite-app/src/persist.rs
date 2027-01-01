@@ -171,6 +171,45 @@ macro_rules! persist {
             }
         }
     };
+    // M15 row 95: fields after the audio byte, so the test reference writes the same record as the table.
+    ($t:ty { $($f:ident),* $(,)? } bits { $($b:ident),* $(,)? } then { $($g:ident),* $(,)? } audio { $($a:ident),* $(,)? } tail { $($h:ident),* $(,)? }) => {
+        impl Persist for $t {
+            fn save(&self, s: &mut dyn Sink) {
+                $(self.$f.save(s);)*
+                let d = <$t>::DEFAULT;
+                let mut v = 0u8;
+                let mut _i = 0;
+                $(v |= ((self.$b != d.$b) as u8) << _i; _i += 1;)*
+                v.save(s);
+                $(self.$g.save(s);)*
+                let mut ab = 0u8;
+                let mut _j = 0;
+                $(ab |= (self.$a as u8) << _j; _j += 1;)*
+                ab.save(s);
+                $(self.$h.save(s);)*
+            }
+            fn load(&mut self, r: &mut dyn Source) {
+                $(self.$f.load(r);)*
+                let d = <$t>::DEFAULT;
+                let mut v = 0u8;
+                let mut _i = 0;
+                $(v |= ((self.$b != d.$b) as u8) << _i; _i += 1;)*
+                v.load(r);
+                let mut _i = 0;
+                $(self.$b = d.$b ^ (v >> _i & 1 != 0); _i += 1;)*
+                $(self.$g.load(r);)*
+                let mut av = 0u8;
+                if r.take(core::slice::from_mut(&mut av)) {
+                    let f = ferrite_core::msg::AudioFilters::from_bits(av);
+                    let mut _j = 0;
+                    $(self.$a = match _j { 0 => f.tx_hpf, 1 => f.preemph, 2 => f.rx_hpf, 3 => f.deemph, _ => f.rx_gate }; _j += 1;)*
+                } else {
+                    $(self.$a = d.$a;)*
+                }
+                $(self.$h.load(r);)*
+            }
+        }
+    };
 }
 
 persist!(crate::data::Pos { lat, lon });
@@ -275,6 +314,9 @@ macro_rules! settings_fields {
             // rows are the truth; `K_AUDIO` folds and unfolds them). Last in the record, so an S6 record still
             // reads its own spk_gain.
             snd15_tx_hpf, snd15_preemph, snd15_rx_hpf, snd15_deemph, snd16_rx_gate,
+        } tail {
+            // M15 row 95: after the voice-filter byte, so every older record keeps its length and reads 0.
+            rx_ppm,
         } }
     };
 }
@@ -388,7 +430,7 @@ const fn flag<S>(_: fn(&S) -> &bool, off: usize) -> Field {
 
 /// The table of `persist!`'s three-part form: the fields, the flag byte and its bools, the fields after it.
 macro_rules! fields {
-    ($t:ty { $($f:ident),* $(,)? } bits { $($b:ident),* $(,)? } then { $($g:ident),* $(,)? } audio { $($a:ident),* $(,)? }) => {
+    ($t:ty { $($f:ident),* $(,)? } bits { $($b:ident),* $(,)? } then { $($g:ident),* $(,)? } audio { $($a:ident),* $(,)? } tail { $($h:ident),* $(,)? }) => {
         [
             $(field::<$t, _>(|s| &s.$f, core::mem::offset_of!($t, $f)),)*
             Field { off: 0, code: K_FLAGS << 5, n: { let n = [$(stringify!($b)),*].len(); assert!(n <= 8); n as u8 } },
@@ -396,14 +438,15 @@ macro_rules! fields {
             $(field::<$t, _>(|s| &s.$g, core::mem::offset_of!($t, $g)),)*
             Field { off: 0, code: K_AUDIO << 5, n: { let n = [$(stringify!($a)),*].len(); n as u8 } },
             $(flag::<$t>(|s| &s.$a, core::mem::offset_of!($t, $a)),)*
+            $(field::<$t, _>(|s| &s.$h, core::mem::offset_of!($t, $h)),)*
         ]
     };
 }
 
 /// The number of entries `fields!` makes.
 macro_rules! fields_len {
-    ($t:ty { $($f:ident),* $(,)? } bits { $($b:ident),* $(,)? } then { $($g:ident),* $(,)? } audio { $($a:ident),* $(,)? }) => {
-        [$(stringify!($f),)* "flags", $(stringify!($b),)* $(stringify!($g),)* "audio", $(stringify!($a),)*].len()
+    ($t:ty { $($f:ident),* $(,)? } bits { $($b:ident),* $(,)? } then { $($g:ident),* $(,)? } audio { $($a:ident),* $(,)? } tail { $($h:ident),* $(,)? }) => {
+        [$(stringify!($f),)* "flags", $(stringify!($b),)* $(stringify!($g),)* "audio", $(stringify!($a),)* $(stringify!($h),)*].len()
     };
 }
 
@@ -818,6 +861,8 @@ mod tests {
             snd15_deemph: true,
             // SND-16: the same absent byte leaves the gate at its default, off.
             snd16_rx_gate: false,
+            // M15 row 95: a record from before the correction reads no ppm, so the default 0.
+            rx_ppm: 0,
         };
         let mut got = Settings::DEFAULT;
         got.mic_v2 = false; // as the store's load_settings: the record carries it
@@ -831,9 +876,10 @@ mod tests {
         // (which ends at spk_gain) still reads its own bytes and a short one takes stock's rows.
         let mut set2 = std::vec::Vec::from(set);
         set2.push(ferrite_core::vox::SPK_DEFAULT);
-        assert_eq!(v.0.len(), set2.len() + 1, "audio filters: one byte more again");
+        assert_eq!(v.0.len(), set2.len() + 2, "audio filters and the ppm correction: two bytes more");
         assert_eq!(&v.0[..set2.len()], &set2, "saved again byte for byte, the old bytes unchanged");
         assert_eq!(v.0[set2.len()], 0x0F, "audio filters: stock's default appended");
+        assert_eq!(v.0[set2.len() + 1], 0, "the absent correction saves as 0");
 
         let store = Sample::new();
         let app = || App::new(std::boxed::Box::leak(std::boxed::Box::new(Settings::DEFAULT)), std::boxed::Box::leak(std::boxed::Box::new(crate::screens::alert::AlertInfo::NONE)));
@@ -1043,9 +1089,11 @@ mod tests {
     const SSTV_PROFILE_BYTES: usize = 1;
     /// VOX-15.4: 0 8 3 2's Speaker mic gain, one byte after the SSTV profile.
     const SPK_GAIN_BYTES: usize = 1;
-    /// SND-15: the four voice filters, one byte after the speaker mic gain, the record's last.
+    /// SND-15: the four voice filters, one byte after the speaker mic gain.
     const AUDIO_BYTES: usize = 1;
-    const AFTER_SPARE: usize = 27 + FAVOURITE_BYTES + THEME_HUE_BYTES + SAT_DOPPLER_BYTES + REMOTE_KEYS_BYTES + PEAK_HOLD_BYTES + SSTV_PROFILE_BYTES + SPK_GAIN_BYTES + AUDIO_BYTES;
+    /// M15 row 95: the receive correction, one byte after the voice filters, the record's last.
+    const RX_PPM_BYTES: usize = 1;
+    const AFTER_SPARE: usize = 27 + FAVOURITE_BYTES + THEME_HUE_BYTES + SAT_DOPPLER_BYTES + REMOTE_KEYS_BYTES + PEAK_HOLD_BYTES + SSTV_PROFILE_BYTES + SPK_GAIN_BYTES + AUDIO_BYTES + RX_PPM_BYTES;
 
     /// The field-by-field `persist!` the settings' table replaced (ferrite#470), kept as the reference.
     mod old {
@@ -1074,7 +1122,7 @@ mod tests {
             scope_dwell, scope_trig, scope_line, scope_wf, scope_mode, spare_colour,
             aprs_mode, predictive,
             lpm, lpm_below, spare_tokens, backlight, keypad_light, leds, auto_off, auto_lock, dtmf_sidetone, arrival_tone,
-        } bits { show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, acars_text_old, sstv_watch } then { pon, pon_text, tone_level, scan_resume, scan_prio, tail_mode, tail_phase, end_tone, dtmf_ms, dtmf_delay, cw_id, gps, gps_rxtx, arrival, kiss_port, pocsag_on, pocsag_freq, pocsag_cap, popups, key_beep, beep_vol, alert_tones, vox, vox_level, vox_tail, fm_sleep, brightness, brightness_night, tx_light, wake_on, spare_temp, mic_gain, tx_timeout, menu_timeout, pause_time, spare_lock, busy_default, smeter_dbm, ch_display, scan_down, scan_return_hit, msg_vol, mcu_fixed, sq_chip_old, aprs_mute, dtmf_rx, aprs_share, spare_local, sat_min_el, decode_log, sq_soft, tracker, kiss_via, mic_v2, pocsag_fast, acars_freq_old, resume_tool, roles, favourites, theme_hue, sat_doppler, remote_keys, peak_hold, sstv_profile, spk_gain } audio { snd15_tx_hpf, snd15_preemph, snd15_rx_hpf, snd15_deemph, snd16_rx_gate });
+        } bits { show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, acars_text_old, sstv_watch } then { pon, pon_text, tone_level, scan_resume, scan_prio, tail_mode, tail_phase, end_tone, dtmf_ms, dtmf_delay, cw_id, gps, gps_rxtx, arrival, kiss_port, pocsag_on, pocsag_freq, pocsag_cap, popups, key_beep, beep_vol, alert_tones, vox, vox_level, vox_tail, fm_sleep, brightness, brightness_night, tx_light, wake_on, spare_temp, mic_gain, tx_timeout, menu_timeout, pause_time, spare_lock, busy_default, smeter_dbm, ch_display, scan_down, scan_return_hit, msg_vol, mcu_fixed, sq_chip_old, aprs_mute, dtmf_rx, aprs_share, spare_local, sat_min_el, decode_log, sq_soft, tracker, kiss_via, mic_v2, pocsag_fast, acars_freq_old, resume_tool, roles, favourites, theme_hue, sat_doppler, remote_keys, peak_hold, sstv_profile, spk_gain } audio { snd15_tx_hpf, snd15_preemph, snd15_rx_hpf, snd15_deemph, snd16_rx_gate } tail { rx_ppm });
     }
 
     fn saved(p: &dyn Persist) -> std::vec::Vec<u8> {
@@ -1151,38 +1199,37 @@ mod tests {
         let mut v = Vec2(std::vec::Vec::new());
         want.save(&mut v);
         let n = v.0.len();
-        assert_eq!(n, 441, "the settings record's length (audio filters: one byte more)");
+        assert_eq!(n, 442, "the settings record's length (audio filters and the ppm correction)");
         assert_eq!(
-            &v.0[n - 16..],
-            &[1, 2, 3, 4, 5, 6, 7, 8, 9, 7, 5, 1, 0, 3, ferrite_core::vox::SPK_DEFAULT, 0b0111],
-            "favourites, theme hue, Doppler, Remote keys, peak hold (off), SSTV profile, spk_gain, audio filters"
+            &v.0[n - 17..],
+            &[1, 2, 3, 4, 5, 6, 7, 8, 9, 7, 5, 1, 0, 3, ferrite_core::vox::SPK_DEFAULT, 0b0111, 0],
+            "favourites, theme hue, Doppler, Remote keys, peak hold (off), SSTV profile, spk_gain, audio filters, ppm"
         );
         let mut back = Settings::DEFAULT;
         back.load(&mut SliceSource(&v.0));
         assert_eq!(back, want, "round-trips");
     }
 
-    /// SND-16: the gate shares the audio byte (bit 4), so the record stays 441 bytes; the default and every
-    /// legacy or damaged byte reads it off, only 0x1F reads it on, and a record truncated by the audio byte keeps
-    /// the stock's filters with the gate off.
+    /// SND-16: the gate shares the audio byte (bit 4); the default and every legacy or damaged byte reads it off,
+    /// only 0x1F reads it on, and a record truncated by the audio byte keeps the stock's filters with the gate off.
     #[test]
     fn snd_16_gate_bit_keeps_the_record_and_reads_off_for_legacy() {
         let mut s = Settings::DEFAULT;
         assert!(!s.snd16_rx_gate, "the gate defaults off");
         let base = saved(&s);
-        assert_eq!(base.len(), 441, "the record keeps its length");
-        assert_eq!(base[base.len() - 1], 0x0F, "an SND-15-era default byte");
+        assert_eq!(base.len(), 442, "the record keeps its length");
+        assert_eq!(base[base.len() - 2], 0x0F, "an SND-15-era default byte");
         s.snd16_rx_gate = true;
         let on = saved(&s);
-        assert_eq!(on.len(), 441, "still one byte for the five bools");
-        assert_eq!(on[on.len() - 1], 0x1F, "stock's: four filters and the gate");
+        assert_eq!(on.len(), 442, "still one byte for the five bools");
+        assert_eq!(on[on.len() - 2], 0x1F, "stock's: four filters and the gate");
         let mut back = Settings::DEFAULT;
         back.load(&mut SliceSource(&on));
         assert!(back.snd16_rx_gate, "kept across a save and load");
 
         // A record from before the audio byte never turns the gate on.
         let mut cut = Settings::DEFAULT;
-        cut.load(&mut SliceSource(&on[..on.len() - AUDIO_BYTES]));
+        cut.load(&mut SliceSource(&on[..on.len() - AUDIO_BYTES - 1]));
         assert_eq!(
             cut.audio_filters(),
             ferrite_core::msg::AudioFilters { rx_gate: false, ..ferrite_core::msg::AudioFilters::STOCK },
@@ -1198,11 +1245,34 @@ mod tests {
         ] {
             let mut r = on.clone();
             let n = r.len();
-            r[n - 1] = byte;
+            r[n - 2] = byte;
             let mut got = Settings::DEFAULT;
             got.load(&mut SliceSource(&r));
             assert_eq!(got.audio_filters(), want, "audio byte {byte:#04X}");
         }
+    }
+
+    /// M15 row 95: a record written by master 668839b6, before the ppm tail existed, loads whole: every other
+    /// setting keeps its value and the correction reads 0. The 441-byte record is this build's save without its
+    /// last byte, which is byte for byte what master wrote for the same settings.
+    #[test]
+    fn a_master_record_without_the_ppm_tail_loads_whole() {
+        let mut s = Settings::DEFAULT;
+        s.mic_gain = 7;
+        s.theme_hue = 9;
+        s.snd16_rx_gate = true;
+        s.rx_ppm = 33;
+        let mut v = Vec2(std::vec::Vec::new());
+        s.save(&mut v);
+        assert_eq!(v.0.len(), 442, "this build's record carries the ppm byte");
+        let master = &v.0[..v.0.len() - 1];
+        assert_eq!(master.len(), 441, "master 668839b6's record length");
+        let mut got = Settings::DEFAULT;
+        got.load(&mut SliceSource(master));
+        let mut want = s;
+        want.rx_ppm = 0;
+        assert_eq!(got, want, "every other setting unchanged, the correction at its default");
+        assert_eq!(got.rx_ppm, 0, "an old record reads no correction");
     }
 
     /// The v0.1.0 settings encoder (commit 4ba3dc9b), kept as a test-only reference. It writes the same field
@@ -1507,10 +1577,10 @@ mod tests {
 
         let mut bytes = Vec2(std::vec::Vec::new());
         save_legacy_010(&s, &mut bytes);
-        // v0.1.0's record is three bytes shorter: it has no sstv_profile, spk_gain or the voice filters.
+        // v0.1.0's record is four bytes shorter: it has no sstv_profile, spk_gain, the voice filters or the ppm correction.
         let mut current = Vec2(std::vec::Vec::new());
         s.save(&mut current);
-        assert_eq!(current.0.len(), bytes.0.len() + 3, "v0.1.0 has no sstv_profile, spk_gain or voice filters");
+        assert_eq!(current.0.len(), bytes.0.len() + 4, "v0.1.0 has no sstv_profile, spk_gain, voice filters or the ppm correction");
 
         // The HF migration the current loader applies to a legacy record.
         let mut hf = s.hf;
@@ -1543,7 +1613,7 @@ mod tests {
             current.load(&mut SliceSource(&v.0));
             assert_eq!((current.sat_doppler, current.theme_hue, current.sstv_watch), (sat_doppler, 9, true));
             let mut old = Settings::DEFAULT;
-            old.load(&mut SliceSource(&v.0[..v.0.len() - SAT_DOPPLER_BYTES - REMOTE_KEYS_BYTES - PEAK_HOLD_BYTES - SSTV_PROFILE_BYTES - SPK_GAIN_BYTES - AUDIO_BYTES]));
+            old.load(&mut SliceSource(&v.0[..v.0.len() - SAT_DOPPLER_BYTES - REMOTE_KEYS_BYTES - PEAK_HOLD_BYTES - SSTV_PROFILE_BYTES - SPK_GAIN_BYTES - AUDIO_BYTES - RX_PPM_BYTES]));
             assert_eq!((old.sat_doppler, old.theme_hue, old.sstv_watch), (0, 9, true));
         }
     }
@@ -1559,7 +1629,7 @@ mod tests {
             current.load(&mut SliceSource(&v.0));
             assert_eq!(current.sstv_profile, sstv_profile);
             let mut old = Settings::DEFAULT;
-            old.load(&mut SliceSource(&v.0[..v.0.len() - SSTV_PROFILE_BYTES - SPK_GAIN_BYTES - AUDIO_BYTES]));
+            old.load(&mut SliceSource(&v.0[..v.0.len() - SSTV_PROFILE_BYTES - SPK_GAIN_BYTES - AUDIO_BYTES - RX_PPM_BYTES]));
             assert_eq!(old.sstv_profile, 0);
         }
     }
@@ -1574,7 +1644,7 @@ mod tests {
         assert_eq!(fresh.favourites, settings.favourites);
         let mut old = Settings::DEFAULT;
         old.load(&mut SliceSource(
-            &bytes.0[..bytes.0.len() - FAVOURITE_BYTES - THEME_HUE_BYTES - SAT_DOPPLER_BYTES - REMOTE_KEYS_BYTES - PEAK_HOLD_BYTES - SSTV_PROFILE_BYTES - SPK_GAIN_BYTES - AUDIO_BYTES],
+            &bytes.0[..bytes.0.len() - FAVOURITE_BYTES - THEME_HUE_BYTES - SAT_DOPPLER_BYTES - REMOTE_KEYS_BYTES - PEAK_HOLD_BYTES - SSTV_PROFILE_BYTES - SPK_GAIN_BYTES - AUDIO_BYTES - RX_PPM_BYTES],
         ));
         assert_eq!(old.favourites, Settings::DEFAULT.favourites);
     }
@@ -1591,7 +1661,7 @@ mod tests {
         assert_eq!((b.tracker, b.kiss_via, b.aprs_select()), (true, 1, 1));
         let mut old = Settings::DEFAULT;
         old.load(&mut SliceSource(
-            &v.0[..v.0.len() - 7 - FAVOURITE_BYTES - THEME_HUE_BYTES - SAT_DOPPLER_BYTES - REMOTE_KEYS_BYTES - PEAK_HOLD_BYTES - SSTV_PROFILE_BYTES - SPK_GAIN_BYTES - AUDIO_BYTES],
+            &v.0[..v.0.len() - 7 - FAVOURITE_BYTES - THEME_HUE_BYTES - SAT_DOPPLER_BYTES - REMOTE_KEYS_BYTES - PEAK_HOLD_BYTES - SSTV_PROFILE_BYTES - SPK_GAIN_BYTES - AUDIO_BYTES - RX_PPM_BYTES],
         )); // 0.9.5's: no Tracker, KISS port, 0.9.6 mark, 0 4 1 4, ACARS frequency, tool, slot roles or peak hold
         assert_eq!((old.tracker, old.kiss_via, old.aprs_select()), (false, 2, 0));
     }
@@ -1648,7 +1718,7 @@ mod tests {
             let mut b = Settings::DEFAULT;
             b.mic_v2 = false; // as the store's loader sets it
             b.load(&mut SliceSource(
-                &v.0[..v.0.len() - 5 - FAVOURITE_BYTES - THEME_HUE_BYTES - SAT_DOPPLER_BYTES - REMOTE_KEYS_BYTES - PEAK_HOLD_BYTES - SSTV_PROFILE_BYTES - SPK_GAIN_BYTES - AUDIO_BYTES],
+                &v.0[..v.0.len() - 5 - FAVOURITE_BYTES - THEME_HUE_BYTES - SAT_DOPPLER_BYTES - REMOTE_KEYS_BYTES - PEAK_HOLD_BYTES - SSTV_PROFILE_BYTES - SPK_GAIN_BYTES - AUDIO_BYTES - RX_PPM_BYTES],
             )); // before `mic_v2`, 0 4 1 4's speed, the ACARS frequency, the resumed tool, slot roles and peak hold
             b.mic_upgrade();
             assert_eq!((b.mic_gain, b.mic_v2), (want, true), "old record at {stored}");
