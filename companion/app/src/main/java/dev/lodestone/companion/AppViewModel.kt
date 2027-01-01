@@ -919,6 +919,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         override fun setMode(slot: Int, mode: Int) { viewModelScope.launch { radioError.value = cur().setMode(slot, mode) } }
         override fun beacon() { viewModelScope.launch { cur().beacon() } }
         override fun refreshScreen() { if (!keypad.busy) cur().launchRefreshScreen() }
+        override suspend fun readBenchTelemetry(): String? {
+            if (keypad.busy) return null
+            val current = cur()
+            if (current.connection.value.stage != Stage.Ready || current.connection.value.mode != LinkMode.Link) return null
+            return try { current.readUiRadio().joinToString("\n") } catch (_: Exception) { null }
+        }
         override suspend fun pressLiveKey(snapshot: Snapshot, code: Int, press: Press, steps: Int): KeyResult? {
             val radio = cur()
             if (radio.mirror.value !== snapshot) return KeyResult.NotSent("The screen copy is out of date. Wait for the next refresh.")

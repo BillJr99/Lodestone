@@ -913,6 +913,32 @@ class RadioSession(
         }
     }
 
+        /**
+     * The radio's own read-only readback (`bench`, the terminal's `ui radio`), read over LINK-19 with what=4.
+     * No command is sent that changes anything: this is the same list the cable terminal prints.
+     */
+    suspend fun readUiRadio(): List<String> {
+        val startSession = session
+        val epoch = routeEpoch.get()
+        return mutex.withLock {
+            val lines = ArrayList<String>()
+            var a = exchange(Msg.UI, byteArrayOf(4), startSession).requireOk()
+            var more = 0
+            while (true) {
+                val body = a.data
+                if (body.isNotEmpty()) {
+                    val text = String(body, 1, body.size - 1, Charsets.US_ASCII)
+                    lines += text.split("\n").map { it.trimEnd('\r') }.filter { it.isNotBlank() }
+                }
+                if (body.isEmpty() || body[0].toInt() == 0) break
+                if (more++ >= SCREEN_MORE_MAX) break
+                a = exchange(Msg.MORE, ByteArray(0), startSession).requireOk()
+            }
+            if (session != startSession || routeEpoch.get() != epoch) throw RadioError("The radio connection changed.")
+            lines
+        }
+    }
+
     /**
      * One keypad key to the radio, only while the mirror it was tapped on is current. A second call while one is
      * outstanding returns the first's result and sends nothing. Never retried: after a timeout the result is

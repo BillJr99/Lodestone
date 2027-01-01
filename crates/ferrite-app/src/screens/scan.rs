@@ -147,7 +147,7 @@ fn preset_skip(app: &mut App, s: u8, i: u8, f: ferrite_core::freq::Freq10, store
         return app.toast_r(txtr!("Not saved"), txt!("try again"));
     }
     app.out.push(RadioCmd::ScanRangeSet { slot: s, what: RANGE_SKIP, f });
-    app.out.push(RadioCmd::ScanSkip { slot: s });
+    app.out.push(RadioCmd::ScanSkip { slot: s, hits: app.hit_no[s as usize % 3] });
     app.show_toast(crate::text::load(txt!("Skipped")).as_bytes(), crate::slot::mhz3(f).as_bytes(), false);
 }
 
@@ -510,7 +510,7 @@ pub(crate) fn lasting_skip(app: &mut App, s: u8, store: &impl ChannelStore) {
     };
     c.flags |= FLAG_SKIP;
     app.put_channel(c);
-    app.out.push(RadioCmd::ScanSkip { slot: s });
+    app.out.push(RadioCmd::ScanSkip { slot: s, hits: app.hit_no[s as usize % 3] });
     let mut b = Buf::<32>::new();
     chan_label(c.num, &mut b);
     b.push(crate::text::load(txt!(" skipped")).as_bytes());
@@ -541,7 +541,7 @@ pub fn ago(ms: u32, b: &mut Buf<16>) {
 /// screen, and home on a scanning slot).
 pub(crate) fn skip(app: &mut App, s: u8) {
     if app.rx_mask & 1 << s != 0 || app.radio.hits[0].what != 0 && app.radio.hits[0].age_ms(app.now) < 6000 {
-        app.out.push(RadioCmd::ScanSkip { slot: s });
+        app.out.push(RadioCmd::ScanSkip { slot: s, hits: app.hit_no[s as usize % 3] });
         app.toast_r(txtr!("Skipped"), txt!("for this scan"));
     } else {
         app.show_toast(crate::text::load(txt!("Nothing to skip")).as_bytes(), b"", false);

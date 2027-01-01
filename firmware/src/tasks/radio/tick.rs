@@ -10,7 +10,11 @@ struct Heard {
     heard: [bool; 2],
     toned: [bool; 2],
     rise: [bool; 2],
+    /// WATCH-17.7: the chips whose slot reads empty, a bit each.
+    empty: u8,
     scan_open: [bool; SLOTS],
+    /// SCAN-20.4: each channel scan's stop's receive tone, and whether it is heard.
+    scan_tone: [scan::Tone; SLOTS],
     read_mask: u8,
     probe_mask: u8,
     open_mask: u8,
@@ -213,6 +217,7 @@ impl Radio {
         let sq = h.sq;
         self.decoders_turn(now, Some(sq)); // DEC-7.2: the same turn as during a sound
         let out = self.rx_turn(now, &h);
+        self.reset_now = 0;
         // BCR-23.1: while the broadcast plays both band receive selects stay on (the path machine's hold, SAFE-24:
         // never the HF select or the relay; a key-up clears both first), so a hop between VHF and UHF moves no pin
         let both = self.fm.is_some() && self.has(0) && self.has(1);
@@ -285,8 +290,87 @@ impl Radio {
         }
     }
 
+    /// A mode that owns the chips and their audio, not ordinary receive: HF, the satellite screen, the crossband
+    /// repeater, the scope, the counter or tone search. A call's tail mute does not look between ticks then.
+    pub(super) fn exclusive(&self) -> bool {
+        #[cfg(feature = "tx")]
+        let xb = self.xb.is_some();
+        #[cfg(not(feature = "tx"))]
+        let xb = false;
+        xb || self.hf.is_some() || self.sat.is_some() || self.scope.is_some() || self.counter.is_some() || self.tsearch.is_some()
+    }
+
+    /// SQL-22: forget a call's tail-mute state. Every path that clears [`Self::tuned`] calls this, so an exclusive
+    /// mode or a retune cannot leave an armed mute waking the task every 3 ms or holding a chip muted. The chip that
+    /// had the speaker is unmuted first: the reset never leaves it silent.
+    pub(super) fn tail_reset(&mut self) {
+        self.tail_reset_as(false);
+    }
+
+    /// A mode change clears the chips: the scans they carried lose their tone waits and a priority look under way.
+    pub(super) fn tail_reset_cancel(&mut self) {
+        self.tail_reset_as(true);
+    }
+
+    fn tail_reset_as(&mut self, cancel: bool) {
+        let muted = self.tail_chip.filter(|&n| self.tail_mute[n as usize].1);
+        self.tail_mute = [(ferrite_core::softsq::TailMute::DEFAULT, false); 2];
+        self.tail_chip = None;
+        // SCAN-20.4: a mode change or retune ends any tone wait on a chip's slot. The tick's own clock, not a later
+        // one: the same tick evaluates the scan, and a start time ahead of it reads as an age past the dwell.
+        let now = if self.reset_now != 0 { self.reset_now } else { now_ms() as u32 };
+        for n in 0..2u8 {
+            if let Some((s, _)) = self.tuned[n as usize] {
+                if (s as usize) < SLOTS {
+                    if cancel {
+                        self.scans[s as usize].end_look();
+                    }
+                    self.scans[s as usize].break_step(now);
+                }
+            }
+        }
+        if let Some(n) = muted {
+            self.chip(n).af_out(AfOut::Normal);
+        }
+    }
+
+    /// SQL-22: whether a call is on whose drop is looked for between ticks: ordinary receive only, not keyed.
+    pub(super) fn tail_armed(&self) -> bool {
+        ferrite_core::softsq::allowed(self.tail_mute.iter().any(|t| t.0.armed()), self.exclusive(), self.path.keyed().is_some())
+    }
+
+    /// SQL-22 (ferrite#103): the look between ticks: a strong carrier gone mutes its chip now, not at the next tick.
+    #[inline(never)]
+    pub(super) fn tail_peek(&mut self) {
+        for n in 0..2u8 {
+            if !self.tail_mute[n as usize].0.armed() || self.tuned[n as usize].is_none() {
+                continue;
+            }
+            let (raw, noise) = {
+                let mut bk = self.chip(n);
+                (bk.rssi(), bk.noise())
+            };
+            let Some(mute) = self.tail_mute[n as usize].0.peek(raw, noise) else { continue };
+            self.tail_mute[n as usize].1 = mute;
+            #[cfg(feature = "bench-core")]
+            if mute {
+                self.tail_from = now_ms() as u32;
+                log(b"tail peek, noise ", noise as u32);
+            } else {
+                log(b"tail back, ms ", (now_ms() as u32).wrapping_sub(self.tail_from));
+            }
+            // only the chip the last tick put on the speaker: the SI4732's broadcast, the bench raw route and the
+            // modes' own paths are not ours to touch
+            if self.tail_chip == Some(n) {
+                self.chip(n).af_out(if mute { AfOut::Mute } else { AfOut::Normal });
+            }
+        }
+    }
+
     #[inline(never)]
     fn rx_heard(&mut self, now: u32) -> Heard {
+        self.reset_now = now;
+        self.rx_setup = 0;
         let listening = self.hop.chip();
         let sampled_tuning = listening.and_then(|n| self.tuned[n as usize]);
         // 1. What each chip heard for the slot it was on: the carrier squelch (watch) and the tone (audio); for a
@@ -296,7 +380,9 @@ impl Radio {
         let mut toned = [false; 2];
         // WATCH-17.5: each chip's squelch rising, from the decision this tick used (never a stale one)
         let mut rise = [false; 2];
+        let mut empty = 0u8; // WATCH-17.7: the chips whose slot reads empty
         let mut scan_open = [false; SLOTS];
+        let mut scan_tone = [scan::Tone::Off; SLOTS];
         let mut read_mask = 0u8;
         let mut probe_mask = 0u8;
         let mut open_mask = 0u8;
@@ -311,9 +397,13 @@ impl Radio {
             // given. The APRS slot keeps its own over the chip's bit (SQL-18.4, SQL-19).
             let aprs = self.aprs_slots & 1 << s != 0;
             let soft = (!ferrite_core::softsq::chip_decides() && !self.slots[s as usize].am && !aprs).then_some(()).and(self.sq_regs[n as usize]);
+            // SQL-22: an open squelch reads its noise too (the drop leaves the band's noise behind), not only the
+            // software squelch
+            let (sq_now, was_open) = (self.slots[s as usize].sq, self.live.slots[s as usize].squelch_open);
+            let listen = soft.is_some() || sq_now != 0 && was_open;
             let mut bk = self.chip(n);
             let (raw, st) = (bk.rssi(), bk.status());
-            let noise = if soft.is_some() { bk.noise() } else { 0 };
+            let noise = if listen { bk.noise() } else { 0 };
             self.route.sample(s, self.tuned[n as usize], self.slots[s as usize].rx_freq());
             if soft.is_some() {
                 self.route.noise(s, noise);
@@ -324,6 +414,7 @@ impl Radio {
                 (self.soft_sq[n as usize], self.sq_key[n as usize]) = (Default::default(), self.tuned[n as usize]);
                 self.sq_at[n as usize] = now; // SQL-18.5: the first reading counts no time
                 (self.chip_sq[n as usize], self.tone_hold[n as usize]) = (Default::default(), Default::default());
+                self.tail_reset(); // SQL-22: a fresh tune starts from its own level
                 #[cfg(feature = "bench-core")]
                 {
                     self.sq_tuned[n as usize] = (now, false); // the squelch timing log: from this retune
@@ -398,6 +489,7 @@ impl Radio {
             let probing = self.hints[s as usize].probing();
             let matched = self.slots[s as usize].toned(open, &st);
             toned[n as usize] = !probing && self.tone_hold[n as usize].step(matched, open, dt); // SQL-18.8
+            self.toned_slots = self.toned_slots & !(1 << s) | (toned[n as usize] as u8) << s; // DISP-15.10
             read_mask |= 1 << s;
             if probing {
                 probe_mask |= 1 << s;
@@ -417,6 +509,12 @@ impl Radio {
                 Check::Rssi => rssi > *fl + FAST_MARGIN_DB,
                 Check::Squelch => open,
             };
+            // SCAN-20.4 (decision 585): a channel scan's stop with a receive tone hits only once the chip hears it;
+            // range scans stop on any carrier, as before
+            if self.chans.is_on(s as usize) {
+                let tone = self.slots[s as usize].rx_tone;
+                scan_tone[s as usize] = scan::Tone::of(tone, !probing && radio_chip::tone_heard(tone, &st));
+            }
             if probing {
                 let (c, d) = self.chip(n).subtone_scan();
                 let heard = radio_chip::heard_tone(c, d, &ferrite_app::slot::CTCSS, &ferrite_app::slot::DCS);
@@ -425,6 +523,38 @@ impl Radio {
                     radio_chip::subtone(&mut self.chip(n), sl.rx_tone, sl.rx_tail);
                 }
             }
+            // SCAN-29: an empty stop says so by its RSSI and noise long before the chip's squelch bit
+            // settles. FM only: AM's noise reading isn't measured.
+            // WATCH-17.7: so does an empty slot of the watch.
+            let (on, want) = (self.tuned[n as usize].map_or(0, |t| t.1), self.slots[s as usize].rx_freq());
+            if fast && !aprs {
+                self.scans[s as usize].read(on, want, false); // SCAN-29.4: only ever this tick's reading
+            }
+            if (fast || self.watch_set & !(1 << s) != 0) && !open && !aprs && !self.slots[s as usize].am && now.wrapping_sub(self.tuned_at[n as usize]) >= scan::QUIET_MS {
+                if let Some(regs) = self.sq_regs[n as usize] {
+                    let z = if soft.is_some() { noise } else { self.chip(n).noise() };
+                    let q = ferrite_core::softsq::Limits::from_regs(regs).quiet(raw, z);
+                    if fast {
+                        self.scans[s as usize].read(on, want, q);
+                    } else {
+                        empty |= (q as u8) << n;
+                    }
+                }
+            }
+            // SQL-22 (ferrite#103): a strong carrier's drop mutes at once; not AM (no FM noise), the APRS slot (the
+            // decoder wants the packet's end, SQL-18.4), an always-open squelch or a monitored slot
+            let quick = decided && !aprs && !self.slots[s as usize].am && self.slots[s as usize].sq != 0 && self.monitor & 1 << s == 0 && noise != 0;
+            let was = self.tail_mute[n as usize].1;
+            self.tail_mute[n as usize].1 = self.tail_mute[n as usize].0.step(quick, raw, noise, dt);
+            #[cfg(feature = "bench-core")]
+            match (was, self.tail_mute[n as usize].1) {
+                (false, true) => self.tail_from = now,
+                // the call back (a fade), or the squelch closed
+                (true, false) => log(if quick { b"tail back, ms " } else { b"tail closed, ms " }, now.wrapping_sub(self.tail_from)),
+                _ => {}
+            }
+            #[cfg(not(feature = "bench-core"))]
+            let _ = was;
         }
         // PWR-26.9: the APRS slot's squelch to the DSP task, whose AFSK capture (and so the build's speed) runs only
         // while it is open: the chip read above, or the one APRS mode keeps awake beside the hop (APRS-16).
@@ -439,12 +569,12 @@ impl Radio {
         if aprs_open != self.aprs_open_sent && crate::chan::DSP.try_send(ferrite_core::msg::DspCmd::Squelch(aprs_open)).is_ok() {
             self.aprs_open_sent = aprs_open;
         }
-        Heard { listening, sampled_tuning, sq, heard, toned, rise, scan_open, read_mask, probe_mask, open_mask, toned_mask }
+        Heard { listening, sampled_tuning, sq, heard, toned, rise, empty, scan_open, scan_tone, read_mask, probe_mask, open_mask, toned_mask }
     }
 
     #[inline(never)]
     fn rx_turn(&mut self, now: u32, h: &Heard) -> watch::Out {
-        let Heard { listening, sq, heard, toned, rise, scan_open, .. } = *h;
+        let Heard { listening, sq, heard, toned, rise, empty, scan_open, scan_tone, .. } = *h;
         // 2. Scans step while their slot has a chip, on the answer from that chip. Before the watch turn, so the
         // turn gives a step to the other band that band's chip in this tick (decision 166): after it, as until Oct
         // 15, 2026, the old band's chip was tuned to the new frequency for a tick and the right one a tick late,
@@ -457,8 +587,15 @@ impl Radio {
                 continue;
             }
             let open = scan_open[i] && !deferred;
+            // SCAN-21.3: its step runs from when it could be heard; without the path, it waits
+            if !deferred {
+                match listening.filter(|&n| self.tuned[n as usize].is_some_and(|(s, _)| s as usize == i)) {
+                    Some(n) => self.scans[i].heard_from(self.tuned_at[n as usize]),
+                    None => continue,
+                }
+            }
             let o = if self.chans.is_on(i) {
-                self.chans.tick(i, &mut self.scans[i], now, open)
+                self.chans.tick(i, &mut self.scans[i], now, open, scan_tone[i])
             } else {
                 let r = Range { skipped: if self.preset_slot as usize == i { &self.preset_skips[..self.preset_n as usize] } else { &[] }, ..self.ranges[i] };
                 self.scans[i].tick(&scan::Walk::Range(r), now, open)
@@ -477,7 +614,7 @@ impl Radio {
             sl.held = self.scans[i].on_hit();
             sl.chan = if self.chans.is_on(i) { self.chans.chan(&self.scans[i]) + 1 } else { 0 };
             if o.hit.is_some() {
-                sl.hits = sl.hits.saturating_add(1);
+                sl.hits = sl.hits.wrapping_add(1);
                 sl.last_hit = sl.freq;
                 sl.hit_chan = sl.chan;
                 log([b"scan hit A ", b"scan hit B ", b"scan hit C "][i % 3], sl.freq); // its frequency, 10 Hz
@@ -489,10 +626,11 @@ impl Radio {
         }
         // 3. The watch turn, on the frequencies the scans just stepped to.
         let asleep = if self.save.asleep() { !self.kept() } else { 0 };
-        let cfg = watch::Cfg { set: self.watch_set, active: self.active, freq: self.slots.map(|s| s.freq), muted: self.user_mute, off: self.bcast_off() | asleep | self.user_off, held: self.monitor, prio: self.kept(), aprs: self.aprs_slots, scan: self.range_scans(), first: watch::aprs_first(), swap: self.swap };
+        let cfg = watch::Cfg { set: self.watch_set, active: self.active, freq: self.slots.map(|s| s.freq), muted: self.user_mute, off: self.bcast_off() | asleep | self.user_off, held: self.monitor, prio: self.kept(), aprs: self.aprs_slots, scan: self.range_scans(), steps: (0..SLOTS).fold(0, |m, i| m | (self.scans[i].running() as u8) << i), first: watch::aprs_first(), swap: self.swap };
         let keyed = self.tx_owns();
         // WATCH-17.5: a chip whose own squelch bit reads open with stock's count running keeps its turn
         self.watcher.rising(rise);
+        self.watcher.quiet(empty);
         let out = self.watcher.turn(now, &cfg, sq, heard, keyed);
         self.deferred = out.defer;
         self.live.set_dropped(out.dropped);
@@ -523,7 +661,10 @@ impl Radio {
         let monitor_on = self.monitor & !(self.user_mute | self.user_off) & 1 << mon != 0; // HOME-15: muted or off, not heard
         let audio = if monitor_on && !(roles && out.audio == Some(0)) { Some(mon) } else { out.audio };
         let monitor_active = monitor_on && audio == Some(mon);
-        let audio_chip = audio.and_then(heard_chip).filter(|&n| monitor_active || toned[n as usize]);
+        let audio_chip = audio.and_then(heard_chip).filter(|&n| {
+            // a set-up changed under it this tick: the captured tone match is the old channel's
+            monitor_active || (toned[n as usize] && self.tuned[n as usize].is_none_or(|(s, _)| self.rx_setup & 1 << s == 0))
+        });
         for s in 0..SLOTS {
             let b = 1u8 << s;
             self.route.tone(
@@ -562,6 +703,7 @@ impl Radio {
         if !digi_audio {
             crate::chan::DIGI_RX_AUDIO.store(false, core::sync::atomic::Ordering::Release);
         }
+        self.tail_chip = decode_chip; // SQL-22
         let mut normal_audio = false;
         for n in 0..2u8 {
             if self.tuned[n as usize].is_some() {
@@ -574,7 +716,8 @@ impl Radio {
                 #[cfg(not(feature = "bench-core"))]
                 let normal = AfOut::Normal;
                 normal_audio |= Some(n) == decode_chip && matches!(normal, AfOut::Normal);
-                self.chip(n).af_out(if Some(n) == decode_chip { normal } else { AfOut::Mute });
+                let on = Some(n) == decode_chip && !self.tail_mute[n as usize].1; // SQL-22
+                self.chip(n).af_out(if on { normal } else { AfOut::Mute });
             }
         }
         self.bcast_audio(now, audio_chip.is_some(), audio.filter(|_| audio_chip.is_some()));
@@ -588,6 +731,7 @@ impl Radio {
         // SQL-12.4: the slots read at all (the active one, the watched ones, any a chip is on): one listened to by
         // no chip keeps no reading, so its meter is emptied rather than frozen at its last level.
         let listened = self.listened_slots();
+        let mut hushed = 0;
         for (i, sl) in self.live.slots.iter_mut().enumerate() {
             if listened & 1 << i == 0 {
                 (sl.rssi, sl.rssi_raw) = (-121, -121);
@@ -598,8 +742,15 @@ impl Radio {
             sl.squelch_open = open;
             sl.carrier = open && self.carrier & 1 << i != 0; // SQL-13.1
             sl.heard_tone = self.hints[i].heard;
+            // DISP-15.10: a carrier without the slot's receive tone wakes the screen the first few times only; a latched
+            // monitor (a key) never hushes it.
+            let rx = &self.slots[i];
+            let watched = self.watcher.open(i as u8);
+            let hush = self.hush[i].tick(now, rx.freq, rx.rx_tone, watched, watched && self.toned_slots & 1 << i != 0);
+            hushed |= ((hush && self.monitor & 1 << i == 0) as u8) << i;
             sl.relay = out.cancelled && self.watch_set & 1 << i != 0 && Sel::rx(self.slots[i].freq).relay() != active_relay;
         }
+        self.live.set_hushed(hushed);
         let slot = self.active;
         let bit = 1 << slot;
         let tuned = (slot, self.slots[slot as usize].rx_freq());

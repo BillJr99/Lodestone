@@ -141,6 +141,8 @@ open class AppActions {
     open fun setFrequency(slot: Int, mhz: Double) {}
     open fun setMode(slot: Int, mode: Int) {}
     open fun refreshScreen() {}
+    /** Reads the radio's own read-only `bench`/`ui radio` readback; null when it cannot be read. */
+    open suspend fun readBenchTelemetry(): String? = null
     open fun refreshWaypoints() {}
     open suspend fun pressLiveKey(
         snapshot: dev.lodestone.companion.session.Snapshot,
