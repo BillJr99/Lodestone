@@ -937,6 +937,13 @@ fn start_chips(r: &mut Radio) {
 }
 
 #[inline(never)]
+/// Card lode-pa-cal H5: the default PA curve, published with no stored record. Kept in the Radio
+/// task's module so only that module names the PA table (`ferrite-checks` one-owner rule).
+#[cfg(feature = "tx")]
+pub(crate) fn default_pa_table() -> [u8; 17] {
+    ussb::pa::DEFAULT_LUT
+}
+
 fn init_radio(bus: I2c) -> &'static mut Radio {
     cortex_m::singleton!(: Radio = Radio {
         si: Si4732::new(SiBus(bus), SI4732_ADDR),
