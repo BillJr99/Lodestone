@@ -213,8 +213,10 @@ fn heard_frames_rebuilt() {
 fn device_codes() {
     use uaprs::parse::{mic_e_device, MIC_E_DEVICES};
     let name = |d: Option<u8>| d.map(|i| MIC_E_DEVICES[i as usize].1);
-    let cases: [(&[u8], &[u8], Option<&str>); 9] = [
+    let cases: [(&[u8], &[u8], Option<&str>); 11] = [
         (b"]=", b"", Some("Kenwood TM-D710")),
+        (b"`^L", b"", Some("Fabrice, F4MLV ESP32 LoRa Tracker")),
+        (b"]&", b"", Some("Kenwood TM-D750")),
         (b"`_\"", b"", Some("Yaesu FTM-350")),
         (b"`_3", b"", Some("Yaesu FT5D")),
         (b">&", b"", Some("Kenwood TH-D75")),

@@ -9,8 +9,8 @@ pub const TFESC: u8 = 0xDD;
 /// Data frame on port `port` (0 to 15): the KISS bytes, one at a time through `out`.
 pub fn encode(port: u8, frame: &[u8], mut out: impl FnMut(u8)) {
     out(FEND);
-    out((port & 15) << 4);
-    for &b in frame {
+    // ferrite#937: the type byte is escaped too, so port 12's FEND cannot end the frame early.
+    for b in core::iter::once((port & 15) << 4).chain(frame.iter().copied()) {
         match b {
             FEND => {
                 out(FESC);

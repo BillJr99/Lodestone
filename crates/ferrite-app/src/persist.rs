@@ -299,7 +299,7 @@ macro_rules! settings_fields {
             scope_mode, spare_colour, aprs_mode, predictive, lpm, lpm_below, spare_tokens, backlight,
             keypad_light, leds, auto_off, auto_lock, dtmf_sidetone, arrival_tone,
         } bits {
-            show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, acars_text_old, sstv_watch, dual_scan,
+            show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, acars_text_old, sstv_watch, phone_ptt,
         } then {
             pon, pon_text, tone_level, scan_resume, scan_prio, tail_mode, tail_phase, end_tone, dtmf_ms,
             dtmf_delay, cw_id, gps, gps_rxtx, arrival, kiss_port, pocsag_on, pocsag_freq, pocsag_cap,
@@ -317,6 +317,9 @@ macro_rules! settings_fields {
         } tail {
             // M15 row 95: after the voice-filter byte, so every older record keeps its length and reads 0.
             rx_ppm,
+            // SCAN-30: the flag byte is full (phone_ptt took its eighth bit), so Dual scan rides its own byte
+            // at the end: an older record reads Off.
+            dual_scan,
         } }
     };
 }
@@ -846,6 +849,7 @@ mod tests {
             sat_min_el: 4,
             sat_doppler: 147,
             remote_keys: true,
+            phone_ptt: false,
             decode_log: true,
             tracker: true,
             kiss_via: 148,
@@ -941,6 +945,22 @@ mod tests {
         assert!(set.sstv_watch);
         set.load(&mut SliceSource(&old.0));
         assert!(!set.sstv_watch);
+    }
+
+    #[test]
+    fn phone_ptt_is_the_eighth_flag_bit() {
+        let mut old = Vec2(std::vec::Vec::new());
+        Settings::DEFAULT.save(&mut old);
+        let mut enabled = Vec2(std::vec::Vec::new());
+        Settings { phone_ptt: true, ..Settings::DEFAULT }.save(&mut enabled);
+        assert_eq!(enabled.0.len(), old.0.len(), "the eighth bit costs no record byte");
+        let shifts: std::vec::Vec<_> = old.0.iter().zip(&enabled.0).filter_map(|(a, b)| (a != b).then_some(a ^ b)).collect();
+        assert_eq!(shifts, [1 << 7]);
+        let mut set = Settings::DEFAULT;
+        set.load(&mut SliceSource(&enabled.0));
+        assert!(set.phone_ptt);
+        set.load(&mut SliceSource(&old.0));
+        assert!(!set.phone_ptt);
     }
 
     #[test]
@@ -1106,7 +1126,7 @@ mod tests {
             scope_dwell, scope_trig, scope_line, scope_wf, scope_mode, spare_colour,
             aprs_mode, predictive,
             lpm, lpm_below, spare_tokens, backlight, keypad_light, leds, auto_off, auto_lock, dtmf_sidetone, arrival_tone,
-        } bits { show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, acars_text_old, sstv_watch, dual_scan } then { pon, pon_text, tone_level, scan_resume, scan_prio, tail_mode, tail_phase, end_tone, dtmf_ms, dtmf_delay, cw_id, gps, gps_rxtx, arrival, kiss_port, pocsag_on, pocsag_freq, pocsag_cap, popups, key_beep, beep_vol, alert_tones, vox, vox_level, vox_tail, fm_sleep, brightness, brightness_night, tx_light, wake_on, spare_temp, mic_gain, tx_timeout, menu_timeout, pause_time, spare_lock, busy_default, smeter_dbm, ch_display, scan_down, scan_return_hit, msg_vol, mcu_fixed, sq_chip_old, aprs_mute, dtmf_rx, aprs_share, spare_local, sat_min_el, decode_log, sq_soft, tracker, kiss_via, mic_v2, pocsag_fast, acars_freq_old, resume_tool, roles, favourites, theme_hue, sat_doppler, remote_keys, peak_hold, sstv_profile, spk_gain } audio { snd15_tx_hpf, snd15_preemph, snd15_rx_hpf, snd15_deemph, snd16_rx_gate } tail { rx_ppm });
+        } bits { show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, acars_text_old, sstv_watch, phone_ptt } then { pon, pon_text, tone_level, scan_resume, scan_prio, tail_mode, tail_phase, end_tone, dtmf_ms, dtmf_delay, cw_id, gps, gps_rxtx, arrival, kiss_port, pocsag_on, pocsag_freq, pocsag_cap, popups, key_beep, beep_vol, alert_tones, vox, vox_level, vox_tail, fm_sleep, brightness, brightness_night, tx_light, wake_on, spare_temp, mic_gain, tx_timeout, menu_timeout, pause_time, spare_lock, busy_default, smeter_dbm, ch_display, scan_down, scan_return_hit, msg_vol, mcu_fixed, sq_chip_old, aprs_mute, dtmf_rx, aprs_share, spare_local, sat_min_el, decode_log, sq_soft, tracker, kiss_via, mic_v2, pocsag_fast, acars_freq_old, resume_tool, roles, favourites, theme_hue, sat_doppler, remote_keys, peak_hold, sstv_profile, spk_gain } audio { snd15_tx_hpf, snd15_preemph, snd15_rx_hpf, snd15_deemph, snd16_rx_gate } tail { rx_ppm, dual_scan });
     }
 
     fn saved(p: &dyn Persist) -> std::vec::Vec<u8> {
@@ -1152,6 +1172,8 @@ mod tests {
                     let (mut a, mut b) = (start, old::Old(start));
                     a.load(&mut SliceSource(&rec[..n]));
                     b.load(&mut SliceSource(&rec[..n]));
+                    // the legacy record has no eighth flag bit: the new table reads it, the old code cannot
+                    a.phone_ptt = b.0.phone_ptt;
                     assert!(a == b.0, "a record cut to {n} bytes loads differently");
                 }
             }
@@ -1170,6 +1192,7 @@ mod tests {
             theme_hue: 7,
             sat_doppler: 5,
             remote_keys: true,
+            phone_ptt: false,
             peak_hold: false, // the default is On
             sstv_profile: 3,
             spk_gain: ferrite_core::vox::SPK_DEFAULT,
@@ -1180,11 +1203,11 @@ mod tests {
         let mut v = Vec2(std::vec::Vec::new());
         want.save(&mut v);
         let n = v.0.len();
-        assert_eq!(n, 442, "the settings record's length (audio filters and the ppm correction)");
+        assert_eq!(n, 443, "the settings record's length (audio filters, the ppm correction and Dual scan)");
         assert_eq!(
             &v.0[n - 17..],
-            &[1, 2, 3, 4, 5, 6, 7, 8, 9, 7, 5, 1, 0, 3, ferrite_core::vox::SPK_DEFAULT, 0b0111, 0],
-            "favourites, theme hue, Doppler, Remote keys, peak hold (off), SSTV profile, spk_gain, audio filters, ppm"
+            &[1, 2, 3, 4, 5, 6, 7, 8, 9, 7, 5, 1, 0, 3, ferrite_core::vox::SPK_DEFAULT, 0b0111, 0, 0],
+            "favourites, theme hue, Doppler, Remote keys, peak hold (off), SSTV profile, spk_gain, audio filters, ppm, Dual scan"
         );
         let mut back = Settings::DEFAULT;
         back.load(&mut SliceSource(&v.0));
@@ -1198,12 +1221,12 @@ mod tests {
         let mut s = Settings::DEFAULT;
         assert!(!s.snd16_rx_gate, "the gate defaults off");
         let base = saved(&s);
-        assert_eq!(base.len(), 442, "the record keeps its length");
-        assert_eq!(base[base.len() - 2], 0x0F, "an SND-15-era default byte");
+        assert_eq!(base.len(), 443, "the record keeps its length");
+        assert_eq!(base[base.len() - 3], 0x0F, "an SND-15-era default byte");
         s.snd16_rx_gate = true;
         let on = saved(&s);
-        assert_eq!(on.len(), 442, "still one byte for the five bools");
-        assert_eq!(on[on.len() - 2], 0x1F, "stock's: four filters and the gate");
+        assert_eq!(on.len(), 443, "still one byte for the five bools");
+        assert_eq!(on[on.len() - 3], 0x1F, "stock's: four filters and the gate");
         let mut back = Settings::DEFAULT;
         back.load(&mut SliceSource(&on));
         assert!(back.snd16_rx_gate, "kept across a save and load");
@@ -1235,7 +1258,7 @@ mod tests {
 
     /// M15 row 95: a record written by master 668839b6, before the ppm tail existed, loads whole: every other
     /// setting keeps its value and the correction reads 0. The 441-byte record is this build's save without its
-    /// last byte, which is byte for byte what master wrote for the same settings.
+    /// last two bytes (Dual scan and ppm), which is byte for byte what master wrote for the same settings.
     #[test]
     fn a_master_record_without_the_ppm_tail_loads_whole() {
         let mut s = Settings::DEFAULT;
@@ -1245,8 +1268,8 @@ mod tests {
         s.rx_ppm = 33;
         let mut v = Vec2(std::vec::Vec::new());
         s.save(&mut v);
-        assert_eq!(v.0.len(), 442, "this build's record carries the ppm byte");
-        let master = &v.0[..v.0.len() - 1];
+        assert_eq!(v.0.len(), 443, "this build's record carries the ppm byte");
+        let master = &v.0[..v.0.len() - 2];
         assert_eq!(master.len(), 441, "master 668839b6's record length");
         let mut got = Settings::DEFAULT;
         got.load(&mut SliceSource(master));
@@ -1323,7 +1346,8 @@ mod tests {
         s.auto_lock.save(out);
         s.dtmf_sidetone.save(out);
         s.arrival_tone.save(out);
-        // The flag byte: show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, acars_text, sstv_watch.
+        // The flag byte: show_hidden, chan_only, cable_log, aprs_fixed, scan_tx, acars_text, sstv_watch. Phone PTT
+        // (0 9 2 6) is not written: an older record reads it as its default, off.
         let d = Settings::DEFAULT;
         let mut v = 0u8;
         v |= (s.show_hidden != d.show_hidden) as u8;

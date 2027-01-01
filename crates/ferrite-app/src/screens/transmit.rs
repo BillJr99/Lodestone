@@ -646,10 +646,11 @@ impl View for Transmit {
             lcd.fill_r(7, y + 1, 226, 20, 2, RED);
             lcd.fill(7, y + 12, 226, 9, RED);
             lcd.text4_rows(15, y + 15, b"TRANSMIT", &UI_12B, WHITE, RED, y + 2, y + 20);
-            // LINK-20: keyed over the link, small beside the title.
+            // LINK-20: keyed over the link, small beside the title; named by the link that keys it.
             if remote {
                 let x = 15 + text4_width(b"TRANSMIT", &UI_12B) + 8;
-                lcd.text4_rows(x, y + 15, b"Remote", &UI_12, WHITE, RED, y + 2, y + 20);
+                let label: &[u8] = if app.remote.is_some_and(|r| r.by == crate::remote::BY_BT) { b"Remote BT" } else { b"Remote cable" };
+                lcd.text4_rows(x, y + 15, label, &UI_12, WHITE, RED, y + 2, y + 20);
             }
         }
         let mut t = Buf::<16>::new();

@@ -88,8 +88,12 @@ pub mod build {
 /// Answers carry the request's type with this bit set.
 pub const ANSWER: u8 = 0x80;
 
-/// The last byte of an `INFO` answer (after the key layouts): flags. Bit 0 is set while Remote keys (0 9 2 5) is on.
+/// The last byte of an `INFO` answer (after the key layouts): flags. Bit 0 is set while Remote keys (0 9 2 5) is on,
+/// bit 1 while Phone PTT (0 9 2 6) is on too.
 pub const INFO_FLAG_REMOTE_KEYS: u8 = 0x01;
+/// Bit 1: the phone's hold-to-talk is allowed (Phone PTT on and Remote keys on). An old radio answers it clear, so
+/// the button stays hidden rather than failing a press.
+pub const INFO_FLAG_PHONE_PTT: u8 = 0x02;
 
 /// Requests, PC to radio. The numbers are part of the published protocol: never reuse one.
 pub mod msg {
@@ -696,16 +700,19 @@ pub enum Status {
     Cancelled = 10,
 }
 
-/// CRC-16/CCITT-FALSE.
+/// One byte of CRC-16/CCITT-FALSE: eight steps at once, no table (CHAN-29.2: every record read runs it, 4000 of them
+/// for a nearest channel).
+#[inline]
+pub fn crc16_step(crc: u16, b: u8) -> u16 {
+    let mut x = (crc >> 8) ^ b as u16;
+    x ^= x >> 4;
+    (crc << 8) ^ (x << 12) ^ (x << 5) ^ x
+}
+
+/// CRC-16/CCITT-FALSE: the link's frames, the store's small records and an APRS beacon's key, one copy of the loop.
+#[inline(never)]
 pub fn crc16(data: &[u8]) -> u16 {
-    let mut crc = 0xFFFFu16;
-    for &b in data {
-        crc ^= (b as u16) << 8;
-        for _ in 0..8 {
-            crc = if crc & 0x8000 != 0 { crc << 1 ^ 0x1021 } else { crc << 1 };
-        }
-    }
-    crc
+    data.iter().fold(0xFFFF, |c, &b| crc16_step(c, b))
 }
 
 /// COBS-encodes `src` into `dst` (no delimiter); the length written, or None if `dst` is too short.

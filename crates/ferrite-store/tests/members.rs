@@ -390,3 +390,180 @@ fn only_a_plain_put_at_the_wrapped_tail_can_be_replaced_when_full() {
     }
     assert!(!s.has_jobs());
 }
+
+/// CHAN-35 (0.9.20 adf0490b): a channel written, moved or deleted while a long list is read leaves every cursor
+/// right, so the next look is a few reads, not a walk from the list's end. Without the fix, each write cleared the
+/// cursor and a look after a delete of 20 of 1200 channels read the list again.
+#[test]
+fn a_write_keeps_the_places_in_the_lists() {
+    let s = Store::mount(SimFlash::new(), NoData);
+    for _ in 0..5 {
+        assert!(s.add_zone(b"Z", &ZoneCfg { shown: true, ..ZoneCfg::default() }));
+    }
+    let mut zone = [None; 1_200];
+    for n in 0..1_200u16 {
+        assert!(s.apply(ChanWrite::Put { ch: ch(n, NO_ZONE), from: None }), "channel {n}");
+        zone[n as usize] = Some(NO_ZONE);
+    }
+    let reads = |s: &Store| {
+        let g = s.nor();
+        g.reads
+    };
+    let mut x = 7u32;
+    let mut rnd = |n: u32| {
+        x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (x >> 8) % n
+    };
+    let mut at = 300u16;
+    let (mut looks, mut reads_n) = (0u64, 0u64);
+    for _ in 0..6_000 {
+        let n = rnd(1_200) as u16;
+        match rnd(4) {
+            0 => {
+                if zone[n as usize].take().is_some() {
+                    assert!(s.apply(ChanWrite::Delete(n)));
+                }
+            }
+            1 => {
+                let z = rnd(5) as u16;
+                if s.apply(ChanWrite::Put { ch: ch(n, z), from: None }) {
+                    zone[n as usize] = Some(z);
+                }
+            }
+            _ => {
+                if s.apply(ChanWrite::Put { ch: ch(n, NO_ZONE), from: None }) {
+                    zone[n as usize] = Some(NO_ZONE);
+                }
+            }
+        }
+        let all: Vec<u16> = (0..1_200u16).filter(|&m| zone[m as usize] == Some(NO_ZONE)).collect();
+        assert_eq!(s.zone_len(NO_ZONE) as usize, all.len());
+        if all.is_empty() {
+            continue;
+        }
+        at = (at + 1) % all.len() as u16;
+        let i = at as usize;
+        let r0 = reads(&s);
+        assert_eq!(s.zone_at(NO_ZONE, i as u16).map(|c| c.num), Some(all[i]), "look {i}");
+        looks += 1;
+        reads_n += reads(&s) - r0;
+    }
+    assert!(looks > 0 && reads_n < looks * 25, "{reads_n} reads for {looks} looks");
+}
+
+/// The cut's cheap check: every channel is in its original zone or, for zone 3's, in none, and the counts agree
+/// with the records. [`agrees`] pages every position of every zone and is far too slow to run at every program and
+/// erase of a delete.
+fn cut_ok(s: &Store, what: &str) {
+    for n in 0..300u16 {
+        let orig = if n % 3 == 0 { 3 } else { n % 3 };
+        let z = s.get(n).map(|c| c.zone);
+        assert!(z == Some(orig) || z == Some(NO_ZONE), "{what}: channel {n} in {z:?}");
+    }
+    for z in (0..s.zones()).chain([NO_ZONE]) {
+        assert_eq!(s.zone_len(z), truth(s, z).len() as u16, "{what}: zone {z}");
+    }
+    assert_eq!(s.count(), 300, "{what}: count");
+}
+
+/// CHAN-12 (0.9.20 318000f7): a cut at any program or erase of a zone's delete (its channels go 64 to a rewrite) loses
+/// no channel and changes none but for its zone: each of the zone's is still in it or in none, every count is right
+/// after the next mount, and asked again the delete finishes.
+#[test]
+fn a_cut_in_a_zones_delete_loses_no_channel() {
+    let s = Store::mount(SimFlash::new(), NoData);
+    zones(&s, 4);
+    for n in 0..300u16 {
+        let z = if n % 3 == 0 { 3 } else { n % 3 };
+        assert!(s.apply(ChanWrite::Put { ch: ch(n, z), from: None }), "channel {n}");
+    }
+    let a = app();
+    s.autosave(5000, &a);
+    assert!(!s.counts_pending());
+    let base = s.into_parts().0;
+    // the ops before each program and erase of a whole delete, to sample cuts from
+    let s = Store::mount(base.clone(), NoData);
+    s.set_deferred(true);
+    {
+        let mut g = s.nor();
+        g.record = true;
+        g.marks.clear();
+    }
+    assert!(s.request(Op::DeleteZone(3)));
+    while let Some(j) = s.next_job() {
+        s.run(j);
+    }
+    let marks = {
+        let g = s.nor();
+        g.marks.clone()
+    };
+    assert!(marks.len() > 40 && marks.len() < 20_000, "{} calls", marks.len());
+    // as upstream: three cuts a command window, its start, middle and end
+    let mut cuts = Vec::new();
+    for w in marks.windows(2) {
+        cuts.push(w[0] + 1);
+        cuts.push((w[0] + w[1]) / 2);
+        cuts.push(w[1]);
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    for &cut in &cuts {
+        let s = Store::mount(base.clone(), NoData);
+        s.set_deferred(true);
+        {
+            let mut g = s.nor();
+            g.cut_at = Some(cut);
+        }
+        let _ = s.request(Op::DeleteZone(3));
+        while let Some(j) = s.next_job() {
+            if !s.run(j) {
+                break;
+            }
+        }
+        let mut f = s.into_parts().0;
+        f.power_on();
+        let s = Store::mount(f, NoData);
+        cut_ok(&s, &format!("cut at {cut}"));
+        // asked again, the delete finishes (the zone may already be gone: its record cut away)
+        if s.zones() > 3 {
+            assert!(s.request(Op::DeleteZone(3)), "cut at {cut}");
+            while let Some(j) = s.next_job() {
+                s.run(j);
+            }
+        }
+        assert_eq!(s.zone_len(3), 0, "cut at {cut}");
+    }
+}
+
+/// A sector rewrite that merges a queued write for the same channel must move a kept cursor and the counts once,
+/// not once for the merged write and again for the initiating one.
+#[test]
+fn a_merged_write_moves_a_kept_cursor_once() {
+    let s = Store::mount(SimFlash::new(), NoData);
+    zones(&s, 1);
+    for n in [10u16, 20, 30, 40, 50] {
+        assert!(s.apply(ChanWrite::Put { ch: ch(n, NO_ZONE), from: None }));
+    }
+    // the cursor on NO_ZONE at index 2 (channel 30)
+    assert_eq!(s.zone_at(NO_ZONE, 2).map(|c| c.num), Some(30));
+    s.set_deferred(true);
+    // move 10 into zone 0, then a rename of 40, then another plain put of 10 into zone 0: the rename keeps the
+    // two channel-10 writes from coalescing, so the first merges the other two
+    assert!(s.apply(ChanWrite::Put { ch: ch(10, 0), from: None }));
+    assert!(s.apply(ChanWrite::Put { ch: ch(40, NO_ZONE), from: None }));
+    assert!(s.apply(ChanWrite::Put { ch: ch(10, 0), from: None }));
+    let j = s.next_job().expect("the first write");
+    assert!(s.run(j));
+    while let Some(j) = s.next_job() {
+        s.run(j);
+    }
+    s.set_deferred(false);
+    assert_eq!(s.zone_len(NO_ZONE), 4, "the loose count");
+    assert_eq!(s.zone_at(NO_ZONE, 0).map(|c| c.num), Some(20), "the cursor's row");
+    assert_eq!(s.zone_at(NO_ZONE, 1).map(|c| c.num), Some(30));
+    assert_eq!(s.zone_at(NO_ZONE, 2).map(|c| c.num), Some(40));
+    assert_eq!(s.zone_at(NO_ZONE, 3).map(|c| c.num), Some(50));
+    assert_eq!(s.zone_len(0), 1);
+    assert_eq!(s.get(10).map(|c| c.zone), Some(0));
+    assert_eq!(s.get(40).map(|c| c.zone), Some(NO_ZONE));
+}

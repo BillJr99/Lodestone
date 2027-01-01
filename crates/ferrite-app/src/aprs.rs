@@ -913,9 +913,15 @@ impl App {
                 self.show_toast(crate::text::load(txt!("Tracker on")).as_bytes(), b.as_bytes(), false);
             }
             0 if was == 3 => self.toast_r(txtr!("KISS off"), txt!("slot C restored")),
+            3 if self.set.kiss_waits_bt() => self.kiss_waits_toast(),
             3 => self.show_toast(txtr!("KISS on").read().as_bytes(), crate::settings::KISS_VIA[(port as usize).saturating_sub(1) % 2].as_bytes(), false),
             _ => {}
         }
+    }
+
+    /// KISS-6.3 (ferrite#885): KISS is on Bluetooth with Bluetooth off, so it waits; the toast says what to do.
+    fn kiss_waits_toast(&mut self) {
+        self.show_toast(b"KISS", b"Bluetooth is off: 0 9 2 1", false);
     }
 
     /// The KISS host sent Return (0xFF): leave KISS mode as 0 5 3 set to Off would (C goes back, the port is kept
@@ -1133,6 +1139,8 @@ impl App {
             self.c_follow();
             match self.aprs_holder() {
                 Some(h) => self.show_toast(txtr!("Slot C held by").read().as_bytes(), h.name().as_bytes(), false),
+                // KISS-6.3: Bluetooth went off (or 0 5 8 moved KISS to it while off): KISS stopped, and why
+                None if self.set.kiss_waits_bt() => self.kiss_waits_toast(),
                 None => self.toast_r(txtr!("Slot C"), txt!("restored")),
             }
         }

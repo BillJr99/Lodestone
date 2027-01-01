@@ -295,6 +295,7 @@ fn one_remote_keyer() {
     use ferrite_core::link::{key, Ptt};
     let mut r = Rig::new();
     r.app.radio.tx_built = true;
+    r.app.set.phone_ptt = true; // the remote PTT tests turn it off for the gate
     r.app.set_region(Some(ferrite_core::txplan::Region::Us), false);
     while r.app.pop_cmd().is_some() {}
     let ptt = |p: Ptt| {
@@ -304,6 +305,10 @@ fn one_remote_keyer() {
     };
     assert_eq!(r.ask(Port::Cable, msg::KEY, &ptt(Ptt::On(key::ACTIVE))), 0);
     assert!(r.app.remote_keyed());
+    r.app.set.pin = 1234;
+    r.app.set.pin_len = 4;
+    r.app.set.pin_mode = 1;
+    assert_eq!(r.ask(Port::Bt, msg::AUTH, b"1234"), 0);
     let (s, a) = r.ask_full(Port::Bt, msg::KEY, &ptt(Ptt::On(key::ACTIVE)));
     assert_eq!((s, a.as_slice()), (Status::Invalid as u8, crate::remote::OTHER_PORT.as_bytes()));
     let (s, a) = r.ask_full(Port::Bt, msg::KEY, &ptt(Ptt::Alive));
@@ -314,6 +319,7 @@ fn one_remote_keyer() {
     r.poll();
     r.app.set.bt = true;
     assert!(r.app.remote_keyed(), "not Bluetooth's to end");
+    assert_eq!(r.ask(Port::Bt, msg::AUTH, b"1234"), 0, "the new Bluetooth session needs the PIN again");
     // keepalives are the keyer's: Bluetooth's alone don't hold it past 2 s
     for _ in 0..25 {
         r.now += 100;
@@ -436,7 +442,7 @@ fn compression_first_come_first_served() {
     let plain: Vec<_> = got.iter().flatten().map(|g| g.1.clone()).collect();
     assert!(plain.windows(2).all(|w| w[0] == w[1]), "the same readback each time, decoded");
     // a coded request: channels written and deleted in one WRITE_MANY each
-    let base = r.st.free_num(700).unwrap();
+    let base = r.st.free_num(700, 1).unwrap();
     let mut body = std::vec![what::CHANNEL];
     for k in 0..4u16 {
         let rec = crate::link::tests::chan_rec(base + k, 43_500_000, b"ZIP");

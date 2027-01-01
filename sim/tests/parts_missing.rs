@@ -26,8 +26,9 @@ fn no_parts_every_fallback() {
     r.menu("0 1").type_("9").expect_text("No item").expect_no_text("with that number");
     // PIN-3, UPD-22: a PIN error body stays in MCU flash, so it shows whole without the pack.
     r.home().run("menu 0 9 3 1; press OK").expect_text("4 to 6 digits");
-    // Remote keys stay off. Use the local menu to cycle Off, Tracker, On, KISS and back to Off.
-    r.run("menu 0 5 3; press OK; press OK; press OK").expect_text("KISS on");
+    // Remote keys stay off. Use the local menu to cycle Off, Tracker, On, KISS and back to Off. KISS on Bluetooth
+    // with Bluetooth off waits, and the body is in MCU flash, so it shows whole without the pack (KISS-6.3).
+    r.run("menu 0 5 3; press OK; press OK; press OK").expect_text("KISS").expect_text("Bluetooth is off: 0 9 2 1");
     r.run("press OK");
     r.expect_text("KISS off").expect_no_text("slot C restored");
     r.menu("0 1").expect_text("Watch").expect_no_text("Which slots are heard besides the active one.");

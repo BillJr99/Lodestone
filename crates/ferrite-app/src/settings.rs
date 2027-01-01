@@ -367,8 +367,12 @@ pub struct Settings {
     pub sat_min_el: u8,
     /// Satellite Auto-track (bit 0) and open-squelch RX step (bits 1 and 2).
     pub sat_doppler: u8,
-    /// 0 9 2 5 Remote keys: a cable or Bluetooth client may press keys, turn the knob and use remote PTT. Off by default; local only.
+    /// 0 9 2 5 Remote keys: a cable or Bluetooth client may press keys, turn the knob and (with 0 9 2 6) hold to
+    /// talk. Off by default; local only.
     pub remote_keys: bool,
+    /// 0 9 2 6 Phone PTT: a cable or Bluetooth client may hold to talk over LINK-20, with Remote keys on. Off by
+    /// default; local only, never set from the link.
+    pub phone_ptt: bool,
     /// 0 5 9 8 Decode log (APRS-56): each packet heard but not decoded goes to the event log. Off by default.
     pub decode_log: bool,
     /// 0 5 3 (APRS-29.2): Tracker, timed or smart beacons only on slot C, with APRS mode and KISS off.
@@ -542,6 +546,12 @@ impl Settings {
         self.kiss_on_cable() || self.kiss_on_bt() && self.bt
     }
 
+    /// KISS-6.3 (ferrite#885): 0 5 3 is on KISS, its port Bluetooth, and Bluetooth (0 9 2 1) off: KISS waits for
+    /// Bluetooth, and the radio says so (the switch-on toast, 0 5 3's and 0 5 8's help).
+    pub fn kiss_waits_bt(&self) -> bool {
+        self.kiss_on_bt() && !self.bt
+    }
+
     /// KISS-6.1: the port 0 5 3's KISS uses: the one in use, else the one kept (Bluetooth by default).
     pub fn kiss_port_kept(&self) -> u8 {
         match (self.kiss_port, self.kiss_via) {
@@ -684,6 +694,7 @@ impl Settings {
         sat_min_el: SAT_MIN_EL_START,
         sat_doppler: 0,
         remote_keys: false,
+        phone_ptt: false,
         decode_log: false,
         tracker: false,
         kiss_via: 2,

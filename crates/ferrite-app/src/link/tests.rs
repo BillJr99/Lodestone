@@ -37,6 +37,7 @@ impl Pc {
     fn new(trusted: bool) -> Self {
         let mut app = App::new(crate::tests::set(), crate::tests::alert());
         app.set.remote_keys = true; // the shipping default is Off; the gate's tests turn it off
+        app.set.phone_ptt = true; // remote PTT's tests turn it off for the gate
         while app.pop_cmd().is_some() {}
         Pc { app, st: Sample::new(), link: Session::new(trusted), now: 1000, seq: 0, dev: Device::default() }
     }
@@ -202,6 +203,7 @@ fn hello_and_info_give_the_build() {
         (false, true, false, 0),    // no transmit: nothing to hold
     ] {
         let mut pc = Pc::new(true);
+        pc.app.set.phone_ptt = false; // the flags byte here is Remote keys' alone
         (pc.dev.tx_built, pc.dev.bench) = (tx, bench);
         pc.app.set_dry_tx(on);
         assert_eq!(build::dry(b), tx && on, "dry {b:#x}");
@@ -654,6 +656,57 @@ fn remote_ptt_keys_and_unkeys() {
     }
 }
 
+/// LINK-20, 0 9 2 6: Phone PTT off refuses a remote key-up and keepalive even with Remote keys on; both on keys.
+#[test]
+fn phone_ptt_gate() {
+    let mut pc = Pc::tx();
+    pc.app.set.phone_ptt = false;
+    assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, Status::Refused as u8);
+    assert_eq!(pc.ptt(Ptt::Alive).0, Status::Refused as u8);
+    assert!(!keyed(&pc.cmds()) && !pc.app.remote_keyed());
+    assert_eq!(pc.ptt(Ptt::Off).0, Status::Ok as u8, "off is always ok");
+    pc.app.set.phone_ptt = true;
+    assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0);
+    assert!(pc.cmds().contains(&RadioCmd::Transmit { slot: 0, on: true }));
+    pc.pass(500, &LiveAll::default());
+    assert_eq!(pc.ptt(Ptt::Alive).0, 0, "both on: keepalives hold");
+}
+
+/// LINK-20, 0 9 2 6: turning Phone PTT off ends a remote transmission at the next tick, and a late ALIVE is
+/// refused without re-keying, after a cut too.
+#[test]
+fn phone_ptt_off_ends_and_late_alive_never_keys() {
+    let mut pc = Pc::tx();
+    assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0);
+    pc.cmds();
+    pc.app.set.phone_ptt = false;
+    pc.pass(100, &LiveAll::default());
+    assert!(!pc.app.remote_keyed() && unkeyed(&pc.cmds()), "off ends it");
+    assert_eq!(pc.ptt(Ptt::Alive).0, Status::Refused as u8);
+    assert!(!keyed(&pc.cmds()), "a late ALIVE never keys");
+    let mut pc = Pc::tx();
+    assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0);
+    pc.cmds();
+    pc.pass(2_100, &LiveAll::default());
+    assert!(cut(&pc.cmds()) && !pc.app.remote_keyed());
+    assert_eq!(pc.ptt(Ptt::Alive).0, Status::Invalid as u8);
+    assert!(!keyed(&pc.cmds()), "a late ALIVE after a cut never keys");
+}
+
+/// B41: hold BACK with PTT held stays on the Transmit screen and keeps the remote transmission.
+#[test]
+fn hold_exit_with_ptt_held_stays_on_transmit() {
+    let mut pc = Pc::tx();
+    assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0);
+    pc.cmds();
+    assert!(matches!(pc.app.screen(), Screen::Transmit(_)) && pc.app.remote_keyed());
+    pc.app.key_down(Key::Exit, pc.now, &pc.st);
+    pc.now += 800;
+    pc.app.key_up(Key::Exit, pc.now, &pc.st);
+    assert!(pc.app.remote_keyed(), "hold BACK with PTT held stays on Transmit (B41)");
+    assert!(matches!(pc.app.screen(), Screen::Transmit(_)));
+}
+
 /// LINK-20.4: no keepalive for 2 s, no transmit, and the carrier drops at once (a cut, TX-47.3: no 400 ms hold); the
 /// PC hears why.
 #[test]
@@ -678,7 +731,9 @@ fn remote_ptt_ends_with_the_session() {
     let mut pc = Pc::tx();
     assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0);
     pc.cmds();
+    (pc.app.set.pin, pc.app.set.pin_len, pc.app.set.pin_mode) = (1234, 4, 1);
     pc.link.set_port(false, 115_200); // Bluetooth took the session, or the cable took it back
+    assert_eq!(pc.ask(msg::AUTH, b"1234").0, 0); // the new port needs the PIN before its ALIVE is answered
     pc.pass(50, &LiveAll::default());
     assert!(cut(&pc.cmds()) && !pc.app.remote_keyed());
     assert_eq!(text(&pc.ptt(Ptt::Alive).1), crate::text::load(RemoteEnd::Session.text()).as_str());
@@ -873,6 +928,57 @@ fn remote_ptt_needs_the_pin_on_bluetooth() {
     assert_eq!(bt.ask(msg::AUTH, b"1234").0, 0);
     assert_eq!(bt.ptt(Ptt::On(key::ACTIVE)).0, 0);
     assert!(keyed(&bt.cmds()));
+}
+
+/// LINK-20, LINK-28, LINK-30: an ALIVE from the other port is refused, and an ALIVE after the PIN lock is set is
+/// `not authorised`; in both cases the keepalive no longer holds it, so the dead man cuts it.
+#[test]
+fn remote_ptt_refuses_other_port_and_locked_keepalives() {
+    let mut pc = Pc::tx();
+    pc.link = Session::new(true);
+    assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0);
+    pc.cmds();
+    pc.link = Session::new(false); // a Bluetooth session: the other port
+    (pc.app.set.pin, pc.app.set.pin_len, pc.app.set.pin_mode) = (1234, 4, 1);
+    assert_eq!(pc.ask(msg::AUTH, b"1234").0, 0); // the PIN lock on, so the ALIVE reaches the other-port rule
+    let (s, a) = pc.ptt(Ptt::Alive);
+    assert_eq!((s, text(&a)), (Status::Invalid as u8, "keyed from the other port"));
+    pc.pass(2_100, &LiveAll::default());
+    assert!(!pc.app.remote_keyed(), "the other port never held it");
+    let mut pc = Pc::tx();
+    assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0); // the cable keys
+    pc.cmds();
+    (pc.app.set.pin, pc.app.set.pin_len, pc.app.set.pin_mode) = (1234, 4, 1);
+    pc.link.set_port(false, 115_200); // Bluetooth takes the session, PIN lock on, no AUTH
+    assert_eq!(pc.ptt(Ptt::Alive).0, Status::NotAuthorised as u8);
+    pc.pass(2_100, &LiveAll::default());
+    assert!(!pc.app.remote_keyed(), "the locked keepalive left the dead man to cut it");
+}
+
+/// LINK-20, LINK-30: a Bluetooth remote press needs the PIN lock on and the session's PIN; the cable is unchanged,
+/// and turning the PIN lock off while keyed over Bluetooth ends it. INFO's bit 1 is clear on that port.
+#[test]
+fn remote_ptt_bluetooth_needs_the_pin_lock() {
+    let mut bt = Pc::tx();
+    bt.link = Session::new(false);
+    let (s, a) = bt.ptt(Ptt::On(key::ACTIVE));
+    assert_eq!((s, text(&a)), (Status::Invalid as u8, "Set a PIN lock on the radio to talk over Bluetooth"));
+    assert!(!keyed(&bt.cmds()) && !bt.app.remote_keyed());
+    let (_, a) = bt.ask(msg::INFO, &[]);
+    assert_eq!(a[a.len() - 1] & ferrite_core::link::INFO_FLAG_PHONE_PTT, 0, "Bluetooth without the PIN reports no phone PTT");
+    let mut cable = Pc::tx();
+    assert_eq!(cable.ptt(Ptt::On(key::ACTIVE)).0, 0, "the cable is unchanged");
+    assert!(keyed(&cable.cmds()));
+    let mut bt = Pc::tx();
+    bt.link = Session::new(false);
+    (bt.app.set.pin, bt.app.set.pin_len, bt.app.set.pin_mode) = (1234, 4, 1);
+    assert_eq!(bt.ptt(Ptt::On(key::ACTIVE)).0, Status::NotAuthorised as u8);
+    assert_eq!(bt.ask(msg::AUTH, b"1234").0, 0);
+    assert_eq!(bt.ptt(Ptt::On(key::ACTIVE)).0, 0);
+    bt.cmds();
+    (bt.app.set.pin, bt.app.set.pin_len, bt.app.set.pin_mode) = (0, 0, 0);
+    bt.pass(100, &LiveAll::default());
+    assert!(!bt.app.remote_keyed() && unkeyed(&bt.cmds()), "turning the PIN lock off ends it");
 }
 
 // ---- SLOT (LINK-33) ----
@@ -1957,7 +2063,7 @@ fn read_many_matches_read() {
 #[test]
 fn write_many_channels() {
     let mut pc = Pc::new(true);
-    let base = pc.st.free_num(500).unwrap();
+    let base = pc.st.free_num(500, 1).unwrap();
     let recs: Vec<(u16, Vec<u8>)> = (0..5).map(|k| (base + k, chan_rec(base + k, 14_652_000 + k as u32 * 2500, b"MANY"))).collect();
     assert_eq!(pc.ask(msg::BEGIN, &5u16.to_le_bytes()).0, 0);
     let (s, a) = pc.write_many(what::CHANNEL, &recs);
@@ -1995,7 +2101,7 @@ fn write_many_channels() {
 #[test]
 fn hf_channels_in_ssb_are_written() {
     let mut pc = Pc::new(true);
-    let base = pc.st.free_num(600).unwrap();
+    let base = pc.st.free_num(600, 1).unwrap();
     let rec = |n: u16, rx: u32, mode: u8| {
         let mut c = Channel { num: n, zone: NO_ZONE, rx, name: [0; 16], cfg: SlotCfg::default(), flags: 0, tones: 0 };
         c.set_name(b"HF");
@@ -2028,7 +2134,7 @@ fn write_many_holds_the_port() {
     {
         // LINK-41.1: the sample store queues (applies) them at once: the answer comes from the first pass
         let mut pc = Pc::new(true);
-        let base = pc.st.free_num(600).unwrap();
+        let base = pc.st.free_num(600, 1).unwrap();
         let mut p = std::vec![what::CHANNEL];
         for k in 0..3u16 {
             let r = chan_rec(base + k, 43_500_000, b"FAST");
@@ -2258,7 +2364,7 @@ fn zone_deleted_over_the_link_leaves_no_slot_in_it() {
 fn set_port_drops_a_stream_and_a_half_assembled_write() {
     let mut pc = Pc::new(true);
     for k in 0..40u16 {
-        let num = pc.st.free_num(100 + k).unwrap();
+        let num = pc.st.free_num(100 + k, 1).unwrap();
         let r = chan_rec(num, 43_500_000 + k as u32 * 2_500, b"STREAM");
         let mut p = std::vec![what::CHANNEL];
         p.extend_from_slice(&num.to_le_bytes());
@@ -2359,7 +2465,7 @@ fn a_short_zone_record_is_refused() {
 fn stream_answers_back_to_back() {
     let mut pc = Pc::new(true);
     for k in 0..40u16 {
-        let num = pc.st.free_num(100 + k).unwrap();
+        let num = pc.st.free_num(100 + k, 1).unwrap();
         let r = chan_rec(num, 43_500_000 + k as u32 * 2_500, b"STREAM");
         let mut p = std::vec![what::CHANNEL];
         p.extend_from_slice(&num.to_le_bytes());
@@ -2503,7 +2609,7 @@ fn channel_positions_by_number() {
     assert_eq!(pc.st.position(c.num), None);
     assert_eq!(pc.st.get(c.num), Some(c));
     // no channel there: nothing
-    let free = pc.st.free_num(500).unwrap();
+    let free = pc.st.free_num(500, 1).unwrap();
     assert_eq!(pc.write_many(what::POSITION, &[(free, rec)]).0, 0);
     assert!(pc.st.get(free).is_none() && pc.st.position(free).is_none());
     assert_eq!(pc.ask(msg::USED, &[what::POSITION]).0, Status::BadArg as u8);
@@ -2645,6 +2751,11 @@ fn remote_keys_off_still_unkeys_from_either_port() {
     for cable in [true, false] {
         let mut pc = Pc::tx();
         pc.link.set_port(cable, 115_200);
+        if !cable {
+            // Bluetooth needs the PIN lock and the session's PIN before it may key.
+            (pc.app.set.pin, pc.app.set.pin_len, pc.app.set.pin_mode) = (1234, 4, 1);
+            assert_eq!(pc.ask(msg::AUTH, b"1234").0, 0);
+        }
         assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0);
         pc.cmds();
         pc.app.set.remote_keys = false;
@@ -2693,6 +2804,20 @@ fn remote_keys_setting_survives_a_record() {
     assert!(!old.remote_keys, "an older, shorter record loads the default");
 }
 
+/// 0 9 2 6 lives in the flag byte's eighth bit: a save and load round-trips it.
+#[test]
+fn phone_ptt_setting_survives_a_record() {
+    let mut s = Settings::DEFAULT;
+    s.phone_ptt = true;
+    let mut out = std::vec![0u8; RECORD_MAX];
+    let mut w = Window { b: &mut out, from: 0, n: 0 };
+    s.save(&mut w);
+    let n = w.n;
+    let mut back = Settings::DEFAULT;
+    back.load(&mut Rd { b: &out[..n], n: 0 });
+    assert!(back.phone_ptt);
+}
+
 #[test]
 fn remote_keys_not_term_settable() {
     assert!(!groups::is_settable(&[9, 2, 5]));
@@ -2725,15 +2850,50 @@ fn remote_keys_not_link_settings_writable() {
     }
 }
 
+/// 0 9 2 6: no record, cable or Bluetooth after AUTH, turns Phone PTT On or Off.
+#[test]
+fn phone_ptt_not_link_settings_writable() {
+    for cable in [true, false] {
+        let mut pc = Pc::new(true);
+        pc.link.set_port(cable, 115_200);
+        pc.app.set.phone_ptt = false;
+        let mut s = pc.settings();
+        s.phone_ptt = true;
+        assert_eq!(pc.put_settings(&s), 0);
+        assert!(!pc.app.set.phone_ptt, "a record can't turn it On (cable {cable})");
+        pc.app.set.phone_ptt = true;
+        s.phone_ptt = false;
+        assert_eq!(pc.put_settings(&s), 0);
+        assert!(pc.app.set.phone_ptt, "a record with the field clear leaves it On (cable {cable})");
+    }
+}
+
 #[test]
 fn remote_keys_info_flag() {
     for on in [false, true] {
         let mut pc = Pc::new(true);
         pc.app.set.remote_keys = on;
+        pc.app.set.phone_ptt = false; // bit 0 only here
         let (s, a) = pc.ask(msg::INFO, &[]);
         assert_eq!(s, 0);
         let n = a.len();
         assert_eq!(a[n - 1], on as u8, "bit 0 only");
+        assert_eq!(a[n - 3..n - 1], [3, 3], "the layouts stay");
+    }
+}
+
+/// LINK-20, 0 9 2 6: INFO's bit 1 reports Phone PTT only while Remote keys is on too.
+#[test]
+fn phone_ptt_info_flag() {
+    for (keys, ptt) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut pc = Pc::new(true);
+        pc.app.set.remote_keys = keys;
+        pc.app.set.phone_ptt = ptt;
+        let (s, a) = pc.ask(msg::INFO, &[]);
+        assert_eq!(s, 0);
+        let n = a.len();
+        assert_eq!(a[n - 1] & ferrite_core::link::INFO_FLAG_REMOTE_KEYS, keys as u8, "bit 0");
+        assert_eq!(a[n - 1] & ferrite_core::link::INFO_FLAG_PHONE_PTT, if keys && ptt { 2 } else { 0 }, "bit 1");
         assert_eq!(a[n - 3..n - 1], [3, 3], "the layouts stay");
     }
 }
