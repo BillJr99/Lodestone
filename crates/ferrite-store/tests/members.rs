@@ -481,27 +481,38 @@ fn a_cut_in_a_zones_delete_loses_no_channel() {
     s.autosave(5000, &a);
     assert!(!s.counts_pending());
     let base = s.into_parts().0;
-    // a whole delete's program and erase calls, to cut at each one (a page program is one call, whatever its
-    // bytes: cutting at every programmed byte would be hundreds of thousands of cuts)
-    let start = base.calls;
+    // the ops before each program and erase of a whole delete, to sample cuts from
     let s = Store::mount(base.clone(), NoData);
     s.set_deferred(true);
+    {
+        let mut g = s.nor();
+        g.record = true;
+        g.marks.clear();
+    }
     assert!(s.request(Op::DeleteZone(3)));
     while let Some(j) = s.next_job() {
         s.run(j);
     }
-    let total = {
+    let marks = {
         let g = s.nor();
-        g.calls - start
+        g.marks.clone()
     };
-    assert!(total > 40 && total < 20_000, "{total} calls");
-    let marks: Vec<u64> = (start..start + total).collect();
-    for &cut in &marks {
+    assert!(marks.len() > 40 && marks.len() < 20_000, "{} calls", marks.len());
+    // as upstream: three cuts a command window, its start, middle and end
+    let mut cuts = Vec::new();
+    for w in marks.windows(2) {
+        cuts.push(w[0] + 1);
+        cuts.push((w[0] + w[1]) / 2);
+        cuts.push(w[1]);
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    for &cut in &cuts {
         let s = Store::mount(base.clone(), NoData);
         s.set_deferred(true);
         {
             let mut g = s.nor();
-            g.cut_call = Some(cut);
+            g.cut_at = Some(cut);
         }
         let _ = s.request(Op::DeleteZone(3));
         while let Some(j) = s.next_job() {
@@ -512,15 +523,15 @@ fn a_cut_in_a_zones_delete_loses_no_channel() {
         let mut f = s.into_parts().0;
         f.power_on();
         let s = Store::mount(f, NoData);
-        cut_ok(&s, &format!("cut at call {cut}"));
+        cut_ok(&s, &format!("cut at {cut}"));
         // asked again, the delete finishes (the zone may already be gone: its record cut away)
         if s.zones() > 3 {
-            assert!(s.request(Op::DeleteZone(3)), "cut at call {cut}");
+            assert!(s.request(Op::DeleteZone(3)), "cut at {cut}");
             while let Some(j) = s.next_job() {
                 s.run(j);
             }
         }
-        assert_eq!(s.zone_len(3), 0, "cut at call {cut}");
+        assert_eq!(s.zone_len(3), 0, "cut at {cut}");
     }
 }
 
