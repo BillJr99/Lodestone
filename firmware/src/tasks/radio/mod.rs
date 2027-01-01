@@ -65,6 +65,7 @@ use ferrite_core::settle::Settle;
 use ferrite_core::sweephold::{self, SweepHold};
 use ferrite_core::tonegen;
 use ferrite_core::tonehint::{Act as HintAct, Hint};
+use ferrite_core::wakehush::Hush;
 use ferrite_core::watch::{self, Hop, Watch};
 use si4732::{Mode as SiMode, Si4732, Sideband};
 #[cfg(feature = "tx")]
@@ -235,6 +236,13 @@ struct Radio {
     tuned_at: [u32; 2],
     /// SQL-18.7: stock's debounce over each chip's own squelch bit (the default, 0 9 5 Chip).
     chip_sq: [ferrite_core::softsq::ChipSq; 2],
+    /// SQL-22: each chip's quick mute when a strong carrier drops, and whether it mutes now.
+    tail_mute: [(ferrite_core::softsq::TailMute, bool); 2],
+    /// SQL-22: the chip the last tick gave the audio path.
+    tail_chip: Option<u8>,
+    /// SQL-22's bench trace: when the mute began.
+    #[cfg(feature = "bench-core")]
+    tail_from: u32,
     /// Bench: when each chip was last retuned, and whether its bit has read open since (the squelch timing log).
     #[cfg(feature = "bench-core")]
     sq_tuned: [(u32, bool); 2],
@@ -338,6 +346,10 @@ struct Radio {
     /// Each slot's tone hint (TSRCH-12 to TSRCH-15): when to measure the tone on a carrier its tone squelch keeps
     /// shut, and what was heard.
     hints: [Hint; SLOTS],
+    /// DISP-15.10 (ferrite#902): each slot's wrong-tone count, whether its carrier still wakes the screen; and a bit
+    /// per slot, its receive tone heard at its chip's last reading.
+    hush: [Hush; SLOTS],
+    toned_slots: u8,
     /// Radio-wide settings the UI sends: scan inputs (SCAN-22, for channel lists) and the subtone level (TONE-16,
     /// the `tx` build's).
     scan_tx: bool,
@@ -906,6 +918,10 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
         sq_at: [0; 2],
         tuned_at: [0; 2],
         chip_sq: [ferrite_core::softsq::ChipSq::DEFAULT; 2],
+        tail_mute: [(ferrite_core::softsq::TailMute::DEFAULT, false); 2],
+        tail_chip: None,
+        #[cfg(feature = "bench-core")]
+        tail_from: 0,
         #[cfg(feature = "bench-core")]
         sq_tuned: [(0, false); 2],
         tone_hold: [ferrite_core::softsq::ToneHold::DEFAULT; 2],
@@ -956,6 +972,8 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
         user_mute: 0,
         user_off: 0,
         hints: [Hint::new(); SLOTS],
+        hush: [Hush::new(); SLOTS],
+        toned_slots: 0,
         scan_tx: false,
         tone_level: 1,
         beep_gain: tonegen::beep_gain(3), // Mid
@@ -1174,6 +1192,9 @@ pub async fn task() {
             }
         }
         let wake = r.wake_at(at);
+        // SQL-22: a call on: the drop is looked for between ticks
+        let peek = r.tail_armed().then(|| Instant::now() + embassy_time::Duration::from_millis(ferrite_core::softsq::PEEK_MS)).filter(|&p| p < wake);
+        let wake = peek.unwrap_or(wake);
         // TERM-33 `afsk-bk`: TMR5's tone changes, waited on only while one plays (`afskbk`); TERM-34: the suite's
         // next step at its time (`suite`). Each handled at once, with nothing else after it (no snapshot: nothing
         // the UI sees changes).
@@ -1237,6 +1258,10 @@ pub async fn task() {
                 }
             }
             Either4::Second(()) => {
+                if peek.is_some() {
+                    r.tail_peek();
+                    continue;
+                }
                 started = now_ms();
                 r.tick().await;
                 ticked = now_ms();

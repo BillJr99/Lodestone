@@ -382,6 +382,15 @@ impl Scan {
         self.quiet = quiet && tuned == stop;
     }
 
+    /// SCAN-20.4: a retune or a mode change ends a tone wait: the stop's own listen starts again rather than holding
+    /// a stale wait across the move.
+    pub fn break_step(&mut self, now: u32) {
+        if matches!(self.st, St::Tone(_) | St::Step(_) | St::Confirm(_)) {
+            self.st = St::Step(now);
+            self.quiet = false;
+        }
+    }
+
     /// SCAN-21.3: the chip and the receive path have had this stop since `at`: a step or a priority look that waited
     /// for them (another slot's turn, a chip's wake) counts from there, not from when the scan chose it. A tune's own
     /// few ms aren't a wait.
@@ -1312,6 +1321,19 @@ mod tests {
 
     // SCAN-20.4: the tone waits are bounded, DCS's the longer
     const _: () = assert!(TONE_WAIT_DCS_MS > TONE_WAIT_CTCSS_MS && TONE_WAIT_DCS_MS <= 500);
+
+    /// SCAN-20.4: a retune (or the tail-mute reset that comes with a mode change) ends a pending tone wait.
+    #[test]
+    fn a_retune_ends_a_tone_wait() {
+        let mut s = Scan::new();
+        s.start(0, 0);
+        s.tick_toned(&Chans, 35, true, Tone::Ctcss(false));
+        assert!(matches!(s.st, St::Tone(_)), "waiting for the tone");
+        s.break_step(1_000);
+        assert_eq!(s.st, St::Step(1_000));
+        assert_eq!(s.tick_toned(&Chans, 1_010, true, Tone::Ctcss(false)).hit, None, "its listen starts again");
+        assert_eq!(s.tick_toned(&Chans, 1_035, true, Tone::Ctcss(true)).hit, Some(0));
+    }
 
     /// SCAN-20.4: a stop without a receive tone keeps SCAN-20.1's timing exactly; `Tone::of` reads the slot's code.
     #[test]

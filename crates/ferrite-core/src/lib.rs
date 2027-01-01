@@ -100,6 +100,7 @@ pub mod uid;
 pub mod voicebridge;
 pub mod voiceframe;
 pub mod vox;
+pub mod wakehush;
 pub mod watch;
 pub mod xb;
 

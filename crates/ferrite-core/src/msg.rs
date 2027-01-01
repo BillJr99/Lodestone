@@ -439,6 +439,8 @@ pub struct Live {
 
 /// Slots on the radio: A, B and C (manual chapter 6).
 pub const SLOTS: usize = 3;
+/// DISP-15.10: the hushed bits live in `LiveAll::watch_flags`'s middle bits, which need the slots to fit.
+const _: () = assert!(SLOTS <= 3, "HUSHED_SLOTS shares watch_flags with BCAST_HEARD at bit 7");
 
 /// One slot's receiver now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1048,6 +1050,19 @@ impl Default for XbLive {
 impl LiveAll {
     const BCAST_HEARD: u8 = 1 << 7;
     const DROPPED_SLOTS: u8 = (1 << SLOTS) - 1;
+    /// DISP-15.10 (ferrite#902): a bit per slot in [`LiveAll::watch_flags`]'s middle bits, so the snapshot keeps its
+    /// 372-byte budget. Bits 6 and 7 stay clear: the field is only that wide.
+    const HUSHED_SLOTS: u8 = ((1 << SLOTS) - 1) << 3;
+
+    /// DISP-15.10: open for a carrier without the slot's receive tone, past the first few such signals
+    /// ([`crate::wakehush`]): it shows as heard but doesn't wake the screen. Never a slot without a receive tone.
+    pub fn hushed(&self) -> u8 {
+        (self.watch_flags & Self::HUSHED_SLOTS) >> 3
+    }
+
+    pub fn set_hushed(&mut self, slots: u8) {
+        self.watch_flags = (self.watch_flags & !Self::HUSHED_SLOTS) | (slots << 3 & Self::HUSHED_SLOTS);
+    }
 
     /// WATCH-16.2: slots the watch leaves out temporarily, such as while keyed.
     pub fn dropped(&self) -> u8 {
@@ -1091,6 +1106,7 @@ impl LiveAll {
     /// carrier (so no busy for TX-21 or the APRS slot's check), an empty meter (SQL-12.4), rather than frozen at what
     /// the receive tick last saw before the mode started.
     pub fn unread(&mut self, read: u8) {
+        self.set_hushed(self.hushed() & read);
         for (i, s) in self.slots.iter_mut().enumerate() {
             if read & 1 << i == 0 {
                 (s.squelch_open, s.carrier, s.rssi, s.rssi_raw) = (false, false, -121, -121);
@@ -1381,6 +1397,26 @@ mod tests {
         // Each reader of the GPS watch keeps a copy of the fix; the sky list only the UI.
         assert!(core::mem::size_of::<GpsFix>() <= 32);
         assert!(core::mem::size_of::<GpsSky>() <= 81);
+    }
+
+    /// DISP-15.10: a slot the Radio task hushed keeps its bit out of the UI's wake check, shares watch_flags with the
+    /// other status bits, and loses it when an exclusive mode does not read the slot.
+    #[test]
+    fn hushed_shares_watch_flags_and_unread_clears_it() {
+        let mut l = LiveAll::default();
+        l.set_hushed(0b101);
+        assert_eq!(l.hushed(), 0b101);
+        l.set_dropped(0b010);
+        l.set_bcast_heard(true);
+        assert_eq!(l.hushed(), 0b101, "the other status bits stay apart");
+        assert_eq!(l.dropped(), 0b010);
+        assert!(l.bcast_heard());
+        l.unread(0b101);
+        assert_eq!(l.hushed(), 0b101, "a read slot keeps its hush");
+        l.unread(0b001);
+        assert_eq!(l.hushed(), 0b001, "only the slot still read keeps its hush");
+        l.unread(0);
+        assert_eq!(l.hushed(), 0, "an exclusive mode that reads nothing hushes none of them");
     }
 
     #[test]
