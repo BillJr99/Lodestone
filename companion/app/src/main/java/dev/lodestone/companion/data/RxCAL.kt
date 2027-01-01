@@ -16,7 +16,8 @@ object RxCAL {
     fun ppm(offsetHz: Long, refHz: Long): Int? {
         if (refHz <= 0) return null
         val num = offsetHz * 1_000_000L
-        val ppm = (num + num.sign * (refHz / 2)) / refHz
+        // Round half away from zero without kotlin.math.sign, which Int does not have here.
+        val ppm = (num + if (num < 0) -(refHz / 2) else refHz / 2) / refHz
         return ppm.toInt().takeIf { it in -PPM_MAX..PPM_MAX }
     }
 }

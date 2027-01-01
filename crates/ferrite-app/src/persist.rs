@@ -1072,8 +1072,9 @@ mod tests {
     const SSTV_PROFILE_BYTES: usize = 1;
     /// VOX-15.4: 0 8 3 2's Speaker mic gain, one byte after the SSTV profile.
     const SPK_GAIN_BYTES: usize = 1;
-    /// SND-15: the four voice filters, one byte after the speaker mic gain, the record's last.
+    /// SND-15: the four voice filters, one byte after the speaker mic gain.
     const AUDIO_BYTES: usize = 1;
+    /// M15 row 95: the receive correction, one byte after the voice filters, the record's last.
     const RX_PPM_BYTES: usize = 1;
     const AFTER_SPARE: usize = 27 + FAVOURITE_BYTES + THEME_HUE_BYTES + SAT_DOPPLER_BYTES + REMOTE_KEYS_BYTES + PEAK_HOLD_BYTES + SSTV_PROFILE_BYTES + SPK_GAIN_BYTES + AUDIO_BYTES + RX_PPM_BYTES;
 
