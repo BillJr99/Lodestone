@@ -225,7 +225,7 @@ To tune a frequency by hand, type digits: after three digits the decimal point c
 
 The radio's own **Channel packs** screen (`MENU 0 2 7`), its **Nearby bank** row and its **local zone** row are gone; the channel write guard stays, so a managed memory is still left alone by raw channel and settings writes. Lodestone Companion still generates the four US packs and the HearHam nearby bank on the phone (**More -> Channel packs**, **More -> Repeaters, Nearby Repeaters**) and writes the channels over Link, so the starter lists and the bank are still available; see the companion manual.
 
-A channel row whose CHIRP Duplex field says Off imports as simplex rather than a split, and an off flag word such as "OFF" in a CHIRP header reads as off rather than ignored.
+CHIRP's Duplex of "off" means the transmit is inhibited, so a repeater row with that field imports as a receive-only channel rather than a simplex one. An off flag word such as "OFF" in a CHIRP header now reads as off instead of being taken for on.
 
 ### Setup wizard (Lodestone Companion)
 
