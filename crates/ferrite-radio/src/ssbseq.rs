@@ -33,13 +33,15 @@ pub enum Fault {
 pub enum Mode {
     /// A key-up or a running step: stop at the first failed register write or chip key.
     KeyUp,
-    /// An exit (the unkey path): retry a failed register write once, run the whole list, then the PA line off.
+    /// An exit (the unkey path): retry a failed register write up to five times, run the whole list, then the PA
+    /// line off.
     Exit,
 }
 
 /// Carry out an SSB action list on the radio ([`Hw`]), in order. [`Mode::KeyUp`] returns at the first fault, so a
 /// key-up never reaches the amplifier step after a failed write; [`Mode::Exit`] is the unkey path: a failed
-/// register write is retried once and the list runs on, so the bias 0 V and the chip back to receive always happen,
+/// register write is retried up to five times and the list runs on, so the bias 0 V and the chip back to receive
+/// always happen,
 /// and the hardware PA line is driven off at the end. `ChipTx`/`ChipRx` key and unkey the chip, as the tables ask.
 pub async fn run<H: Hw>(hw: &mut H, chip: u8, log: &Log, mode: Mode) -> Result<(), Fault> {
     let mut first: Option<Fault> = None;
