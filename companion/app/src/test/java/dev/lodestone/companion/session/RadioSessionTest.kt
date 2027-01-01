@@ -559,7 +559,7 @@ class RadioSessionTest {
         t.radio.refuseKeys = true
         now += 500; advanceTimeBy(500); runCurrent()
         now += 500; advanceTimeBy(500); runCurrent()
-        assertTrue(t.radio.keys.any { it.size == 2 && it[1] == Msg.PTT_OFF.toByte() }, "OFF after two refused ALIVEs")
+        assertTrue("OFF after two refused ALIVEs", t.radio.keys.any { it.size == 2 && it[1] == Msg.PTT_OFF.toByte() })
         assertFalse(s.connection.value.ptt.active)
         assertNotNull(s.connection.value.pttMessage)
         t.radio.refuseKeys = false
