@@ -834,7 +834,7 @@ impl AprsLive {
         if let Some(c) = self.heard.iter().find(|c| c.get().is_some_and(|o| o.call == s.call)) {
             let mut h = c.get().unwrap();
             if known && h.flags & (HEARD_UNKNOWN | HEARD_NOW) == HEARD_UNKNOWN {
-                (h.at_s, h.flags) = (at_s, 0);
+                (h.at_s, h.flags) = (at_s, h.flags & HEARD_DIRECT);
                 c.set(Some(h));
             }
             return;
@@ -1047,8 +1047,7 @@ impl AprsLive {
         let my = Address::from_text(me);
         if my.is_some_and(|m| f.src.same(&m)) {
             // APRS-36: our own, digipeated back: the first time after a transmission, who repeated it
-            let used = || f.digis().iter().rev().filter(|d| d.repeated);
-            let station = used().find(|d| !d.call().starts_with(b"WIDE")).or_else(|| used().next());
+            let station = last_digi(&f);
             let mut by = Buf::<10>::new();
             if let Some(d) = station {
                 d.emit(&mut |c| {
@@ -1082,7 +1081,7 @@ impl AprsLive {
             call.push(&[c]);
         });
         let mut via = Buf::<10>::new();
-        if let Some(d) = f.digis().iter().rev().find(|d| d.repeated) {
+        if let Some(d) = last_digi(&f) {
             d.emit(&mut |c| {
                 via.push(&[c]);
             });
@@ -1519,6 +1518,11 @@ impl AprsLive {
         }
         // Ours that ran out of tries.
         for c in &self.out {
+            // no more than the store hears of this turn: after a pause several run out at once, and one ended
+            // without its state read as being sent for ever (APRS-13)
+            if t.states.iter().all(|s| s.is_some()) {
+                break;
+            }
             if let Some(o) = c.get().filter(|o| o.tries >= cfg.tries() && now_s >= o.next_s) {
                 c.set(None);
                 push_state(&mut t, (o.peer, o.text, MsgState::Failed));
@@ -1569,8 +1573,8 @@ impl AprsLive {
         }
         for c in self.out.iter().filter(|_| all) {
             let Some(mut o) = c.get().filter(|o| o.tries < cfg.tries() && now_s >= o.next_s && o.from == me_call) else { continue };
-            if o.tries > 0 && !auto_ok {
-                continue;
+            if o.tries > 0 && !auto_ok || t.states.iter().all(|s| s.is_some()) {
+                continue; // no room for its state: next turn
             }
             let id = num(o.id);
             let Some(n) = uaprs::build::message(o.peer.as_bytes(), o.text.as_bytes(), Some(id.as_bytes()), &mut info) else {
@@ -1917,6 +1921,13 @@ fn sym(table: u8, code: u8) -> Sym {
     }
 }
 
+/// The digipeater a frame was heard from: the last path entry marked as used that names a station, not a WIDE alias
+/// (`VE3RSB-1*,WIDE1*`); the alias when none does (APRS-3, APRS-36). None: heard direct.
+fn last_digi<'a>(f: &'a Frame) -> Option<&'a Address> {
+    let used = || f.digis().iter().rev().filter(|d| d.repeated);
+    used().find(|d| !d.call().starts_with(b"WIDE")).or_else(|| used().next())
+}
+
 /// CRC-16/CCITT, one byte.
 fn crc16(mut crc: u16, b: u8) -> u16 {
     crc ^= (b as u16) << 8;
@@ -2030,6 +2041,19 @@ mod tests {
         let mut b = [0u8; FRAME_MAX];
         let n = Frame::new(Address::from_text(src).unwrap(), Address::from_text(dest).unwrap(), &p, info).unwrap().write(&mut b).unwrap();
         (b, n)
+    }
+
+    /// APRS-3, APRS-36: a station heard through a digipeater that signs and uses up the alias (`VE3RSB-1*,WIDE1*`)
+    /// came via VE3RSB-1, not the used-up WIDE alias; the alias when nothing else is named.
+    #[test]
+    fn heard_via_names_the_digipeater() {
+        let a = AprsLive::new();
+        let me = b"VE3XYZ";
+        for (path, want) in [(&[b"VE3RSB-1*" as &[u8], b"WIDE1*" as &[u8], b"WIDE2-1" as &[u8]][..], "VE3RSB-1*"), (&[b"WIDE1*" as &[u8], b"WIDE2-1" as &[u8]][..], "WIDE1*"), (&[b"WIDE1-1" as &[u8]][..], "")] {
+            let (f, n) = frame(b"VA3RTX", b"APRS", path, b">Hi");
+            a.receive(&f[..n], 100, me, &AprsCfg::DEFAULT);
+            assert_eq!(a.station(0).unwrap().via.as_bytes(), want.as_bytes(), "{path:?}");
+        }
     }
 
     /// APRS-3: the heard list's names follow APRS 1.2's symbol tables, the alternate table's own meanings too

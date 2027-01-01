@@ -433,6 +433,8 @@ pub struct App {
     /// Refusal beeps sent since power-on (SND-4), wrapping: the refused screen's readback shows it (`beeps=`), as
     /// the 80 ms beep is too short to catch with `gpio` samples over the link.
     pub(crate) refusal_beeps: u8,
+    /// How many times the millisecond clock has come round (49.7 days each): [`App::up_s`].
+    pub(crate) rounds: u8,
     /// TX-30.2: when the timeout's beep is due (0 none): a moment after the unkey, the transmitter off.
     pub(crate) timeout_beep: u32,
     /// A hash of the callsign the Radio task has for CW ID ([`App::send_tx_tones`]): [`App::tick`] sends it again
@@ -646,6 +648,7 @@ impl App {
             rkeys: remote::RemoteKeys::default(),
             remote_in: false,
             refusal_beeps: 0,
+            rounds: 0,
             timeout_beep: 0,
             cw_sent: 0,
             cmd_by: remote::BY_TERM,
@@ -854,6 +857,12 @@ impl App {
     #[inline(never)]
     fn resend(&mut self) {
         self.out.lost = false;
+        self.radio.feed = None;
+        // a mode's start or stop may be what was lost: stopped here, and what the screen shows started last
+        self.stop_mode();
+        if core::mem::take(&mut self.radio.fm_on) {
+            self.out.push(RadioCmd::Broadcast(ferrite_core::msg::BroadcastCmd::Off));
+        }
         self.out.push(RadioCmd::Transmit { slot: self.active, on: false });
         self.out.push(RadioCmd::Active(self.active));
         self.out.push(RadioCmd::LowPower(self.low_power()));
@@ -865,6 +874,7 @@ impl App {
             self.out.push(RadioCmd::Monitor { slot, on: self.monitor & 1 << slot != 0 || self.mon_held == slot + 1 });
             self.out.sync(slot);
         }
+        self.reconcile_mode();
     }
 
     /// Step `step` of slot `slot`'s whole sync ([`App::pop_cmd`]): its retune, then its settings, then its end tone,
@@ -1248,7 +1258,9 @@ impl App {
     /// The alert screen over any screen (WX-4), except while the crossband repeater runs: then a banner, and the
     /// screen once the repeater stops; the repeater keeps running (XB-19).
     fn open_alert(&mut self) {
-        if screens::xb::running(self) {
+        // While you transmit likewise: the Transmit screen stays, with its timeout (TX-30), and the alert takes the
+        // screen after the unkey (INBOX-12).
+        if screens::xb::running(self) || self.radio.keyed.is_some() {
             self.alert |= ALERT_WAIT;
             let event = self.alert_info.event;
             let head = txtr!("ALERT").read();
@@ -1944,6 +1956,7 @@ impl App {
         self.radio_tick(live);
         self.sat_tick(matches!(live.mode, ferrite_core::msg::ModeLive::Sat { open: true, .. }), live.tx.keyed); // SAT-6, SAT-8, SAT-12
         self.screen.tick(self, live);
+        screens::transmit::timeout(self); // TX-30: on every screen
         self.remote_tick(now, store); // LINK-20: after the screen's own unkeys (TX-30, the Radio task's stops)
         self.remote_keys_tick(now, store); // LINK-19: a remote long press let go on time
         if core::mem::take(&mut self.want_reset) {
@@ -1957,7 +1970,14 @@ impl App {
         self.reconcile_mode(); // MODE-2: however the screen or a setting changed
     }
 
+    /// Seconds since power-on, never going back: `now / 1000` alone starts at 0 again after 49.7 days, and what was
+    /// heard before that then read as 136 years old. (Each round is 0.3 s short.)
+    pub(crate) fn up_s(&self) -> u32 {
+        self.now / 1000 + self.rounds as u32 * (u32::MAX / 1000)
+    }
+
     fn tick_keys(&mut self, now: u32, store: &impl ChannelStore) {
+        self.rounds = self.rounds.wrapping_add((now < self.now && after(now, self.now)) as u8);
         self.now = now;
         screens::qmenu::expire(self); // HOME-17: closed by time before the input is looked at
         let mut evs = [None; 8];
@@ -2844,7 +2864,8 @@ impl App {
             self.out.push(RadioCmd::VoxScreen(screen_ok));
         }
         // VOX-3: speech keys only from home; a release always goes through.
-        let voice = live.tx.voice && self.set.vox && !self.aprs_slot(self.active) && !self.managed_tuned(self.active) && !store.nearby_applying() && (screen_ok || self.vox_on);
+        // TX-30.5: nor with a PTT held: one held past the time-out does nothing until it is let go, yet speech keyed.
+        let voice = live.tx.voice && self.set.vox && !self.aprs_slot(self.active) && !self.managed_tuned(self.active) && !store.nearby_applying() && (self.vox_on || screen_ok && self.local_ptt == 0);
         // TX-35 (TX audit F11): VOX is automatic, so never on an emergency frequency: a toast, not the prompt.
         // APRS-21.3: nor on the APRS frequency while C is the APRS slot (data only).
         let emergency = ferrite_core::txplan::emergency(screens::transmit::tx_freq(self, self.active));

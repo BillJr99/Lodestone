@@ -7,7 +7,6 @@ use super::{Cx, HintList, View};
 use crate::chan::ChannelStore;
 use crate::keys::{KeyEvent, Press};
 use crate::sstv::{headers, mode_secs, views, SEND_MODES, VIEW_CARD};
-use crate::slot::Item;
 use crate::{App, Screen};
 use ferrite_core::keys::Key;
 use ferrite_core::sstv::{self, Header, HEADER_LEN, LINES, ROW_LEN, SLOTS, TEST_CARD, WIDTH};
@@ -149,11 +148,9 @@ impl Sstv {
             ferrite_ui::canvas::banded(lcd, 0, TOP, 240, w::HINT_Y - 4 - TOP, BG, |b| Self::draw_small(app, b, st, 0, height));
             app.dirty(R_HEAD, 0);
         }
-        let f = app.tuned_freq(app.active);
-        let mut pw = Buf::<16>::new();
-        app.item_text(Item::Power, false, &mut pw);
+        let (f, p) = Self::sends_on(app);
         let mut side = Buf::<24>::new();
-        let _ = ufmt::uwrite!(side, "{} \u{b7} {}", ["A", "B", "C"][app.active as usize % 3], Bytes(pw.as_bytes()));
+        let _ = ufmt::uwrite!(side, "{} \u{b7} {}", ["A", "B", "C"][app.active as usize % 3], p);
         let mut title = Buf::<40>::new();
         let _ = ufmt::uwrite!(title, "Sending {}", sstv::mode_name(t.vis));
         if app.dirty(R_INFO, Mix::new().h(&0x55u8).h(&title).h(&f).h(&side).get()) {
@@ -185,6 +182,14 @@ impl Sstv {
         }
     }
 
+    /// SSTV-5.5: what a picture goes out on: the active slot's transmit frequency (its offset applied) and the level
+    /// that keys there (TX-9: 1.25 m keys Low whatever is chosen).
+    pub(crate) fn sends_on(app: &App) -> (ferrite_core::freq::Freq10, &'static str) {
+        let f = super::transmit::tx_freq(app, app.active);
+        let p = app.slot(app.active).cfg().power;
+        (f, ["Low", "Mid", "High"][ferrite_core::txcal::band_power(f, p) as usize % 3])
+    }
+
     /// The three lines under the picture: what it is (l1, l2) and the slot listened on or the mode # picked (l3).
     pub fn info(app: &App, st: &impl ChannelStore, send: Option<u8>, l1: &mut Buf<40>, l2: &mut Buf<40>, l3: &mut Buf<40>) {
         let v = app.sstv.view;
@@ -204,7 +209,7 @@ impl Sstv {
             let vis = SEND_MODES[i as usize % SEND_MODES.len()];
             let _ = ufmt::uwrite!(l1, "Send in {}", sstv::mode_name(vis));
             let s = mode_secs(vis);
-            let f = w::freq3(super::transmit::tx_freq(app, app.active));
+            let f = w::freq3(Self::sends_on(app).0);
             let _ = ufmt::uwrite!(l2, "{}:{}{} on {}, {}", s / 60, if s % 60 < 10 { "0" } else { "" }, s % 60, ["A", "B", "C"][app.active as usize % 3], Bytes(f.as_bytes()));
             l3.set(crate::text::load(txt!("OK sends, BACK goes back")).as_bytes());
             return;
