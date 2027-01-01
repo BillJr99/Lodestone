@@ -180,6 +180,82 @@ fn nothing_leaves_the_transmit_screen_while_ptt_is_held() {
     }
 }
 
+/// MODE-6.3, TX-25: a full command queue that drops the unkey leaves the radio keyed until its own time-out; the
+/// lost command goes once more, so the release is prompt and no key-up is replayed.
+#[test]
+fn a_dropped_unkey_is_sent_again() {
+    let mut t = ready();
+    let s = store();
+    t.app.key_down(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    assert_eq!(t.app.radio.keyed, Some(0));
+    let first = t.cmds();
+    assert!(first.iter().any(|c| matches!(c, RadioCmd::Transmit { on: true, .. })), "the key-up went out");
+    // Release: the unkey waits in the queue, and the Radio task is busy.
+    t.app.key_up(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    assert_eq!(t.app.radio.keyed, None);
+    // Fill the 32-deep queue with Keep commands: the oldest, the unkey, is dropped.
+    for _ in 0..40 {
+        t.app.out.push(RadioCmd::TxPlan { tx: 0, region: 0, extend: false, confirmed: false });
+    }
+    // Drain: the radio must end unkeyed, and no key-up is replayed.
+    let c = t.cmds();
+    let mut last = None;
+    for x in first.iter().chain(c.iter()) {
+        if let RadioCmd::Transmit { on, .. } = x {
+            last = Some(*on);
+        }
+    }
+    assert_eq!(last, Some(false), "the radio ends unkeyed: {c:?}");
+    assert!(!c.iter().any(|x| matches!(x, RadioCmd::Transmit { on: true, .. })), "no key-up replayed: {c:?}");
+}
+
+/// TX-25: unkeys only when every PTT is let go: a second PTT tapped with the first held leaves the transmission
+/// going; the last release unkeys.
+#[test]
+fn a_second_ptt_let_go_leaves_the_first_keyed() {
+    let mut t = ready();
+    let s = store();
+    t.app.key_down(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    assert_eq!(t.app.radio.keyed, Some(0));
+    t.app.key_down(Key::PTT, t.t, &s);
+    t.wait(200);
+    t.app.key_up(Key::PTT, t.t, &s);
+    t.wait(200);
+    let c = t.cmds();
+    assert!(!c.iter().any(|c| matches!(c, RadioCmd::Transmit { on: false, .. })), "{c:?}");
+    assert!(t.app.radio.keyed == Some(0) && matches!(t.app.screen(), Screen::Transmit(_)), "{:?}", t.app.screen());
+    t.app.key_up(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    assert!(t.cmds().iter().any(|c| matches!(c, RadioCmd::Transmit { on: false, .. })));
+    assert_eq!((t.app.radio.keyed, t.app.screen()), (None, Screen::Home));
+}
+
+/// TX-25, VOX-13: PTT pressed while VOX has the transmitter keeps it: a pause in the speech (VOX's end) doesn't
+/// unkey with PTT held; its release does.
+#[test]
+fn vox_ending_leaves_a_held_ptt_keyed() {
+    let mut t = ready();
+    let s = store();
+    t.app.set.vox = true;
+    t.live.tx.voice = true;
+    t.wait(200);
+    assert!(t.app.vox_on && t.app.radio.keyed == Some(0));
+    t.app.key_down(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    t.cmds();
+    t.live.tx.voice = false;
+    t.wait(300);
+    let c = t.cmds();
+    assert!(!c.iter().any(|c| matches!(c, RadioCmd::Transmit { on: false, .. })) && t.app.radio.keyed == Some(0), "{c:?}");
+    t.app.key_up(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    assert!(t.cmds().iter().any(|c| matches!(c, RadioCmd::Transmit { on: false, .. })));
+    assert!(t.app.radio.keyed.is_none() && !t.app.vox_on);
+}
+
 /// TX-20.1: out of the region's band: refused with the reason and the fix; OK goes there, BACK closes.
 #[test]
 fn out_of_band_is_refused_with_the_fix() {
@@ -967,6 +1043,59 @@ fn crossband_repeater() {
     t.knob(1); // side 2: B -> C (118.950, chip 0 like A)
     t.tap(Key::Hash);
     assert_ne!(t.app.radio.mode, Mode::Xb, "both sides on one chip");
+}
+
+/// XB-2, XB-13: a repeater with C as a side is refused while APRS mode or KISS holds C (their frequency, not the
+/// one the page shows).
+#[test]
+fn crossband_refuses_a_side_aprs_holds() {
+    for (sel, want) in [(2u8, "Slot C held by APRS mode"), (3, "Slot C held by KISS")] {
+        let mut t = ready();
+        t.app.set_region(Some(Region::Us), false);
+        t.app.set_callsign(b"VA3ABC");
+        t.app.set_vfo(0, 44_600_000);
+        t.app.set_vfo(2, 14_694_000);
+        t.app.set.xb.side1 = 0;
+        t.app.set.xb.side2 = crate::aprs::APRS_SLOT;
+        if sel == 3 {
+            t.app.set.kiss_via = 1; // KISS on the cable: Bluetooth is off in the test
+        }
+        t.app.set_aprs_select(sel);
+        t.wait(100);
+        assert!(t.app.aprs_slot(crate::aprs::APRS_SLOT));
+        t.app.open(Dest::Crossband);
+        t.cmds();
+        t.tap(Key::Hash);
+        let c = t.cmds();
+        assert!(!c.iter().any(|c| matches!(c, RadioCmd::Crossband(Some(_)))), "refused: {c:?}");
+        let body = t.app.toast.map(|x| String::from_utf8_lossy(x.body.as_bytes()).into_owned()).unwrap_or_default();
+        assert_eq!(body, want, "APRS select {sel}");
+    }
+}
+
+/// XB-13: APRS taking C while the repeater runs on it stops the repeater before C is retuned, so no pass goes out
+/// on the APRS frequency.
+#[test]
+fn aprs_taking_c_stops_a_repeater_on_c() {
+    let mut t = ready();
+    t.app.set_region(Some(Region::Us), false);
+    t.app.set_callsign(b"VA3ABC");
+    t.app.set_vfo(0, 44_600_000);
+    t.app.set_vfo(2, 14_694_000);
+    t.app.set.xb.side1 = 0;
+    t.app.set.xb.side2 = crate::aprs::APRS_SLOT;
+    t.app.open(Dest::Crossband);
+    t.cmds();
+    t.tap(Key::Hash);
+    assert!(t.cmds().iter().any(|c| matches!(c, RadioCmd::Crossband(Some(_)))), "starts with C free");
+    assert_eq!(t.app.radio.mode, Mode::Xb);
+    t.app.set_aprs_mode(true);
+    let cmds = t.cmds();
+    let off = cmds.iter().position(|x| matches!(x, RadioCmd::Crossband(None)));
+    let tuned = cmds.iter().position(|x| matches!(x, RadioCmd::TuneSlot { slot: crate::aprs::APRS_SLOT, .. }));
+    assert!(off.is_some(), "the repeater stops: {cmds:?}");
+    assert!(tuned.is_none_or(|u| off.unwrap() < u), "stops before C is retuned: {cmds:?}");
+    assert_ne!(t.app.radio.mode, Mode::Xb);
 }
 
 /// HOME-3: the other two layouts draw, keep home's keys, and record activity.
