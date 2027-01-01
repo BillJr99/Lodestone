@@ -168,7 +168,7 @@ impl Radio {
                 }
                 // M16 slice 3: a local PTT takes the path at once; the FT8 run is cut first, and only
                 // a clean exit (PA off, registers restored) lets the PTT key.
-                if on && self.ft8.is_some() && ferrite_radio::ft8seq::ptt_refused(self.ft8_stop().await) {
+                if on && self.tx.life.ft8_active() && ferrite_radio::ft8seq::ptt_refused(self.ft8_stop().await) {
                     return self.refuse(slot, Refusal::InProgress);
                 }
                 // XB-14: local PTT interrupts a pass (unkeyed first) and holds the repeater until it's released.
@@ -194,7 +194,7 @@ impl Radio {
                     self.xb_hold(false).await;
                     return;
                 }
-                if self.ft8.is_some() {
+                if self.tx.life.ft8_active() {
                     self.ft8_stop().await;
                 }
                 self.transmit_cut().await;

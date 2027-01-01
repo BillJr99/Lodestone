@@ -1,6 +1,6 @@
-//! SSB voice transmit: the firmware caller for [`ferrite_core::ssbtx::Ssb`] through
-//! [`ferrite_radio::ssbseq`]. Off by default and only in the `tx` image: nothing runs unless the user keys the
-//! active slot's PTT in USB or LSB, and the whole signal must sit inside a US phone segment.
+//! SSB voice transmit: the firmware caller for the shared [`ferrite_radio::life::Life`] lifecycle.
+//! Off by default and only in the `tx` image: nothing runs unless the user keys the active slot's PTT
+//! in USB or LSB, and the whole signal must sit inside a US phone segment.
 //!
 //! The 6 kHz step is TMR5, as `afsk-bk` uses it. The interrupt counts the step, arms the next one and, when the
 //! Radio task has not taken a step for three periods (500 us), latches the stop and drives DAC2 to 0 V itself, so
@@ -8,7 +8,8 @@
 //! `ussb` modulator and the sequencer's step, and carries the log to the pins and the bus.
 //!
 //! Every exit is the sequencer's clean key-down: PTT release, link loss, PIN, stall and the time limit all call
-//! [`Radio::ssb_stop`].
+//! [`Radio::ssb_stop`]. The lifecycle itself (start, edge result, halt, recovery, cancel) lives in
+//! `ferrite_radio::life`, so the firmware and the host emulation cannot drift.
 
 use super::*;
 use core::num::NonZeroU16;
@@ -16,8 +17,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex as M;
 use embassy_sync::signal::Signal;
 use ferrite_core::path::Sel;
-use ferrite_core::ssbtx::{KeyUp, Log};
-use ferrite_radio::ssbseq::{self, Fault, Seq, LIMIT_US};
+use ferrite_core::ssbtx::KeyUp;
 use ussb::{MicFrontEnd, Modulator, PaBias};
 
 /// TMR5's priority: the time driver's (4), above every executor.
@@ -59,13 +59,9 @@ pub(crate) fn stopped() -> bool {
     STOP.load(Relaxed)
 }
 
-/// The running SSB transmission.
+/// The running SSB transmission's DSP state. The lifecycle (sequencer, chips, cleanup) is
+/// [`crate::Tx::life`], shared with the host emulation.
 pub(super) struct SsbRun {
-    pub seq: Seq,
-    pub chip: u8,
-    pub mic_chip: u8,
-    /// The slot being transmitted (the UI's SSB parameter and power come from it).
-    pub slot: u8,
     pub lsb: bool,
     pub base_pa: u8,
     pub modu: Modulator,
@@ -93,17 +89,18 @@ fn map_ssb_refusal(r: ferrite_core::ssbtx::Refusal) -> Refusal {
 impl Radio {
     /// Whether an SSB transmission is running.
     pub(super) fn ssb_active(&self) -> bool {
-        self.tx.ssb.as_ref().is_some_and(|r| r.seq.active())
+        self.tx.life.ssb_active()
     }
 
     /// Whether a command ends the running SSB transmission: the slot's SSB mode turned off, the slot turned off,
     /// the slot's channel or the radio's mode changed, or power save or power off. The command is applied only
     /// after the exit completes, so the transmission never carries on with its feature or slot gone.
     pub(super) fn ssb_disabled_by(&self, c: &RadioCmd) -> bool {
-        let Some(run) = self.tx.ssb.as_ref() else { return false };
-        let slot = run.slot;
+        let slot = self.tx.life.slot();
         match c {
-            RadioCmd::SlotParam { slot: s, param: Param::SsbTx, value: 0 } => *s == slot,
+            // The mode entry is indexed modulo SLOTS, exactly as `ssb_key` reads it: an HF slot 3
+            // aliases entry 0, so slot 0's SsbTx parameter is the one that controls it.
+            RadioCmd::SlotParam { slot: s, param: Param::SsbTx, value: 0 } => *s as usize % SLOTS == slot as usize % SLOTS,
             RadioCmd::SlotOff(m) => m & 1 << slot != 0,
             RadioCmd::TuneSlot { slot: s, .. } | RadioCmd::TuneManaged { slot: s, .. } => *s == slot,
             RadioCmd::Hf { on: true, .. } => true,
@@ -116,16 +113,24 @@ impl Radio {
         }
     }
 
+    /// A release, a link cut, the PIN lock or the battery ending the run during its setup: the key-up is not
+    /// made, the radio is cleaned up and no run is installed.
+    fn ssb_cancelled(&mut self, slot: u8) -> bool {
+        self.key_up_over(slot)
+            || crate::chan::PIN_LOCKED.load(Relaxed)
+            || !self.battery_ok()
+    }
+
     /// The user's PTT on a USB or LSB slot: key the SSB path. `Radio.path.keyed()` is the owner's own occupancy
     /// flag, so a second transmission is refused before any action. The region comes from the last `TxPlan`; an
     /// unknown region is refused rather than assumed US. The whole signal must sit inside a US phone segment.
     pub(super) async fn ssb_key(&mut self, slot: u8) {
         // The two transmit paths are exclusive: stop an FT8 run first, and only key SSB when the
         // exit restored the radio. A failed exit blocks this key-up like every other.
-        if self.ft8.is_some() && ferrite_radio::ft8seq::ptt_refused(self.ft8_stop().await) {
+        if self.tx.life.ft8_active() && ferrite_radio::ft8seq::ptt_refused(self.ft8_stop().await) {
             return self.refuse(slot, Refusal::Locked);
         }
-        if self.tx.exit_blocked {
+        if self.tx.life.cleanup.is_some() {
             return self.refuse(slot, Refusal::Locked);
         }
         let sl = slot as usize % SLOTS;
@@ -179,20 +184,40 @@ impl Radio {
         self.live.tx = TxLive { keyed: false, slot, mic: 0, refused: None, refusals: self.live.tx.refusals, dtmf_sent: self.live.tx.dtmf_sent, voice: self.live.tx.voice, ptt_stuck: self.live.tx.ptt_stuck, mic_src: 0 };
         let reg30 = self.chip(mic_chip).read(ferrite_core::ssbtx::reg::POWER);
         let k = KeyUp { region, dial_hz, lsb, base_pa, tx_chip: chip, mic_chip };
-        let mut seq = Seq::new();
-        let mut up = Log::new();
         let now_us = now_us();
-        if let Err(why) = seq.start(&k, self.path.keyed().is_some(), reg30, now_us, LIMIT_US, &mut up) {
-            return self.refuse(slot, map_ssb_refusal(why));
-        }
+        let up = match self.tx.life.ssb_start(slot, &k, self.path.keyed().is_some(), reg30, now_us) {
+            Ok(up) => up,
+            Err(why) => return self.refuse(slot, map_ssb_refusal(why)),
+        };
         self.ssb_mic_on(mic_chip);
-        if let Err(f) = ssbseq::run(self, chip, mic_chip, &up, ssbseq::Mode::KeyUp).await {
+        // D4: the release, the link cut, the PIN or the battery can arrive during the pre-key wait.
+        // Split the list at its chip-key step and recheck before the chip is keyed.
+        let key_at = ferrite_radio::life::Life::key_step(&up).unwrap_or(up.len());
+        let pre = ferrite_radio::ssbseq::run_range(self, chip, mic_chip, &up, 0, key_at, ferrite_radio::ssbseq::Mode::KeyUp).await;
+        if let Err(f) = pre {
             self.ssb_mic_off(mic_chip);
-            let mut down = Log::new();
-            seq.stop_now(&mut down);
-            let ok = ssbseq::run(self, chip, mic_chip, &down, ssbseq::Mode::Exit).await.is_ok();
-            self.exit_result(ok);
-            log(b"ssb key fault ", match f { Fault::Spi(r) => r as u32, Fault::ChipKey(n) => n as u32 });
+            let down = self.tx.life.halt();
+            let ok = ferrite_radio::ssbseq::run(self, chip, mic_chip, &down, ferrite_radio::ssbseq::Mode::Exit).await.is_ok();
+            self.tx.life.finished(&down, ok, chip, mic_chip, true);
+            log(b"ssb key fault ", match f { ferrite_radio::ssbseq::Fault::Spi(r) => r as u32, ferrite_radio::ssbseq::Fault::ChipKey(n) => n as u32 });
+            return self.refuse(slot, Refusal::Locked);
+        }
+        if self.ssb_cancelled(slot) {
+            self.ssb_mic_off(mic_chip);
+            let down = self.tx.life.halt();
+            let ok = ferrite_radio::ssbseq::run(self, chip, mic_chip, &down, ferrite_radio::ssbseq::Mode::Exit).await.is_ok();
+            self.tx.life.finished(&down, ok, chip, mic_chip, true);
+            self.live.tx.keyed = false;
+            self.tx.chip = None;
+            log(b"ssb cancelled", 0);
+            return self.refuse(slot, Refusal::Locked);
+        }
+        if let Err(f) = ferrite_radio::ssbseq::run_range(self, chip, mic_chip, &up, key_at, up.len(), ferrite_radio::ssbseq::Mode::KeyUp).await {
+            self.ssb_mic_off(mic_chip);
+            let down = self.tx.life.halt();
+            let ok = ferrite_radio::ssbseq::run(self, chip, mic_chip, &down, ferrite_radio::ssbseq::Mode::Exit).await.is_ok();
+            self.tx.life.finished(&down, ok, chip, mic_chip, true);
+            log(b"ssb key fault ", match f { ferrite_radio::ssbseq::Fault::Spi(r) => r as u32, ferrite_radio::ssbseq::Fault::ChipKey(n) => n as u32 });
             return self.refuse(slot, Refusal::Locked);
         }
         log(b"ssb key ", dial_hz);
@@ -200,10 +225,6 @@ impl Radio {
         self.tx.chip = Some(chip);
         self.ssb_timer_start(chip);
         self.tx.ssb = Some(SsbRun {
-            seq,
-            chip,
-            mic_chip,
-            slot,
             lsb,
             base_pa,
             modu: Modulator::new(!lsb),
@@ -223,7 +244,8 @@ impl Radio {
         let Some(mut run) = self.tx.ssb.take() else { return };
         let now_us = now_us();
         if STOP.load(Relaxed) {
-            self.ssb_halt(&mut run).await;
+            self.tx.life.stall();
+            self.ssb_halt().await;
             log(b"ssb stall", 0);
             return;
         }
@@ -232,17 +254,17 @@ impl Radio {
         if now_us.wrapping_sub(run.batt_us) >= BATT_SAMPLE_US {
             run.batt_us = now_us;
             if !self.battery_ok() {
-                self.ssb_halt(&mut run).await;
+                self.ssb_halt().await;
                 log(b"ssb battery", 0);
                 return;
             }
         }
         if crate::chan::PIN_LOCKED.load(Relaxed) {
-            self.ssb_halt(&mut run).await;
+            self.ssb_halt().await;
             log(b"ssb pin", 0);
             return;
         }
-        let chip = run.chip;
+        let chip = self.tx.life.chip();
         SENT.store(CHANGES.load(Relaxed), Relaxed);
         let raw = crate::hal::adc::read(crate::hal::adc::CH_PA2);
         let pcm = run.mic.sample_pcm(raw);
@@ -251,51 +273,67 @@ impl Radio {
         let m = ussb::df::step(df, run.lsb, run.m0, run.slope, &mut run.df_err);
         run.m0 = m;
         let bias = run.pa.pa_dac(run.base_pa, env);
-        let out = run.seq.tick(now_us, pcm, bias, m);
+        let out = self.tx.life.ssb_edge(now_us, pcm, bias, m);
         // A tick that keys down (the time limit) has already run the exit: it must use the unkey path, which
         // retries a failed write and drives the PA line off, never the key-up path that stops at the first fault.
-        let mode = if run.seq.active() { ssbseq::Mode::KeyUp } else { ssbseq::Mode::Exit };
-        if let Err(f) = ssbseq::run(self, chip, run.mic_chip, &out, mode).await {
-            self.ssb_halt(&mut run).await;
-            log(b"ssb fault ", match f { Fault::Spi(r) => r as u32, Fault::ChipKey(n) => n as u32 });
+        let mode = if self.tx.life.ssb_active() { ferrite_radio::ssbseq::Mode::KeyUp } else { ferrite_radio::ssbseq::Mode::Exit };
+        if let Err(f) = ferrite_radio::ssbseq::run(self, chip, self.tx.life.mic_chip(), &out, mode).await {
+            let chip = self.tx.life.chip();
+            let mic = self.tx.life.mic_chip();
+            let down = self.tx.life.halt();
+            let ok = ferrite_radio::ssbseq::run(self, chip, mic, &down, ferrite_radio::ssbseq::Mode::Exit).await.is_ok();
+            self.tx.life.finished(&down, ok, chip, mic, true);
+            log(b"ssb fault ", match f { ferrite_radio::ssbseq::Fault::Spi(r) => r as u32, ferrite_radio::ssbseq::Fault::ChipKey(n) => n as u32 });
             return;
         }
         // The interrupt may have latched a stall while the step ran: an observed stop leads to the complete
         // exit, and the guarded PA write cannot put drive back after the interrupt's zero.
         if STOP.load(Relaxed) {
-            self.ssb_halt(&mut run).await;
+            self.tx.life.stall();
+            self.ssb_halt().await;
             log(b"ssb stall", 0);
             return;
         }
-        if run.seq.active() {
+        if self.tx.life.ssb_active() {
             self.tx.ssb = Some(run);
         } else {
-            self.ssb_halt(&mut run).await;
+            self.ssb_halt().await;
             log(b"ssb done", 0);
         }
     }
 
     /// The user's release, a link loss, a PIN or the time limit: the sequencer's clean key-down, at once.
     pub(super) async fn ssb_stop(&mut self) {
-        let Some(mut run) = self.tx.ssb.take() else { return };
-        self.ssb_halt(&mut run).await;
+        if self.tx.ssb.take().is_none() {
+            // No run, but a failed exit may still be open: a stop is the recovery.
+            if self.tx.life.cleanup.is_some() {
+                self.ssb_halt().await;
+                log(b"ssb recover", 0);
+            }
+            return;
+        }
+        self.ssb_halt().await;
         log(b"ssb stop", 0);
     }
 
-    /// Stop the timer, run the exit and put the microphone chip back. A failed exit blocks the next key-up.
-    async fn ssb_halt(&mut self, run: &mut SsbRun) {
+    /// Zero the PA, retire the step timer, run the exit and put the microphone chip back. A failed exit is
+    /// retained by the shared lifecycle until a later run of its list verifies.
+    async fn ssb_halt(&mut self) {
+        let chip = self.tx.life.chip();
+        let mic_chip = self.tx.life.mic_chip();
+        let down = self.tx.life.halt();
+        // D5: the bias is zeroed synchronously first, while the stall backstop is still armed; the timer
+        // is retired next; the latches clear only after the exit's writes are done.
+        crate::hal::pa::zero();
         crate::hal::edge::stop();
         CHANGES.store(0, Relaxed);
         SENT.store(0, Relaxed);
+        EDGE.reset();
+        let ok = ferrite_radio::ssbseq::run(self, chip, mic_chip, &down, ferrite_radio::ssbseq::Mode::Exit).await.is_ok();
         STOP.store(false, Relaxed);
         ARMED.store(false, Relaxed);
-        EDGE.reset();
-        let mut down = Log::new();
-        run.seq.stop_now(&mut down);
-        let chip = run.chip;
-        let mic_chip = run.mic_chip;
-        let ok = ssbseq::run(self, chip, mic_chip, &down, ssbseq::Mode::Exit).await.is_ok();
-        self.exit_result(ok);
+        self.tx.life.latch_clear();
+        self.tx.life.finished(&down, ok, chip, mic_chip, true);
         self.ssb_mic_off(mic_chip);
         self.live.tx.keyed = false;
         self.tx.chip = None;

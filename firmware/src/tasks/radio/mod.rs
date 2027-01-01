@@ -397,19 +397,9 @@ struct Radio {
     tx: Tx,
     #[cfg(feature = "tx")]
     digi_tx: Option<(u16, u32)>,
-    /// FT8 transmit (M16 slice 3) while it runs: the sequencer and the chip it keys.
-    #[cfg(feature = "tx")]
-    ft8: Option<Ft8Run>,
     /// The crossband repeater while it runs (168 + 8 bytes).
     #[cfg(feature = "tx")]
     xb: Option<XbRun>,
-}
-
-/// The FT8 transmission running (M16 slice 3): the sequencer, the generation it was started with and the chip.
-#[cfg(feature = "tx")]
-struct Ft8Run {
-    seq: ferrite_radio::ft8seq::Seq,
-    chip: u8,
 }
 
 /// The crossband repeater running: the engine, each side's slot, and the receive path's turn while ready.
@@ -535,10 +525,6 @@ struct Tx {
     pa: u8,
     /// The read-back failed during a key-up (TX-7): the plan stops and the safe state follows.
     fault: bool,
-    /// An exit (FT8 or SSB) did not restore the radio: no key-up may run until a later exit succeeds.
-    exit_blocked: bool,
-    /// The chip a failed FT8 exit was restoring, so a later stop can re-run that exit as the recovery.
-    exit_chip: Option<u8>,
     /// Each chip's REG_3B as read after its start-up (TX-7: Ferrite never writes it, so a key-up expects it unchanged).
     reg3b: [u16; 2],
     adc: bool,
@@ -605,6 +591,10 @@ struct Tx {
     ssb: Option<ssb::SsbRun>,
     #[cfg(feature = "tx")]
     ssb_mode: [u8; SLOTS],
+    /// The transmit lifecycle (SSB and FT8 sequencers, the pending cleanup, the stall latch), shared
+    /// with the host emulation (`ferrite_radio::life`).
+    #[cfg(feature = "tx")]
+    life: ferrite_radio::life::Life,
 }
 
 /// DTMF-1: the dialled digit (0-15) of `len`, whether its tone is on, and when the next step is due (ms).
@@ -1006,8 +996,6 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
         #[cfg(feature = "tx")]
         digi_tx: None,
         #[cfg(feature = "tx")]
-        ft8: None,
-        #[cfg(feature = "tx")]
         tx: Tx {
             seq: TxSeq::new(),
             cal: None,
@@ -1020,8 +1008,6 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
             ptt: ferrite_radio::ptt::PttGuard::default(),
             pa: 0,
             fault: false,
-            exit_blocked: false,
-            exit_chip: None,
             reg3b: [0; 2],
             adc: false,
             end: [0; 4],
@@ -1063,6 +1049,8 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
             ssb: None,
             #[cfg(feature = "tx")]
             ssb_mode: [0; SLOTS],
+            #[cfg(feature = "tx")]
+            life: ferrite_radio::life::Life::new(),
         },
         #[cfg(feature = "tx")]
         xb: None,

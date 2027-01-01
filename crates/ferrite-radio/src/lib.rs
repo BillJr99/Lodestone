@@ -32,6 +32,8 @@ pub use run::reg_retry;
 #[cfg(feature = "tx")]
 pub mod ft8seq;
 #[cfg(feature = "tx")]
+pub mod life;
+#[cfg(feature = "tx")]
 pub mod ssbseq;
 #[cfg(feature = "tx")]
 pub mod txgate;

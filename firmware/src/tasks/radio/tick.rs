@@ -172,7 +172,7 @@ impl Radio {
         // FT8 transmit (M16 slice 3): the slot clock runs here. A PTT press, a Stop, a link loss or the slot
         // end takes it at once; the chips and paths stay the transmission's.
         #[cfg(feature = "tx")]
-        if self.ft8.is_some() {
+        if self.tx.life.ft8_active() {
             self.watch_absent();
             return self.ft8_tick(now).await;
         }

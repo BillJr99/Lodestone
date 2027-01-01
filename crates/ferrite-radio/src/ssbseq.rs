@@ -122,8 +122,20 @@ pub async fn step<H: Hw>(hw: &mut H, chip: u8, mic_chip: u8, s: Step, mode: Mode
 /// register write is retried up to five times and the list runs on, so the bias 0 V and the chip back to receive
 /// always happen, and the hardware PA line is driven off at the end.
 pub async fn run<H: Hw>(hw: &mut H, chip: u8, mic_chip: u8, log: &Log, mode: Mode) -> Result<(), Fault> {
+    let first = run_range(hw, chip, mic_chip, log, 0, log.len(), mode).await;
+    if mode == Mode::Exit {
+        // The hardware PA line off, after every step, so a fault cannot leave the amplifier driven.
+        hw.pa_zero();
+    }
+    first
+}
+
+/// Carry out `log[from..to]` with the same fault rules as [`run`], without the exit's final PA zero. A
+/// key-up list is split at its chip-key step so the caller can recheck a cancellation between the two
+/// halves: a release published during the pre-key wait must not key the chip.
+pub async fn run_range<H: Hw>(hw: &mut H, chip: u8, mic_chip: u8, log: &Log, from: usize, to: usize, mode: Mode) -> Result<(), Fault> {
     let mut first: Option<Fault> = None;
-    for &s in log.iter() {
+    for &s in log.iter().skip(from).take(to.saturating_sub(from)) {
         if let Err(f) = step(hw, chip, mic_chip, s, mode).await {
             if mode == Mode::KeyUp {
                 return Err(f);
@@ -132,10 +144,6 @@ pub async fn run<H: Hw>(hw: &mut H, chip: u8, mic_chip: u8, log: &Log, mode: Mod
                 first = Some(f);
             }
         }
-    }
-    if mode == Mode::Exit {
-        // The hardware PA line off, after every step, so a fault cannot leave the amplifier driven.
-        hw.pa_zero();
     }
     match first {
         Some(f) => Err(f),
