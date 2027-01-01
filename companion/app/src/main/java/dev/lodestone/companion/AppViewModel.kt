@@ -1080,11 +1080,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
         override fun mailSendLine(line: String) {
             viewModelScope.launch {
-                mailUi.value = mailUi.value.copy(busy = true, note = null, failure = null)
+                mailUi.value = mailUi.value.copy(busy = true, note = null, failure = null, line = line)
                 val m = mail()
                 val ok = m.sendLine(line)
-                // A line that did not go leaves the draft in the field, so a rejection does not eat it.
-                mailUi.value = mailSnapshot(m).copy(busy = false, line = if (ok) "" else line, note = if (ok) "Line sent." else null)
+                // The user can type the next line while the ack is in flight. On success, clear the
+                // field only when it still holds the draft that went out; on failure, leave the
+                // newest text alone.
+                val snap = mailSnapshot(m)
+                val typed = snap.line
+                mailUi.value = snap.copy(busy = false, line = if (ok && typed == line) "" else typed, note = if (ok) "Line sent." else null)
             }
         }
 
