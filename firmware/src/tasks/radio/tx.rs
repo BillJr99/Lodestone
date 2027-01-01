@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// The queued transmit plan: frequency, region, extend and flags.
+type TxPlan = (Freq10, Region, bool, u8);
+/// The shared gate's result: the plan it consumed (the FT8 caller has none) and the request.
+type Gated = (Option<TxPlan>, Req);
+
 /// The `tx` build's transmit side (manual chapter 15).
 #[cfg(feature = "tx")]
 impl Radio {
@@ -269,7 +274,7 @@ impl Radio {
     /// this before it touches the radio: it takes the queued plan and the calibration update, runs
     /// the common hardware checks and the sequencer's own check, and marks RF_STATE busy. It
     /// returns the plan the path consumed (the FT8 caller has none).
-    fn tx_gate(
+    pub(super) fn tx_gate(
         &mut self,
         slot: u8,
         person: bool,
@@ -281,7 +286,7 @@ impl Radio {
         kind: TxKind,
         power: u8,
         rx: Option<Freq10>,
-    ) -> Result<Option<(Freq10, Region, bool, u8)>, Refusal> {
+    ) -> Result<Gated, Refusal> {
         if let Some(c) = crate::chan::TX_CAL.try_take() {
             (self.tx.cal, self.tx.gauge) = c;
         }
@@ -307,11 +312,9 @@ impl Radio {
         if let Some(r) = ferrite_radio::txgate::check(&g) {
             return Err(r);
         }
-        if let Err(r) = self.tx.seq.check(&req, &self.path, now_ms() as u32) {
-            return Err(r);
-        }
+        self.tx.seq.check(&req, &self.path, now_ms() as u32)?;
         crate::chan::RF_STATE.fetch_or(crate::chan::RF_BUSY_KEYED, core::sync::atomic::Ordering::Relaxed);
-        Ok(plan)
+        Ok((plan, req))
     }
 
     /// Key up or unkey a slot (3 = HF mode's frequency); `data`: a data key-up at that power level (APRS).
@@ -351,8 +354,8 @@ impl Radio {
         let power = data.unwrap_or(self.tx.power[s]).min(2);
         // The shared gate takes the plan and the calibration update, runs the common hardware checks and
         // the sequencer's own check, and marks RF_STATE busy.
-        let plan = match self.tx_gate(slot, data.is_none(), true, self.slots[s].freq, Region::Us, false, 0, kind, power, None) {
-            Ok(p) => p,
+        let (plan, req) = match self.tx_gate(slot, data.is_none(), true, self.slots[s].freq, Region::Us, false, 0, kind, power, None) {
+            Ok(v) => v,
             Err(r) => return self.refuse(slot, r),
         };
         let Some((f, region, extend, flags)) = plan else {

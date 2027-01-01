@@ -93,7 +93,7 @@ impl Radio {
         // The shared gate: the plan, the calibration update, the common hardware checks and the
         // sequencer's own check.
         let plan = match self.tx_gate(slot, true, true, self.slots[slot as usize % 4].freq, Region::Us, false, 0, TxKind::Voice, self.tx.power[slot as usize % 4], None) {
-            Ok(p) => p,
+            Ok((p, _req)) => p,
             Err(why) => {
                 log(b"ssb gate refused ", why as u32);
                 return;
