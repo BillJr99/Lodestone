@@ -20,6 +20,12 @@ impl Radio {
     pub(super) async fn cmd(&mut self, c: RadioCmd) {
         #[cfg(feature = "tx")]
         self.tx.unkeys.take(&c); // TX-L1
+        // A command that ends the running SSB transmission (its feature or slot off, a channel or mode
+        // change, power save or power off) stops it first, so the exit completes before the change.
+        #[cfg(feature = "tx")]
+        if self.ssb_active() && self.ssb_disabled_by(&c) {
+            self.ssb_stop().await;
+        }
         let managed = matches!(c, RadioCmd::TuneManaged { .. });
         let Some(c) = self.cmd_now(c) else { return };
         match c {
@@ -138,8 +144,12 @@ impl Radio {
             #[cfg(feature = "tx")]
             RadioCmd::Transmit { slot, on } => {
                 // The SSB polar path: the user's PTT on a USB/LSB slot whose SsbTx parameter is on. Off by
-                // default; the caller refuses an unknown region and a non-phone segment.
+                // default; the caller refuses an unknown region and a non-phone segment. The published-unkey
+                // check comes first: a release that already happened must not key the radio afterwards.
                 if on && self.tx.ssb_mode[slot as usize % SLOTS] != 0 {
+                    if self.key_up_over(slot) {
+                        return;
+                    }
                     self.xb_hold(true).await;
                     self.ssb_key(slot).await;
                     return;
@@ -179,6 +189,7 @@ impl Radio {
                 // LINK-20, TX-47: a remote key-up lost: unkeyed as a cut, the carrier dropped at once.
                 if self.ssb_active() {
                     self.ssb_stop().await;
+                    self.xb_hold(false).await;
                     return;
                 }
                 if self.ft8.is_some() {

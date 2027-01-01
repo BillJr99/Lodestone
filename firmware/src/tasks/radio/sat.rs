@@ -189,41 +189,21 @@ impl Radio {
         if self.key_up_over(SAT_SLOT) {
             return;
         }
-        if let Some(c) = crate::chan::TX_CAL.try_take() {
-            (self.tx.cal, self.tx.gauge) = c;
-        }
         let Some(r) = self.sat else { return self.refuse(SAT_SLOT, Refusal::Locked) };
-        let Some((f, region, extend, flags)) = self.tx.plan.take() else {
+        // The shared gate: the same checks as every other key-up (plan, another transmission, the locks, the
+        // boot-PTT interlock, battery, receive-only, calibration), with the downlink as the RX frequency. It
+        // also runs the sequencer's own check and marks RF_STATE busy.
+        let (plan, req) = match self.tx_gate(SAT_SLOT, true, true, true, 0, Region::Us, false, 0, TxKind::Voice, r.power, Some(r.down)) {
+            Ok(v) => v,
+            Err(why) => return self.refuse(SAT_SLOT, why),
+        };
+        let Some((f, _region, _extend, flags)) = plan else {
             return self.refuse(SAT_SLOT, Refusal::Locked);
         };
-        if Self::nearby_locked() || flags & 2 != 0 {
-            return self.refuse(SAT_SLOT, Refusal::Locked);
-        }
-        if !self.ptt_seen_released() {
-            return self.refuse(SAT_SLOT, Refusal::PttAtBoot);
-        }
         let n = Sel::tx(f).chip();
         let fd = !r.hd && n != Sel::rx(r.down).chip();
-        let req = Req {
-            tx: f,
-            rx: r.down,
-            kind: TxKind::Voice,
-            person: true,
-            confirmed: false,
-            am: false,
-            rx_only: false,
-            busy: false,
-            hf_si: false,
-            si_on: self.si.mode().is_some(),
-            region,
-            extend,
-            cal_ok: self.tx.cal.is_some(),
-            cal_window: self.tx.cal.is_some_and(|c| c.in_window(f)),
-            batt_ok: self.battery_ok(),
-            power: r.power,
-        };
-        if let Err(why) = self.tx.seq.check(&req, &self.path, now) {
-            return self.refuse(SAT_SLOT, why);
+        if flags & 2 != 0 {
+            return self.refuse(SAT_SLOT, Refusal::Locked);
         }
         // CAL-6.1: a band whose curves failed a check is locked; outside every row, not calibrated
         let pa = match self.tx.cal.map(|c| c.pa(f, r.power)) {
@@ -234,7 +214,6 @@ impl Radio {
         if !self.has(n) {
             return self.refuse(SAT_SLOT, Refusal::Locked);
         }
-        crate::chan::RF_STATE.fetch_or(crate::chan::RF_BUSY_KEYED, core::sync::atomic::Ordering::Relaxed);
         crate::tasks::gps::pb10_low_now();
         if !fd {
             self.speaker(false, Why::Off);
