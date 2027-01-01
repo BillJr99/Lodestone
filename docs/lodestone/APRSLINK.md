@@ -1,7 +1,6 @@
 # APRSLink (WLNK-1)
 
-The Companion tests this exchange with a simulated gateway. The screen and the radio
-gateway are still pending. Source: <https://winlink.org/APRSLink>,
+The Companion tests this exchange with a simulated gateway. The screen (`More, APRSLink email`) and the radio gateway (`SessionAprsMailGateway`) are in the app; the host tests use a simulated gateway (`SessionAprsMailGatewayTest`). Source: <https://winlink.org/APRSLink>,
 read 2026-12-24. What follows is our own summary of that page; the page governs.
 
 ## The service
