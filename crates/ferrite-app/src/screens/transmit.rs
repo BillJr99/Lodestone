@@ -626,7 +626,6 @@ impl View for Transmit {
             app.radio.keyed = None;
             app.beep_refused(); // SND-4: the Radio task's refusals beep as the UI's do
             app.screen = Screen::TxRefused(TxRefused { why: r, slot: self.slot });
-            return;
         }
     }
 
