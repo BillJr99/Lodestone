@@ -13,6 +13,8 @@ struct Heard {
     /// WATCH-17.7: the chips whose slot reads empty, a bit each.
     empty: u8,
     scan_open: [bool; SLOTS],
+    /// SCAN-20.4: each channel scan's stop's receive tone, and whether it is heard.
+    scan_tone: [scan::Tone; SLOTS],
     read_mask: u8,
     probe_mask: u8,
     open_mask: u8,
@@ -295,6 +297,15 @@ impl Radio {
         let muted = self.tail_chip.filter(|&n| self.tail_mute[n as usize].1);
         self.tail_mute = [(ferrite_core::softsq::TailMute::DEFAULT, false); 2];
         self.tail_chip = None;
+        // SCAN-20.4: a mode change or retune ends any tone wait on a chip's slot
+        let now = now_ms() as u32;
+        for n in 0..2u8 {
+            if let Some((s, _)) = self.tuned[n as usize] {
+                if (s as usize) < SLOTS {
+                    self.scans[s as usize].break_step(now);
+                }
+            }
+        }
         if let Some(n) = muted {
             self.chip(n).af_out(AfOut::Normal);
         }
@@ -346,6 +357,7 @@ impl Radio {
         let mut rise = [false; 2];
         let mut empty = 0u8; // WATCH-17.7: the chips whose slot reads empty
         let mut scan_open = [false; SLOTS];
+        let mut scan_tone = [scan::Tone::Off; SLOTS];
         let mut read_mask = 0u8;
         let mut probe_mask = 0u8;
         let mut open_mask = 0u8;
@@ -472,6 +484,12 @@ impl Radio {
                 Check::Rssi => rssi > *fl + FAST_MARGIN_DB,
                 Check::Squelch => open,
             };
+            // SCAN-20.4 (decision 585): a channel scan's stop with a receive tone hits only once the chip hears it;
+            // range scans stop on any carrier, as before
+            if self.chans.is_on(s as usize) {
+                let tone = self.slots[s as usize].rx_tone;
+                scan_tone[s as usize] = scan::Tone::of(tone, !probing && radio_chip::tone_heard(tone, &st));
+            }
             if probing {
                 let (c, d) = self.chip(n).subtone_scan();
                 let heard = radio_chip::heard_tone(c, d, &ferrite_app::slot::CTCSS, &ferrite_app::slot::DCS);
@@ -526,12 +544,12 @@ impl Radio {
         if aprs_open != self.aprs_open_sent && crate::chan::DSP.try_send(ferrite_core::msg::DspCmd::Squelch(aprs_open)).is_ok() {
             self.aprs_open_sent = aprs_open;
         }
-        Heard { listening, sampled_tuning, sq, heard, toned, rise, empty, scan_open, read_mask, probe_mask, open_mask, toned_mask }
+        Heard { listening, sampled_tuning, sq, heard, toned, rise, empty, scan_open, scan_tone, read_mask, probe_mask, open_mask, toned_mask }
     }
 
     #[inline(never)]
     fn rx_turn(&mut self, now: u32, h: &Heard) -> watch::Out {
-        let Heard { listening, sq, heard, toned, rise, empty, scan_open, .. } = *h;
+        let Heard { listening, sq, heard, toned, rise, empty, scan_open, scan_tone, .. } = *h;
         // 2. Scans step while their slot has a chip, on the answer from that chip. Before the watch turn, so the
         // turn gives a step to the other band that band's chip in this tick (decision 166): after it, as until Oct
         // 15, 2026, the old band's chip was tuned to the new frequency for a tick and the right one a tick late,
@@ -552,7 +570,7 @@ impl Radio {
                 }
             }
             let o = if self.chans.is_on(i) {
-                self.chans.tick(i, &mut self.scans[i], now, open)
+                self.chans.tick(i, &mut self.scans[i], now, open, scan_tone[i])
             } else {
                 let r = Range { skipped: if self.preset_slot as usize == i { &self.preset_skips[..self.preset_n as usize] } else { &[] }, ..self.ranges[i] };
                 self.scans[i].tick(&scan::Walk::Range(r), now, open)

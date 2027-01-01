@@ -62,6 +62,20 @@ pub fn key(c: &RadioCmd) -> Option<u16> {
     })
 }
 
+/// The slot whose channel scan's list, or its answers to the scan's asks, a command is part of.
+pub fn scan_list(c: &RadioCmd) -> Option<u8> {
+    match *c {
+        RadioCmd::ScanSet { slot, .. }
+        | RadioCmd::ScanPrio { slot, .. }
+        | RadioCmd::ScanResume { slot, .. }
+        | RadioCmd::ScanChans { slot, .. }
+        | RadioCmd::ScanEntry { slot, .. }
+        | RadioCmd::ScanEntryLook { slot, .. }
+        | RadioCmd::ScanEntryTx { slot, .. } => Some(slot),
+        _ => None,
+    }
+}
+
 /// An unkey, whoever asked for the key-up: PTT, VOX, the dialer, a remote key, a data frame.
 pub fn is_unkey(c: &RadioCmd) -> bool {
     matches!(c, RadioCmd::Transmit { on: false, .. } | RadioCmd::TransmitData { on: false, .. } | RadioCmd::TxCut { .. } | RadioCmd::Ft8Stop)
@@ -151,6 +165,27 @@ impl<const N: usize> CmdRing<N> {
         self.len += 1;
         self.unkeys = self.unkeys.wrapping_add(is_unkey(&c) as u8).wrapping_sub(dropped.is_some_and(|d| is_unkey(&d)) as u8);
         dropped
+    }
+
+    /// Takes out what waits of the scan lists of the slots in `mask` ([`scan_list`]).
+    pub fn drop_scans(&mut self, mask: u8) {
+        for i in (0..self.len()).rev() {
+            if self.q[i].is_some_and(|c| scan_list(&c).is_some_and(|s| mask & 1 << s != 0)) {
+                self.remove(i);
+            }
+        }
+    }
+
+    /// The slots whose scan lists wait here, and those among them whose scan starts with it.
+    pub fn scans(&self) -> (u8, u8) {
+        let mut m = (0, 0);
+        for c in self.q.iter().flatten() {
+            if let Some(s) = scan_list(c) {
+                m.0 |= 1 << s;
+                m.1 |= (matches!(c, RadioCmd::ScanChans { .. }) as u8) << s;
+            }
+        }
+        m
     }
 
     /// The oldest command, taken.
@@ -348,5 +383,20 @@ mod tests {
         assert_eq!(r.push(RadioCmd::Transmit { slot: 0, on: false }), Some(RadioCmd::Shutdown));
         assert_eq!(drain(&mut r), [RadioCmd::Transmit { slot: 0, on: true }, RadioCmd::Transmit { slot: 0, on: false }]);
         assert!(r.is_empty());
+    }
+
+    /// SCAN-19: a key-up behind a waiting scan list drops what is still queued of it, so the slot's own settings and
+    /// the key plan fit; the start of the list marks a slot whose scan it begins.
+    #[test]
+    fn scan_lists_wait_and_go() {
+        let mut r = CmdRing::<16>::new();
+        r.push(RadioCmd::ScanSet { slot: 0, len: 40 });
+        r.push(RadioCmd::ScanChans { slot: 0, from: 0, prio_s: 0 });
+        r.push(RadioCmd::ScanPrio { slot: 0, k: 0, pos: 7 });
+        r.push(RadioCmd::TuneSlot { slot: 0, freq: 100 });
+        assert_eq!(r.scans(), (0b001, 0b001));
+        r.drop_scans(0b001);
+        assert_eq!(r.scans(), (0, 0));
+        assert_eq!(drain(&mut r), [RadioCmd::TuneSlot { slot: 0, freq: 100 }]);
     }
 }
