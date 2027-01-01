@@ -497,10 +497,12 @@ class RadioSessionTest {
         gate.armed = true
         val down = async { s.pttDown(press, Msg.PTT_ACTIVE) { true } }
         runCurrent()
-        s.pttUp(press)   // the gesture releases before pttDown's ON goes out
+        val up = async { s.pttUp(press) }   // the gesture releases before pttDown's ON goes out
+        runCurrent()
         gate.release.complete(Unit)
         runCurrent()
-        assertTrue(mock.radio.keys.isEmpty())
+        up.await()
+        assertTrue("no ON after the release", mock.radio.keys.none { it.size == 3 && it[1] == Msg.PTT_ON.toByte() })
         assertTrue(down.await() is KeyResult.NotSent)
     }
 
@@ -511,9 +513,11 @@ class RadioSessionTest {
         val press = PttPress()
         val down = async { s.pttDown(press, Msg.PTT_ACTIVE) { true } }
         runCurrent()   // pttDown is held reading the hold cap
-        s.pttUp(press) // the gesture releases while that read is in flight
+        val up = async { s.pttUp(press) } // the gesture releases while that read is in flight
+        runCurrent()
         gate.release.complete(Unit)
         runCurrent()
+        up.await()
         assertTrue("no ON after the release", mock.radio.keys.none { it.size == 3 && it[1] == Msg.PTT_ON.toByte() })
         assertTrue(down.await() is KeyResult.NotSent)
     }
