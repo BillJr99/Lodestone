@@ -35,7 +35,7 @@ static CHANGES: AtomicU32 = AtomicU32::new(0);
 /// Steps the Radio task has carried out.
 static SENT: AtomicU32 = AtomicU32::new(0);
 /// The interrupt's stall latch.
-static STOP: AtomicBool = AtomicBool::new(false);
+pub(crate) static STOP: AtomicBool = AtomicBool::new(false);
 /// The SSB step timer is armed: the TMR5 interrupt belongs to it (a bench `afsk-bk` otherwise).
 static ARMED: AtomicBool = AtomicBool::new(false);
 /// A step was raised: the Radio task's wake.
@@ -54,11 +54,18 @@ pub fn on_interrupt() {
     EDGE.signal(());
 }
 
+/// Whether the interrupt's stall latch is set: no positive PA drive may be written after it.
+pub(crate) fn stopped() -> bool {
+    STOP.load(Relaxed)
+}
+
 /// The running SSB transmission.
 pub(super) struct SsbRun {
     pub seq: Seq,
     pub chip: u8,
     pub mic_chip: u8,
+    /// The slot being transmitted (the UI's SSB parameter and power come from it).
+    pub slot: u8,
     pub lsb: bool,
     pub base_pa: u8,
     pub modu: Modulator,
@@ -67,6 +74,20 @@ pub(super) struct SsbRun {
     pub df_err: i32,
     pub m0: u8,
     pub slope: NonZeroU16,
+    /// When the battery was last sampled (the running SSB backstop reads it at a bounded interval).
+    pub batt_us: u32,
+}
+
+/// The running SSB battery sample interval: the 6 kHz step must not read the ADC every step.
+const BATT_SAMPLE_US: u32 = 250_000;
+
+/// Map the sequencer's own refusal onto the radio's.
+fn map_ssb_refusal(r: ferrite_core::ssbtx::Refusal) -> Refusal {
+    match r {
+        ferrite_core::ssbtx::Refusal::InProgress => Refusal::InProgress,
+        ferrite_core::ssbtx::Refusal::ReceiveOnlyHere => Refusal::ReceiveOnlyHere,
+        ferrite_core::ssbtx::Refusal::NotPhoneSegment => Refusal::OutOfBand,
+    }
 }
 
 impl Radio {
@@ -75,76 +96,104 @@ impl Radio {
         self.tx.ssb.as_ref().is_some_and(|r| r.seq.active())
     }
 
+    /// Whether a command ends the running SSB transmission: the slot's SSB mode turned off, the slot turned off,
+    /// the slot's channel or the radio's mode changed, or power save or power off. The command is applied only
+    /// after the exit completes, so the transmission never carries on with its feature or slot gone.
+    pub(super) fn ssb_disabled_by(&self, c: &RadioCmd) -> bool {
+        let Some(run) = self.tx.ssb.as_ref() else { return false };
+        let slot = run.slot;
+        match c {
+            RadioCmd::SlotParam { slot: s, param: Param::SsbTx, value: 0 } => *s == slot,
+            RadioCmd::SlotOff(m) => m & 1 << slot != 0,
+            RadioCmd::TuneSlot { slot: s, .. } | RadioCmd::TuneManaged { slot: s, .. } => *s == slot,
+            RadioCmd::Hf { on: true, .. } => true,
+            RadioCmd::Broadcast(BroadcastCmd::Fm(_) | BroadcastCmd::Am(_)) => true,
+            RadioCmd::Crossband(Some(_)) => true,
+            RadioCmd::SatRx(_) | RadioCmd::SatUp(_) => true,
+            RadioCmd::Shutdown => true,
+            RadioCmd::BatterySave(_) | RadioCmd::LowPower(_) => true,
+            _ => false,
+        }
+    }
+
     /// The user's PTT on a USB or LSB slot: key the SSB path. `Radio.path.keyed()` is the owner's own occupancy
     /// flag, so a second transmission is refused before any action. The region comes from the last `TxPlan`; an
     /// unknown region is refused rather than assumed US. The whole signal must sit inside a US phone segment.
     pub(super) async fn ssb_key(&mut self, slot: u8) {
         // The two transmit paths are exclusive: stop an FT8 run first, and only key SSB when the
-        // exit restored the radio.
+        // exit restored the radio. A failed exit blocks this key-up like every other.
         if self.ft8.is_some() && ferrite_radio::ft8seq::ptt_refused(self.ft8_stop().await) {
             return self.refuse(slot, Refusal::Locked);
         }
-        let mode = self.tx.ssb_mode[slot as usize % SLOTS];
+        if self.tx.exit_blocked {
+            return self.refuse(slot, Refusal::Locked);
+        }
+        let sl = slot as usize % SLOTS;
+        let s4 = slot as usize % 4;
+        let mode = self.tx.ssb_mode[sl];
         if mode == 0 {
             return;
         }
         let lsb = mode == 2;
         // The shared gate: the plan, the calibration update, the common hardware checks and the
-        // sequencer's own check.
-        let plan = match self.tx_gate(slot, true, true, self.slots[slot as usize % 4].freq, Region::Us, false, 0, TxKind::Voice, self.tx.power[slot as usize % 4], None) {
-            Ok((p, _req)) => p,
-            Err(why) => {
-                log(b"ssb gate refused ", why as u32);
-                return;
-            }
+        // sequencer's own check. The HF slot (3) has no entry in the three-slot array, so its frequency
+        // comes from the queued plan.
+        let plan_f = self.tx.plan.map_or(0, |p| p.0);
+        let (plan, _req) = match self.tx_gate(slot, true, true, true, plan_f, Region::Us, false, 0, TxKind::Voice, self.tx.power[s4], None) {
+            Ok(v) => v,
+            Err(why) => return self.refuse(slot, why),
         };
         let Some((f, region, _extend, _flags)) = plan else {
-            log(b"ssb no plan", 0);
-            return;
+            return self.refuse(slot, Refusal::Locked);
         };
         let dial_hz = f * 10;
         if !ferrite_core::txplan::ssb_in_segment(dial_hz, lsb) {
-            log(b"ssb segment", dial_hz);
-            return;
+            return self.refuse(slot, Refusal::OutOfBand);
         }
         let chip = Sel::tx(f).chip();
         if !self.has(chip) {
-            log(b"ssb no chip", chip as u32);
-            return;
+            return self.refuse(slot, Refusal::Locked);
         }
         let mic_chip = chip ^ 1;
         if !self.has(mic_chip) {
-            log(b"ssb no mic chip", mic_chip as u32);
-            return;
+            return self.refuse(slot, Refusal::ReceiveOnlyHere);
         }
-        let base_pa = match self.tx.cal.map(|c| c.pa(f, self.tx.power[slot as usize % 4])) {
+        let power = self.tx.power[s4];
+        let base_pa = match self.tx.cal.map(|c| c.pa(f, power)) {
             Some(Ok(pa)) => pa,
-            Some(Err(why)) => {
-                log(b"ssb pa refused ", why as u32);
-                return;
-            }
-            None => {
-                log(b"ssb not calibrated", 0);
-                return;
-            }
+            Some(Err(why)) => return self.refuse(slot, why),
+            None => return self.refuse(slot, Refusal::NotCalibrated),
         };
+        // The chip setup the ordinary transmit path does before it keys: tuned there, powered, quieted
+        // and set up, so the key read-back checks the approved carrier rather than the last tuned one.
+        self.tx.data = None;
+        self.tx.pa = base_pa;
+        self.tx.fault = false;
+        self.tuned[chip as usize] = Some((slot, f));
+        self.ldo_on(chip);
+        let narrow = if slot < SLOTS as u8 { self.slots[sl].narrow } else { self.hf.is_some_and(|h| h.mode == 1) };
+        let setup = self.tx_chip_setup(f, narrow, self.tx.tone[s4], false);
+        radio_chip::tx_setup(&mut self.chip(chip), &setup);
+        self.tx_chip_quiet(chip);
+        self.rx_set[chip as usize] = None; // SQL-18.10: the next receive tune is the full one
+        self.live.tx = TxLive { keyed: false, slot, mic: 0, refused: None, refusals: self.live.tx.refusals, dtmf_sent: self.live.tx.dtmf_sent, voice: self.live.tx.voice, ptt_stuck: self.live.tx.ptt_stuck, mic_src: 0 };
         let reg30 = self.chip(mic_chip).read(ferrite_core::ssbtx::reg::POWER);
         let k = KeyUp { region, dial_hz, lsb, base_pa, tx_chip: chip, mic_chip };
         let mut seq = Seq::new();
         let mut up = Log::new();
         let now_us = now_us();
         if let Err(why) = seq.start(&k, self.path.keyed().is_some(), reg30, now_us, LIMIT_US, &mut up) {
-            log(b"ssb start refused ", why as u32);
-            return;
+            return self.refuse(slot, map_ssb_refusal(why));
         }
         self.ssb_mic_on(mic_chip);
-        if let Err(f) = ssbseq::run(self, chip, &up, ssbseq::Mode::KeyUp).await {
+        if let Err(f) = ssbseq::run(self, chip, mic_chip, &up, ssbseq::Mode::KeyUp).await {
             self.ssb_mic_off(mic_chip);
             let mut down = Log::new();
             seq.stop_now(&mut down);
-            let _ = ssbseq::run(self, chip, &down, ssbseq::Mode::Exit).await;
+            let ok = ssbseq::run(self, chip, mic_chip, &down, ssbseq::Mode::Exit).await.is_ok();
+            self.exit_result(ok);
             log(b"ssb key fault ", match f { Fault::Spi(r) => r as u32, Fault::ChipKey(n) => n as u32 });
-            return;
+            return self.refuse(slot, Refusal::Locked);
         }
         log(b"ssb key ", dial_hz);
         self.live.tx.keyed = true;
@@ -154,6 +203,7 @@ impl Radio {
             seq,
             chip,
             mic_chip,
+            slot,
             lsb,
             base_pa,
             modu: Modulator::new(!lsb),
@@ -162,17 +212,34 @@ impl Radio {
             df_err: 0,
             m0: 128,
             slope: NonZeroU16::new(SLOPE_1E4).unwrap(),
+            batt_us: now_us,
         });
     }
 
     /// The Radio task woken by [`EDGE`]: one 6 kHz step. The stall latch ends it; otherwise the microphone is
-    /// read, the modulator and the sequencer step run, and the log reaches the pins and the bus.
+    /// read, the modulator and the sequencer step run, and the log reaches the pins and the bus. A running SSB
+    /// also enforces the PIN lock and the battery, sampled at a bounded interval.
     pub(super) async fn ssb_edge(&mut self) {
         let Some(mut run) = self.tx.ssb.take() else { return };
         let now_us = now_us();
         if STOP.load(Relaxed) {
             self.ssb_halt(&mut run).await;
             log(b"ssb stall", 0);
+            return;
+        }
+        // The running backstop: a PIN-locked radio or a battery under load ends the transmission, through the
+        // complete exit. The battery is sampled at a bounded interval, not at every 6 kHz step.
+        if now_us.wrapping_sub(run.batt_us) >= BATT_SAMPLE_US {
+            run.batt_us = now_us;
+            if !self.battery_ok() {
+                self.ssb_halt(&mut run).await;
+                log(b"ssb battery", 0);
+                return;
+            }
+        }
+        if crate::chan::PIN_LOCKED.load(Relaxed) {
+            self.ssb_halt(&mut run).await;
+            log(b"ssb pin", 0);
             return;
         }
         let chip = run.chip;
@@ -188,9 +255,16 @@ impl Radio {
         // A tick that keys down (the time limit) has already run the exit: it must use the unkey path, which
         // retries a failed write and drives the PA line off, never the key-up path that stops at the first fault.
         let mode = if run.seq.active() { ssbseq::Mode::KeyUp } else { ssbseq::Mode::Exit };
-        if let Err(f) = ssbseq::run(self, chip, &out, mode).await {
+        if let Err(f) = ssbseq::run(self, chip, run.mic_chip, &out, mode).await {
             self.ssb_halt(&mut run).await;
             log(b"ssb fault ", match f { Fault::Spi(r) => r as u32, Fault::ChipKey(n) => n as u32 });
+            return;
+        }
+        // The interrupt may have latched a stall while the step ran: an observed stop leads to the complete
+        // exit, and the guarded PA write cannot put drive back after the interrupt's zero.
+        if STOP.load(Relaxed) {
+            self.ssb_halt(&mut run).await;
+            log(b"ssb stall", 0);
             return;
         }
         if run.seq.active() {
@@ -208,7 +282,7 @@ impl Radio {
         log(b"ssb stop", 0);
     }
 
-    /// Stop the timer, run the exit and put the microphone chip back.
+    /// Stop the timer, run the exit and put the microphone chip back. A failed exit blocks the next key-up.
     async fn ssb_halt(&mut self, run: &mut SsbRun) {
         crate::hal::edge::stop();
         CHANGES.store(0, Relaxed);
@@ -220,7 +294,8 @@ impl Radio {
         run.seq.stop_now(&mut down);
         let chip = run.chip;
         let mic_chip = run.mic_chip;
-        let _ = ssbseq::run(self, chip, &down, ssbseq::Mode::Exit).await;
+        let ok = ssbseq::run(self, chip, mic_chip, &down, ssbseq::Mode::Exit).await.is_ok();
+        self.exit_result(ok);
         self.ssb_mic_off(mic_chip);
         self.live.tx.keyed = false;
         self.tx.chip = None;
@@ -247,12 +322,17 @@ impl Radio {
         log(b"ssb mic on", mic_chip as u32);
     }
 
-    /// The microphone chip back to sleep, after the exit.
+    /// The microphone chip back to sleep, after the exit. The exit list clears the HF TX select and unmutes the
+    /// receiver; the microphone's own ownership and the accessory amplifier hold go back here, as the ordinary
+    /// unkey does.
     fn ssb_mic_off(&mut self, mic_chip: u8) {
         if self.has(mic_chip) {
             self.chip(mic_chip).tx_off();
         }
         crate::board::ACC_ROUTE.write(super::tx::acc_plugged());
+        if super::RADIO_MIC.swap(false, core::sync::atomic::Ordering::Relaxed) {
+            super::pb8(false);
+        }
         log(b"ssb mic off", mic_chip as u32);
     }
 }
