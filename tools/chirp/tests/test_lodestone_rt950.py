@@ -212,6 +212,18 @@ end
         with self.assertRaises(errors.InvalidValueError):
             r.set_memory(self._memory_at(50_000_000, "USB"))
 
+    def test_the_six_meter_cw_only_subband_is_refused(self):
+        # 50.0-50.1 MHz is CW-only: the radio refuses FM there, so the driver must too,
+        # even though 50 MHz is below the 64 MHz HF boundary.
+        r, _ = self.probe_radio()
+        with self.assertRaises(errors.InvalidValueError):
+            r.set_memory(self._memory_at(50_050_000, "FM"))
+        with self.assertRaises(errors.InvalidValueError):
+            r.set_memory(self._memory_at(50_050_000, "NFM"))
+        # 50.1 MHz is past the CW-only part: FM is allowed there.
+        r.set_memory(self._memory_at(50_100_000, "FM"))
+        self.assertIn("50.10000", self.saved(r))
+
     def _memory_at(self, freq, mode):
         m = chirp_common.Memory(9)
         m.freq = freq

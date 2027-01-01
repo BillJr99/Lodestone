@@ -199,6 +199,27 @@ class Convert(unittest.TestCase):
         self.assertIsNone(cc.freq10(""))
         self.assertEqual(cc.mhz5(14_652_000), "146.52000")
 
+    def test_the_six_meter_cw_only_subband_is_refused(self):
+        """50.0-50.1 MHz is CW-only, so FM and NFM there must be skipped, not written."""
+        header = "Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq,cToneFreq,DtcsCode,DtcsPolarity," \
+                 "RxDtcsCode,CrossMode,Mode,TStep,Skip,Power,Comment"
+        rows = [
+            "1,Six Lower,50.00000,,,,,127.3,,,,,FM,5.0,,,",
+            "2,Six Middle,50.05000,,,,,127.3,,,,,NFM,5.0,,,",
+            "3,Six Upper,50.10000,,,,,127.3,,,,,FM,5.0,,,",
+            "4,Six Past,50.20000,,,,,127.3,,,,,FM,5.0,,,",
+        ]
+        out, report = cc.convert(header + "\n" + "\n".join(rows) + "\n")
+        # 50.0 and 50.05 are inside the CW-only sub-band; 50.1 and 50.2 are past it.
+        self.assertEqual(ch_lines(out), ['ch 1 "Six Upper" 50.10000 offset=simplex mode=FM tone=off',
+                                         'ch 2 "Six Past" 50.20000 offset=simplex mode=FM tone=off'])
+        reasons = "; ".join(report)
+        self.assertIn("line 2: skipped (transmit frequency in a CW-only sub-band", reasons)
+        self.assertIn("line 3: skipped (transmit frequency in a CW-only sub-band", reasons)
+        self.assertNotIn("line 4: skipped", reasons)
+        self.assertNotIn("line 5: skipped", reasons)
+        self.check_file(out)
+
 
 if __name__ == "__main__":
     unittest.main()
