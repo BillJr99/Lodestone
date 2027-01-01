@@ -3,6 +3,7 @@
 package dev.lodestone.companion.ui
 
 import androidx.activity.ComponentActivity
+import android.net.Uri
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -385,5 +386,36 @@ class BenchScreenTest {
         rule.onNodeWithTag("bench-clear-confirm").assertTextEquals("Clear")
         rule.onNodeWithTag("bench-clear-confirm").performClick()
         rule.onNodeWithTag("bench-B01-mark").performScrollTo().assertTextEquals("Mark: UNRUN")
+    }
+
+    @Test fun share_sends_the_saved_file_until_the_marks_change() {
+        var sharedText = ""
+        var files = 0
+        val saver = BenchSaver { _, _, done -> done(Uri.parse("content://test/bench.json")) }
+        rule.setContent {
+            LodestoneTheme(false) {
+                BenchScreen(
+                    AppUiState(), share = { sharedText = it }, clock = { 0L },
+                    shareFile = { files++ }, saver = saver,
+                )
+            }
+        }
+        rule.onNodeWithTag("bench-save").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("bench-share").performScrollTo().performClick()
+        assertEquals(1, files)
+        assertEquals("", sharedText)
+
+        rule.onNodeWithTag("bench-B01-PASS").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("bench-share").performScrollTo().performClick()
+        assertEquals(1, files)
+        assertTrue(sharedText, sharedText.startsWith("LODESTONE BENCH REPORT"))
+        rule.onNodeWithTag("bench-save-message").assertTextContains("Changed since the last save", substring = true)
+
+        rule.onNodeWithTag("bench-save").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("bench-share").performScrollTo().performClick()
+        assertEquals(2, files)
     }
 }

@@ -138,6 +138,11 @@ private object BenchSession {
     }
 }
 
+/** A save the screen asks for without Android's picker, so a test can hand back a file. */
+fun interface BenchSaver {
+    fun save(defaultName: String, content: String, onDone: (Uri?) -> Unit)
+}
+
 /**
  * Bench tests: the preloaded pending checks (safe A-checks, radio B-checks, the remaining repo items and the cable
  * rescue and same-radio stock recovery checks), with a Pass, Fail, Skip or Unknown mark and a plain-text report. Run
@@ -160,6 +165,8 @@ fun BenchScreen(
     /** Sends the saved JSON file, when one has been written this session. */
     shareFile: (Uri) -> Unit = {},
     io: dev.lodestone.companion.data.BenchStoreIo? = null,
+    /** When set, Save uses this instead of Android's file picker; tests inject one. */
+    saver: BenchSaver? = null,
 ) {
     // The radio identity is only a map key here; it is never rendered, shared or persisted.
     val sessionId = u.connection.device?.id?.takeIf { it.isNotBlank() }
@@ -183,6 +190,8 @@ fun BenchScreen(
     var recoveryIndependent by remember(sessionId) { mutableStateOf(false) }
     var restoreConsent by remember(sessionId) { mutableStateOf(false) }
     var savedUri by remember(sessionId) { mutableStateOf<Uri?>(null) }
+    /** The saved content without time and elapsed, so a later change is told apart from the file on disk. */
+    var savedJson by remember(sessionId) { mutableStateOf<String?>(null) }
     var saveMessage by remember(sessionId) { mutableStateOf<String?>(null) }
     var confirmClear by remember(sessionId) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -218,12 +227,14 @@ fun BenchScreen(
         if (storageReading.availableBytes != null && !needsStorageRecheck(storageReading, clock()))
             storageReportLine(firmware, build, storageVerdict) else null
 
-    fun currentJson(): String = buildBenchJson(
+    fun liveTotal(): Long = store.elapsed + (runStartedAt?.let { ((clock() - it) / 1000L).coerceAtLeast(0L) } ?: 0L)
+
+    fun jsonAt(timeMs: Long, elapsedSeconds: Long): String = buildBenchJson(
         appVersion = appVersion,
         firmware = firmware,
         build = build,
-        timeMs = System.currentTimeMillis(),
-        elapsedSeconds = store.elapsed + (runStartedAt?.let { ((clock() - it) / 1000L).coerceAtLeast(0L) } ?: 0L),
+        timeMs = timeMs,
+        elapsedSeconds = elapsedSeconds,
         safe = safeSection,
         radio = radioSection,
         pending = pendingSection,
@@ -233,6 +244,11 @@ fun BenchScreen(
         sharing = sharing,
         storageNote = storageNote(),
     )
+
+    fun currentJson(): String = jsonAt(System.currentTimeMillis(), liveTotal())
+
+    /** The same content with no clock in it, so two saves compare equal however much time passed. */
+    fun currentSignature(): String = jsonAt(0L, 0L)
 
     fun suggestedName(): String {
         val fmt = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US)
@@ -244,14 +260,24 @@ fun BenchScreen(
         return runCatching { out.use { it.write(text.toByteArray()) } }.isSuccess
     }
 
+    fun rememberSave(uri: Uri?, ok: Boolean) {
+        savedUri = if (ok) uri else null
+        savedJson = if (ok) currentSignature() else null
+        saveMessage = if (ok) "Saved ${uri?.lastPathSegment ?: "file"}." else "Could not write the file."
+    }
+
     val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri == null) {
             saveMessage = "Save cancelled."
         } else {
-            val ok = writeUri(uri, currentJson())
-            savedUri = if (ok) uri else null
-            saveMessage = if (ok) "Saved ${uri.lastPathSegment ?: "file"}." else "Could not write the file."
+            rememberSave(uri, writeUri(uri, currentJson()))
         }
+    }
+
+    fun saveNow() {
+        val custom = saver
+        if (custom != null) custom.save(suggestedName(), currentJson()) { uri -> rememberSave(uri, uri != null) }
+        else saveLauncher.launch(suggestedName())
     }
 
     fun capture(id: String, after: Boolean) {
@@ -266,6 +292,7 @@ fun BenchScreen(
     fun clearAll() {
         store.clear()
         savedUri = null
+        savedJson = null
         saveMessage = null
     }
 
@@ -344,9 +371,16 @@ fun BenchScreen(
         val storageSection = if (storageReading.availableBytes != null &&
             !needsStorageRecheck(storageReading, clock())) storageVerdict else null
         val text = shareReport(firmware, build, appVersion, marks, seconds, evidence, store.telemetry, sharing, store.lastSafe, total, storageSection, store.throughput).trimEnd()
-        // A file written this session is the thing to hand back; before one exists, the text report is.
+        // A file written this session is the thing to hand back, but only while it still matches these marks.
         val uri = savedUri
-        if (uri != null) shareFile(uri) else share(text)
+        val saved = savedJson
+        val unchanged = uri != null && saved != null && saved == currentSignature()
+        if (unchanged) {
+            shareFile(uri)
+        } else {
+            share(text)
+            if (uri != null) saveMessage = "Changed since the last save. Save again to share the file."
+        }
     }
 
     val ids = store.ids
@@ -375,7 +409,7 @@ fun BenchScreen(
             Button(onClick = ::runBench, enabled = !running, modifier = Modifier.testTag("bench-run")) {
                 Text(if (running) "Running..." else "Run bench tests")
             }
-            Button(onClick = { saveLauncher.launch(suggestedName()) }, modifier = Modifier.testTag("bench-save")) { Text("Save results") }
+            Button(onClick = ::saveNow, modifier = Modifier.testTag("bench-save")) { Text("Save results") }
             Button(onClick = ::shareNow, modifier = Modifier.testTag("bench-share")) { Text("Share report") }
             OutlinedButton(onClick = { confirmClear = true }, modifier = Modifier.testTag("bench-clear")) { Text("Clear") }
         }
