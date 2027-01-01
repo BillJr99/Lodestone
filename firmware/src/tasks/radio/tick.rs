@@ -416,6 +416,14 @@ impl Radio {
                     radio_chip::subtone(&mut self.chip(n), sl.rx_tone, sl.rx_tail);
                 }
             }
+            // SCAN-29: an empty stop says so by its RSSI and noise long before the chip's squelch bit
+            // settles. FM only: AM's noise reading isn't measured.
+            if fast && !open && !aprs && !self.slots[s as usize].am && now.wrapping_sub(self.tuned_at[n as usize]) >= scan::QUIET_MS {
+                if let Some(regs) = self.sq_regs[n as usize] {
+                    let z = if soft.is_some() { noise } else { self.chip(n).noise() };
+                    self.scans[s as usize].quiet = ferrite_core::softsq::Limits::from_regs(regs).quiet(raw, z);
+                }
+            }
         }
         // PWR-26.9: the APRS slot's squelch to the DSP task, whose AFSK capture (and so the build's speed) runs only
         // while it is open: the chip read above, or the one APRS mode keeps awake beside the hop (APRS-16).

@@ -253,6 +253,11 @@ impl Radio {
             _ => radio_chip::tune_rest_sq(&mut self.chip(n), &setup, sq),
         }
         self.rx_set[n as usize] = Some(setup);
+        let now = now_ms() as u32;
+        self.tuned_at[n as usize] = now;
+        if let Some(sc) = self.scans.get_mut(s as usize) {
+            sc.back(now); // SCAN-29.2: only a step the chip was away from
+        }
         self.rx_data_sync(n, &setup);
         // TERM-42: the bench's receive AF filter override over the FM tune's REG_2B (APRS-55's bits too: it wins).
         #[cfg(feature = "bench-core")]
