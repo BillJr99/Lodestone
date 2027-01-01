@@ -1840,9 +1840,9 @@ fn kiss_waiting_for_bluetooth_says_so_in_the_help() {
     let mut t = T::new();
     let help = |app: &App, row: u8| {
         let (path, h) = Group { g: 5, sub: 0, row }.help(app);
-        (path, String::from_utf8(h.load().as_bytes().to_vec()).unwrap())
+        (path, std::string::String::from_utf8(h.load().as_bytes().to_vec()).unwrap())
     };
-    let quick = |app: &App| String::from_utf8(QGrid { page: Page::Aprs, cell: 0 }.help(app).1.load().as_bytes().to_vec()).unwrap();
+    let quick = |app: &App| std::string::String::from_utf8(QGrid { page: Page::Aprs, cell: 0 }.help(app).1.load().as_bytes().to_vec()).unwrap();
     let want = "KISS waits. Bluetooth is off: 0 9 2 1.";
     let (usual3, usual8) = (help(&t.app, 2).1, help(&t.app, 7).1);
     t.app.set.bt = false;

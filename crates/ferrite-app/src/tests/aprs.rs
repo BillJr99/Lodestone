@@ -194,7 +194,7 @@ fn kiss_on_makes_c_the_aprs_slot() {
 #[test]
 fn kiss_waits_for_bluetooth_and_says_so() {
     use crate::aprs::Holder;
-    let toast = |a: &A| a.app.toast.map(|t| (String::from_utf8_lossy(t.head.as_bytes()).into_owned(), String::from_utf8_lossy(t.body.as_bytes()).into_owned()));
+    let toast = |a: &A| a.app.toast.map(|t| (std::string::String::from_utf8_lossy(t.head.as_bytes()).into_owned(), std::string::String::from_utf8_lossy(t.body.as_bytes()).into_owned()));
     let waits = Some(("KISS".into(), "Bluetooth is off: 0 9 2 1".into()));
     let mut a = A::new();
     a.app.set.bt = false;
