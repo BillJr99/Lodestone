@@ -3,6 +3,7 @@
 package dev.lodestone.companion
 
 import android.app.Application
+import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -55,7 +56,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val bleSession by lazy { RadioSession(BleTransport(app), viewModelScope, notifier = notifier) }
     /** Visible for tests: the demo session's transport, so tests can count the wizard's writes. */
     internal val mockTransport = MockTransport(MockRadio(nearbyWritable = true))
-    private val mockSession by lazy { RadioSession(mockTransport, viewModelScope).also { it.demo = true } }
+    private val mockSession by lazy {
+        // The demo session feeds the same inbound flow as a real one, so the APRSLink exchange can hear
+        // the demo radio's replies; it posts no notification of its own.
+        RadioSession(mockTransport, viewModelScope, notifier = RadioSession.InboundNotifier { m -> _inbound.tryEmit(m) })
+            .also { it.demo = true }
+    }
     private val settings = MutableStateFlow(read())
     private val session = MutableStateFlow<RadioSession?>(null)
     private val sendResult = MutableStateFlow<SendResult?>(null)
@@ -79,6 +85,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val memoryEditorUi = MutableStateFlow(MemoryEditorUi())
     private var memoryEditor: dev.lodestone.companion.data.MemoryEditor? = null
     private var memoryFileName: String? = null
+    /** The file the open dump came from, so an activity recreate cannot lose the destination of Save. */
+    var memoryUri: Uri? = null
     private val snapshotFile = java.io.File(app.filesDir, "settings_snapshot.bin")
     private var savedSnapshot: SettingsSnapshot? =
         runCatching { if (snapshotFile.isFile) SettingsSnapshot.decode(snapshotFile.readBytes()) else null }.getOrNull()
@@ -513,9 +521,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Opens a memory dump the owner chose. A file that cannot be read whole is shown, never changed. */
-    fun openMemoryEditor(name: String, text: String) {
+    fun openMemoryEditor(name: String, text: String, uri: Uri? = null) {
         memoryEditor = dev.lodestone.companion.data.MemoryEditor(text)
         memoryFileName = name
+        // The destination lives here, with the editor, so an activity recreate cannot lose it.
+        memoryUri = uri
         publishMemoryEditor()
     }
 
@@ -1082,10 +1092,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
         override fun mailSendLine(line: String) {
             viewModelScope.launch {
-                mailUi.value = mailUi.value.copy(busy = true, note = null, failure = null)
+                mailUi.value = mailUi.value.copy(busy = true, note = null, failure = null, line = line)
                 val m = mail()
                 val ok = m.sendLine(line)
-                mailUi.value = mailSnapshot(m).copy(busy = false, line = "", note = if (ok) "Line sent." else null)
+                // The user can type the next line while the ack is in flight. On success, clear the
+                // field only when it still holds the draft that went out; on failure, leave the
+                // newest text alone.
+                val snap = mailSnapshot(m)
+                val typed = snap.line
+                mailUi.value = snap.copy(busy = false, line = if (ok && typed == line) "" else typed, note = if (ok) "Line sent." else null)
             }
         }
 
@@ -1213,10 +1228,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             publishMemoryEditor(refused, refused != null)
         }
         override fun saveMemoryEditorAs() { memorySaver?.invoke() }
-        override fun saveMemoryEditor() { memorySaverInPlace?.invoke() }
+        override fun saveMemoryEditor() {
+            if (memoryUri == null && memoryEditor?.dirty == true) {
+                memorySaveFailed("No file is open to write back. Use Save as to choose where it goes.")
+                return
+            }
+            memorySaverInPlace?.invoke()
+        }
         override fun closeMemoryEditor() {
             memoryEditor = null
             memoryFileName = null
+            memoryUri = null
             publishMemoryEditor()
         }
         override fun openEibi() { openRoute?.invoke(Route.Eibi) }

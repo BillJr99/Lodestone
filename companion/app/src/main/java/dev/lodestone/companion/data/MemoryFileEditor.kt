@@ -41,6 +41,9 @@ object MemoryFileRules {
     /** The radio's eight modes (ferrite-app slot::MODES). */
     val MODES = listOf("FM", "NFM", "AM", "USB", "LSB", "CW", "WFM", "NAM")
 
+    /** The modes a channel at or above [HF_TOP] takes (ferrite-app slot::SLOT_MODE_IDS: FM, NFM, AM, NAM, WFM). */
+    val NON_HF_MODES = listOf("FM", "NFM", "AM", "NAM", "WFM")
+
     /** The most zones the radio keeps (crates/ferrite-app/src/chan.rs MAX_ZONES). */
     const val MAX_ZONES = 512
 
@@ -222,6 +225,9 @@ class MemoryEditor(text: String) {
         ) {
             return "The transmit frequency is in a CW-only sub-band: no FM privilege there."
         }
+        if (rx >= MemoryFileRules.HF_TOP && edit.mode !in MemoryFileRules.NON_HF_MODES) {
+            return "The mode ${edit.mode} is not accepted on a channel at or above ${MemoryFileRules.mhz5(MemoryFileRules.HF_TOP)} MHz."
+        }
         if (rx < MemoryFileRules.HF_TOP) {
             // hf.rs channel_mode_ok: AM anywhere, USB/LSB/CW below 30 MHz, FM/NFM from 18 MHz; simplex.
             val ok = edit.mode == "AM" ||
@@ -320,12 +326,31 @@ class MemoryEditor(text: String) {
             val name = items.getOrElse(0) { "" }
             val rx = MemoryFileRules.freq10(items.getOrElse(1) { "" }) ?: 0L
             val vals = HashMap<String, String>()
-            val flags = HashSet<String>()
+            // term/cmd.rs on_off(): a bare flag is on; a value is off only for `off` or `no`
+            // (any other word is on, as the radio's on_off treats an unrecognised word as a refusal).
+            val flagOn = { v: String? -> v != null && !v.equals("off", true) && !v.equals("no", true) }
+            // rxonly, skip and priority are read in order: the last word wins (cmd.rs field's `flag`).
+            var rxOnly = false
+            var skip = ""
             for (t in items.drop(2)) {
                 val k = t.substringBefore('=')
-                if (k.length == t.length) flags += k else vals[k] = t.substringAfter('=', "")
+                if (k.length == t.length) {
+                    when (k) {
+                        "rxonly" -> rxOnly = true
+                        "skip" -> skip = "skip"
+                        "priority" -> skip = "priority"
+                    }
+                } else {
+                    val v = t.substringAfter('=', "")
+                    vals[k] = v
+                    val on = flagOn(v)
+                    when (k) {
+                        "rxonly" -> rxOnly = on
+                        "skip" -> if (on) skip = "skip" else if (skip == "skip") skip = ""
+                        "priority" -> if (on) skip = "priority" else if (skip == "priority") skip = ""
+                    }
+                }
             }
-            val rxOnly = flags.contains("rxonly") || vals["rxonly"]?.isNotEmpty() == true
             val offset = vals["offset"] ?: "simplex"
             val tx = when {
                 rxOnly -> rx
@@ -350,11 +375,7 @@ class MemoryEditor(text: String) {
                 txTone = vals["txtone"] ?: vals["tone"] ?: "off",
                 rxTone = vals["rxtone"] ?: vals["tone"] ?: "off",
                 power = vals["power"] ?: "low",
-                skip = when {
-                    flags.contains("skip") || vals["skip"] != null -> "skip"
-                    flags.contains("priority") || vals["priority"] != null -> "priority"
-                    else -> ""
-                },
+                skip = skip,
                 zone = zone, editable = reason == null, reason = reason,
             )
         }

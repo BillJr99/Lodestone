@@ -265,7 +265,7 @@ impl Ring {
 
     /// The offset of record `i`, newest first.
     fn offset(&self, i: u16) -> Option<usize> {
-        let k = self.n.checked_sub(i + 1)?;
+        let k = i.checked_add(1).and_then(|i| self.n.checked_sub(i))?;
         let mut off = self.start as usize;
         for _ in 0..k {
             off += self.rec_len(off);
@@ -583,5 +583,15 @@ mod tests {
             t.push(Kind::Position, false, b"VE7GPL-9", b"", b"");
         }
         assert!(t.last_message(b"VE7GPL-1").is_none(), "dropped with the oldest");
+    }
+
+    /// The record index is a u16; `u16::MAX` must read as out of range, not wrap to the oldest record.
+    #[test]
+    fn get_beyond_the_end_is_none() {
+        let t = Traffic::new();
+        t.push(Kind::Position, false, b"VE7GPL-5", b"", b"");
+        assert!(t.get(0).is_some());
+        assert!(t.get(1).is_none());
+        assert!(t.get(u16::MAX).is_none(), "u16::MAX + 1 wraps to 0 and walks to the oldest record");
     }
 }

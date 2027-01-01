@@ -42,7 +42,7 @@ HF_TOP = 6_400_000
 FM_LO = 1_800_000
 TX_LO, TX_HI = 6_400_000, 100_000_000
 # US sub-bands where FM is not a permitted emission (CW only): 50.0-50.1 and 144.0-144.1 MHz.
-CW_ONLY = [(500_000, 510_000), (14_400_000, 14_410_000)]
+CW_ONLY = [(5_000_000, 5_010_000), (14_400_000, 14_410_000)]
 
 
 class ConvertError(Exception):

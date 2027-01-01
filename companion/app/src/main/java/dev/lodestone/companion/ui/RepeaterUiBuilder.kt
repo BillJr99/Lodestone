@@ -6,6 +6,21 @@ import dev.lodestone.companion.data.*
 import dev.lodestone.companion.protocol.Geo
 import dev.lodestone.companion.protocol.RadioState
 
+/** The subset banner's text: the counts, why the list stopped, and who is never chosen. */
+fun subsetSummary(s: SubsetResult): String {
+    val notes = buildList {
+        if (s.withoutPosition > 0) add("Repeaters with no position (${s.withoutPosition}) are never chosen.")
+        if (s.rxOnly > 0) add("Receive-only repeaters (${s.rxOnly}) are never chosen.")
+    }
+    return "${s.chosen.size} repeaters chosen, the nearest first (${s.inRadius} in range). " +
+        when (s.limit) {
+            "count" -> "Stopped at the count limit."
+            "bytes" -> "Stopped at the byte budget."
+            "none" -> "None within the radius: widen it."
+            else -> "All in range are included."
+        } + notes.joinToString(" ", prefix = " ")
+}
+
 /** The repeater screens' state from the stored list, the radio's position and the chosen limits. Pure, so it is unit-tested. */
 fun buildRepeaterUi(all: List<Repeater>, radio: RadioState?, params: SubsetParams, import: ImportStatus, sendStatus: String?, canSend: Boolean, listLimit: Int = 300): RepeaterUi {
     val lat = radio?.latitude; val lon = radio?.longitude

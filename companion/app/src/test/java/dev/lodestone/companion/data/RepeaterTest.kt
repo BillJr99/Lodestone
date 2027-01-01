@@ -25,6 +25,25 @@ class RepeaterTest {
         assertEquals(2, r.repeaters.size); assertEquals(0, r.withPosition)
     }
 
+    @Test fun chirpDuplexOffIsReceiveOnly() {
+        // CHIRP's Duplex "off" inhibits the transmit: never imported as a simplex channel.
+        val csv = "Name,Frequency,Duplex,Latitude,Longitude\nA,146.52,off,38.0,-123.0\n"
+        val r = ChirpCsv.parse(csv).repeaters.single()
+        assertTrue(r.rxOnly)
+        assertEquals("", r.duplex)
+        // It is never chosen for the radio as a transmit channel.
+        val s = SubsetSelector.select(listOf(r), 38.0, -123.0, SubsetParams())
+        assertEquals(0, s.chosen.size)
+        assertEquals(1, s.rxOnly)
+    }
+
+    @Test fun memoryStoreKeepsReceiveOnly() {
+        val s = MemoryRepeaterStore()
+        val r = ChirpCsv.parse("Name,Frequency,Duplex\nA,146.52,off\n").repeaters.single()
+        s.addAll(listOf(r))
+        assertTrue(s.all().single().rxOnly)
+    }
+
     @Test fun chirpHandlesQuotesBlankRowsAndBadFrequencies() {
         val csv = "﻿Name,Frequency,Comment\r\n\"Club, North\",146.52,\"says \"\"hi\"\"\"\r\n\r\nBad,abc,x\r\nLow,3.5,x\r\n"
         val r = ChirpCsv.parse(csv)
