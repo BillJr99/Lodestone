@@ -1171,8 +1171,7 @@ fn pa_cal_from_the_link() {
 fn a_stopped_before_start_does_not_kill_the_session() {
     use ferrite_core::msg::RadioCmd;
     let mut pc = Pc::new(true);
-    let mut stale = LiveAll::default();
-    stale.pa_cal = ferrite_core::msg::PA_CAL_STOPPED;
+    let stale = LiveAll { pa_cal: ferrite_core::msg::PA_CAL_STOPPED, ..LiveAll::default() };
     assert_eq!(pc.ask(msg::PA_CAL, &[0, 1]).0, Status::Ok as u8);
     let mut out = Wire(Vec::new());
     pc.now += 10;

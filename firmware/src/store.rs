@@ -24,6 +24,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::once_lock::OnceLock;
 use embassy_sync::signal::Signal;
 use embassy_time::Timer;
+#[cfg(feature = "tx")]
 use ferrite_app::data::Data;
 use ferrite_app::radio_data::RadioData;
 #[cfg(not(feature = "bringup"))]
