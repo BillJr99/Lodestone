@@ -44,8 +44,9 @@ pub const NUISANCE: usize = 8;
 pub const WRONG_TONE_MS: u32 = 10_000;
 /// A stop that had one such wait: its tone may only have been missed (a mobile's flutter), so it gets another.
 const ONCE: u16 = 0x8000;
-/// How many such stops are remembered (4 B each).
-const WRONG: usize = 8;
+/// How many such stops are remembered. Four at 8 bytes each (a 12-bit position with the once flag, and a
+/// full-ms stamp) keep `Scan` at its 92 bytes; eight truncated stamps were 32 bytes too but wrapped every 69.9 min.
+const WRONG: usize = 4;
 /// SCAN-20.4 (decision 585): how long a carrier on a stop with a receive CTCSS tone holds the step for the tone, from
 /// the moment it counted (SCAN-20.1). The chip's CTCSS response time is 75-125 ms (BK4829 datasheet, CTRES); twice
 /// its worst, to confirm on the bench.
