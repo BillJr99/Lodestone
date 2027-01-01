@@ -296,10 +296,10 @@ impl Radio {
             self.tail_mute[n as usize].1 = mute;
             #[cfg(feature = "bench-core")]
             if mute {
-                self.tail_from = now_ms();
+                self.tail_from = now_ms() as u32;
                 log(b"tail peek, noise ", noise as u32);
             } else {
-                log(b"tail back, ms ", now_ms().wrapping_sub(self.tail_from));
+                log(b"tail back, ms ", (now_ms() as u32).wrapping_sub(self.tail_from));
             }
             // back only to the chip the last tick had on the speaker
             if mute || self.tail_chip == Some(n) {
