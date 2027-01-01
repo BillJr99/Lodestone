@@ -1048,7 +1048,8 @@ impl LiveAll {
     const BCAST_HEARD: u8 = 1 << 7;
     const DROPPED_SLOTS: u8 = (1 << SLOTS) - 1;
     /// DISP-15.10 (ferrite#902): a bit per slot in [`LiveAll::watch_flags`]'s middle bits, so the snapshot keeps its
-    /// 372-byte budget.
+    /// 372-byte budget. Bits 6 and 7 stay clear: the field is only that wide.
+    const _: () = assert!(SLOTS <= 3, "HUSHED_SLOTS shares watch_flags with BCAST_HEARD at bit 7");
     const HUSHED_SLOTS: u8 = ((1 << SLOTS) - 1) << 3;
 
     /// DISP-15.10: open for a carrier without the slot's receive tone, past the first few such signals
@@ -1394,6 +1395,24 @@ mod tests {
         // Each reader of the GPS watch keeps a copy of the fix; the sky list only the UI.
         assert!(core::mem::size_of::<GpsFix>() <= 32);
         assert!(core::mem::size_of::<GpsSky>() <= 81);
+    }
+
+    /// DISP-15.10: a slot the Radio task hushed keeps its bit out of the UI's wake check, shares watch_flags with the
+    /// other status bits, and loses it when an exclusive mode does not read the slot.
+    #[test]
+    fn hushed_shares_watch_flags_and_unread_clears_it() {
+        let mut l = LiveAll::default();
+        l.set_hushed(0b101);
+        assert_eq!(l.hushed(), 0b101);
+        l.set_dropped(0b010);
+        l.set_bcast_heard(true);
+        assert_eq!(l.hushed(), 0b101, "the other status bits stay apart");
+        assert_eq!(l.dropped(), 0b010);
+        assert!(l.bcast_heard());
+        l.unread(0b101);
+        assert_eq!(l.hushed(), 0b101, "a read slot keeps its hush");
+        l.unread(0b001);
+        assert_eq!(l.hushed(), 0, "a slot an exclusive mode stops reading is no longer hushed");
     }
 
     #[test]

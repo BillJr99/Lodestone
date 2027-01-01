@@ -154,6 +154,18 @@ impl TailMute {
     }
 }
 
+/// SQL-22: whether a tail mute may look between ticks: a call is on, nothing else owns the chips and the radio is
+/// not keyed. The Radio task asks this before it wakes for [`PEEK_MS`].
+pub const fn allowed(armed: bool, exclusive: bool, keyed: bool) -> bool {
+    armed && !exclusive && !keyed
+}
+
+/// SQL-22: an open squelch reads every 10 ms tick so a carrier's drop is seen at once, beside whatever else keeps
+/// the engines ticking. Kept here so it has a test.
+pub const fn fast_tick(busy: bool, open: bool) -> bool {
+    busy || open
+}
+
 /// SQL-18.8: a tone match held through a short loss while the squelch is open.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ToneHold {
@@ -473,6 +485,24 @@ mod tests {
         assert!(z.rising(), "WATCH-17.5: counting");
         z.step(false, false, 10);
         assert!(!z.rising());
+    }
+
+    /// SQL-22: a call's tail mute looks between ticks only in ordinary receive: not keyed, and not HF, satellite,
+    /// crossband, the scope, the counter or tone search.
+    #[test]
+    fn tail_mute_only_in_ordinary_receive() {
+        assert!(super::allowed(true, false, false));
+        assert!(!super::allowed(true, true, false), "exclusive mode");
+        assert!(!super::allowed(true, false, true), "keyed");
+        assert!(!super::allowed(false, false, false), "no call");
+    }
+
+    /// SQL-22: an open squelch takes the fast tick; without one the usual poll stands.
+    #[test]
+    fn an_open_squelch_takes_the_fast_tick() {
+        assert!(!super::fast_tick(false, false));
+        assert!(super::fast_tick(false, true), "the drop is looked for between ticks");
+        assert!(super::fast_tick(true, false));
     }
 
     /// SQL-18.8: a tone lost for one reading doesn't mute; lost for 100 ms (and two readings) it does; a closed

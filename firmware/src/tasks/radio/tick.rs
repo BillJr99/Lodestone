@@ -276,9 +276,31 @@ impl Radio {
         }
     }
 
-    /// SQL-22: whether a call is on whose drop is looked for between ticks.
+    /// A mode that owns the chips and their audio, not ordinary receive: HF, the satellite screen, the crossband
+    /// repeater, the scope, the counter or tone search. A call's tail mute does not look between ticks then.
+    pub(super) fn exclusive(&self) -> bool {
+        #[cfg(feature = "tx")]
+        let xb = self.xb.is_some();
+        #[cfg(not(feature = "tx"))]
+        let xb = false;
+        xb || self.hf.is_some() || self.sat.is_some() || self.scope.is_some() || self.counter.is_some() || self.tsearch.is_some()
+    }
+
+    /// SQL-22: forget a call's tail-mute state. Every path that clears [`Self::tuned`] calls this, so an exclusive
+    /// mode or a retune cannot leave an armed mute waking the task every 3 ms or holding a chip muted. The chip that
+    /// had the speaker is unmuted first: the reset never leaves it silent.
+    pub(super) fn tail_reset(&mut self) {
+        let muted = self.tail_chip.filter(|&n| self.tail_mute[n as usize].1);
+        self.tail_mute = [(ferrite_core::softsq::TailMute::DEFAULT, false); 2];
+        self.tail_chip = None;
+        if let Some(n) = muted {
+            self.chip(n).af_out(AfOut::Normal);
+        }
+    }
+
+    /// SQL-22: whether a call is on whose drop is looked for between ticks: ordinary receive only, not keyed.
     pub(super) fn tail_armed(&self) -> bool {
-        self.path.keyed().is_none() && self.tail_mute.iter().any(|t| t.0.armed())
+        ferrite_core::softsq::allowed(self.tail_mute.iter().any(|t| t.0.armed()), self.exclusive(), self.path.keyed().is_some())
     }
 
     /// SQL-22 (ferrite#103): the look between ticks: a strong carrier gone mutes its chip now, not at the next tick.
@@ -301,8 +323,9 @@ impl Radio {
             } else {
                 log(b"tail back, ms ", (now_ms() as u32).wrapping_sub(self.tail_from));
             }
-            // back only to the chip the last tick had on the speaker
-            if mute || self.tail_chip == Some(n) {
+            // only the chip the last tick put on the speaker: the SI4732's broadcast, the bench raw route and the
+            // modes' own paths are not ours to touch
+            if self.tail_chip == Some(n) {
                 self.chip(n).af_out(if mute { AfOut::Mute } else { AfOut::Normal });
             }
         }
@@ -351,6 +374,7 @@ impl Radio {
                 (self.soft_sq[n as usize], self.sq_key[n as usize]) = (Default::default(), self.tuned[n as usize]);
                 self.sq_at[n as usize] = now; // SQL-18.5: the first reading counts no time
                 (self.chip_sq[n as usize], self.tone_hold[n as usize]) = (Default::default(), Default::default());
+                self.tail_reset(); // SQL-22: a fresh tune starts from its own level
                 #[cfg(feature = "bench-core")]
                 {
                     self.sq_tuned[n as usize] = (now, false); // the squelch timing log: from this retune
