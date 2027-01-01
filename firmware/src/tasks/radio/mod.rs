@@ -535,6 +535,10 @@ struct Tx {
     pa: u8,
     /// The read-back failed during a key-up (TX-7): the plan stops and the safe state follows.
     fault: bool,
+    /// An exit (FT8 or SSB) did not restore the radio: no key-up may run until a later exit succeeds.
+    exit_blocked: bool,
+    /// The chip a failed FT8 exit was restoring, so a later stop can re-run that exit as the recovery.
+    exit_chip: Option<u8>,
     /// Each chip's REG_3B as read after its start-up (TX-7: Ferrite never writes it, so a key-up expects it unchanged).
     reg3b: [u16; 2],
     adc: bool,
@@ -1016,6 +1020,8 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
             ptt: ferrite_radio::ptt::PttGuard::default(),
             pa: 0,
             fault: false,
+            exit_blocked: false,
+            exit_chip: None,
             reg3b: [0; 2],
             adc: false,
             end: [0; 4],
@@ -1249,6 +1255,15 @@ pub async fn task() {
                 }
                 #[cfg(not(feature = "tx"))]
                 let _ = ev;
+                // MODE-7: an SSB edge must not postpone the regular tick. The edge can be serviced a few
+                // microseconds before a whole-millisecond boundary and cross it, and `wake_at` never waits on
+                // a time already past, so a due tick is run here rather than pushed to the next millisecond.
+                #[cfg(feature = "tx")]
+                if tick_at.is_some_and(|t| now_ms() >= t) {
+                    started = now_ms();
+                    r.tick().await;
+                    ticked = now_ms();
+                }
                 continue;
             }
             Either4::First(c) => {
