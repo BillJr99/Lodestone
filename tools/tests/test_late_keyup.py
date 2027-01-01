@@ -32,10 +32,15 @@ class LateKeyUp(unittest.TestCase):
         self.assertLess(src.index("self.tx.unkeys.take(&c);"), src.index("match c {"))
 
     def test_both_key_ups_look_before_they_key(self):
-        for path, name in (("radio/tx.rs", "transmit"), ("radio/sat.rs", "sat_key")):
-            src = body(path, name)
-            self.assertRegex(src, r"if self\.key_up_over\(\w+\) \{\s*return;", name)
-            self.assertLess(src.index("key_up_over("), src.index("self.tx.plan.take()"), name)
+        # transmit() takes its plan in the shared gate; sat_key() takes it inline.
+        src = body("radio/tx.rs", "transmit")
+        self.assertRegex(src, r"if self\.key_up_over\(\w+\) \{\s*return;", "transmit")
+        self.assertLess(src.index("key_up_over("), src.index("self.tx_gate("), "transmit")
+        gate = body("radio/tx.rs", "tx_gate")
+        self.assertLess(gate.index("self.tx.plan.take()"), gate.index("txgate::check"), "tx_gate")
+        src = body("radio/sat.rs", "sat_key")
+        self.assertRegex(src, r"if self\.key_up_over\(\w+\) \{\s*return;", "sat_key")
+        self.assertLess(src.index("key_up_over("), src.index("self.tx.plan.take()"), "sat_key")
         # after the crossband's own unkey, which can wait too
         src = body("radio/cmd.rs", "cmd")
         self.assertLess(src.index("self.xb_hold(true)"), src.index("self.transmit(slot, on, None)"))
