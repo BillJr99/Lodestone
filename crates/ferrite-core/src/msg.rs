@@ -1047,6 +1047,19 @@ impl Default for XbLive {
 impl LiveAll {
     const BCAST_HEARD: u8 = 1 << 7;
     const DROPPED_SLOTS: u8 = (1 << SLOTS) - 1;
+    /// DISP-15.10 (ferrite#902): a bit per slot in [`LiveAll::watch_flags`]'s middle bits, so the snapshot keeps its
+    /// 372-byte budget.
+    const HUSHED_SLOTS: u8 = ((1 << SLOTS) - 1) << 3;
+
+    /// DISP-15.10: open for a carrier without the slot's receive tone, past the first few such signals
+    /// ([`crate::wakehush`]): it shows as heard but doesn't wake the screen. Never a slot without a receive tone.
+    pub fn hushed(&self) -> u8 {
+        (self.watch_flags & Self::HUSHED_SLOTS) >> 3
+    }
+
+    pub fn set_hushed(&mut self, slots: u8) {
+        self.watch_flags = (self.watch_flags & !Self::HUSHED_SLOTS) | (slots << 3 & Self::HUSHED_SLOTS);
+    }
 
     /// WATCH-16.2: slots the watch leaves out temporarily, such as while keyed.
     pub fn dropped(&self) -> u8 {
@@ -1090,6 +1103,7 @@ impl LiveAll {
     /// carrier (so no busy for TX-21 or the APRS slot's check), an empty meter (SQL-12.4), rather than frozen at what
     /// the receive tick last saw before the mode started.
     pub fn unread(&mut self, read: u8) {
+        self.set_hushed(self.hushed() & read);
         for (i, s) in self.slots.iter_mut().enumerate() {
             if read & 1 << i == 0 {
                 (s.squelch_open, s.carrier, s.rssi, s.rssi_raw) = (false, false, -121, -121);
