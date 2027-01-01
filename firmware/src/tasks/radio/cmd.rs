@@ -169,7 +169,9 @@ impl Radio {
             #[cfg(feature = "tx")]
             RadioCmd::Ft8Tx(gen) => self.ft8_key(gen).await,
             #[cfg(feature = "tx")]
-            RadioCmd::Ft8Stop => self.ft8_stop().await,
+            RadioCmd::Ft8Stop => {
+                self.ft8_stop().await;
+            }
             #[cfg(feature = "tx")]
             RadioCmd::TxCut { .. } => {
                 // LINK-20, TX-47: a remote key-up lost: unkeyed as a cut, the carrier dropped at once.
