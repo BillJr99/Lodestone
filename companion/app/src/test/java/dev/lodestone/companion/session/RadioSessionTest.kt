@@ -578,12 +578,14 @@ class RadioSessionTest {
     }
 
     @Test fun aWriteDisablesTheButtonWithAReason() = runTest(UnconfinedTestDispatcher()) {
-        val t = pttTransport(); val s = mirrorSession(t); s.connect(dev)
+        val mock = pttTransport(); val gate = Gate(mock, Msg.WRITE); val s = mirrorSession(gate); s.connect(dev)
         now = 1_000
         val record = s.readSettingsRecord(SettingsRecords.WHAT_SETTINGS)
+        gate.armed = true
         val job = async { s.writeSettingsRecord(SettingsRecords.WHAT_SETTINGS, record, "settings") }
         runCurrent()
         assertEquals("The radio is busy writing. Try again.", s.connection.value.ptt.disabledReason)
+        gate.release.complete(Unit)
         job.await()
         assertNull(s.connection.value.ptt.disabledReason)
     }
@@ -596,7 +598,7 @@ class RadioSessionTest {
         async { s.pttDown(PttPress(), Msg.PTT_ACTIVE) { true } }
         runCurrent()
         now += 600; advanceTimeBy(600); runCurrent()   // the ON lands, the keepalive starts
-        now += 600; advanceTimeBy(600); runCurrent()   // the first ALIVE follows
+        now += 1_100; advanceTimeBy(1_100); runCurrent() // the 500 ms delay plus the ALIVE's own 600 ms
         val ptt = mock.radio.keys
         assertTrue("ON then ALIVE: ${ptt.size}", ptt.size >= 2)
         assertArrayEquals(byteArrayOf(Msg.KEY_PTT.toByte(), Msg.PTT_ALIVE.toByte()), ptt[1])
