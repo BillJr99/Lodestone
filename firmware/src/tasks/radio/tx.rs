@@ -731,9 +731,23 @@ impl Radio {
             return;
         }
         // Nothing is keyed: the gate's early busy bit goes with it, so a refused key-up cannot block the UI.
-        crate::chan::RF_STATE.fetch_and(!crate::chan::RF_BUSY_KEYED, core::sync::atomic::Ordering::Relaxed);
+        self.gate_busy_clear();
         self.live.tx = TxLive { keyed: false, slot, mic: 0, refused: Some(why), refusals, dtmf_sent: self.live.tx.dtmf_sent, voice: self.live.tx.voice, ptt_stuck: self.live.tx.ptt_stuck, mic_src: 0 };
         log(b"tx refused ", why as u32);
+    }
+
+    /// The gate set RF_BUSY_KEYED; a caller that refuses or faults after the gate clears it when nothing is
+    /// keyed, so a refused key-up cannot block the UI until the next snapshot tick. A live transmission keeps
+    /// the bit.
+    pub(super) fn gate_busy_clear(&mut self) {
+        let active = self.live.tx.keyed
+            || self.ssb_active()
+            || self.ft8.is_some()
+            || self.tx.seq.keyed()
+            || self.path.keyed().is_some();
+        if !active {
+            crate::chan::RF_STATE.fetch_and(!crate::chan::RF_BUSY_KEYED, core::sync::atomic::Ordering::Relaxed);
+        }
     }
 
 /// FT8 transmit (M16 slice 3): the Companion's request, planned and keyed. Off by default: nothing runs unless
@@ -766,8 +780,7 @@ pub(super) async fn ft8_key(&mut self, gen: u32) {
     // The shared gate: the same hardware checks and the sequencer's own check as a PTT. The FT8 caller
     // carries its own request (no plan) and is the explicit exception to the boot-PTT interlock.
     if let Err(r) = self.tx_gate(slot as u8, false, false, false, p.offset, region, extend, 0, TxKind::Data, self.tx.power[slot], Some(p.offset)) {
-        log(b"ft8 refused ", r as u32);
-        return;
+        return self.refuse(slot as u8, r);
     }
     let ctx = ferrite_core::ft8tx::Context {
         tx_image: true,
@@ -789,17 +802,20 @@ pub(super) async fn ft8_key(&mut self, gen: u32) {
         ctx,
     };
     if let Err(r) = ferrite_core::ft8tx::plan(&req) {
+        self.gate_busy_clear();
         log(b"ft8 refused ", r as u32);
         return;
     }
     let chip = Sel::tx(p.offset).chip();
     if !self.has(chip) {
+        self.gate_busy_clear();
         log(b"ft8 no chip ", chip as u32);
         return;
     }
     let base_pa = match self.tx.cal.map(|c| c.pa(p.offset, self.tx.power[slot])) {
         Some(Ok(pa)) => pa,
         Some(Err(_)) | None => {
+            self.gate_busy_clear();
             log(b"ft8 not calibrated ", p.offset);
             return;
         }
@@ -808,6 +824,7 @@ pub(super) async fn ft8_key(&mut self, gen: u32) {
     let mut up = ferrite_core::ssbtx::Log::new();
     // The slot clock's zero is the time of key-up: the firmware ticks with its uptime, not the slot-relative start.
     if let Err(r) = seq.start_at(&req, now_ms() as u32, self.path.keyed().is_some(), chip, base_pa, &mut up) {
+        self.gate_busy_clear();
         log(b"ft8 start refused ", r as u32);
         return;
     }
@@ -816,6 +833,11 @@ pub(super) async fn ft8_key(&mut self, gen: u32) {
         seq.stop_now(&mut down);
         let ok = ferrite_radio::ft8seq::run(self, chip, &down, ferrite_radio::ft8seq::Mode::Exit).await.is_ok();
         self.exit_result(ok);
+        if !ok {
+            // A failed exit blocks every key-up; remember the chip so a later stop can re-run it.
+            self.tx.exit_chip = Some(chip);
+        }
+        self.gate_busy_clear();
         log(b"ft8 key fault ", match f { ferrite_radio::ft8seq::Fault::Spi(r) => r as u32 });
         return;
     }
@@ -874,6 +896,9 @@ pub(super) async fn ft8_tick(&mut self, now: u32) {
         run.seq.stop_now(&mut down);
         let ok = ferrite_radio::ft8seq::run(self, run.chip, &down, ferrite_radio::ft8seq::Mode::Exit).await.is_ok();
         self.exit_result(ok);
+        if !ok {
+            self.tx.exit_chip = Some(run.chip);
+        }
         self.live.tx.keyed = false;
         log(b"ft8 ptt", 0);
         return;
@@ -884,6 +909,9 @@ pub(super) async fn ft8_tick(&mut self, now: u32) {
         run.seq.stop_now(&mut down);
         let ok = ferrite_radio::ft8seq::run(self, run.chip, &down, ferrite_radio::ft8seq::Mode::Exit).await.is_ok();
         self.exit_result(ok);
+        if !ok {
+            self.tx.exit_chip = Some(run.chip);
+        }
         self.live.tx.keyed = false;
         log(b"ft8 fault ", match f { ferrite_radio::ft8seq::Fault::Spi(r) => r as u32 });
         return;

@@ -450,6 +450,9 @@ impl Emu {
             run.stop_now(&mut down);
             let ok = block_on(ft8seq::run(&mut self.hw, run.chip, &down, Ft8Mode::Exit)).is_ok();
             self.exit_result(ok);
+            if !ok {
+                self.exit_chip = Some(run.chip);
+            }
             self.live_keyed = false;
             self.publish();
             return;
@@ -460,6 +463,9 @@ impl Emu {
             run.stop_now(&mut down);
             let ok = block_on(ft8seq::run(&mut self.hw, run.chip, &down, Ft8Mode::Exit)).is_ok();
             self.exit_result(ok);
+            if !ok {
+                self.exit_chip = Some(run.chip);
+            }
             self.live_keyed = false;
             self.publish();
             return;
@@ -476,6 +482,8 @@ impl Emu {
     pub fn cmd(&mut self, c: Cmd) {
         if self.ssb.is_some() && self.ssb_disabled_by(&c) {
             self.ssb_stop();
+            // The SSB press took the repeater hold; a command that ends the run lets it go.
+            self.xb_hold = false;
         }
         match c {
             Cmd::SsbtxOff(slot) => self.ssb_mode[slot as usize % 3] = 0,
@@ -951,6 +959,54 @@ mod tests {
         assert!(e.rf_state, "the gate set the busy bit");
         e.refuse(1, Refusal::OutOfBand);
         assert!(!e.rf_state, "the busy bit is cleared: nothing is keyed");
+        assert_eq!(e.state(), (0, None, false));
+    }
+
+    /// agy M1: a failed FT8 exit in the key-up or the PTT/tick path records the chip, so a later stop
+    /// can run the recovery that clears the inhibit.
+    #[test]
+    fn agy_a_failed_exit_in_the_key_up_and_tick_paths_records_the_chip() {
+        let mut e = Emu::new();
+        e.ready();
+        e.hw.reg_fail = Some((ferrite_core::ssbtx::reg::POWER, 99));
+        assert_eq!(e.ft8_key(), Err(Refusal::Locked));
+        assert!(e.exit_blocked);
+        assert_eq!(e.exit_chip, Some(CHIP), "the key-up fault recorded the chip");
+        e.hw.reg_fail = None;
+        assert!(e.ft8_stop(), "the recovery exit succeeds");
+        assert!(!e.exit_blocked);
+
+        let mut e = Emu::new();
+        e.ready();
+        e.ft8_key().expect("the FT8 key-up");
+        e.hw.reg_fail = Some((ferrite_core::ssbtx::reg::POWER, 99));
+        e.ptt_pressed = true;
+        e.ft8_tick(e.now_ms);
+        assert_eq!(e.exit_chip, Some(CHIP), "the PTT path recorded the chip");
+        e.hw.reg_fail = None;
+        assert!(e.ft8_stop(), "the recovery exit succeeds");
+        assert!(!e.exit_blocked);
+    }
+
+    /// agy L1: a command that ends SSB releases the crossband hold the press took.
+    #[test]
+    fn agy_disabling_ssb_releases_the_crossband_hold() {
+        let mut e = Emu::new();
+        keyed_usb(&mut e);
+        e.xb_hold = true;
+        e.cmd(Cmd::SsbtxOff(1));
+        assert!(!e.xb_hold, "the hold is released");
+        assert_eq!(e.state(), (0, None, false));
+    }
+
+    /// agy L2: an FT8 key-up refused after the gate clears the early busy bit when nothing is keyed.
+    #[test]
+    fn agy_a_post_gate_ft8_refusal_clears_the_busy_bit() {
+        let mut e = Emu::new();
+        e.ready();
+        e.batt_ok = false;
+        assert_eq!(e.ft8_key(), Err(Refusal::Battery));
+        assert!(!e.rf_state, "the busy bit is cleared");
         assert_eq!(e.state(), (0, None, false));
     }
 

@@ -25,6 +25,8 @@ impl Radio {
         #[cfg(feature = "tx")]
         if self.ssb_active() && self.ssb_disabled_by(&c) {
             self.ssb_stop().await;
+            // The SSB press took the repeater hold; a command that ends the run lets it go.
+            self.xb_hold(false).await;
         }
         let managed = matches!(c, RadioCmd::TuneManaged { .. });
         let Some(c) = self.cmd_now(c) else { return };
