@@ -277,9 +277,16 @@ impl Radio {
             RadioCmd::RxPpm(ppm) => {
                 if self.rx_ppm != ppm {
                     self.rx_ppm = ppm;
-                    // M1: a live SSB/CW HF tune hears the new correction at once, not at the next tune.
+                    // M1/N1: a live SSB/CW HF tune hears the new correction at once, but never while keyed; a
+                    // key-up retunes on its own and so takes the new value.
                     if let Some(h) = self.hf {
-                        if h.si && matches!(h.mode, super::hf::MODE_USB | super::hf::MODE_LSB | super::hf::MODE_CW) {
+                        if h.si
+                            && matches!(h.mode, super::hf::MODE_USB | super::hf::MODE_LSB | super::hf::MODE_CW)
+                            && ferrite_core::msg::rx_ppm_retunes(
+                                self.path.keyed().is_some(),
+                                self.tx.seq.keyed(),
+                            )
+                        {
                             self.hf(h.freq, h.mode, true).await;
                         }
                     }

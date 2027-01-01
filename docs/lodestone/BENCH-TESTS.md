@@ -596,7 +596,7 @@ applied to the SI4732 tuning only.
 3. On the phone, open More, Radio settings, group 10. Enter the reference carrier in MHz and the offset in Hz.
    The app computes ppm (rounded, inside +/-50) and shows it.
 4. Confirm with Save correction. The radio reads the record back; only a matching read-back counts. Reset to 0
-   restores no correction.
+   restores no correction. Saving or resetting also ends a seek.
 5. Tune again and confirm the heard frequency moved by the correction while the tune command is unchanged.
 
 Host tests cover the sign, the rounding, the +/-50 ppm clamp and the correction at the top of the HF range.
