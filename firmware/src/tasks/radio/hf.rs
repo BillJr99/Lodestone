@@ -16,8 +16,8 @@ const PATCH_HALF_US: u32 = 3;
 const PATCH_BUSY_MS: u64 = 6;
 /// HF mode's modes as the UI sends them (`screens::hf`): USB, LSB, CW.
 pub(super) const MODE_USB: u8 = 3;
-const MODE_LSB: u8 = 4;
-const MODE_CW: u8 = 5;
+pub(super) const MODE_LSB: u8 = 4;
+pub(super) const MODE_CW: u8 = 5;
 
 /// A read of the SPI parts' range (`store::part_read`), tried again while the store writer has the chip, for up
 /// to half a second.
@@ -142,7 +142,7 @@ impl Radio {
     /// The shared SI4732 SSB init/patch/tune path; [`Self::si_ssb`] clears the state when this fails.
     pub(super) async fn si_ssb_for(&mut self, freq: Freq10, mode: u8) -> Result<(), si4732::Error> {
         let d = &mut BusyDelay;
-        let (khz, usb, bfo) = ferrite_core::ssb::tune(freq, mode == MODE_USB, mode == MODE_CW);
+        let (khz, usb, bfo) = ferrite_core::ssb::tune_ppm(freq, mode == MODE_USB, mode == MODE_CW, self.rx_ppm as i32);
         if !self.si.patched() {
             self.ssb_at = None;
             if self.si.mode().is_some() {

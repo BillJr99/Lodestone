@@ -137,6 +137,8 @@ pub enum Refusal {
     Broadcast,
     /// TX-52: Console is connected over the cable (a link session there): the radio's own PTT doesn't key.
     Cable,
+    /// A failed transmit exit still needs to restore receive.
+    CleanupPending,
 }
 
 /// TX-37: a pair is allowed only when RX and TX need the band relay in the same state.

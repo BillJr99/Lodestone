@@ -211,7 +211,7 @@ fn sqrt(x: f32) -> f32 {
                 options(pure, nomem, nostack),
             );
         }
-        return out;
+        out
     }
     #[cfg(not(all(target_arch = "arm", target_feature = "vfp2sp")))]
     {

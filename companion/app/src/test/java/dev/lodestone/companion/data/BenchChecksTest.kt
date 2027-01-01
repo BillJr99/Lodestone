@@ -93,11 +93,11 @@ class BenchChecksTest {
         val tx = pendingChecks.single { it.id == "B32" }
         assertEquals("Transmit timeout at 300 s", tx.title)
         assertTrue(tx.needsTx)
-        assertEquals(((19..27) + listOf(29, 31, 32, 33, 34, 35, 36, 37, 38, 41, 43, 44, 45, 46, 47)).map { "B%02d".format(it) }, pendingChecks.map { it.id })
+        assertEquals(((19..27) + listOf(29, 31, 32, 33, 34, 35, 36, 37, 38, 39, 41, 42, 43, 44, 45, 46, 47)).map { "B%02d".format(it) }, pendingChecks.map { it.id })
         assertTrue(pendingChecks.all { it.steps.isNotBlank() && it.pass.isNotBlank() })
-        assertEquals(listOf("B20", "B21", "B32", "B35", "B36", "B37", "B41", "B43", "B44", "B45", "B46", "B47"), pendingChecks.filter { it.needsTx }.map { it.id })
+        assertEquals(listOf("B20", "B21", "B32", "B35", "B36", "B37", "B39", "B41", "B43", "B44", "B45", "B46", "B47"), pendingChecks.filter { it.needsTx }.map { it.id })
         val titles = pendingChecks.joinToString("\n") { it.title.lowercase() }
-        for (topic in listOf("stored message", "register changes", "dac control", "chirp", "contact log", "rad950", "live view", "bluetooth", "sstv receive", "fm broadcast", "timeout", "si4732", "hf band outlook", "shortwave guide", "ft8 transmit")) {
+        for (topic in listOf("stored message", "register changes", "dac control", "chirp", "contact log", "rad950", "live view", "bluetooth", "sstv receive", "fm broadcast", "timeout", "si4732", "hf band outlook", "shortwave guide", "ft8 transmit", "ssb voice", "drift", "agc")) {
             assertTrue("pending checks miss $topic", titles.contains(topic))
         }
     }
@@ -130,6 +130,16 @@ class BenchChecksTest {
         assertFalse(b34.needsTx)
         val text = (b34.title + " " + b34.steps + " " + b34.pass).lowercase()
         for (topic in listOf("shortwave guide", "wwv", "wwvh", "counter")) assertTrue("B34 misses $topic: $text", text.contains(topic))
+    }
+
+    @Test
+    fun b39_is_a_pending_tx_ssb_voice_check_into_a_dummy_load() {
+        val b39 = pendingChecks.single { it.id == "B39" }
+        assertTrue(b39.needsTx)
+        val text = (b39.title + " " + b39.steps + " " + b39.pass).lowercase()
+        for (topic in listOf("ssb", "dummy load", "low", "antenna")) {
+            assertTrue("B39 misses $topic: $text", text.contains(topic))
+        }
     }
 
     @Test
@@ -354,9 +364,11 @@ class BenchChecksTest {
         assertEquals("B34 UNRUN", lines[14])
         assertEquals("B35 UNRUN", lines[15])
         assertEquals("B36 UNRUN", lines[16])
-        assertEquals("B37 UNRUN", lines[17])
-        assertEquals("B38 UNRUN", lines[18])
+        assertEquals("B37 UNRUN", lines[pendingChecks.indexOfFirst { it.id == "B37" } + 1])
+        assertEquals("B38 UNRUN", lines[pendingChecks.indexOfFirst { it.id == "B38" } + 1])
+        assertEquals("B39 UNRUN", lines[pendingChecks.indexOfFirst { it.id == "B39" } + 1])
         assertEquals("B41 UNRUN", lines[pendingChecks.indexOfFirst { it.id == "B41" } + 1])
+        assertEquals("B42 UNRUN", lines[pendingChecks.indexOfFirst { it.id == "B42" } + 1])
         assertEquals("bluetooth_throughput bytes=unknown duration_ms=unknown bps=unknown", lines[pendingChecks.size + 1])
     }
 
@@ -377,6 +389,9 @@ class BenchChecksTest {
         assertEquals("B34 UNRUN", lines[14])
         assertEquals("B35 UNRUN", lines[15])
         assertEquals("B36 UNRUN", lines[16])
+        assertEquals("B37 UNRUN", lines[17])
+        assertEquals("B38 UNRUN", lines[18])
+        assertEquals("B39 UNRUN", lines[19])
     }
 
     @Test

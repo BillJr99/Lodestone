@@ -3345,10 +3345,10 @@ mod tests {
         payload(&app, &mut sink);
         let len = sink.len;
         // Slot B was on channel 11, which this flash doesn't hold: it comes back on its VFO, as any missing channel.
-        // The old record: 2 + 439 settings bytes + state. The new save writes 441 settings bytes
-        // with speaker gain and the audio filter byte appended before the slot state.
+        // The old record: 2 + 439 settings bytes + state. The new save writes 442 settings bytes
+        // with speaker gain, the audio filter byte and the ppm correction appended before the slot state.
         let mut want = old[..608].to_vec();
-        want[..2].copy_from_slice(&441u16.to_le_bytes());
+        want[..2].copy_from_slice(&442u16.to_le_bytes());
         // spk_gain at the settings' end: read the mic_gain the real loader put in the app
         // (after mic_upgrade and the migration), then compute min(mic_gain+1, MIC_MAX).
         // Never index the raw record: the byte at 2+439 is the state's first byte, not mic_gain.
@@ -3356,10 +3356,11 @@ mod tests {
         assert_eq!(mic, 11, "the gain that radio was saved with, kept by the loader");
         want.insert(2 + 439, mic.saturating_add(1).min(ferrite_core::vox::MIC_MAX));
         want.insert(2 + 440, 0x0F); // all four filters on, noise gate off
-        let b = 2 + 441 + 5 + 54; // length, settings, state header and slot A
+        want.insert(2 + 441, 0); // the ppm correction, absent from the old record
+        let b = 2 + 442 + 5 + 54; // length, settings, state header and slot A
         assert_eq!((want[b], &want[b + 52..b + 54]), (0, &11u16.to_le_bytes()[..]));
         want[b] = 1;
-        want[2 + 441 + 11] = 0; // slot A's narrow, which means nothing in its mode, folds to off (VFO-20, on master too)
+        want[2 + 442 + 11] = 0; // slot A's narrow, which means nothing in its mode, folds to off (VFO-20, on master too)
         want[b + 52..b + 54].copy_from_slice(&[0xFF; 2]);
         assert_eq!(got[..len], want[..], "every other byte where it was");
         assert_eq!(len + crate::nearby::LEN, SAVE_LEN);
@@ -3382,8 +3383,8 @@ mod tests {
             s.mic_gain = mic;
             let mut v = V(Vec::new());
             s.save(&mut v);
-            // an old record: neither the speaker gain nor the audio filter byte
-            let old = v.0[..v.0.len() - 2].to_vec();
+            // an old record: neither the speaker gain, the audio filter byte nor the ppm correction
+            let old = v.0[..v.0.len() - 3].to_vec();
             let mut got = ferrite_app::settings::Settings::DEFAULT;
             got.mic_v2 = false;
             got.spk_gain = 0;

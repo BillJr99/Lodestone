@@ -30,6 +30,12 @@ pub trait Hw {
     fn relay_is(&mut self) -> bool;
     /// Wait this long before the next step.
     async fn wait_ms(&mut self, ms: u32);
+    /// Wait `us` microseconds. The default rounds up to whole milliseconds, which is the shortest wait the
+    /// hardware abstraction offers; a sequencer that asks for 50 us still gets at least 50 us.
+    #[cfg(feature = "tx")]
+    async fn wait_us(&mut self, us: u32) {
+        self.wait_ms(us.div_ceil(1_000)).await;
+    }
     /// The receiver's audio muted (the speaker is switched off by [`run`]).
     fn muted(&mut self, m: bool);
     /// Whether the SI4732 has been started since boot (BCR-20: only then does leaving it set 1/0).
@@ -55,7 +61,7 @@ pub trait Hw {
     /// Chip `n` back to receive.
     #[cfg(feature = "tx")]
     fn unkey_chip(&mut self, n: u8);
-    /// Write `reg` with `value` on chip `n` and read it back (the FT8 sequencer's register steps). False when
+    /// Write `reg` with `value` on chip `n` and read it back (the transmit sequencers' register steps). False when
     /// the read-back disagrees, so the caller runs the exit.
     #[cfg(feature = "tx")]
     fn reg(&mut self, n: u8, reg: u8, value: u16) -> bool;

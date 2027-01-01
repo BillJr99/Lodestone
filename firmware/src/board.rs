@@ -174,6 +174,8 @@ pub fn init() {
     pin(GPIOC, 7).config(Mode::InPu);
     pin(GPIOC, 8).config(Mode::InPu);
     // BK4829 data line idle as an input; the SI4732 bus idle high.
+    #[cfg(feature = "tx")]
+    crate::tasks::radio::boot_tx_off();
     BK_SDA.config(Mode::InPu);
     SI_SCL.config(Mode::InPu);
     SI_SDA.config(Mode::InPu);
