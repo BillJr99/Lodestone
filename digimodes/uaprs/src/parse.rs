@@ -102,9 +102,10 @@ pub struct MicEStatus {
 }
 
 /// Mic-E device codes and the radios they name, from the APRS device identification list (aprs-deviceid's
-/// tocalls.yaml by Hessu, OH7LZB, CC BY-SA 2.0). A comment starting with the type byte `` ` `` or `'` ends with one
-/// of the first group's two-byte suffixes; the legacy Kenwoods start with `>` or `]` and may end with one byte.
-pub const MIC_E_DEVICES: [(&[u8], &str); 32] = [
+/// tocalls.yaml by Hessu, OH7LZB, CC BY-SA 2.0; commit 57c2a0b3). A comment starting with the type byte `` ` `` or
+/// `'` ends with one of the non-legacy two-byte suffixes; the legacy Kenwoods start with `>` or `]` and may end
+/// with one byte.
+pub const MIC_E_DEVICES: [(&[u8], &str); 34] = [
     (b"_ ", "Yaesu VX-8"),
     (b"_\"", "Yaesu FTM-350"),
     (b"_#", "Yaesu VX-8G"),
@@ -138,6 +139,9 @@ pub const MIC_E_DEVICES: [(&[u8], &str); 32] = [
     (b">&", "Kenwood TH-D75"),
     (b"]", "Kenwood TM-D700"),
     (b"]=", "Kenwood TM-D710"),
+    // aprs-deviceid 57c2a0b3
+    (b"^L", "Fabrice, F4MLV ESP32 LoRa Tracker"),
+    (b"]&", "Kenwood TM-D750"),
 ];
 
 /// The Mic-E comment `c` without its device codes, and the device they name ([`MIC_E_DEVICES`]). An unknown
@@ -146,7 +150,8 @@ pub fn mic_e_device(c: &[u8]) -> (&[u8], Option<u8>) {
     let find = |code: &[u8]| MIC_E_DEVICES.iter().position(|(k, _)| *k == code).map(|i| i as u8);
     match c.split_first() {
         Some((b'`' | b'\'', rest)) => match rest.len().checked_sub(2).map(|n| rest.split_at(n)) {
-            Some((text, sfx)) if find(sfx).filter(|&i| (i as usize) < 26).is_some() => (text, find(sfx)),
+            // Not a legacy code (those start with `>` or `]`); appended rows keep their old indices stable.
+            Some((text, sfx)) if find(sfx).filter(|_| !matches!(sfx[0], b'>' | b']')).is_some() => (text, find(sfx)),
             _ => (rest, None),
         },
         Some((&t @ (b'>' | b']'), rest)) => match rest.split_last() {
@@ -625,9 +630,12 @@ fn dao(p: &mut Position, (south, west): Hemispheres, c: &mut Comment) {
             _ => None,
         };
         if let Some((dlat, dlon)) = off {
-            if c.cut(i, i + 5) {
-                p.lat += if south { -dlat } else { dlat };
-                p.lon += if west { -dlon } else { dlon };
+            // ferrite#943: an extension that would leave the globe is not applied and stays in the comment.
+            let lat = p.lat + if south { -dlat } else { dlat };
+            let lon = p.lon + if west { -dlon } else { dlon };
+            if lat.abs() <= 90_000_000 && lon.abs() <= 180_000_000 && c.cut(i, i + 5) {
+                p.lat = lat;
+                p.lon = lon;
             }
             return;
         }
@@ -832,11 +840,11 @@ fn mic_e<'a>(dest: &[u8], b: &'a [u8]) -> Result<Packet<'a>, Error> {
     }
     let mut p = Position::new(lat, lon, table, code, Format::MicE);
     p.ambiguity = blanks;
-    // Speed and course: SP DC SE, each + 28.
-    let (sp, dc, se) = (b8[3] as i32 - 28, b8[4] as i32 - 28, b8[5] as i32 - 28);
-    if sp < 0 || dc < 0 || se < 0 {
+    // Speed and course: SP DC SE, each + 28, in 7 bits.
+    if !b8[3..6].iter().all(|v| (28..=127).contains(v)) {
         return Err(Error::MicE);
     }
+    let (sp, dc, se) = (b8[3] as i32 - 28, b8[4] as i32 - 28, b8[5] as i32 - 28);
     let mut speed = sp * 10 + dc / 10;
     if speed >= 800 {
         speed -= 800;
@@ -903,9 +911,12 @@ fn message(b: &[u8]) -> Result<Packet<'_>, Error> {
         Some(i) if (2..=8).contains(&(body.len() - i)) => {
             let tag = trim_end(&body[i + 1..]);
             match tag.iter().position(|&c| c == b'}') {
-                Some(j) => (&body[..i], Some(&tag[..j]), Some(&tag[j + 1..]).filter(|r| !r.is_empty())),
-                None if tag.len() <= 5 => (&body[..i], Some(tag), None),
-                None => (body, None, None),
+                // ferrite#945: an id is 1 to 5 bytes, with or without a reply-ack.
+                Some(j) if (1..=5).contains(&j) => {
+                    (&body[..i], Some(&tag[..j]), Some(&tag[j + 1..]).filter(|r| !r.is_empty()))
+                }
+                None if (1..=5).contains(&tag.len()) => (&body[..i], Some(tag), None),
+                _ => (body, None, None),
             }
         }
         _ => (body, None, None),
@@ -980,7 +991,8 @@ fn positionless_weather(b: &[u8]) -> Result<Packet<'_>, Error> {
 fn nmea<'a>(dest: &[u8], b: &'a [u8]) -> Result<Packet<'a>, Error> {
     // Checksum: XOR of everything between '$' and '*'.
     let (body, sum) = match b.iter().position(|&c| c == b'*') {
-        Some(i) => (&b[..i], b.get(i + 1..i + 3)),
+        // ferrite#946: a cut-off checksum is refused, not read past.
+        Some(i) => (&b[..i], Some(b.get(i + 1..i + 3).ok_or(Error::Nmea)?)),
         None => (trim_end(b), None),
     };
     if let Some(s) = sum {
