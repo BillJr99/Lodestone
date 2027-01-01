@@ -16,8 +16,8 @@ const PATCH_HALF_US: u32 = 3;
 const PATCH_BUSY_MS: u64 = 6;
 /// HF mode's modes as the UI sends them (`screens::hf`): USB, LSB, CW.
 pub(super) const MODE_USB: u8 = 3;
-const MODE_LSB: u8 = 4;
-const MODE_CW: u8 = 5;
+pub(super) const MODE_LSB: u8 = 4;
+pub(super) const MODE_CW: u8 = 5;
 
 /// A read of the SPI parts' range (`store::part_read`), tried again while the store writer has the chip, for up
 /// to half a second.

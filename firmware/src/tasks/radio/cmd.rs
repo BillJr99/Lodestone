@@ -169,6 +169,25 @@ impl Radio {
             RadioCmd::DigiKey { id, power, requested_ms } => self.digi_key(id, power, requested_ms).await,
             #[cfg(feature = "tx")]
             RadioCmd::DigiUnkey(id) => self.digi_unkey(id).await,
+            RadioCmd::RxPpm(ppm) => {
+                // M15 row 95: store the correction, and retune a live SSB/CW HF receiver at once so the new
+                // value is heard now. Never while keyed: a key-up retunes on its own and takes the new value.
+                let changed = self.rx_ppm != ppm;
+                self.rx_ppm = ppm;
+                if changed {
+                    if let Some(h) = self.hf {
+                        if h.si && matches!(h.mode, super::hf::MODE_USB | super::hf::MODE_LSB | super::hf::MODE_CW) {
+                            #[cfg(feature = "tx")]
+                            let tx_keyed = self.tx.seq.keyed();
+                            #[cfg(not(feature = "tx"))]
+                            let tx_keyed = false;
+                            if ferrite_core::msg::rx_ppm_retunes(self.path.keyed().is_some(), tx_keyed) {
+                                self.hf(h.freq, h.mode, true).await;
+                            }
+                        }
+                    }
+                }
+            }
             _ => {} // cmd_now handles synchronous commands.
         }
     }
@@ -274,24 +293,7 @@ impl Radio {
             RadioCmd::SlotOff(m) => self.user_off = m,
             RadioCmd::ScanTx(on) => self.scan_tx = on,
             RadioCmd::ToneLevel(l) => self.tone_level = l.min(2),
-            RadioCmd::RxPpm(ppm) => {
-                if self.rx_ppm != ppm {
-                    self.rx_ppm = ppm;
-                    // M1/N1: a live SSB/CW HF tune hears the new correction at once, but never while keyed; a
-                    // key-up retunes on its own and so takes the new value.
-                    if let Some(h) = self.hf {
-                        if h.si
-                            && matches!(h.mode, super::hf::MODE_USB | super::hf::MODE_LSB | super::hf::MODE_CW)
-                            && ferrite_core::msg::rx_ppm_retunes(
-                                self.path.keyed().is_some(),
-                                self.tx.seq.keyed(),
-                            )
-                        {
-                            self.hf(h.freq, h.mode, true).await;
-                        }
-                    }
-                }
-            }
+            RadioCmd::RxPpm(_) => return Some(c),
             RadioCmd::BeepVol(v) => {
                 // SND-3: Low, Mid, High. The DAC beep at levels 5, 7, 9 (a quiet Low; 11 would be full scale); the DTMF sidetone (on the
                 // BK4829, it goes on air) at the matching points of the generator's old 1-5 scale.
