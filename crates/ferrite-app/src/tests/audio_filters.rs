@@ -57,12 +57,13 @@ fn snd_16_noise_gate_setting() {
     app.set.snd16_rx_gate = true;
     let mut v = V(Vec::new());
     app.set.save(&mut v);
-    assert_eq!(v.0.len(), 441, "one audio byte still");
-    assert_eq!(v.0[v.0.len() - 1], 0x1F, "the gate's bit set");
+    assert_eq!(v.0.len(), 442, "the audio byte and the M15 ppm byte");
+    assert_eq!(v.0[v.0.len() - 2], 0x1F, "the gate's bit set");
+    assert_eq!(v.0[v.0.len() - 1], 0, "the ppm byte is the record's last");
     let mut back = crate::settings::Settings::DEFAULT;
     back.load(&mut SliceSource(&v.0));
     assert!(back.snd16_rx_gate, "kept");
     let mut old = crate::settings::Settings::DEFAULT;
-    old.load(&mut SliceSource(&v.0[..v.0.len() - 1]));
+    old.load(&mut SliceSource(&v.0[..v.0.len() - 2]));
     assert_eq!(old.audio_filters(), AudioFilters { rx_gate: false, ..AudioFilters::STOCK }, "an older record: off");
 }

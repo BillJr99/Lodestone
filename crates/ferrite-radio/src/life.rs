@@ -278,7 +278,7 @@ pub async fn command(d: &mut impl Driver, c: RadioCmd, active: u8) -> Option<Rad
         Broadcast(_) | Hf { .. } | Crossband(_) | SatRx(_) | SatUp(_) |
         Sweep { .. } | ScopeListen { .. } | Counter(_) | Scan { .. } |
         HfSeek { .. } | ToneSearch { .. } => true,
-        BatterySave(_) | LowPower(_) | Squelch(_) | Activity | BcastSlot(_) | NearbyCheck { .. } | NearbyRelease(_) | Watch(_) | Awake(_) |
+        RxPpm(_) | BatterySave(_) | LowPower(_) | Squelch(_) | Activity | BcastSlot(_) | NearbyCheck { .. } | NearbyRelease(_) | Watch(_) | Awake(_) |
         AprsSlot(_) | ScanRangeSet { .. } | ScanTx(_) | ToneLevel(_) | TxTimeout(_) |
         MicGain(..) | AudioFilters(_) | BeepVol(_) | Vox { .. } | VoxScreen(_) |
         PauseWatch(_) | TransmitData { on: true, .. } | DigiKey { .. } | DigiUnkey(_) | TxPlan { .. } |

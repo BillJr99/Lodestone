@@ -2419,6 +2419,7 @@ impl App {
     pub(crate) fn send_radio_settings(&mut self) {
         self.out.push(RadioCmd::ScanTx(self.set.scan_tx));
         self.out.push(RadioCmd::ToneLevel(self.set.tone_level));
+        self.out.push(RadioCmd::RxPpm(self.set.rx_ppm));
         self.out.push(RadioCmd::BeepVol(self.set.beep_vol.clamp(1, 3)));
         self.out.push(self.set.mic_gains());
         // SND-15: the four voice filters (0 8 8 6 to 0 8 8 9), so a restart leaves the radio on what the screen shows.

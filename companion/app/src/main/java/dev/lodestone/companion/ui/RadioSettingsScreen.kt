@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import dev.lodestone.companion.data.RxCAL
 import dev.lodestone.companion.protocol.AprsSettings
 import dev.lodestone.companion.protocol.Freq5k
 import dev.lodestone.companion.protocol.GeneralSettings
@@ -320,6 +321,44 @@ fun RadioSettingsScreen(c: ConnectionUi, a: AppActions) {
                 val next = g9.withBluetooth(bt).withSameAlerts(same)
                 save(SettingWhat.SETTINGS, g9.record, next.record, next.validate()) { saved(SettingWhat.SETTINGS, it) }
             }) { Text("Save system") }
+        }
+
+        GroupTitle("10 RX frequency calibration")
+        val g10 = general
+        if (g10 == null) {
+            Text("The general settings did not read; the calibration stays on the radio.")
+        } else {
+            var refText by remember(session, g10.rxPpm) { mutableStateOf("10.00000") }
+            var offsetText by remember(session, g10.rxPpm) { mutableStateOf("") }
+            val refHz = refText.trim().toDoubleOrNull()?.takeIf { it > 0 }?.let { Math.round(it * 1_000_000) }
+            val offsetHz = offsetText.trim().toLongOrNull()
+            val measured = if (refHz != null && offsetHz != null) RxCAL.ppm(offsetHz, refHz) else null
+            val corrected = if (refHz != null && offsetHz != null) RxCAL.corrected(g10.rxPpm, offsetHz, refHz) else null
+            val present = g10.rxPpmPresent
+            NumberRow("Reference carrier (MHz)", refText, "WWV/WWVH 5, 10 or 15") { refText = it }
+            NumberRow("Measured offset (Hz)", offsetText, "shown minus true, with the stored correction applied") { offsetText = it }
+            Text(
+                when {
+                    refHz == null || offsetHz == null -> "Enter the reference frequency and the measured offset."
+                    measured == null -> "The measured offset is outside +/-${RxCAL.PPM_MAX} ppm; it is not saved."
+                    corrected == null -> "The stored ${g10.rxPpm} ppm plus the measured $measured ppm is outside +/-${RxCAL.PPM_MAX} ppm; it is not saved."
+                    else -> "Measured $measured ppm; the radio holds ${g10.rxPpm} ppm, so the saved correction is $corrected ppm."
+                },
+                style = small(), modifier = Modifier.padding(top = 4.dp),
+            )
+            if (!present) {
+                Text("This radio firmware has no receive correction", style = small(), modifier = Modifier.padding(top = 4.dp))
+            }
+            val savePpm = corrected
+            Button(enabled = !saving && present && savePpm != null, onClick = {
+                val next = g10.withRxPpm(savePpm!!)
+                save(SettingWhat.SETTINGS, g10.record, next.record, next.validate()) { saved(SettingWhat.SETTINGS, it) }
+            }) { Text("Save correction") }
+            Button(enabled = !saving && present, onClick = {
+                val next = g10.withRxPpm(0)
+                save(SettingWhat.SETTINGS, g10.record, next.record, next.validate()) { saved(SettingWhat.SETTINGS, it) }
+            }) { Text("Reset to 0") }
+            Text("Measured against a known carrier, receive only. Nothing here keys the radio.", style = small(), modifier = Modifier.padding(top = 4.dp))
         }
 
         note?.let {
