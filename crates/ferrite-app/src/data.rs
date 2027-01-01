@@ -328,6 +328,13 @@ pub struct RangePreset {
 }
 
 impl RangePreset {
+    /// What `Op::NewPreset` makes, not changed yet ([`crate::screens::held::wait_new`]).
+    pub(crate) fn is_new(&self) -> bool {
+        self.name.as_bytes() == b"New range"
+            && self.skips == 0
+            && (self.start, self.end) == (ferrite_core::freq::mhz(144), ferrite_core::freq::mhz(148))
+    }
+
     /// VFO-20: the mode carries the bandwidth; FM with narrow from before reads as NFM.
     pub fn fold_bw(&mut self) {
         if self.mode == 0 && self.narrow {

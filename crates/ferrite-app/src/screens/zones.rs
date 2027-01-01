@@ -671,6 +671,13 @@ impl Zones {
         Zones { cur: self.cur.step(dir, n, vis, &k).shown(n, vis, &k), mode: 0 }
     }
 
+    /// The list `s` on zone `z`, just made ([`super::held`]).
+    pub(crate) fn on(z: ZoneId, s: Zones, app: &mut App, store: &impl ChannelStore) -> Zones {
+        let near = nearby(app, store).is_some();
+        let k = keep(store);
+        Zones { mode: 0, cur: Cursor { sel: z, top: s.cur.top }.shown(store.zones(), zone_rows(near), &k) }
+    }
+
     /// The list as it shows now: off the Nearby row when it has gone.
     fn settled(self, near: bool) -> Zones {
         if self.on_nearby() && !near { Zones { mode: 0, ..self } } else { self }
@@ -713,14 +720,23 @@ impl View for Zones {
             (Key::Menu, Short, None) if store.zone_name(z).is_some() => return accept(app, store, z),
             // SLOT on a zone: its editor (A12); SLOT edits, as hold SLOT on home and EDIT-6
             (Key::Slot, Short, None) if !s.on_nearby() && store.zone_name(z).is_some() => s.mode = 2,
-            (Key::Menu, Short, Some(0)) => return super::text::open(app, super::text::TextFor::Zone(z), store), // rename (A7)
+            (Key::Menu, Short, Some(0)) => {
+                let st = super::held::zone_state(app, store, z);
+                if st != super::held::State::Ok {
+                    return super::held::refuse_zone(app, store, st);
+                }
+                return super::text::open(app, super::text::TextFor::Zone(z), store); // rename (A7)
+            }
             (Key::Hash, Short, None) => {
+                let made = store.zones();
                 if d.request(Op::NewZone) {
-                    let n = store.zones();
-                    let made = store.zones() - 1;
-                    s.cur = Cursor { sel: made, top: s.cur.top }.shown(n, zone_rows(near), &keep(store));
+                    let mut m = Buf::<16>::new();
+                    let _ = uwrite!(m, "Zone {}", made + 1);
+                    app.show_toast(b"New zone", m.as_bytes(), false);
                     s.mode = 0;
-                    app.show_toast(crate::text::load(txt!("New zone")).as_bytes(), store.zone_name(made).unwrap_or_default().as_bytes(), false);
+                    app.screen = Screen::Zones(s);
+                    // the radio's store writes it later: the held page opens it then
+                    return super::held::wait_new(app, true, made, store);
                 } else {
                     let mut m = Buf::<24>::new();
                     let _ = uwrite!(m, "{} zones at most", crate::chan::MAX_ZONES);
@@ -730,6 +746,10 @@ impl View for Zones {
             // CHAN-12, MENU-23: the shared confirm asks.
             (Key::Star, Short, None) if !s.on_nearby() && store.zone_name(z).is_some() => return super::confirm::ask(app, super::confirm::Ask::DeleteZone(z)),
             (Key::Hash, Short, Some(r)) => {
+                let st = super::held::zone_state(app, store, z);
+                if st != super::held::State::Ok {
+                    return super::held::refuse_zone(app, store, st);
+                }
                 // MENU-18: back to the default
                 let mut c = d.zone_cfg(z);
                 match r {
@@ -755,6 +775,10 @@ impl View for Zones {
         match self.edit() {
             Some(r) if r > 0 => {
                 let z = self.cur.sel;
+                let st = super::held::zone_state(app, store, z);
+                if st != super::held::State::Ok {
+                    return super::held::refuse_zone(app, store, st);
+                }
                 let mut c = store.data().zone_cfg(z);
                 change(store, z, &mut c, r as usize, d);
                 store.data().request(Op::Zone(z, c));

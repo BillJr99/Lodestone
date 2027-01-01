@@ -578,6 +578,12 @@ fn commit(e: Entry, app: &mut App, store: &impl ChannelStore) {
     }
     let Some(f) = e.freq() else { return };
     if let EntryFor::Setting(fs) = e.to {
+        if let FreqSet::RangeStart(i) | FreqSet::RangeEnd(i) = fs {
+            let st = super::held::preset_state(app, store.data(), i);
+            if st != super::held::State::Ok {
+                return super::held::refuse_range(app, store, st);
+            }
+        }
         // MENU-31: the setting's own range; a refusal leaves the digits on show to fix
         return match fs.set(app, store, f) {
             Ok(()) => app.back(),
