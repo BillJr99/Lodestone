@@ -300,7 +300,7 @@ pub(crate) const SUBS: [((u8, u8), Items); 23] = [
         "S-meter|", common!("Bars"), "|", txtc!("Bars or dBm."), "\0",
         "Power-on text|Callsign|", txtc!("Off, callsign or text."), "\0",
         "Boot screen|Logo|", txtc!("Logo, or the owner card."), "\0",
-        "Theme colour|Cyan|", txtc!("Hue for Custom theme (applies in Custom only)."), "\0",
+        "Theme colour|Cyan|", txtc!("The Custom theme's hue: Cyan, Aqua, Jade, Mint and eight more."), "\0",
         "Peak hold|", common!("On"), "|", txtc!("The receive meter keeps a peak marker, 3 s, then decay."), "\0",
     ))),
     ((7, 4), Items(concat!(

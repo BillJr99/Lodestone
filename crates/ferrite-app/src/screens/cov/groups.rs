@@ -64,6 +64,23 @@ fn deviation_row_name() {
     t.shows("Deviation");
 }
 
+/// DISP-18 (ferrite#907/edf36337): the Theme colour row's help names hues that are in its list, and says how many
+/// more there are.
+#[test]
+fn theme_colour_help_names_real_hues() {
+    let e = Group { g: 7, sub: 3, row: 4 }.items().get(3).unwrap();
+    assert_eq!(e.name(), "Theme colour");
+    let text = groups::Help::Note(e.help()).load();
+    let text = core::str::from_utf8(text.as_bytes()).unwrap();
+    let list = text.split(": ").nth(1).expect("the hues after the colon").trim_end_matches('.');
+    let (names, more) = list.split_once(" and ").unwrap();
+    let names: std::vec::Vec<_> = names.split(", ").collect();
+    for n in &names {
+        assert!(ferrite_ui::theme::HUES.iter().any(|h| h == *n), "{n} isn't a hue of 0 7 3 4");
+    }
+    assert_eq!((more, ferrite_ui::theme::HUES.len() as usize), ("eight more", names.len() + 8));
+}
+
 /// CAL-5, CAL-6: the calibration state's names.
 #[test]
 fn calibration_names() {
