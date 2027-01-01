@@ -1966,6 +1966,17 @@ impl App {
 
     fn on_key(&mut self, e: KeyEvent, store: &impl ChannelStore) {
         use Press::*;
+        // TX-22 (ferrite#935): while it transmits, hold BACK is a long D on the Transmit screen and leaves
+        // neither it nor a satellite's; a dialled call has no PTT to let go, so hold BACK ends it. Every other
+        // screen would have to say the radio transmits (HOME-18).
+        if self.radio.keyed.is_some() {
+            let back = (e.key, e.press) == (Key::Exit, Long);
+            match self.screen {
+                Screen::Transmit(t) if matches!(e.key, Key::Hash | Key::Menu) || back && !t.dial => return,
+                Screen::Sat(_) if back => return,
+                _ => {}
+            }
+        }
         if self.screen.modal() {
             return self.screen.key(self, e, store); // the PIN at power on, power off, a link write
         }
@@ -2053,6 +2064,11 @@ impl App {
             self.back_aprs_call = [[0; 10]; BACK_DEPTH];
             self.aprs_call = Buf::new();
             return;
+        }
+        // TX-22 (ferrite#935): no key gets here with PTT held (hold BACK stays on the Transmit screen). A dialled
+        // call has no PTT to let go, and HF mode's and a satellite's mode ends with its screen: unkeyed first.
+        if matches!(self.screen, Screen::Transmit(t) if t.dial) || self.radio.keyed.is_some_and(|s| s as usize >= SLOTS) {
+            self.ptt_released();
         }
         if self.screen.local_cw() { self.cw.cancel(self.now); }
         self.screen = Screen::Home;

@@ -93,12 +93,22 @@ class BenchChecksTest {
         val tx = pendingChecks.single { it.id == "B32" }
         assertEquals("Transmit timeout at 300 s", tx.title)
         assertTrue(tx.needsTx)
-        assertEquals(((19..27) + listOf(29, 31, 32, 33, 34, 35, 36)).map { "B%02d".format(it) }, pendingChecks.map { it.id })
+        assertEquals(((19..27) + listOf(29, 31, 32, 33, 34, 35, 36, 41)).map { "B%02d".format(it) }, pendingChecks.map { it.id })
         assertTrue(pendingChecks.all { it.steps.isNotBlank() && it.pass.isNotBlank() })
-        assertEquals(listOf("B20", "B21", "B32", "B35", "B36"), pendingChecks.filter { it.needsTx }.map { it.id })
+        assertEquals(listOf("B20", "B21", "B32", "B35", "B36", "B41"), pendingChecks.filter { it.needsTx }.map { it.id })
         val titles = pendingChecks.joinToString("\n") { it.title.lowercase() }
         for (topic in listOf("stored message", "register changes", "dac control", "chirp", "contact log", "rad950", "live view", "bluetooth", "sstv receive", "fm broadcast", "timeout", "si4732", "hf band outlook", "shortwave guide", "ft8 transmit")) {
             assertTrue("pending checks miss $topic", titles.contains(topic))
+        }
+    }
+
+    @Test
+    fun b41_is_a_pending_tx_hold_back_check() {
+        val b41 = pendingChecks.single { it.id == "B41" }
+        assertTrue(b41.needsTx)
+        val text = (b41.title + " " + b41.steps + " " + b41.pass).lowercase()
+        for (topic in listOf("hold back", "ptt", "transmit screen", "dummy load", "tx")) {
+            assertTrue("B41 misses $topic: $text", text.contains(topic))
         }
     }
 
