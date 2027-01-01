@@ -251,7 +251,7 @@ impl Drops {
 /// The KISS TNC's host side: bytes in, settings, a bounded FIFO of frames to transmit, Return, and drop counts.
 /// Half duplex: a frame goes out one at a time, when the caller finds the channel clear.
 pub struct Tnc<const N: usize = TX_DEPTH> {
-    dec: Decoder,
+    dec: Decoder<{ FRAME_MAX + 1 }>,
     pub params: Params,
     q: [TxFrame; N],
     head: u8,
@@ -507,6 +507,16 @@ mod tnc_tests {
         assert_eq!(t.queued(), 0);
         feed(&mut t, &data(FRAME_MAX, 9), 0);
         assert_eq!(t.front().unwrap().len as usize, FRAME_MAX);
+    }
+
+    #[test]
+    fn a_data_frame_over_frame_max_is_dropped_not_fatal() {
+        // The decoder's buffer once held one byte more than FRAME_MAX, so a host could send a
+        // 329-byte data frame and the queue's 328-byte store panicked. It is dropped instead.
+        let mut t = tnc();
+        feed(&mut t, &data(FRAME_MAX + 1, 9), 0);
+        assert_eq!(t.queued(), 0);
+        assert!(t.front().is_none());
     }
 
     #[test]
