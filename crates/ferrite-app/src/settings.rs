@@ -677,7 +677,7 @@ impl Settings {
         aprs_mute: true,
         dtmf_rx: true,
         aprs_share: 0,
-        rx_ppm: 0,
+        spare_local: 0,
         sat_min_el: SAT_MIN_EL_START,
         sat_doppler: 0,
         remote_keys: false,
