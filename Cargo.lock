@@ -420,6 +420,7 @@ dependencies = [
  "uaprs",
  "ufmt",
  "ufx25",
+ "ussb",
 ]
 
 [[package]]
@@ -453,6 +454,7 @@ dependencies = [
  "ferrite-core",
  "ferrite-radio",
  "ferrite-store",
+ "ussb",
 ]
 
 [[package]]

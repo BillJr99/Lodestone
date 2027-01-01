@@ -971,6 +971,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val s = cur()
             viewModelScope.launch { s.stopFt8() }
         }
+        override suspend fun paCalStart(confirmed: Boolean) = cur().paCalStart(confirmed)
+        override suspend fun paCalCancel() = cur().paCalCancel()
+        override suspend fun paCalSave() = cur().paCalSave()
+        override suspend fun paCalReset() = cur().paCalReset()
+        override suspend fun paCalWatts(point: Int, watts: Int) = cur().paCalWatts(point, watts)
+        override suspend fun paCalSkip(point: Int) = cur().paCalSkip(point)
+        override suspend fun paCalState(): dev.lodestone.companion.protocol.PaCalState? = cur().paCalState()
         override fun ft8Listen(enabled: Boolean) {
             if (enabled) {
                 cancelAudioHandoff()

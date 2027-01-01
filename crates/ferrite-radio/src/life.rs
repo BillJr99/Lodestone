@@ -299,7 +299,8 @@ pub async fn command(d: &mut impl Driver, c: RadioCmd, active: u8) -> Option<Rad
         ToneBurst { .. } | Dtmf { .. } | Monitor { .. } | Mute(_) | ScanDir { .. } |
         ScopeCfg { .. } | SweepHold | Lease | Same(_) | DtmfRx(_) | SiOpts(_) |
         TxTones { .. } | CwCall { .. } |
-        DtmfTiming { .. } | DtmfSeq { .. } | DtmfSend { .. } | Accessory(_) | SatTone { .. } => false,
+        DtmfTiming { .. } | DtmfSeq { .. } | DtmfSend { .. } | Accessory(_) | SatTone { .. } |
+        PaCalArm(_) | PaCalKey => false,
     };
     let request = match c {
         Transmit { slot, on: true } | TransmitData { slot, on: true, .. } => Some(slot),

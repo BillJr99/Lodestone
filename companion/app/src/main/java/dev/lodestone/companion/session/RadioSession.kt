@@ -1003,6 +1003,46 @@ class RadioSession(
         return if (a.status == Status.Ok) null else "The radio did not accept the FT8 stop."
     }
 
+    /**
+     * Card lode-pa-cal: one calibration command. Returns null on success, or a message for the screen.
+     * `UnknownType` is the firmware without the feature: the screen then shows a row and no buttons.
+     */
+    private suspend fun paCal(payload: ByteArray): String? {
+        if (mode != LinkMode.Link) return "The calibration needs a connected Link session."
+        if (!ready(LinkMode.Link)) return "The link to the radio is not ready. Nothing was sent."
+        val a = ask(Msg.PA_CAL, payload)
+        return when (a.status) {
+            Status.Ok -> null
+            Status.UnknownType -> "This radio firmware has no amplifier calibration."
+            Status.Invalid -> a.data.takeIf { it.isNotEmpty() }?.let { String(it, Charsets.US_ASCII) }
+                ?: "The radio refused the calibration command."
+            Status.BadArg -> "The radio rejected the calibration request."
+            Status.Busy -> "The radio is busy; try again."
+            else -> "The radio did not accept the calibration command."
+        }
+    }
+
+    suspend fun paCalStart(confirmed: Boolean): String? = paCal(Requests.paCalStart(confirmed))
+
+    suspend fun paCalCancel(): String? = paCal(Requests.paCalCancel())
+
+    suspend fun paCalSave(): String? = paCal(Requests.paCalSave())
+
+    suspend fun paCalReset(): String? = paCal(Requests.paCalReset())
+
+    suspend fun paCalWatts(point: Int, watts: Int): String? = paCal(Requests.paCalWatts(point, watts))
+
+    suspend fun paCalSkip(point: Int): String? = paCal(Requests.paCalSkip(point))
+
+    /** The session state, or null when the firmware has no calibration or the answer is not one. */
+    suspend fun paCalState(): PaCalState? {
+        if (mode != LinkMode.Link) return null
+        if (!ready(LinkMode.Link)) return null
+        val a = try { ask(Msg.PA_CAL, Requests.paCalState()) } catch (e: Exception) { return null }
+        if (a.status != Status.Ok) return null
+        return PaCalState.parse(String(a.data, Charsets.US_ASCII))
+    }
+
     // Runs as the write's beforeSend, under the admission lock: it must not suspend and reads only volatile or atomic state.
     private fun checkKeyAllowed(startSession: Long, epoch: Long, snapshot: Snapshot?) {
         if (session != startSession || mode != LinkMode.Link || _connection.value.stage != Stage.Ready || routeEpoch.get() != epoch) {

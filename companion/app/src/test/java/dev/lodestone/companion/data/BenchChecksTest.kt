@@ -93,12 +93,22 @@ class BenchChecksTest {
         val tx = pendingChecks.single { it.id == "B32" }
         assertEquals("Transmit timeout at 300 s", tx.title)
         assertTrue(tx.needsTx)
-        assertEquals(((19..27) + listOf(29, 31, 32, 33, 34, 35, 36, 37, 38, 39, 41, 42, 43, 44, 45, 46, 47)).map { "B%02d".format(it) }, pendingChecks.map { it.id })
+        assertEquals(((19..27) + listOf(29, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47)).map { "B%02d".format(it) }, pendingChecks.map { it.id })
         assertTrue(pendingChecks.all { it.steps.isNotBlank() && it.pass.isNotBlank() })
-        assertEquals(listOf("B20", "B21", "B32", "B35", "B36", "B37", "B39", "B41", "B43", "B44", "B45", "B46", "B47"), pendingChecks.filter { it.needsTx }.map { it.id })
+        assertEquals(listOf("B20", "B21", "B32", "B35", "B36", "B37", "B39", "B40", "B41", "B43", "B44", "B45", "B46", "B47"), pendingChecks.filter { it.needsTx }.map { it.id })
         val titles = pendingChecks.joinToString("\n") { it.title.lowercase() }
         for (topic in listOf("stored message", "register changes", "dac control", "chirp", "contact log", "rad950", "live view", "bluetooth", "sstv receive", "fm broadcast", "timeout", "si4732", "hf band outlook", "shortwave guide", "ft8 transmit", "ssb voice", "drift", "agc")) {
             assertTrue("pending checks miss $topic", titles.contains(topic))
+        }
+    }
+
+    @Test
+    fun b40_is_a_pending_tx_pa_calibration_check() {
+        val b40 = pendingChecks.single { it.id == "B40" }
+        assertTrue(b40.needsTx)
+        val text = (b40.title + " " + b40.steps + " " + b40.pass).lowercase()
+        for (topic in listOf("dummy load", "wattmeter", "ptt", "3 s", "table", "supply", "temperature", "refus")) {
+            assertTrue("B40 misses $topic: $text", text.contains(topic))
         }
     }
 

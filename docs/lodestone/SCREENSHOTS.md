@@ -284,6 +284,8 @@ callsigns and coordinates are invented. To redraw them, run
 | *Net Control Active Dark* | *Net Control Active Light* | *Net Control History Dark* |
 | ![Net Control History Light](screenshots/companion/net-control-history-light.png) | ![Radio 1 Receiving Dark](screenshots/companion/radio-1-receiving-dark.png) | ![Radio 1 Receiving Light](screenshots/companion/radio-1-receiving-light.png) |
 | *Net Control History Light* | *Radio 1 Receiving Dark* | *Radio 1 Receiving Light* |
+| ![PA Cal 1 Dark](screenshots/companion/pa-cal-1-dark.png) | ![PA Cal 1 Light](screenshots/companion/pa-cal-1-light.png) | |
+| *PA Cal 1 Dark* | *PA Cal 1 Light* | |
 | ![Radio 2 Transmitting Dark](screenshots/companion/radio-2-transmitting-dark.png) | ![Radio 2 Transmitting Light](screenshots/companion/radio-2-transmitting-light.png) | ![Radio 3 Keypad Dark](screenshots/companion/radio-3-keypad-dark.png) |
 | *Radio 2 Transmitting Dark* | *Radio 2 Transmitting Light* | *Radio 3 Keypad Dark* |
 | ![Radio 3 Keypad Light](screenshots/companion/radio-3-keypad-light.png) | ![Radio 4 Slot B Active Dark](screenshots/companion/radio-4-slot-b-active-dark.png) | ![Radio 4 Slot B Active Light](screenshots/companion/radio-4-slot-b-active-light.png) |

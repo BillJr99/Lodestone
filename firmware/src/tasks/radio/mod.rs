@@ -610,6 +610,10 @@ struct Tx {
     /// The SSB voice transmission running now (`ssb`), and each slot's SSB polar mode (0 off, 1 USB, 2 LSB).
     #[cfg(feature = "tx")]
     ssb: Option<ssb::SsbRun>,
+    /// Card lode-pa-cal: the armed calibration point and its DAC. `Some` while the person may press PTT;
+    /// the firmware keys at most [`ussb::cal::POINTS`] for three seconds through the SSB unkey path.
+    #[cfg(feature = "tx")]
+    pa_cal_arm: Option<(u8, u8)>,
     #[cfg(feature = "tx")]
     ssb_mode: [u8; SLOTS],
     /// The transmit lifecycle (SSB and FT8 sequencers, the pending cleanup, the stall latch), shared
@@ -1088,6 +1092,8 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
             suite: None,
             #[cfg(feature = "tx")]
             ssb: None,
+            #[cfg(feature = "tx")]
+            pa_cal_arm: None,
             #[cfg(feature = "tx")]
             ssb_mode: [0; SLOTS],
             #[cfg(feature = "tx")]

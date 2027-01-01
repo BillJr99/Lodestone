@@ -142,6 +142,8 @@ pub enum Job {
     PicErase(u8),
     /// LINK-73: a step of the SSB patch's write over the link, in its own region (the store's own job, no update).
     Ssb(SsbWrite),
+    /// The user's PA calibration record (card lode-pa-cal): written or erased in CONFIG_FREE.
+    PaCal(PaCalWrite),
 }
 
 /// SSTV-4: received rows waiting to be written (a row comes every 75 ms at the most, Robot 36's pairs).
@@ -791,6 +793,15 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
         }
     }
 
+    /// The user's PA calibration record (card lode-pa-cal): the measured table written to CONFIG_FREE, or the
+    /// record erased. Read back after a write.
+    fn pacal_job(&self, w: PaCalWrite) -> Result {
+        match w {
+            PaCalWrite::Write(c) => crate::pacal::write(&self.f, c).map(|_| ()),
+            PaCalWrite::Erase => crate::pacal::erase(&self.f),
+        }
+    }
+
     /// Decision 339: before the first raw write of a power-on, in this order (a cut anywhere leaves the old header,
     /// or the mark: the chip waits for Console, UPD-16): (1) the migration mark, unless one is there, in the next
     /// erased place (none left: its sector erased first; the old header is still whole then); (2) this layout's
@@ -1137,6 +1148,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
                 ok
             }
             Job::Ssb(w) => self.ssb_job(w).is_ok(),
+            Job::PaCal(w) => self.pacal_job(w).is_ok(),
             Job::PicErase(slot) | Job::WatchErase(slot) => {
                 let mut ok = slot < ferrite_core::sstv::SLOTS;
                 let a = ferrite_core::sstv::slot_addr(slot);
@@ -3081,6 +3093,19 @@ impl<N: Nor, D: Data> Data for FlashStore<N, D> {
             self.ssb.set(None);
         }
         self.submit(Job::Ssb(w))
+    }
+
+    /// The user's PA calibration record (card lode-pa-cal): written or erased in CONFIG_FREE, read back after a
+    /// write. A bad or missing record reads as None, the default curve.
+    fn pacal(&self) -> Option<ferrite_core::pacal::PaCal> {
+        crate::pacal::read(&self.f).ok().flatten()
+    }
+
+    fn pacal_write(&self, w: PaCalWrite) -> bool {
+        if !self.ok() || self.raw.get() {
+            return false;
+        }
+        self.submit(Job::PaCal(w))
     }
 
     fn picture_row(&self, addr: u32, row: &[u8]) -> bool {

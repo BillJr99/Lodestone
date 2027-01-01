@@ -1130,6 +1130,38 @@ fn ft8_from_the_link() {
     assert_eq!(pc.ask(msg::FT8_STOP, &[1]).0, Status::BadArg as u8);
 }
 
+// ---- PA calibration (card lode-pa-cal) ----
+
+/// Card lode-pa-cal: the phone never keys. A confirmed start arms point 0 for the person's PTT; an
+/// unconfirmed start is refused, and a short reading set refuses the save with the plain reason.
+#[test]
+fn pa_cal_from_the_link() {
+    use ferrite_core::msg::RadioCmd;
+    let mut pc = Pc::new(true);
+    let (s, a) = pc.ask(msg::PA_CAL, &[0, 0]);
+    assert_eq!(s, Status::Invalid as u8, "no dummy-load confirm");
+    assert!(text(&a).contains("dummy load"), "{}", text(&a));
+    assert_eq!(pc.ask(msg::PA_CAL, &[0, 1]).0, Status::Ok as u8);
+    let mut out = Wire(Vec::new());
+    pc.now += 10;
+    pc.link.poll(&mut pc.app, &pc.st, &pc.dev, &LiveAll::default(), pc.now, &mut out);
+    let mut armed = None;
+    while let Some(c) = pc.app.pop_cmd() {
+        if let RadioCmd::PaCalArm(a) = c {
+            armed = Some(a);
+        }
+    }
+    assert_eq!(armed, Some(Some((0, crate::pacal::POINTS[0]))));
+    // One reading, then a save: fewer than four points is refused with the reason.
+    assert_eq!(pc.ask(msg::PA_CAL, &[2, 0, 1, 0]).0, Status::Ok as u8);
+    let (s, a) = pc.ask(msg::PA_CAL, &[4]);
+    assert_eq!(s, Status::Invalid as u8);
+    assert!(text(&a).contains("fewer than four"), "{}", text(&a));
+    // The state line answers; the sample store takes no calibration record, so a save or reset is busy here.
+    let (s, _) = pc.ask(msg::PA_CAL, &[1]);
+    assert_eq!(s, Status::Ok as u8, "the state line answers");
+}
+
 // ---- CMD and MORE (LINK-34) ----
 
 impl Pc {

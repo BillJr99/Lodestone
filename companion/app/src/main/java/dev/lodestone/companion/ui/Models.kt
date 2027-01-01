@@ -10,6 +10,7 @@ import dev.lodestone.companion.data.Traffic
 import dev.lodestone.companion.data.ThemeChoice
 import dev.lodestone.companion.protocol.AprsMessage
 import dev.lodestone.companion.protocol.Channel
+import dev.lodestone.companion.protocol.PaCalState
 import dev.lodestone.companion.session.SendResult
 import dev.lodestone.companion.transport.Device
 import dev.lodestone.companion.transport.LinkMode
@@ -160,6 +161,15 @@ open class AppActions {
     open fun ft8Send(message: String, dialMHz: Double, slopeMilliHz: Int) {}
     /** Stops the FT8 transmission at once. */
     open fun ft8Stop() {}
+    /** Card lode-pa-cal: one calibration command; the result is null on success or a message for the screen. */
+    open suspend fun paCalStart(confirmed: Boolean): String? = null
+    open suspend fun paCalCancel(): String? = null
+    open suspend fun paCalSave(): String? = null
+    open suspend fun paCalReset(): String? = null
+    open suspend fun paCalWatts(point: Int, watts: Int): String? = null
+    open suspend fun paCalSkip(point: Int): String? = null
+    /** The session state, or null when the firmware has no calibration or the link is not ready. */
+    open suspend fun paCalState(): PaCalState? = null
     open fun rttyListen(enabled: Boolean) {}
     open fun rttyReverse(enabled: Boolean) {}
     open fun ft8Listen(enabled: Boolean) {}

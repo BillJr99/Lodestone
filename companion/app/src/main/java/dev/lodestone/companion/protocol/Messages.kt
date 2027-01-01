@@ -47,7 +47,17 @@ object Msg {
     const val FT8 = 0x65
     /** Stop the FT8 transmission at once. */
     const val FT8_STOP = 0x66
+    /** Card lode-pa-cal: the calibration session command (start, state, watts, skip, save, reset, cancel). */
+    const val PA_CAL = 0x69
     const val LOG_READ = 0x40
+
+    const val PA_CAL_START = 0
+    const val PA_CAL_STATE = 1
+    const val PA_CAL_WATTS = 2
+    const val PA_CAL_SKIP = 3
+    const val PA_CAL_SAVE = 4
+    const val PA_CAL_RESET = 5
+    const val PA_CAL_CANCEL = 6
 
     const val RAD950_CAL_GET = 0
     const val RAD950_CAL_SET = 1
@@ -393,6 +403,21 @@ object Requests {
     fun rad950CalSet(offsetMs: Int): ByteArray = Writer().u8(Msg.RAD950_CAL_SET).u16(offsetMs).toBytes()
     fun rad950Telemetry(from: Int = 0): ByteArray = Writer().u8(Msg.RAD950_CAL_TELEMETRY).u8(from).toBytes()
     fun rad950TelemetryClear(): ByteArray = byteArrayOf(Msg.RAD950_CAL_CLEAR_TELEMETRY.toByte())
+    /** Card lode-pa-cal: start a session (the dummy load confirmed), or ask the state. */
+    fun paCalStart(confirmed: Boolean): ByteArray =
+        byteArrayOf(Msg.PA_CAL_START.toByte(), if (confirmed) 1 else 0)
+
+    fun paCalState(): ByteArray = byteArrayOf(Msg.PA_CAL_STATE.toByte())
+
+    /** Record the watts read at [point] (0..5). */
+    fun paCalWatts(point: Int, watts: Int): ByteArray =
+        Writer().u8(Msg.PA_CAL_WATTS).u8(point).u16(watts).toBytes()
+
+    fun paCalSkip(point: Int): ByteArray = Writer().u8(Msg.PA_CAL_SKIP).u8(point).toBytes()
+
+    fun paCalSave(): ByteArray = byteArrayOf(Msg.PA_CAL_SAVE.toByte())
+    fun paCalReset(): ByteArray = byteArrayOf(Msg.PA_CAL_RESET.toByte())
+    fun paCalCancel(): ByteArray = byteArrayOf(Msg.PA_CAL_CANCEL.toByte())
     /** LOG_READ: records older than [before], at most [most] of them (1 to 8). */
     fun logRead(before: Long, most: Int): ByteArray = Writer().u32(before).u8(most).toBytes()
 

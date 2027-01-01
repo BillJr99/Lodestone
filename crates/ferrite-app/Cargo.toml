@@ -33,6 +33,7 @@ ufmt.workspace = true
 ferrite-core.workspace = true
 ferrite-ui.workspace = true
 uaprs.workspace = true # smart beaconing (APRS-24)
+ussb.workspace = true # the PA calibration session’s fixed DAC points and table
 
 # Simulation only. The recording adapter has no transport and cannot be linked into either firmware.
 [target.'cfg(not(target_os = "none"))'.dependencies]
