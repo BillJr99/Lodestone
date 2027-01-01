@@ -60,6 +60,10 @@ pub struct RecHw {
     pub want_freq: [Option<u32>; 2],
     /// The interrupt's stall latch: a positive PA write is dropped while it is set.
     pub stop: bool,
+    pub fail_window: Option<core::ops::Range<usize>>,
+    pub during_wait: Option<u8>,
+    pub published: Option<u8>,
+    pub stall_on_bias: bool,
     /// Each chip's registers `Hw::reg` writes and reads back (the transmit sequencers' steps). Two chips, two
     /// banks: a single bank hid the microphone-chip bug.
     pub regs: [[u16; 128]; 2],
@@ -77,7 +81,7 @@ pub struct RecHw {
 
 impl RecHw {
     pub fn new() -> Self {
-        RecHw { t: 0, log: Vec::new(), relay: false, si_used: false, key_ok: true, pa_level: 200, tuned: [None; 2], want_freq: [None; 2], stop: false, regs: [[0; 128]; 2], reg_fail_at: None, reg_calls: 0, reg_fail: None, reg_writes: [[0; 128]; 2], reg_log: std::vec::Vec::new() }
+        RecHw { t: 0, log: Vec::new(), relay: false, si_used: false, key_ok: true, pa_level: 200, tuned: [None; 2], want_freq: [None; 2], stop: false, stall_on_bias: false, fail_window: None, during_wait: None, published: None, regs: [[0; 128]; 2], reg_fail_at: None, reg_calls: 0, reg_fail: None, reg_writes: [[0; 128]; 2], reg_log: std::vec::Vec::new() }
     }
 
     /// The last value written to `reg` on `chip`.
@@ -186,6 +190,17 @@ impl Hw for RecHw {
     }
     async fn wait_us(&mut self, us: u32) {
         self.rec(Ev::WaitUs(us));
+        if let Some(publish) = self.during_wait.take() {
+            let mut first = true;
+            core::future::poll_fn(|cx| {
+                if core::mem::take(&mut first) {
+                    cx.waker().wake_by_ref();
+                    return Poll::Pending;
+                }
+                self.published = Some(publish);
+                Poll::Ready(())
+            }).await;
+        }
         self.t += us.div_ceil(1_000);
     }
     fn muted(&mut self, m: bool) {
@@ -202,6 +217,11 @@ impl Hw for RecHw {
     }
     fn pa_set(&mut self, v: u8) {
         // The firmware's guarded write: after the interrupt's stall latch no positive drive is written.
+        if v > 0 && self.stall_on_bias {
+            self.stall_on_bias = false;
+            self.stop = true;
+            self.pa_zero();
+        }
         if v > 0 && self.stop {
             return;
         }
@@ -226,7 +246,8 @@ impl Hw for RecHw {
     }
     #[cfg(feature = "tx")]
     fn reg(&mut self, n: u8, r: u8, v: u16) -> bool {
-        let fail = self.reg_fail_at == Some(self.reg_calls);
+        let fail = self.reg_fail_at == Some(self.reg_calls)
+            || self.fail_window.as_ref().is_some_and(|w| w.contains(&self.reg_calls));
         self.reg_calls += 1;
         let count = self.reg_writes[n as usize][r as usize];
         self.reg_writes[n as usize][r as usize] = count + 1;

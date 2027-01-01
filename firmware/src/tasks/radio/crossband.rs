@@ -201,7 +201,7 @@ impl Radio {
             Ok(v) => v,
             Err(r) => {
                 x.rep.refused(now);
-                self.gate_busy_clear();
+                self.refuse(to, r);
                 return log(b"xb refused ", r as u32);
             }
         };
@@ -209,13 +209,13 @@ impl Radio {
         // CAL-6.1: a band whose curves failed a check refuses as one without a curve does
         let Some(pa) = self.tx.cal.and_then(|c| c.pa(f, power).ok()) else {
             x.rep.refused(now);
-            self.gate_busy_clear();
+            self.refuse(to, Refusal::NotCalibrated);
             return log(b"xb refused: no PA curve there", 0);
         };
         let n = Sel::tx(f).chip();
         if !self.has(n) {
             x.rep.refused(now);
-            self.gate_busy_clear();
+            self.refuse(to, Refusal::Locked);
             return;
         }
         let tone = self.tx.tone[to as usize % 4];
@@ -237,7 +237,7 @@ impl Radio {
         let mut st = Steps::default();
         if let Err(r) = self.tx.seq.key_xb(&req, &mut self.path, now, &mut st) {
             x.rep.refused(now);
-            self.gate_busy_clear();
+            self.refuse(to, r);
             return log(b"xb refused ", r as u32);
         }
         self.run(&st).await;
@@ -247,7 +247,7 @@ impl Radio {
             self.run(&st).await;
             x.rep.cut(now);
             self.xb_after_unkey(x);
-            self.gate_busy_clear();
+            self.refuse(to, Refusal::Locked);
             return log(b"xb read-back failed", 0);
         }
         self.tx.chip = Some(n);

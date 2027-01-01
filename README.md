@@ -635,6 +635,14 @@ Tune the radio manually in USB. Example dial frequencies are 7.074 or 14.074 MHz
 
 The feature is receive-only. It processes audio in memory while the screen is open and Listen is on. Audio and decoded messages are never stored or sent.
 
+### Experimental SSB voice transmit
+
+The TX build uses Hiram's polar modulation approach for USB and LSB. SSB transmit defaults to off. The entire signal must fit in a US phone segment. Use the [B39 bench procedure](docs/lodestone/BENCH-TESTS.md#ssb-voice-on-the-radio) with a rated dummy load. These changes have only been tested in simulation.
+
+Releasing PTT, retuning the transmitting slot or disabling it ends the transmission. SSB and FT8 share the same cleanup routine. If a register fails verification, another key request cannot start a transmission. Release PTT or send Stop to retry cleanup. After a successful retry, transmit requires a new request.
+
+If the radio task misses three SSB samples, the timer interrupt sets PA drive to zero. If the chip still has not confirmed transmit off after 250 ms, the main loop stops feeding the watchdog. The watchdog reset takes several more seconds. The timer interrupt never uses the chip bus.
+
 ### FT8 transmit
 
 The FT8 screen also sends. Enter a message, the USB dial frequency in MHz and the measured slope in milli-Hz per gain step, and press **Send**. The radio plans the 79 tones, keys the transmitter and runs the 12.64 s slot; **Stop** ends it at once, as does a link loss, a PTT press or the slot's own end. Nothing transmits until you press Send, and the radio refuses with no measured slope entered, outside a US data segment, while busy, PIN locked, on a console or with Dry TX on.

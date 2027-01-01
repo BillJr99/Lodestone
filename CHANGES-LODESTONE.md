@@ -1,5 +1,7 @@
 # Lodestone downstream changes
 
+- SSB and FT8 now share one transmit owner and one cleanup routine. Retuning the active slot ends SSB. A failed exit blocks another transmission until cleanup succeeds. Added watchdog protection, simulated command and fault tests, and B39 checks. See `ferrite-radio/src/{life,mock,txemu}.rs`, `firmware/src/main.rs`, `tasks/radio/{cmd,crossband,mod,ssb,tx}.rs`, `README.md` and `docs/lodestone/BENCH-TESTS.md`.
+
 - Added the APRSLink (WLNK-1) email screen in Companion: login challenge, line-by-line compose with each line acknowledged before the next, /EX to send, then list and read the inbox, over the radio's existing APRS transmit path. The MSG_SEND answer now carries the radio's message number so an ack matches its line (HF-19.2). See `AprsMail.kt`, `SessionAprsMail.kt`, `AprsMailScreen.kt`, `AppViewModel.kt`, `AprsMailTest.kt`, `docs/lodestone/APRSLINK.md`, `docs/lodestone/BENCH-TESTS.md` and `README.md`. Simulation only.
 
 - Added the offline web channels page `web/channels/`: it reads a CHIRP CSV export or a Lodestone dump, checks it against the same US amateur rules as `tools/lodestone/chirp-convert.py`, lists every row it leaves out with the reason, and downloads a memory file for `load`. Nothing leaves the browser. See `web/channels/index.html`, `web/channels/chirp.mjs`, `web/channels/lines.mjs` and `README.md`.

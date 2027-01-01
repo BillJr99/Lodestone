@@ -1255,18 +1255,6 @@ pub async fn task() {
                 continue;
             }
             Either4::First(c) => {
-                #[cfg(feature = "tx")]
-                let nearby_control = matches!(c, RadioCmd::NearbyCheck { .. } | RadioCmd::NearbyRelease(_));
-                #[cfg(feature = "tx")]
-                if let Some((id, _)) = r.digi_tx.filter(|_| !nearby_control) {
-                    // The dedicated lease cannot be carried across a queued retune, mode change or other key-up.
-                    r.digi_unkey(id).await;
-                }
-                if !matches!(c, RadioCmd::DigiKey { .. } | RadioCmd::TxPlan { .. }
-                    | RadioCmd::NearbyCheck { .. } | RadioCmd::NearbyRelease(_))
-                {
-                    r.route_begin();
-                }
                 r.cmd(c).await;
                 // MODE-7: commands are taken first, but the tick still runs on time between them.
                 if tick_at.is_some_and(|t| now_ms() >= t) {

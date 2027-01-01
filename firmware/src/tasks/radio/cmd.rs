@@ -18,17 +18,26 @@ impl Radio {
 
     /// One command from the UI.
     pub(super) async fn cmd(&mut self, c: RadioCmd) {
-        #[cfg(feature = "tx")]
-        self.tx.unkeys.take(&c); // TX-L1
-        // A command that ends the running SSB transmission (its feature or slot off, a channel or mode
-        // change, power save or power off) stops it first, so the exit completes before the change.
-        #[cfg(feature = "tx")]
-        if self.ssb_active() && self.ssb_disabled_by(&c) {
-            self.ssb_stop().await;
-            // The SSB press took the repeater hold; a command that ends the run lets it go.
-            self.xb_hold(false).await;
-        }
         let managed = matches!(c, RadioCmd::TuneManaged { .. });
+        #[cfg(feature = "tx")]
+        let c = {
+            self.tx.unkeys.take(&c);
+            let active = self.active;
+            let Some(c) = ferrite_radio::life::command(self, c, active).await else { return };
+            c
+        };
+        #[cfg(feature = "tx")]
+        let nearby_control = matches!(c, RadioCmd::NearbyCheck { .. } | RadioCmd::NearbyRelease(_));
+        #[cfg(feature = "tx")]
+        if let Some((id, _)) = self.digi_tx.filter(|_| !nearby_control) {
+            // The dedicated lease cannot be carried across a queued retune, mode change or other key-up.
+            self.digi_unkey(id).await;
+        }
+        if !matches!(c, RadioCmd::DigiKey { .. } | RadioCmd::TxPlan { .. }
+            | RadioCmd::NearbyCheck { .. } | RadioCmd::NearbyRelease(_))
+        {
+            self.route_begin();
+        }
         let Some(c) = self.cmd_now(c) else { return };
         match c {
             RadioCmd::TuneSlot { slot, freq } => {
@@ -154,21 +163,12 @@ impl Radio {
                     }
                     self.xb_hold(true).await;
                     self.ssb_key(slot).await;
-                    return;
-                }
-                if !on && self.ssb_active() {
-                    self.ssb_stop().await;
-                    self.xb_hold(false).await;
+                    if !self.ssb_active() { self.xb_hold(false).await; }
                     return;
                 }
                 // L2: an SSB run owns the transmit path. A PTT on a slot that is not the SSB slot is
                 // refused with a clear message before the normal transmit path is touched.
                 if on && ferrite_radio::ssbseq::ptt_refused(self.ssb_active(), self.tx.ssb_mode[slot as usize % SLOTS]) {
-                    return self.refuse(slot, Refusal::InProgress);
-                }
-                // M16 slice 3: a local PTT takes the path at once; the FT8 run is cut first, and only
-                // a clean exit (PA off, registers restored) lets the PTT key.
-                if on && self.tx.life.ft8_active() && ferrite_radio::ft8seq::ptt_refused(self.ft8_stop().await) {
                     return self.refuse(slot, Refusal::InProgress);
                 }
                 // XB-14: local PTT interrupts a pass (unkeyed first) and holds the repeater until it's released.
@@ -183,20 +183,10 @@ impl Radio {
             #[cfg(feature = "tx")]
             RadioCmd::Ft8Tx(gen) => self.ft8_key(gen).await,
             #[cfg(feature = "tx")]
-            RadioCmd::Ft8Stop => {
-                self.ft8_stop().await;
-            }
+            RadioCmd::Ft8Stop => {}
             #[cfg(feature = "tx")]
             RadioCmd::TxCut { .. } => {
                 // LINK-20, TX-47: a remote key-up lost: unkeyed as a cut, the carrier dropped at once.
-                if self.ssb_active() {
-                    self.ssb_stop().await;
-                    self.xb_hold(false).await;
-                    return;
-                }
-                if self.tx.life.ft8_active() {
-                    self.ft8_stop().await;
-                }
                 self.transmit_cut().await;
                 self.xb_hold(false).await;
             }
@@ -214,6 +204,7 @@ impl Radio {
     #[inline(never)]
     fn cmd_now(&mut self, c: RadioCmd) -> Option<RadioCmd> {
         let now = now_ms() as u32;
+        #[cfg(not(feature = "tx"))]
         // The single-receiver command is the active slot's tune.
         let c = match c {
             RadioCmd::Tune(freq) => RadioCmd::TuneSlot { slot: self.active, freq },

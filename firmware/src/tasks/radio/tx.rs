@@ -304,7 +304,7 @@ impl Radio {
                 || self.path.keyed().is_some()
                 || self.ssb_active()
                 || self.tx.life.ft8_active(),
-            exit_blocked: self.tx.life.cleanup.is_some(),
+            exit_blocked: self.tx.life.cleanup().is_some(),
             locked: Self::nearby_locked(),
             pin_locked: crate::chan::PIN_LOCKED.load(core::sync::atomic::Ordering::Relaxed),
             person,
@@ -748,18 +748,6 @@ impl Radio {
 /// the Companion asks, and the planner's refusals all apply (no measured slope, US data segment, band, busy,
 /// CAT, dry TX). The chip is tuned by the sequencer's own carrier word.
 pub(super) async fn ft8_key(&mut self, gen: u32) {
-    if self.tx.life.ft8_active() {
-        self.ft8_stop().await;
-    }
-    // The two transmit paths are exclusive: stop an SSB run first.
-    if self.ssb_active() {
-        self.ssb_stop().await;
-    }
-    // A failed exit blocks the next key-up until a later exit restores the radio.
-    if self.tx.life.cleanup.is_some() {
-        log(b"ft8 blocked, exit failed", 0);
-        return;
-    }
     let Some(p) = ferrite_core::ft8tx::take(gen) else {
         log(b"ft8 stale ", gen);
         return;
@@ -796,96 +784,41 @@ pub(super) async fn ft8_key(&mut self, gen: u32) {
         ctx,
     };
     if let Err(r) = ferrite_core::ft8tx::plan(&req) {
-        self.gate_busy_clear();
         log(b"ft8 refused ", r as u32);
-        return;
+        return self.refuse(slot as u8, Refusal::Locked);
     }
     let chip = Sel::tx(p.offset).chip();
     if !self.has(chip) {
-        self.gate_busy_clear();
         log(b"ft8 no chip ", chip as u32);
-        return;
+        return self.refuse(slot as u8, Refusal::Locked);
     }
     let base_pa = match self.tx.cal.map(|c| c.pa(p.offset, self.tx.power[slot])) {
         Some(Ok(pa)) => pa,
         Some(Err(_)) | None => {
-            self.gate_busy_clear();
             log(b"ft8 not calibrated ", p.offset);
-            return;
+            return self.refuse(slot as u8, Refusal::NotCalibrated);
         }
     };
     // The slot clock's zero is the time of key-up: the firmware ticks with its uptime, not the slot-relative start.
     let up = match self.tx.life.ft8_start(slot as u8, &req, self.path.keyed().is_some(), chip, base_pa, now_ms() as u32) {
         Ok(up) => up,
         Err(r) => {
-            self.gate_busy_clear();
             log(b"ft8 start refused ", r as u32);
-            return;
+            return self.refuse(slot as u8, Refusal::Locked);
         }
     };
-    if let Err(f) = ferrite_radio::ft8seq::run(self, chip, &up, ferrite_radio::ft8seq::Mode::KeyUp).await {
-        let down = self.tx.life.halt();
-        let ok = ferrite_radio::ft8seq::run(self, chip, &down, ferrite_radio::ft8seq::Mode::Exit).await.is_ok();
-        self.tx.life.finished(&down, ok, chip, chip, false);
-        self.gate_busy_clear();
-        log(b"ft8 key fault ", match f { ferrite_radio::ft8seq::Fault::Spi(r) => r as u32 });
-        return;
+    if !ferrite_radio::life::setup(self, &up).await {
+        return self.refuse(slot as u8, Refusal::Locked);
     }
     log(b"ft8 key ", p.offset);
     self.live.tx.keyed = true;
 }
 
-/// M16 slice 3: the user's stop, a link loss or a PTT press. The sequencer's clean exit, at once.
-/// Returns whether the exit restored the radio: a caller taking a local PTT afterwards keys only
-/// on `true`. A failed exit anywhere (this stop, a failed key-up, an FT8 tick, an SSB exit) leaves
-/// the shared cleanup open, and this stop re-runs its exact list; while it is open this returns
-/// `false`.
-pub(super) async fn ft8_stop(&mut self) -> bool {
-    let cleanup = self.tx.life.recover();
-    let ssb = cleanup.map(|c| c.ssb).unwrap_or(self.tx.life.kind() == Some(ferrite_radio::life::Kind::Ssb));
-    let chip = self.tx.life.chip();
-    let mic = self.tx.life.mic_chip();
-    let open = self.tx.life.ft8_active() || self.tx.life.ssb_active() || cleanup.is_some();
-    if !open {
-        return true;
-    }
-    let down = self.tx.life.halt();
-    let ok = if ssb {
-        ferrite_radio::ssbseq::run(self, chip, mic, &down, ferrite_radio::ssbseq::Mode::Exit).await.is_ok()
-    } else {
-        ferrite_radio::ft8seq::run(self, chip, &down, ferrite_radio::ft8seq::Mode::Exit).await.is_ok()
-    };
-    self.tx.life.finished(&down, ok, chip, mic, ssb);
-    self.live.tx.keyed = false;
-    log(b"ft8 stop", 0);
-    ok
-}
-
-/// M16 slice 3: the slot clock. A local PTT press ends it at once; the sequencer's own exit ends it at the slot's
-/// end. The chips and paths stay the transmission's.
 pub(super) async fn ft8_tick(&mut self, now: u32) {
     if ptt_pressed() != 0 {
-        let _ = self.ft8_stop().await;
-        log(b"ft8 ptt", 0);
-        return;
-    }
-    let chip = self.tx.life.chip();
-    let out = self.tx.life.ft8_tick(now);
-    if out.is_empty() {
-        return;
-    }
-    let ok = ferrite_radio::ft8seq::run(self, chip, &out, ferrite_radio::ft8seq::Mode::Exit).await.is_ok();
-    if !ok {
-        let down = self.tx.life.halt();
-        let ok = ferrite_radio::ft8seq::run(self, chip, &down, ferrite_radio::ft8seq::Mode::Exit).await.is_ok();
-        self.tx.life.finished(&down, ok, chip, chip, false);
-        self.live.tx.keyed = false;
-        log(b"ft8 fault", 0);
-        return;
-    }
-    if !self.tx.life.ft8_active() {
-        self.live.tx.keyed = false;
-        log(b"ft8 done", 0);
+        ferrite_radio::life::finalize(self).await;
+    } else {
+        ferrite_radio::life::tick(self, now).await;
     }
 }
 }

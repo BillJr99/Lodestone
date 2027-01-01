@@ -9,10 +9,10 @@
 
 extern crate std;
 
-use crate::ft8seq::{self, Mode as Ft8Mode};
-use crate::life::{Kind, Life};
+use crate::life::{self, Life};
+use ferrite_core::msg::{RadioCmd, Param};
 use crate::mock::{block_on, Ev, RecHw, State};
-use crate::ssbseq::{self, Mode as SsbMode};
+use crate::ssbseq;
 use crate::txgate::{self, Gate};
 use crate::Hw;
 use ferrite_core::freq::{Freq10, mhz};
@@ -77,8 +77,8 @@ pub struct Emu {
     pub now_us: u32,
     /// The fake clock, milliseconds (the FT8 slot clock and the regular tick).
     pub now_ms: u32,
-    /// Fire the interrupt before this step index of the next sequencer list (`None` for never).
-    pub before_step: Option<usize>,
+    timer: bool,
+    batt_us: u32,
     pub live_keyed: bool,
     pub live_slot: u8,
     pub refused: Option<Refusal>,
@@ -112,7 +112,7 @@ impl Emu {
             hw: RecHw::new(),
             now_us: 0,
             now_ms: 0,
-            before_step: None,
+            timer: false, batt_us: 0,
             live_keyed: false,
             live_slot: 0,
             refused: None,
@@ -159,7 +159,7 @@ impl Emu {
 
     /// The Radio task's shared gate decision.
     pub fn decide(&mut self) -> Result<(), Refusal> {
-        self.gate.exit_blocked = self.life.cleanup.is_some();
+        self.gate.exit_blocked = self.life.cleanup().is_some();
         self.gate.pin_locked = self.pin_locked;
         self.gate.battery_ok = self.batt_ok;
         self.gate.ptt_released = self.ptt_released;
@@ -225,10 +225,7 @@ impl Emu {
             self.plan = None;
             return Err(Refusal::Locked);
         }
-        if self.life.ft8_active() && crate::ft8seq::ptt_refused(self.ft8_stop()) {
-            return Err(Refusal::Locked);
-        }
-        if self.life.cleanup.is_some() {
+        if !self.dispatch(RadioCmd::Transmit { slot, on: true }) {
             return Err(Refusal::Locked);
         }
         let sl = slot as usize % 3;
@@ -245,7 +242,7 @@ impl Emu {
             self.refuse(slot, r);
             return Err(r);
         }
-        let Some((f, _region, _extend, _flags)) = self.plan.take() else {
+        let Some((f, region, _extend, _flags)) = self.plan.take() else {
             self.refuse(slot, Refusal::Locked);
             return Err(Refusal::Locked);
         };
@@ -259,11 +256,10 @@ impl Emu {
             self.refuse(slot, Refusal::ReceiveOnlyHere);
             return Err(Refusal::ReceiveOnlyHere);
         }
-        let mic_chip = chip ^ 1;
         self.tune_chip(chip, dial_hz);
         // The firmware reads the mic chip's REG_30 and the exit restores it.
         let reg30 = self.hw.regs[MIC as usize][ferrite_core::ssbtx::reg::POWER as usize];
-        let up = match self.life.ssb_start(slot, &key(lsb), false, reg30, self.now_us) {
+        let up = match self.life.ssb_start(slot, &KeyUp { region, dial_hz, ..key(lsb) }, false, reg30, self.now_us) {
             Ok(up) => up,
             Err(r) => {
                 self.refuse(slot, map_ssb(r));
@@ -271,32 +267,7 @@ impl Emu {
             }
         };
         self.mic_owner = true;
-        let key_at = Life::key_step(&up).unwrap_or(up.len());
-        if block_on(ssbseq::run_range(&mut self.hw, chip, mic_chip, &up, 0, key_at, SsbMode::KeyUp)).is_err() {
-            self.mic_off = true;
-            self.mic_owner = false;
-            let down = self.life.halt();
-            let ok = block_on(ssbseq::run(&mut self.hw, chip, mic_chip, &down, SsbMode::Exit)).is_ok();
-            self.life.finished(&down, ok, chip, mic_chip, true);
-            self.refuse(slot, Refusal::Locked);
-            return Err(Refusal::Locked);
-        }
-        if self.ssb_cancelled() {
-            self.mic_off = true;
-            self.mic_owner = false;
-            let down = self.life.halt();
-            let ok = block_on(ssbseq::run(&mut self.hw, chip, mic_chip, &down, SsbMode::Exit)).is_ok();
-            self.life.finished(&down, ok, chip, mic_chip, true);
-            self.live_keyed = false;
-            self.refuse(slot, Refusal::Locked);
-            return Err(Refusal::Locked);
-        }
-        if block_on(ssbseq::run_range(&mut self.hw, chip, mic_chip, &up, key_at, up.len(), SsbMode::KeyUp)).is_err() {
-            self.mic_off = true;
-            self.mic_owner = false;
-            let down = self.life.halt();
-            let ok = block_on(ssbseq::run(&mut self.hw, chip, mic_chip, &down, SsbMode::Exit)).is_ok();
-            self.life.finished(&down, ok, chip, mic_chip, true);
+        if !block_on(life::setup(self, &up)) {
             self.refuse(slot, Refusal::Locked);
             return Err(Refusal::Locked);
         }
@@ -308,7 +279,7 @@ impl Emu {
 
     /// The TMR5 interrupt: latch the stop and drive DAC2 to 0 V itself.
     pub fn interrupt(&mut self) {
-        self.life.stall();
+        if !self.timer { return; }
         self.hw.stop = true;
         self.hw.pa_zero();
     }
@@ -317,12 +288,12 @@ impl Emu {
     /// the interrupt can fire between any two of them. A running SSB also enforces the PIN lock and
     /// the battery at a bounded interval.
     pub fn ssb_edge(&mut self) {
-        if self.life.stopped {
+        if self.hw.stop {
             self.ssb_halt();
             return;
         }
-        if self.now_us.wrapping_sub(self.life.batt_us) >= 250_000 {
-            self.life.batt_us = self.now_us;
+        if self.now_us.wrapping_sub(self.batt_us) >= 250_000 {
+            self.batt_us = self.now_us;
             if !self.batt_ok {
                 self.ssb_halt();
                 return;
@@ -332,90 +303,18 @@ impl Emu {
             self.ssb_halt();
             return;
         }
-        let chip = self.life.chip();
-        let mic = self.life.mic_chip();
-        let env = 90u8;
-        let m = 130u8;
-        let out = self.life.ssb_edge(self.now_us, 1_000, env, m);
-        if out.is_empty() {
-            return;
-        }
-        let mode = if self.life.ssb_active() { SsbMode::KeyUp } else { SsbMode::Exit };
-        let mut first: Option<ssbseq::Fault> = None;
-        for (i, &s) in out.iter().enumerate() {
-            if self.before_step == Some(i) {
-                self.interrupt();
-            }
-            // The shared step is used directly, so a fault is never swallowed.
-            if let Err(f) = block_on(ssbseq::step(&mut self.hw, chip, mic, s, mode)) {
-                if mode == SsbMode::KeyUp {
-                    first = Some(f);
-                    break;
-                }
-                if first.is_none() {
-                    first = Some(f);
-                }
-            }
-        }
-        self.before_step = None;
-        if first.is_none() && mode == SsbMode::Exit {
-            self.hw.pa_zero();
-        }
-        let ok = first.is_none();
-        if !ok {
-            let down = self.life.halt();
-            let ok2 = block_on(ssbseq::run(&mut self.hw, chip, mic, &down, SsbMode::Exit)).is_ok();
-            self.life.finished(&down, ok2, chip, mic, true);
-            self.live_keyed = false;
-            self.publish();
-            return;
-        }
-        self.life.finished(&out, ok, chip, mic, true);
-        if self.life.stopped {
-            self.ssb_halt();
-            return;
-        }
-        if !self.life.ssb_active() {
-            self.ssb_halt();
-        }
+        let now = self.now_us;
+        block_on(life::edge(self, now, 1_000, 90, 130));
+        if self.hw.stop && self.life.ssb_active() { self.ssb_halt(); }
     }
 
-    /// The user's release or a link loss: the sequencer's clean exit.
-    pub fn ssb_stop(&mut self) {
-        if self.life.ssb_active() || self.life.cleanup.is_some() {
-            self.ssb_halt();
-        }
-    }
+    pub fn ssb_stop(&mut self) { self.ssb_halt(); }
 
-    /// The firmware's halt ordering: the PA is zeroed synchronously first, while the backstop is
-    /// still armed; the exit's writes follow; the latch clears last. A failed exit is retained.
-    pub fn ssb_halt(&mut self) {
-        let chip = self.life.chip();
-        let mic = self.life.mic_chip();
-        let down = self.life.halt();
-        self.hw.pa_zero(); // D5: before the backstop is retired
-        let ok = block_on(ssbseq::run(&mut self.hw, chip, mic, &down, SsbMode::Exit)).is_ok();
-        self.hw.stop = false;
-        self.life.latch_clear();
-        self.life.finished(&down, ok, chip, mic, true);
-        self.mic_off = true;
-        self.mic_owner = false;
-        self.amps = [false, false];
-        self.live_keyed = false;
-        self.publish();
-    }
+    pub fn ssb_halt(&mut self) { block_on(life::finalize(self)); }
 
     /// The FT8 key-up, for the cases that need a run to stop.
     pub fn ft8_key(&mut self) -> Result<(), Refusal> {
-        if self.life.ft8_active() {
-            self.ft8_stop();
-        }
-        if self.life.ssb_active() {
-            self.ssb_stop();
-        }
-        if self.life.cleanup.is_some() {
-            return Err(Refusal::Locked);
-        }
+        if !self.dispatch(RadioCmd::Ft8Tx(1)) { return Err(Refusal::Locked); }
         self.gate.plan_required = false;
         self.gate.plan = false;
         self.gate.person = false;
@@ -436,10 +335,7 @@ impl Emu {
             }
         };
         self.tune_chip(chip, (mhz(28) * 10) as u32);
-        if block_on(ft8seq::run(&mut self.hw, chip, &up, Ft8Mode::KeyUp)).is_err() {
-            let down = self.life.halt();
-            let ok = block_on(ft8seq::run(&mut self.hw, chip, &down, Ft8Mode::Exit)).is_ok();
-            self.life.finished(&down, ok, chip, chip, false);
+        if !block_on(life::setup(self, &up)) {
             self.refuse(slot, Refusal::Locked);
             return Err(Refusal::Locked);
         }
@@ -452,24 +348,7 @@ impl Emu {
     /// The FT8 stop: the shared exit, or the retained cleanup's exact list. It returns whether the
     /// radio was restored, so a caller keys only on `true`.
     pub fn ft8_stop(&mut self) -> bool {
-        let cleanup = self.life.recover();
-        let ssb = cleanup.map(|c| c.ssb).unwrap_or(self.life.kind() == Some(Kind::Ssb));
-        let chip = self.life.chip();
-        let mic = self.life.mic_chip();
-        let open = self.life.ft8_active() || self.life.ssb_active() || cleanup.is_some();
-        if !open {
-            return true;
-        }
-        let down = self.life.halt();
-        let ok = if ssb {
-            block_on(ssbseq::run(&mut self.hw, chip, mic, &down, SsbMode::Exit)).is_ok()
-        } else {
-            block_on(ft8seq::run(&mut self.hw, chip, &down, Ft8Mode::Exit)).is_ok()
-        };
-        self.life.finished(&down, ok, chip, mic, ssb);
-        self.live_keyed = false;
-        self.publish();
-        ok
+        block_on(life::finalize(self))
     }
 
     /// The FT8 slot clock: a local PTT press ends it at once; a fault runs the exit and keeps the
@@ -479,58 +358,30 @@ impl Emu {
             let _ = self.ft8_stop();
             return;
         }
-        let chip = self.life.chip();
-        let out = self.life.ft8_tick(now_ms);
-        if out.is_empty() {
-            return;
-        }
-        if block_on(ft8seq::run(&mut self.hw, chip, &out, Ft8Mode::Exit)).is_err() {
-            let down = self.life.halt();
-            let ok = block_on(ft8seq::run(&mut self.hw, chip, &down, Ft8Mode::Exit)).is_ok();
-            self.life.finished(&down, ok, chip, chip, false);
-            self.live_keyed = false;
-            self.publish();
-            return;
-        }
-        if !self.life.ft8_active() {
-            self.live_keyed = false;
-            self.publish();
-        }
+        block_on(life::tick(self, now_ms));
     }
 
-    /// A command that ends the running SSB transmission, as `Radio::cmd`'s pre-check does.
+    fn dispatch(&mut self, c: RadioCmd) -> bool {
+        let active = self.live_slot;
+        block_on(life::command(self, c, active)).is_some()
+    }
+
     pub fn cmd(&mut self, c: Cmd) {
-        if self.life.ssb_active() && self.ssb_disabled_by(&c) {
-            self.ssb_stop();
-            self.xb_hold = false;
-        }
         match c {
-            Cmd::SsbtxOff(slot) => self.ssb_mode[slot as usize % 3] = 0,
-            Cmd::SlotOff(_) => {}
-            Cmd::TxCut => {
-                if self.life.ssb_active() {
-                    self.ssb_stop();
+            Cmd::SsbtxOff(slot) => {
+                if self.dispatch(RadioCmd::SlotParam { slot, param: Param::SsbTx, value: 0 }) {
+                    self.ssb_mode[slot as usize % 3] = 0;
                 }
-                self.xb_hold = false;
             }
+            Cmd::SlotOff(m) => { self.dispatch(RadioCmd::SlotOff(m)); }
+            Cmd::TxCut => { self.dispatch(RadioCmd::TxCut { slot: self.live_slot }); }
             Cmd::Pin(on) => self.pin_locked = on,
             Cmd::Battery(ok) => self.batt_ok = ok,
-            Cmd::Release => self.unkeys_published = self.unkeys_published.wrapping_add(1),
+            Cmd::Release => {
+                self.unkeys_published = self.unkeys_published.wrapping_add(1);
+                self.dispatch(RadioCmd::Transmit { slot: self.live_slot, on: false });
+            }
             Cmd::Tick => self.ticks += 1,
-        }
-    }
-
-    /// Whether a command ends the running SSB transmission. The mode parameter compares the same
-    /// normalized index `ssb_key` reads; slot-off keeps the physical slot.
-    pub fn ssb_disabled_by(&self, c: &Cmd) -> bool {
-        let slot = self.life.slot();
-        match c {
-            Cmd::SsbtxOff(s) => *s as usize % 3 == slot as usize % 3,
-            Cmd::SlotOff(m) => m & 1 << slot != 0,
-            Cmd::TxCut => false,
-            Cmd::Pin(_) | Cmd::Battery(_) => false,
-            Cmd::Release => false,
-            Cmd::Tick => false,
         }
     }
 
@@ -578,6 +429,34 @@ pub enum Cmd {
     Battery(bool),
     Release,
     Tick,
+}
+
+impl life::Driver for Emu {
+    type Io = RecHw;
+    fn io(&mut self) -> &mut RecHw { &mut self.hw }
+    fn life(&mut self) -> &mut Life { &mut self.life }
+    fn cancelled(&mut self, _: u8) -> bool {
+        match self.hw.published.take() {
+            Some(0) => self.unkeys_published += ferrite_core::cmdq::is_unkey(&RadioCmd::Transmit { slot: 1, on: false }) as u32,
+            Some(1) => self.unkeys_published += ferrite_core::cmdq::is_unkey(&RadioCmd::TxCut { slot: 1 }) as u32,
+            Some(2) => self.pin_locked = true,
+            Some(3) => self.batt_ok = false,
+            _ => {}
+        }
+        self.ssb_cancelled()
+    }
+    fn guard(&mut self) { self.timer = true; }
+    fn retire(&mut self) { self.timer = false; self.hw.stop = false; }
+    async fn release(&mut self, mic: Option<u8>) {
+        if mic.is_some() {
+            self.mic_off = true;
+            self.mic_owner = false;
+            self.amps = [false, false];
+        }
+        self.live_keyed = false;
+        self.xb_hold = false;
+        self.publish();
+    }
 }
 
 impl Default for Emu {
@@ -648,7 +527,7 @@ mod tests {
         let mut e = Emu::new();
         keyed_usb(&mut e);
         // The first running step writes REG_40 then the bias. Fire the interrupt before the bias step.
-        e.before_step = Some(1);
+        e.hw.stall_on_bias = true;
         e.ssb_edge();
         let st = e.hw.check(&State::default());
         assert_eq!(st.pa, 0, "the bias is 0 V after the interrupt");
@@ -659,7 +538,7 @@ mod tests {
             "a positive bias write after the interrupt's zero: {:?}",
             evs
         );
-        assert!(e.life.cleanup.is_some() || !e.life.ssb_active(), "the stop led to the exit");
+        assert!(e.life.cleanup().is_some() || !e.life.ssb_active(), "the stop led to the exit");
         e.invariant();
     }
 
@@ -719,14 +598,14 @@ mod tests {
         e.ft8_key().expect("the FT8 key-up");
         e.hw.reg_fail = Some((ferrite_core::ssbtx::reg::POWER, 99));
         assert!(!e.ft8_stop(), "the FT8 exit fails");
-        assert!(e.life.cleanup.is_some());
+        assert!(e.life.cleanup().is_some());
         assert_eq!(last_pa(&e), 0, "the exit still drives the PA line off");
         e.ssb_mode[1] = 1;
         assert_eq!(e.ssb_key(1), Err(Refusal::Locked), "SSB is blocked");
         // A later stop re-runs the retained list: a success is the verified recovery.
         e.hw.reg_fail = None;
         assert!(e.ft8_stop(), "the recovery exit succeeds");
-        assert!(e.life.cleanup.is_none(), "a verified recovery clears the inhibit");
+        assert!(e.life.cleanup().is_none(), "a verified recovery clears the inhibit");
         e.clear_log();
         e.ssb_key(1).expect("SSB keys after the recovery");
         assert_eq!(e.state(), (0, Some(CHIP), true), "the SSB run is keyed");
@@ -741,7 +620,7 @@ mod tests {
         keyed_usb(&mut e);
         e.hw.reg_fail = Some((ferrite_core::ssbtx::reg::POWER, 99));
         e.ssb_stop();
-        assert!(e.life.cleanup.is_some(), "the failed SSB exit blocks");
+        assert!(e.life.cleanup().is_some(), "the failed SSB exit blocks");
         assert_eq!(e.ft8_key(), Err(Refusal::Locked), "FT8 is blocked");
     }
 
@@ -753,11 +632,11 @@ mod tests {
         e.ready();
         e.hw.reg_fail = Some((ferrite_core::ssbtx::reg::POWER, 99));
         assert_eq!(e.ft8_key(), Err(Refusal::Locked));
-        assert!(e.life.cleanup.is_some());
-        assert_eq!(e.life.cleanup.map(|c| c.chip), Some(CHIP), "the key-up fault recorded the chip");
+        assert!(e.life.cleanup().is_some());
+        assert_eq!(e.life.cleanup().map(|c| c.chip), Some(CHIP), "the key-up fault recorded the chip");
         e.hw.reg_fail = None;
         assert!(e.ft8_stop(), "the recovery exit succeeds");
-        assert!(e.life.cleanup.is_none());
+        assert!(e.life.cleanup().is_none());
 
         let mut e = Emu::new();
         e.ready();
@@ -765,10 +644,10 @@ mod tests {
         e.hw.reg_fail = Some((ferrite_core::ssbtx::reg::POWER, 99));
         e.ptt_pressed = true;
         e.ft8_tick(e.now_ms);
-        assert_eq!(e.life.cleanup.map(|c| c.chip), Some(CHIP), "the PTT path recorded the chip");
+        assert_eq!(e.life.cleanup().map(|c| c.chip), Some(CHIP), "the PTT path recorded the chip");
         e.hw.reg_fail = None;
         assert!(e.ft8_stop(), "the recovery exit succeeds");
-        assert!(e.life.cleanup.is_none());
+        assert!(e.life.cleanup().is_none());
     }
 
     /// F5: a local PTT press ends an FT8 run through the exit; a failed exit on that path blocks the
@@ -787,7 +666,7 @@ mod tests {
         e.hw.reg_fail = Some((ferrite_core::ssbtx::reg::POWER, 99));
         e.ptt_pressed = true;
         e.ft8_tick(e.now_ms);
-        assert!(e.life.cleanup.is_some(), "the failed exit on the PTT path blocks");
+        assert!(e.life.cleanup().is_some(), "the failed exit on the PTT path blocks");
         e.ssb_mode[1] = 1;
         assert_eq!(e.ssb_key(1), Err(Refusal::Locked));
     }
@@ -801,14 +680,14 @@ mod tests {
         e.hw.reg_fail = Some((ferrite_core::ssbtx::reg::LDO, 99));
         e.now_us += ssbseq::LIMIT_US + 1;
         e.ssb_edge();
-        assert!(e.life.cleanup.is_some(), "the failed timeout exit keeps the cleanup open");
-        assert!(e.life.cleanup.map(|c| c.ssb) == Some(true), "the cleanup is an SSB exit");
+        assert!(e.life.cleanup().is_some(), "the failed timeout exit keeps the cleanup open");
+        assert!(e.life.cleanup().map(|c| c.ssb) == Some(true), "the cleanup is an SSB exit");
         // A later stop re-runs the same list; it cannot clear on an empty log.
         e.ssb_stop();
-        assert!(e.life.cleanup.is_some(), "a still-failing cleanup stays open");
+        assert!(e.life.cleanup().is_some(), "a still-failing cleanup stays open");
         e.hw.reg_fail = None;
         e.ssb_stop();
-        assert!(e.life.cleanup.is_none(), "a verified recovery clears it");
+        assert!(e.life.cleanup().is_none(), "a verified recovery clears it");
     }
 
     /// D2: a failed SSB stop leaves the cleanup open and a later stop recovers it.
@@ -818,12 +697,12 @@ mod tests {
         keyed_usb(&mut e);
         e.hw.reg_fail = Some((ferrite_core::ssbtx::reg::POWER, 99));
         e.ssb_stop();
-        let c = e.life.cleanup.expect("the cleanup is open");
+        let c = e.life.cleanup().expect("the cleanup is open");
         assert_eq!((c.chip, c.mic_chip, c.ssb), (CHIP, MIC, true));
         assert!(!c.log.is_empty(), "the cleanup carries the exact exit list");
         e.hw.reg_fail = None;
         assert!(e.ft8_stop(), "an FT8 stop recovers an SSB cleanup");
-        assert!(e.life.cleanup.is_none());
+        assert!(e.life.cleanup().is_none());
     }
 
     /// D3: disabling the mode entry an HF slot actually uses stops the run.
@@ -835,7 +714,6 @@ mod tests {
         e.ssb_mode[0] = 1;
         e.ssb_key(3).expect("the HF key-up");
         assert!(e.life.ssb_active());
-        assert!(e.ssb_disabled_by(&Cmd::SsbtxOff(0)), "slot 0's parameter controls the HF slot's entry");
         e.cmd(Cmd::SsbtxOff(0));
         assert_eq!(e.state(), (0, None, false), "the run ended");
         assert_eq!(e.ssb_mode[0], 0);
@@ -844,15 +722,17 @@ mod tests {
     /// D4: a release published during the pre-key wait cancels the key-up before the chip keys.
     #[test]
     fn d4_a_release_during_setup_cancels_before_the_chip_keys() {
-        let mut e = Emu::new();
-        e.ready();
-        e.ssb_mode[1] = 1;
-        // Publish the release while the pre-key wait is pending: the emulation runs the wait, then
-        // the cancellation check fires before the chip-key step.
-        e.unkeys_published = e.unkeys_taken.wrapping_add(1);
-        assert_eq!(e.ssb_key(1), Err(Refusal::Locked), "the key-up is cancelled");
-        assert_eq!(e.state(), (0, None, false), "nothing keyed");
-        assert!(!e.life.ssb_active(), "no run is installed");
+        for cause in 0..4 {
+            let mut e = Emu::new();
+            e.ready();
+            e.ssb_mode[1] = 1;
+            e.hw.during_wait = Some(cause);
+            assert_eq!(e.ssb_key(1), Err(Refusal::Locked));
+            assert!(e.hw.evs().contains(&Ev::WaitUs(50)));
+            assert!(!e.hw.evs().iter().any(|ev| matches!(ev, Ev::Key(_))));
+            assert_eq!(e.state(), (0, None, false));
+            assert!(!e.life.ssb_active() && !e.timer && !e.mic_owner);
+        }
     }
 
     /// F6: a release published before the key-up is processed means no key-up at all.
@@ -889,14 +769,12 @@ mod tests {
     fn f8_ssb_off_and_slot_off_end_the_run() {
         let mut e = Emu::new();
         keyed_usb(&mut e);
-        assert!(e.ssb_disabled_by(&Cmd::SsbtxOff(1)));
         e.cmd(Cmd::SsbtxOff(1));
         assert_eq!(e.state(), (0, None, false), "SSB off ends the run");
         assert_eq!(e.ssb_mode[1], 0);
 
         let mut e = Emu::new();
         keyed_usb(&mut e);
-        assert!(e.ssb_disabled_by(&Cmd::SlotOff(1 << 1)));
         e.cmd(Cmd::SlotOff(1 << 1));
         assert_eq!(e.state(), (0, None, false), "slot off ends the run");
     }
@@ -1069,7 +947,7 @@ mod tests {
             e.ssb_mode[1] = 1;
             for _ in 0..40 {
                 match next() % 8 {
-                    0 => { let _ = e.ssb_key(1); }
+                    0 => { e.ready(); let _ = e.ssb_key(1); }
                     1 => e.ssb_edge(),
                     2 => e.ssb_stop(),
                     3 => { e.pin_locked = true; e.ssb_edge(); e.pin_locked = false; }
@@ -1085,5 +963,166 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn every_command_at_each_phase_and_exit_fault() {
+        use RadioCmd::*;
+        let cases = [
+            Tune(DIAL),
+            Squelch(0),
+            BatterySave(ferrite_core::rxsleep::Level::L1),
+            Activity,
+            LowPower(true),
+            Broadcast(ferrite_core::msg::BroadcastCmd::Off),
+            BcastSlot(None),
+            Shutdown,
+            TuneSlot { slot: 1, freq: DIAL },
+            TuneManaged { slot: 1, freq: DIAL },
+            NearbyCheck { freq: DIAL, token: 0 },
+            NearbyRelease(0),
+            SlotParam { slot: 1, param: Param::SsbTx, value: 0 },
+            Active(0),
+            Watch(0),
+            Awake(0),
+            AprsSlot(0),
+            Scan { slot: 1, on: true },
+            ScanRangeSet { slot: 1, what: 0, f: DIAL },
+            ScanTx(true),
+            ToneLevel(0),
+            TxTimeout(0),
+            MicGain(0, 0),
+            AudioFilters(ferrite_core::msg::AudioFilters::STOCK),
+            BeepVol(0),
+            Vox { level: 0, tail: 0 },
+            VoxScreen(true),
+            PauseWatch(0),
+            Transmit { slot: 1, on: true },
+            TxCut { slot: 1 },
+            TransmitData { slot: 1, power: 0, on: true },
+            DigiKey { id: 0, power: 0, requested_ms: 0 },
+            DigiUnkey(0),
+            TxPlan { tx: DIAL, region: 0, extend: true, confirmed: true },
+            ScanSkip { slot: 1 },
+            ScanSet { slot: 1, len: 0 },
+            ScanPrio { slot: 1, k: 0, pos: 0 },
+            ScanChans { slot: 1, from: 0, prio_s: 0 },
+            ScanResume { slot: 1, code: 0 },
+            ScanEntry { slot: 1, pos: 0, rx: DIAL },
+            ScanEntryLook { slot: 1, pos: 0, mode: 0, rx_tone: 0 },
+            ScanEntryTx { slot: 1, pos: 0, tx: DIAL },
+            ToneBurst { on: true },
+            Dtmf { key: 0, on: true },
+            Monitor { slot: 1, on: true },
+            Mute(0),
+            SlotOff(0),
+            ScanDir { slot: 1, up: true, resume: true },
+            Sweep { centre: DIAL, step: 0, on: true },
+            ScopeCfg { bars: 0, dwell: 0, strip: true },
+            SweepHold,
+            ScopeListen { freq: DIAL, mode: 0 },
+            ToneSearch { slot: 1, on: true },
+            Counter(true),
+            Lease,
+            Same(true),
+            DtmfRx(true),
+            Hf { freq: DIAL, mode: 0, on: true },
+            SiOpts(Default::default()),
+            HfSeek { up: true },
+            Beep { hz: 0, ms: 0 },
+            Chime { sound: 0, level: 0 },
+            BootSound { at: 0 },
+            Crossband(None),
+            TxTones { phase: 0, cw: 0, sidetone: true },
+            CwCall { chunk: 0, text: [0; 5] },
+            DtmfTiming { ms: 0, delay_10ms: 0 },
+            DtmfSeq { chunk: 0, keys: [0; 5] },
+            DtmfSend { len: 0 },
+            Accessory(true),
+            SatRx(DIAL),
+            SatUp(DIAL),
+            SatTone { tone: 0, hd: true, power: 0 },
+            Ft8Tx(0),
+            Ft8Stop,
+            Transmit { slot: 1, on: false },
+            TransmitData { slot: 1, power: 0, on: false },
+            SlotOff(2),
+            SlotParam { slot: 1, param: Param::Mode, value: 1 },
+        ];
+        for ssb in [true, false] {
+            // Five register operations on SSB (including the final read-back), two on FT8.
+            for fault in 0..=if ssb { 5 } else { 2 } {
+                for phase in 0..5 {
+                    for cmd in cases {
+                        let mut e = Emu::new();
+                        e.ready();
+                        if phase != 0 {
+                            let up = if ssb {
+                                e.life.ssb_start(1, &key(false), false, 0, 0).unwrap()
+                            } else {
+                                e.life.ft8_start(1, &ft8_req(), false, CHIP, 180, 0).unwrap()
+                            };
+                            if phase >= 2 {
+                                assert!(block_on(life::setup(&mut e, &up)));
+                                e.live_keyed = true;
+                                e.xb_hold = true;
+                            }
+                            if phase == 3 { e.life.exit().unwrap(); }
+                            if phase == 4 {
+                                e.hw.reg_fail = Some((bk4829::reg::POWER, 99));
+                                assert!(!e.ft8_stop());
+                                e.hw.reg_fail = None;
+                            }
+                        }
+                        if fault != 0 {
+                            let at = e.hw.reg_calls + fault - 1;
+                            e.hw.fail_window = Some(at..at + 5);
+                        }
+                        let start = e.hw.log.len();
+                        let allowed = block_on(life::command(&mut e, cmd, 1));
+                        let events = &e.hw.log[start..];
+                        assert!(!events.iter().any(|(_, ev)| matches!(ev, Ev::Key(_) | Ev::Pa(1..))));
+                        assert!(!matches!(allowed, Some(Tune(_) | TuneManaged { .. })));
+                        if phase == 4 && matches!(cmd, Transmit { on: true, .. } | Ft8Tx(_) | DigiKey { .. } | TransmitData { on: true, .. }) {
+                            assert!(allowed.is_none() && events.is_empty());
+                        }
+                        if phase != 0 && (ferrite_core::cmdq::is_unkey(&cmd) || matches!(cmd, Tune(_) | SlotOff(2) | SlotParam { param: Param::SsbTx, .. })) {
+                            assert!(!events.is_empty(), "{cmd:?} missed phase {phase}");
+                        }
+                        if !events.is_empty() {
+                            assert_eq!(events[0].1, Ev::Pa(0));
+                            assert_eq!(e.life.cleanup().is_some(), fault != 0, "{cmd:?} phase {phase} fault {fault}");
+                            assert!(!e.live_keyed && !e.xb_hold);
+                            if fault == 0 {
+                                assert_eq!(e.hw.reg_last(CHIP, bk4829::reg::POWER), Some(0));
+                                assert!(!e.timer);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn timeout_after_ft8_runs_one_ssb_exit_and_releases_hold() {
+        let mut e = Emu::new();
+        e.ready();
+        e.ft8_key().unwrap();
+        e.ft8_tick(20_000);
+        keyed_usb(&mut e);
+        e.xb_hold = true;
+        e.now_us = ssbseq::LIMIT_US + 1;
+        e.ssb_edge();
+        assert_eq!(e.hw.evs().iter().filter(|ev| **ev == Ev::WaitUs(100_000)).count(), 1);
+        assert!(!e.timer && !e.xb_hold && !e.mic_owner && !e.hw.stop);
+        assert!(e.life.cleanup().is_none());
+    }
+
+    #[test]
+    fn watchdog_threshold_survives_clock_wrap() {
+        let t = u32::MAX - 123;
+        assert!(!life::overdue(t.wrapping_add(250_000), t));
+        assert!(life::overdue(t.wrapping_add(250_001), t));
     }
 }

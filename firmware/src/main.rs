@@ -311,6 +311,11 @@ impl ferrite_core::threadloop::Thread for Main {
         unsafe { self.0.poll() };
         IN_POLL.store(false, Relaxed);
         THREAD_CYCLES.fetch_add(hal::time::cycles().wrapping_sub(c0), Relaxed); // SELF-9.4 (interrupts in it too)
+        #[cfg(feature = "tx")]
+        if tasks::radio::ssb::watchdog_ok() {
+            hal::wdt::feed();
+        }
+        #[cfg(not(feature = "tx"))]
         hal::wdt::feed();
         // SAFE-8.3 (ferrite#73): the stack reached its floor, over the statics or nearly: a fault, recorded as such,
         // rather than running on with what it may have overwritten.
