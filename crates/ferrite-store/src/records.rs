@@ -47,7 +47,7 @@ pub fn ch_addr(num: u16) -> u32 {
 /// The channel whose record starts at `addr`, if `addr` is one: [`ch_addr`] backwards.
 pub fn ch_num(addr: u32) -> Option<u16> {
     // only an exact record start: the free bytes at a sector's tail are not a channel
-    if !CHANNELS.contains(&addr) || addr % CH_LEN as u32 != 0 {
+    if !CHANNELS.contains(&addr) || !addr.is_multiple_of(CH_LEN as u32) {
         return None;
     }
     let rel = addr - CHANNELS.start;
