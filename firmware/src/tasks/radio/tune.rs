@@ -423,10 +423,11 @@ impl Radio {
         let xb = xb || self.fsk.is_some();
         // APRS-56.5: the APRS slot's squelch read every tick (10 ms), not every poll (50 ms): a packet's flags may last
         // only 100 ms
-        // SQL-22: an open squelch read every tick, so a carrier's drop is seen within 10 ms (it was 50 on a lone slot)
+        // SQL-22: a watched call's chip reads every tick, so its drop is seen within 10 ms (it was 50 on a lone
+        // slot). An always-open squelch with no tail mute keeps the usual poll.
         ferrite_core::softsq::fast_tick(
             set.count_ones() > 1 || self.aprs_slots != 0 || self.scans.iter().any(|s| s.running()) || self.tx_owns() || self.counter.is_some() || self.scope.is_some() || self.seek.is_some() || xb,
-            self.live.slots.iter().any(|s| s.squelch_open),
+            self.tail_mute.iter().any(|t| t.0.armed()),
         )
     }
 
