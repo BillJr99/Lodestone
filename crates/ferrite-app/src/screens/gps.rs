@@ -47,6 +47,16 @@ impl Gps {
 
 const ALL: fn(u16) -> bool = |_| true;
 
+impl App {
+    /// GPS-10: a waypoint went in on top (newest first), so the others move down a place: "Go to" stays on the one
+    /// being gone to, not whatever took its place.
+    pub(crate) fn waypoint_on_top(&mut self) {
+        if let Screen::Gps(Gps { page: Page::Go, cur }) = &mut self.screen {
+            cur.sel = cur.sel.saturating_add(1);
+        }
+    }
+}
+
 impl View for Gps {
     /// KEY-19: ◀▶ switch position and satellites; elsewhere they are the knob.
     fn own_arrows(self) -> bool {
@@ -90,6 +100,7 @@ impl View for Gps {
             (Key::Hash, Short, _) => {
                 // GPS-10: a waypoint at this fix
                 if d.request(Op::MarkHere) {
+                    app.waypoint_on_top();
                     app.toast_r(txtr!("Waypoint marked"), txt!("here"));
                 } else {
                     app.toast_r(txtr!("No GPS fix"), txt!("can't mark here"));

@@ -197,6 +197,76 @@ end
         self.assertIn('"TWR"', line)
         self.assertIn("rxonly", line)
 
+    def test_off_flag_words_mean_off(self):
+        # term/cmd.rs field(): a bare flag is on, `flag=off` (or `no`) is off. The driver
+        # must not read `rxonly=off` as receive-only, or a rename writes `rxonly` back on.
+        text = self.PROBE.replace(
+            'ch 1 "Calling" 146.52000 offset=simplex mode=NFM tone=off power=low zone=1',
+            'ch 1 "Calling" 146.52000 offset=simplex mode=NFM tone=off power=low rxonly=off zone=1')
+        path = os.path.join(self.tmp.name, "off.txt")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        r = drv.LodestoneRT950Radio(path)
+        m = r.get_memory(0)
+        self.assertNotEqual("off", m.duplex)
+        m.name = "TWR"
+        r.set_memory(m)
+        line = [l for l in self.saved(r).splitlines() if l.startswith("ch 1 ")][0]
+        self.assertNotIn("rxonly", line)
+
+    def test_skip_and_priority_flag_words(self):
+        # A bare flag is on; `skip=on`/`priority=on` are on and `=off` is off; the last one wins.
+        def skip_of(line):
+            text = self.PROBE.replace(
+                'ch 1 "Calling" 146.52000 offset=simplex mode=NFM tone=off power=low zone=1',
+                line)
+            path = os.path.join(self.tmp.name, "skip.txt")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            return drv.LodestoneRT950Radio(path).get_memory(0).skip
+
+        base = 'ch 1 "Calling" 146.52000 offset=simplex mode=NFM tone=off power=low'
+        self.assertEqual("S", skip_of(base + " skip=on zone=1"))
+        self.assertEqual("P", skip_of(base + " priority=on zone=1"))
+        self.assertEqual("", skip_of(base + " skip=off zone=1"))
+        self.assertEqual("", skip_of(base + " priority=off zone=1"))
+        self.assertEqual("P", skip_of(base + " skip priority"))
+        self.assertEqual("S", skip_of(base + " priority skip"))
+
+    def test_flag_words_mean_on_unless_off_or_no(self):
+        # cmd.rs on_off(): a bare flag is on; a value is off only for `off` or `no`.
+        def rx_only_of(word):
+            text = self.PROBE.replace(
+                'ch 1 "Calling" 146.52000 offset=simplex mode=NFM tone=off power=low zone=1',
+                'ch 1 "Calling" 146.52000 offset=simplex mode=NFM tone=off power=low rxonly=%s zone=1' % word)
+            path = os.path.join(self.tmp.name, "word.txt")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            return drv.LodestoneRT950Radio(path).get_memory(0).duplex == "off"
+
+        for word in ("on", "yes", "1", "true", "", "ON", "Yes"):
+            self.assertTrue(rx_only_of(word), "rxonly=%s" % word)
+        for word in ("off", "no", "OFF", "No"):
+            self.assertFalse(rx_only_of(word), "rxonly=%s" % word)
+
+    def test_a_later_flag_word_wins(self):
+        def get(line):
+            text = self.PROBE.replace(
+                'ch 1 "Calling" 146.52000 offset=simplex mode=NFM tone=off power=low zone=1', line)
+            path = os.path.join(self.tmp.name, "later.txt")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            return drv.LodestoneRT950Radio(path).get_memory(0)
+
+        base = 'ch 1 "Calling" 146.52000 offset=simplex mode=NFM tone=off power=low'
+        self.assertNotEqual("off", get(base + " rxonly rxonly=off zone=1").duplex)
+        self.assertEqual("off", get(base + " rxonly=off rxonly zone=1").duplex)
+        self.assertEqual("", get(base + " skip skip=off zone=1").skip)
+        self.assertEqual("S", get(base + " skip=off skip zone=1").skip)
+        # priority=off clears only a priority, so the earlier skip stands.
+        self.assertEqual("S", get(base + " skip priority=off zone=1").skip)
+        self.assertEqual("S", get(base + " priority=off skip zone=1").skip)
+
     def test_hf_modes_follow_the_radio_rules(self):
         # crates/ferrite-app/src/screens/hf.rs:398 channel_mode_ok: AM anywhere,
         # USB/LSB/CW below SSB_TOP (hf.rs:60), FM/NFM from CHIP1_FROM (hf.rs:56).

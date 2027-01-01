@@ -281,6 +281,9 @@ class AprsMail(
 
     private fun stop(why: String): Boolean {
         if (failure == null) failure = why
+        // A failed line, a reject or a timeout ends the compose: no further line or /EX can go, so the
+        // screen's Send line must not come back on.
+        composing = false
         return false
     }
 

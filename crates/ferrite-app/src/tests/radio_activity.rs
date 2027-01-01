@@ -62,19 +62,287 @@ fn ptt_keys_and_unkeys() {
     assert!(t.cmds().contains(&RadioCmd::Transmit { slot: 0, on: false }));
 }
 
-/// Hold BACK while keyed goes home, and PTT up still unkeys (TX-25).
+/// PTT up unkeys (TX-25) whatever screen is up: no key leaves the Transmit screen (TX-22), so home comes up
+/// by itself here.
 #[test]
 fn ptt_up_unkeys_wherever_the_screen_went() {
     let mut t = ready();
     ptt(&mut t, true);
-    let s = store();
-    t.app.key_down(Key::Exit, t.t, &s);
-    t.wait(800);
-    t.app.key_up(Key::Exit, t.t, &s);
+    t.app.go_home();
     assert_eq!(t.app.screen(), Screen::Home);
     t.cmds();
     ptt(&mut t, false);
     assert!(t.cmds().contains(&RadioCmd::Transmit { slot: 0, on: false }));
+}
+
+/// DTMF-7, DTMF-11: hold BACK while keyed is a D on air for as long as it is held, and only that (TX-22,
+/// ferrite#935: it went home, and the D went on with the microphone off).
+#[test]
+fn hold_back_while_keyed_is_a_long_d() {
+    let mut t = ready();
+    let s = store();
+    t.app.key_down(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    t.cmds();
+    t.app.key_down(Key::Exit, t.t, &s);
+    t.wait(1500);
+    let d = |c: &[RadioCmd]| c.iter().filter_map(|c| if let RadioCmd::Dtmf { key, on } = c { Some((*key, *on)) } else { None }).collect::<std::vec::Vec<_>>();
+    assert_eq!(d(&t.cmds()), [(b'D', true)], "on while held");
+    t.app.key_up(Key::Exit, t.t, &s);
+    t.wait(200);
+    assert_eq!(d(&t.cmds()), [(b'D', false)]);
+    assert!(matches!(t.app.screen(), Screen::Transmit(_)) && t.app.radio.keyed == Some(0));
+}
+
+/// DTMF-1, KEY-5: hold BACK while the dialer's digits go out unkeys: nobody holds a PTT, and the end of the
+/// digits was only looked for on the Transmit screen, so the carrier stayed up until the timeout.
+#[test]
+fn hold_back_ends_a_dialled_transmission() {
+    let mut t = ready();
+    assert!(crate::screens::transmit::dial(&mut t.app, 0, b"123456"));
+    t.live.tx.keyed = true;
+    t.wait(100);
+    t.cmds();
+    t.hold(Key::Exit);
+    t.live.tx.dtmf_sent = 1;
+    t.wait(500);
+    let c = t.cmds();
+    assert!(c.iter().any(|c| matches!(c, RadioCmd::Transmit { slot: 0, on: false })), "{c:?}");
+    assert_eq!((t.app.radio.keyed, t.app.screen()), (None, Screen::Home));
+}
+
+/// HOME-18, TX-22: no key leaves the Transmit screen, but should anything bring home up with PTT held, the
+/// keyed slot's card says TX with its red border until the unkey, in every layout (only a data key-up said it).
+#[test]
+fn home_shows_a_voice_transmission() {
+    for layout in 0..3 {
+        let mut t = ready();
+        t.app.set.layout = layout;
+        let mut fb = FrameBuffer::new();
+        let red = |fb: &FrameBuffer| fb.px.iter().filter(|&&p| p == ferrite_ui::gfx::RED).count();
+        t.render(&mut fb);
+        let idle = red(&fb);
+        let s = store();
+        t.app.radio.tx_built = true; // the render's Device is a receive-only build (note_device)
+        t.app.key_down(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+        t.wait(200);
+        (t.live.tx.keyed, t.live.tx.slot) = (true, 0);
+        t.app.go_home();
+        t.render(&mut fb);
+        assert_eq!((t.app.screen(), t.app.radio.keyed), (Screen::Home, Some(0)), "layout {layout}");
+        assert_eq!(t.app.state(0, &t.live), ("TX", ferrite_ui::gfx::RED), "layout {layout}");
+        assert_ne!(t.app.state(1, &t.live).0, "TX", "only the keyed slot");
+        assert!(red(&fb) > idle, "layout {layout}: red on home");
+        t.app.key_up(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+        t.wait(200);
+        t.live.tx.keyed = false;
+        t.render(&mut fb);
+        assert_ne!(t.app.state(0, &t.live).0, "TX", "layout {layout}: gone at the unkey");
+    }
+}
+
+/// TX-22 (ferrite#935): PTT held is the Transmit screen, whatever else is pressed, tapped or held, or
+/// turned: on either slot and in HF mode, still keyed. Hold BACK went home, and nothing on home or in its
+/// menus said the radio transmitted.
+#[test]
+fn nothing_leaves_the_transmit_screen_while_ptt_is_held() {
+    let mut keys = std::vec![
+        Key::Menu, Key::Exit, Key::Up, Key::Down, Key::Left, Key::Right, Key::Slot, Key::VfoMem, Key::Star, Key::Hash,
+        Key::Side(1), Key::Side(2),
+    ];
+    keys.extend((0..10).map(Key::Digit));
+    for (ptt, hf) in [(ferrite_core::keys::PTT_A, false), (ferrite_core::keys::PTT_B, false), (ferrite_core::keys::PTT_A, true)] {
+        for &k in &keys {
+            for ms in [100, 800, 4000] {
+                let mut t = ready();
+                if hf {
+                    t.open(Dest::HfMode);
+                    t.app.set.hf.freq = mhz(29) + 60_000;
+                    t.app.set.hf.mode = crate::screens::hf::FM;
+                }
+                let s = store();
+                t.app.key_down(Key::Ptt(ptt), t.t, &s);
+                t.wait(200);
+                let keyed = t.app.radio.keyed;
+                assert!(keyed.is_some());
+                t.live.tx.keyed = true;
+                t.live.tx.slot = keyed.unwrap();
+                t.press(k, ms);
+                t.knob(1);
+                t.wait(300);
+                let on = matches!(t.app.screen(), Screen::Transmit(_));
+                assert!(on && t.app.radio.keyed == keyed, "{k:?} {ms} ms, hf {hf}: {:?} keyed {:?}", t.app.screen(), t.app.radio.keyed);
+                t.app.key_up(Key::Ptt(ptt), t.t, &s);
+                t.wait(200);
+                assert_eq!(t.app.radio.keyed, None, "{k:?} {ms} ms, hf {hf}: PTT up still unkeys");
+            }
+        }
+    }
+}
+
+/// MODE-6.3, TX-25: a full command queue that drops the unkey leaves the radio keyed until its own time-out; the
+/// lost command goes once more, so the release is prompt and no key-up is replayed.
+#[test]
+fn a_dropped_unkey_is_sent_again() {
+    let mut t = ready();
+    let s = store();
+    t.app.key_down(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    assert_eq!(t.app.radio.keyed, Some(0));
+    let first = t.cmds();
+    assert!(first.iter().any(|c| matches!(c, RadioCmd::Transmit { on: true, .. })), "the key-up went out");
+    // Release: the unkey waits in the queue, and the Radio task is busy.
+    t.app.key_up(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    assert_eq!(t.app.radio.keyed, None);
+    // Fill the 32-deep queue with Keep commands: the oldest, the unkey, is dropped.
+    for _ in 0..40 {
+        t.app.out.push(RadioCmd::TxPlan { tx: 0, region: 0, extend: false, confirmed: false });
+    }
+    // Drain: the radio must end unkeyed, and no key-up is replayed.
+    let c = t.cmds();
+    let mut last = None;
+    for x in first.iter().chain(c.iter()) {
+        if let RadioCmd::Transmit { on, .. } = x {
+            last = Some(*on);
+        }
+    }
+    assert_eq!(last, Some(false), "the radio ends unkeyed: {c:?}");
+    assert!(!c.iter().any(|x| matches!(x, RadioCmd::Transmit { on: true, .. })), "no key-up replayed: {c:?}");
+}
+
+/// TX-25: unkeys only when every PTT is let go: a second PTT tapped with the first held leaves the transmission
+/// going; the last release unkeys.
+#[test]
+fn a_second_ptt_let_go_leaves_the_first_keyed() {
+    let mut t = ready();
+    let s = store();
+    t.app.key_down(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    assert_eq!(t.app.radio.keyed, Some(0));
+    t.app.key_down(Key::PTT, t.t, &s);
+    t.wait(200);
+    t.app.key_up(Key::PTT, t.t, &s);
+    t.wait(200);
+    let c = t.cmds();
+    assert!(!c.iter().any(|c| matches!(c, RadioCmd::Transmit { on: false, .. })), "{c:?}");
+    assert!(t.app.radio.keyed == Some(0) && matches!(t.app.screen(), Screen::Transmit(_)), "{:?}", t.app.screen());
+    t.app.key_up(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    assert!(t.cmds().iter().any(|c| matches!(c, RadioCmd::Transmit { on: false, .. })));
+    assert_eq!((t.app.radio.keyed, t.app.screen()), (None, Screen::Home));
+}
+
+/// TX-25, VOX-13: PTT pressed while VOX has the transmitter keeps it: a pause in the speech (VOX's end) doesn't
+/// unkey with PTT held; its release does.
+#[test]
+fn vox_ending_leaves_a_held_ptt_keyed() {
+    let mut t = ready();
+    let s = store();
+    t.app.set.vox = true;
+    t.live.tx.voice = true;
+    t.wait(200);
+    assert!(t.app.vox_on && t.app.radio.keyed == Some(0));
+    t.app.key_down(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    t.cmds();
+    t.live.tx.voice = false;
+    t.wait(300);
+    let c = t.cmds();
+    assert!(!c.iter().any(|c| matches!(c, RadioCmd::Transmit { on: false, .. })) && t.app.radio.keyed == Some(0), "{c:?}");
+    t.app.key_up(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    assert!(t.cmds().iter().any(|c| matches!(c, RadioCmd::Transmit { on: false, .. })));
+    assert!(t.app.radio.keyed.is_none() && !t.app.vox_on);
+}
+
+/// TX-30: the time-out ends a transmission on any screen (no key leaves the Transmit screen, but a
+/// time-out still ends it).
+#[test]
+fn the_timeout_ends_a_transmission_on_any_screen() {
+    let mut t = ready();
+    t.app.set.tx_timeout = 1; // 30 s
+    ptt(&mut t, true);
+    assert_eq!(t.app.radio.keyed, Some(0));
+    t.app.go_home();
+    assert_eq!(t.app.screen(), Screen::Home);
+    t.wait(30_000);
+    assert_eq!(t.app.radio.keyed, None, "the time-out ends it on home");
+    assert!(t.cmds().iter().any(|c| matches!(c, RadioCmd::Transmit { slot: 0, on: false })));
+}
+
+/// TX-30, MODE-6.3: the millisecond clock coming round (49.7 days) does not stop the time-out, and
+/// `up_s` keeps counting.
+#[test]
+fn the_clock_coming_round_keeps_the_timeout_and_up_s() {
+    let mut t = ready();
+    let s = store();
+    t.app.set.tx_timeout = 1; // 30 s
+    t.t = u32::MAX - 5_000;
+    t.app.key_down(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    assert_eq!(t.app.radio.keyed, Some(0));
+    // tick past the round by hand: the harness's wait would overflow its end
+    for _ in 0..300 {
+        t.t = t.t.wrapping_add(100);
+        t.app.tick(t.t, &t.live, &s);
+    }
+    assert_eq!(t.app.radio.keyed, None, "the time-out fires across the round");
+    assert_eq!(t.app.rounds, 1, "one round counted");
+    assert!(t.app.up_s() >= 30, "up_s goes on: {}", t.app.up_s());
+}
+
+/// TX-30.5: a PTT held past the time-out does nothing until it is let go, with VOX on too.
+#[test]
+fn vox_does_not_key_a_held_ptt_again_after_the_timeout() {
+    let mut t = ready();
+    t.app.set.tx_timeout = 1;
+    t.app.set.vox = true;
+    ptt(&mut t, true);
+    t.wait(31_000);
+    assert_eq!(t.app.radio.keyed, None, "timed out");
+    t.cmds();
+    t.live.tx.voice = true;
+    t.wait(60_000);
+    assert!(!t.cmds().iter().any(|c| matches!(c, RadioCmd::Transmit { on: true, .. })), "keyed again with PTT still held");
+    t.live.tx.voice = false;
+    ptt(&mut t, false);
+    t.live.tx.voice = true;
+    t.wait(200);
+    assert_eq!(t.app.radio.keyed, Some(0), "VOX after the PTT came up");
+    t.live.tx.voice = false;
+    t.wait(200);
+    assert_eq!(t.app.radio.keyed, None);
+}
+
+/// INBOX-12: an alert waits for the unkey rather than take the Transmit screen.
+#[test]
+fn an_alert_waits_until_the_unkey() {
+    let mut t = ready();
+    ptt(&mut t, true);
+    t.app.notify(b"SAME", b"Tornado warning", true);
+    assert!(!matches!(t.app.screen(), Screen::Alert(_)), "no alert over the Transmit screen");
+    ptt(&mut t, false);
+    t.wait(100);
+    assert!(matches!(t.app.screen(), Screen::Alert(_)), "opens after the unkey");
+}
+
+/// MODE-6.3, MODE-2: a mode's start dropped from a full queue goes again with the resend.
+#[test]
+fn a_dropped_mode_start_is_sent_again() {
+    let mut t = ready();
+    t.open(Dest::HfMode);
+    t.app.set.hf.freq = mhz(29) + 60_000;
+    t.app.set.hf.mode = crate::screens::hf::FM;
+    t.wait(100);
+    assert!(matches!(t.app.radio.mode, Mode::Hf));
+    t.cmds();
+    t.app.out.lost = true; // its start was the command dropped
+    let c = t.cmds();
+    t.wait(100);
+    let c2 = t.cmds();
+    assert!(c.iter().chain(c2.iter()).any(|c| matches!(c, RadioCmd::Hf { on: false, .. })), "stopped: {c:?} {c2:?}");
+    assert!(matches!(t.app.radio.mode, Mode::Hf), "and started again");
 }
 
 /// TX-20.1: out of the region's band: refused with the reason and the fix; OK goes there, BACK closes.
@@ -864,6 +1132,59 @@ fn crossband_repeater() {
     t.knob(1); // side 2: B -> C (118.950, chip 0 like A)
     t.tap(Key::Hash);
     assert_ne!(t.app.radio.mode, Mode::Xb, "both sides on one chip");
+}
+
+/// XB-2, XB-13: a repeater with C as a side is refused while APRS mode or KISS holds C (their frequency, not the
+/// one the page shows).
+#[test]
+fn crossband_refuses_a_side_aprs_holds() {
+    for (sel, want) in [(2u8, "Slot C held by APRS mode"), (3, "Slot C held by KISS")] {
+        let mut t = ready();
+        t.app.set_region(Some(Region::Us), false);
+        t.app.set_callsign(b"VA3ABC");
+        t.app.set_vfo(0, 44_600_000);
+        t.app.set_vfo(2, 14_694_000);
+        t.app.set.xb.side1 = 0;
+        t.app.set.xb.side2 = crate::aprs::APRS_SLOT;
+        if sel == 3 {
+            t.app.set.kiss_via = 1; // KISS on the cable: Bluetooth is off in the test
+        }
+        t.app.set_aprs_select(sel);
+        t.wait(100);
+        assert!(t.app.aprs_slot(crate::aprs::APRS_SLOT));
+        t.app.open(Dest::Crossband);
+        t.cmds();
+        t.tap(Key::Hash);
+        let c = t.cmds();
+        assert!(!c.iter().any(|c| matches!(c, RadioCmd::Crossband(Some(_)))), "refused: {c:?}");
+        let body = t.app.toast.map(|x| String::from_utf8_lossy(x.body.as_bytes()).into_owned()).unwrap_or_default();
+        assert_eq!(body, want, "APRS select {sel}");
+    }
+}
+
+/// XB-13: APRS taking C while the repeater runs on it stops the repeater before C is retuned, so no pass goes out
+/// on the APRS frequency.
+#[test]
+fn aprs_taking_c_stops_a_repeater_on_c() {
+    let mut t = ready();
+    t.app.set_region(Some(Region::Us), false);
+    t.app.set_callsign(b"VA3ABC");
+    t.app.set_vfo(0, 44_600_000);
+    t.app.set_vfo(2, 14_694_000);
+    t.app.set.xb.side1 = 0;
+    t.app.set.xb.side2 = crate::aprs::APRS_SLOT;
+    t.app.open(Dest::Crossband);
+    t.cmds();
+    t.tap(Key::Hash);
+    assert!(t.cmds().iter().any(|c| matches!(c, RadioCmd::Crossband(Some(_)))), "starts with C free");
+    assert_eq!(t.app.radio.mode, Mode::Xb);
+    t.app.set_aprs_mode(true);
+    let cmds = t.cmds();
+    let off = cmds.iter().position(|x| matches!(x, RadioCmd::Crossband(None)));
+    let tuned = cmds.iter().position(|x| matches!(x, RadioCmd::TuneSlot { slot: crate::aprs::APRS_SLOT, .. }));
+    assert!(off.is_some(), "the repeater stops: {cmds:?}");
+    assert!(tuned.is_none_or(|u| off.unwrap() < u), "stops before C is retuned: {cmds:?}");
+    assert_ne!(t.app.radio.mode, Mode::Xb);
 }
 
 /// HOME-3: the other two layouts draw, keep home's keys, and record activity.

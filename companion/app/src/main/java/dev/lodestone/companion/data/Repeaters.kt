@@ -28,6 +28,8 @@ data class Repeater(
     val city: String = "",
     val lat: Double? = null,
     val lon: Double? = null,
+    /** CHIRP's Duplex "off": the transmit is inhibited. Never sent to the radio as a transmit channel. */
+    val rxOnly: Boolean = false,
 ) {
     val txMhz: Double get() = when (duplex) { "+" -> rxMhz + offsetMhz; "-" -> rxMhz - offsetMhz; "split" -> offsetMhz; else -> rxMhz }
     val hasPosition get() = lat != null && lon != null
@@ -62,7 +64,10 @@ object ChirpCsv {
             fun f(c: Int?) = c?.let { row.getOrNull(it)?.trim() } ?: ""
             val freq = f(cFreq).toDoubleOrNull()
             if (freq == null || freq < 18.0 || freq > 1300.0) { skipped++; if (warn.size < 20) warn.add("Line $line: no usable frequency (\"${f(cFreq)}\")."); continue }
-            val duplex = f(cDup).let { if (it == "+" || it == "-" || it == "split") it else "" }
+            val duplexRaw = f(cDup)
+            // CHIRP's Duplex "off" inhibits the transmit; it is not a simplex channel.
+            val rxOnly = duplexRaw.equals("off", ignoreCase = true)
+            val duplex = if (duplexRaw == "+" || duplexRaw == "-" || duplexRaw == "split") duplexRaw else ""
             val off = f(cOff).toDoubleOrNull() ?: 0.0
             val lat = f(cLat).toDoubleOrNull()?.takeIf { abs(it) <= 90 }; val lon = f(cLon).toDoubleOrNull()?.takeIf { abs(it) <= 180 }
             val hasPos = lat != null && lon != null && !(lat == 0.0 && lon == 0.0)
@@ -73,6 +78,7 @@ object ChirpCsv {
                 toneHz = if (f(cTone) == "DTCS") f(cDtcs).toDoubleOrNull() else f(cRTone).toDoubleOrNull(),
                 mode = f(cMode).ifBlank { "FM" }, comment = f(cComment), city = f(cCity),
                 lat = if (hasPos) lat else null, lon = if (hasPos) lon else null,
+                rxOnly = rxOnly,
             ))
         }
         return ChirpResult(out, skipped, warn, out.count { it.hasPosition })
@@ -123,22 +129,23 @@ data class SubsetParams(val radiusKm: Double = 50.0, val maxCount: Int = 20, val
 data class Chosen(val repeater: Repeater, val distanceKm: Double, val bearingDeg: Double)
 
 data class SubsetResult(
-    val chosen: List<Chosen>, val inRadius: Int, val withoutPosition: Int, val bytes: Int, val budget: Int,
+    val chosen: List<Chosen>, val inRadius: Int, val withoutPosition: Int, val rxOnly: Int, val bytes: Int, val budget: Int,
     /** Why the list stopped: "count", "bytes", "radius" (all in range were taken) or "none". */
     val limit: String,
 )
 
 object SubsetSelector {
-    /** The nearest repeaters first, kept within the radius, the count cap and the byte budget. Repeaters with no position are never chosen. */
+    /** The nearest repeaters first, kept within the radius, the count cap and the byte budget. Repeaters with no position, and receive-only ones (which cannot be sent as a transmit channel), are never chosen. */
     fun select(all: List<Repeater>, lat: Double, lon: Double, p: SubsetParams): SubsetResult {
-        val withPos = all.filter { it.hasPosition }
+        val withPos = all.filter { it.hasPosition && !it.rxOnly }
         val near = withPos.map { Chosen(it, Geo.distanceKm(lat, lon, it.lat!!, it.lon!!), Geo.bearingDeg(lat, lon, it.lat, it.lon)) }
             .filter { it.distanceKm <= p.radiusKm }.sortedWith(compareBy({ it.distanceKm }, { it.repeater.rxMhz }, { it.repeater.name }))
         val perRecord = p.bytesPer.coerceAtLeast(1)
         val byBytes = p.byteBudget / perRecord
         val take = minOf(near.size, p.maxCount.coerceAtLeast(0), byBytes)
         val limit = when { near.isEmpty() -> "none"; take == near.size -> "radius"; byBytes <= p.maxCount -> "bytes"; else -> "count" }
-        return SubsetResult(near.take(take), near.size, all.size - withPos.size, take * perRecord, p.byteBudget, limit)
+        return SubsetResult(near.take(take), near.size, all.count { !it.hasPosition },
+            all.count { it.rxOnly }, take * perRecord, p.byteBudget, limit)
     }
 }
 
@@ -180,8 +187,13 @@ class SqliteRepeaterStore(context: Context, name: String? = "repeaters.db") : Re
 
     override fun all(): List<Repeater> = helper.readableDatabase.rawQuery("SELECT name,rx,duplex,off,tmode,tone,mode,comment,city,lat,lon FROM repeater ORDER BY rx, name", null).use { c ->
         val out = ArrayList<Repeater>()
-        while (c.moveToNext()) out.add(Repeater(c.getString(0), c.getDouble(1), c.getString(2), c.getDouble(3), c.getString(4), if (c.isNull(5)) null else c.getDouble(5),
-            c.getString(6), c.getString(7), c.getString(8), if (c.isNull(9)) null else c.getDouble(9), if (c.isNull(10)) null else c.getDouble(10)))
+        while (c.moveToNext()) {
+            // Duplex "off" in the column is a receive-only entry (Repeater has no "off" duplex).
+            val duplex = c.getString(2)
+            out.add(Repeater(c.getString(0), c.getDouble(1), if (duplex == "off") "" else duplex, c.getDouble(3), c.getString(4),
+                if (c.isNull(5)) null else c.getDouble(5), c.getString(6), c.getString(7), c.getString(8),
+                if (c.isNull(9)) null else c.getDouble(9), if (c.isNull(10)) null else c.getDouble(10), duplex == "off"))
+        }
         out
     }
 
@@ -193,7 +205,7 @@ class SqliteRepeaterStore(context: Context, name: String? = "repeaters.db") : Re
         db.beginTransaction()
         try {
             for (r in list) db.insertWithOnConflict("repeater", null, ContentValues().apply {
-                put("k", r.key); put("name", r.name); put("rx", r.rxMhz); put("duplex", r.duplex); put("off", r.offsetMhz); put("tmode", r.toneMode)
+                put("k", r.key); put("name", r.name); put("rx", r.rxMhz); put("duplex", if (r.rxOnly) "off" else r.duplex); put("off", r.offsetMhz); put("tmode", r.toneMode)
                 put("tone", r.toneHz); put("mode", r.mode); put("comment", r.comment); put("city", r.city); put("lat", r.lat); put("lon", r.lon)
             }, SQLiteDatabase.CONFLICT_REPLACE)
             db.setTransactionSuccessful()

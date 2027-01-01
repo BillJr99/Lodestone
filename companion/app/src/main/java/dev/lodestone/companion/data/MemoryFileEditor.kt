@@ -326,12 +326,31 @@ class MemoryEditor(text: String) {
             val name = items.getOrElse(0) { "" }
             val rx = MemoryFileRules.freq10(items.getOrElse(1) { "" }) ?: 0L
             val vals = HashMap<String, String>()
-            val flags = HashSet<String>()
+            // term/cmd.rs on_off(): a bare flag is on; a value is off only for `off` or `no`
+            // (any other word is on, as the radio's on_off treats an unrecognised word as a refusal).
+            val flagOn = { v: String? -> v != null && !v.equals("off", true) && !v.equals("no", true) }
+            // rxonly, skip and priority are read in order: the last word wins (cmd.rs field's `flag`).
+            var rxOnly = false
+            var skip = ""
             for (t in items.drop(2)) {
                 val k = t.substringBefore('=')
-                if (k.length == t.length) flags += k else vals[k] = t.substringAfter('=', "")
+                if (k.length == t.length) {
+                    when (k) {
+                        "rxonly" -> rxOnly = true
+                        "skip" -> skip = "skip"
+                        "priority" -> skip = "priority"
+                    }
+                } else {
+                    val v = t.substringAfter('=', "")
+                    vals[k] = v
+                    val on = flagOn(v)
+                    when (k) {
+                        "rxonly" -> rxOnly = on
+                        "skip" -> if (on) skip = "skip" else if (skip == "skip") skip = ""
+                        "priority" -> if (on) skip = "priority" else if (skip == "priority") skip = ""
+                    }
+                }
             }
-            val rxOnly = flags.contains("rxonly") || vals["rxonly"]?.isNotEmpty() == true
             val offset = vals["offset"] ?: "simplex"
             val tx = when {
                 rxOnly -> rx
@@ -356,11 +375,7 @@ class MemoryEditor(text: String) {
                 txTone = vals["txtone"] ?: vals["tone"] ?: "off",
                 rxTone = vals["rxtone"] ?: vals["tone"] ?: "off",
                 power = vals["power"] ?: "low",
-                skip = when {
-                    flags.contains("skip") || vals["skip"] != null -> "skip"
-                    flags.contains("priority") || vals["priority"] != null -> "priority"
-                    else -> ""
-                },
+                skip = skip,
                 zone = zone, editable = reason == null, reason = reason,
             )
         }

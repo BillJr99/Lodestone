@@ -79,6 +79,27 @@ fn working_so50_overhead() {
     assert!(t.cmds().contains(&RadioCmd::SatRx(0)), "home: both chips given back (SAT-1)");
 }
 
+/// TX-22 (ferrite#935): PTT held on a pass stays on the satellite's screen; let go, hold BACK goes home as ever.
+#[test]
+fn hold_back_stays_on_a_keyed_pass() {
+    let p = a_pass(1);
+    let mut t = sat_app(p.aos + 120);
+    t.open(crate::screens::nav::Dest::Satellites);
+    t.wait(3000); // predicted
+    t.app.sat.cur = Some(p);
+    t.app.screen = Screen::Sat(SatScr::pass_of(&p));
+    t.wait(1100);
+    let s = store();
+    t.app.key_down(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    assert_eq!(t.app.radio.keyed, Some(crate::sat::SAT_SLOT));
+    t.hold(Key::Exit);
+    assert!(matches!(t.app.screen(), Screen::Sat(_)) && t.app.radio.keyed == Some(crate::sat::SAT_SLOT), "{}", t.app.screen().name());
+    t.app.key_up(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    t.hold(Key::Exit);
+    assert_eq!((t.app.screen(), t.app.radio.keyed), (Screen::Home, None));
+}
+
 /// SAT-12, SAT-20: an alarm 5 minutes before the rise: the status bar's mark counts down, the toast comes at its
 /// lead with the alert tone (never taking the screen), OK on it opens the pass page; the mark goes after the pass.
 #[test]

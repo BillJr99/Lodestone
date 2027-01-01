@@ -790,6 +790,7 @@ impl App {
             return;
         }
         self.c_settled();
+        crate::screens::xb::held(self);
         if self.aprs_c() && self.off & 1 << APRS_SLOT != 0 {
             self.off &= !(1 << APRS_SLOT); // HOME-15.1: the APRS slot is never off
             self.out.push(RadioCmd::SlotOff(self.off));
@@ -1246,6 +1247,8 @@ pub fn wx(c: &[u8]) -> Option<Wx> {
     while let Some(&k) = c.get(i) {
         let n = match k {
             b'g' | b't' | b'r' | b'p' | b'P' | b'L' | b'l' | b's' => 3,
+            // A humidity of 100% sent as three digits (`h100`), as some stations send it.
+            b'h' if c.get(i + 1..i + 4) == Some(b"100") => 3,
             b'h' => 2,
             b'b' => 5,
             _ => break,
@@ -1299,6 +1302,11 @@ mod tests {
         assert_eq!(&b"270/007g012t072r001p000P000h65b10123 Ottawa WX"[w.rest..], b" Ottawa WX");
         let w = wx(b"c...s...g...t-05h00").unwrap();
         assert_eq!((w.dir, w.wind, w.temp_f, w.hum), (None, None, Some(-5), Some(100)));
+        // Humidity 100% sent as three digits (`h100`), as some stations send it: 100 percent, and the text
+        // after it still starts where the comment does.
+        let w = wx(b"270/007g012t072h100 Ottawa WX").unwrap();
+        assert_eq!(w.hum, Some(100));
+        assert_eq!(&b"270/007g012t072h100 Ottawa WX"[w.rest..], b" Ottawa WX");
         assert!(wx(b"Mobile, on 146.520").is_none());
         assert!(wx(b"").is_none());
     }
