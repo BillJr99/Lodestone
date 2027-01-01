@@ -272,6 +272,8 @@ struct Outbox {
     /// The slot being sent and its next item (0 the frequency, then [`slot::params`], then the end tone and tail).
     cur: u8,
     step: u8,
+    /// A command other than a sign of life had to go (MODE-6.3): [`App::resend`] once the queue is empty.
+    lost: bool,
     /// Host hook for the post-push unkey count, published synchronously on every push so a Radio
     /// take can never observe a queued-but-unpublished unkey (TX-L1). Host-only: host tests set it
     /// (firmware stores UNKEYS_PUBLISHED instead, so every call stays statically resolved).
@@ -296,7 +298,8 @@ impl Outbox {
     fn push(&mut self, c: RadioCmd) {
         // Full only if the Radio task stopped taking commands for long: the least important waiting one goes.
         masked(|| {
-            let _ = self.q.push(c);
+            // What it was is made up for later ([`App::resend`]).
+            self.lost |= self.q.push(c).is_some_and(|c| ferrite_core::cmdq::class(&c) != ferrite_core::cmdq::Class::Drop);
             // TX-L1: publish the post-push count before any Radio take can preempt it. On firmware this
             // is a static store, so the stack analyzer resolves every call; host builds call the test
             // hook instead, where nothing preempts.
@@ -691,7 +694,7 @@ impl App {
             mute: ((set.aprs_mode && set.aprs_mute) as u8) << aprs::APRS_SLOT, // APRS-15.2: muted at power on in APRS mode
             off: 0,
             star_at: 0,
-            out: Outbox { q: ferrite_core::cmdq::CmdRing::new(), sync: 0, cur: NO_SLOT, step: 0,
+            out: Outbox { q: ferrite_core::cmdq::CmdRing::new(), sync: 0, cur: NO_SLOT, step: 0, lost: false,
                 #[cfg(not(target_os = "none"))]
                 publish: None },
             write: None,
@@ -820,6 +823,9 @@ impl App {
     /// The next command for the Radio task: single commands first, then whole slots, made from the slot now
     /// (so they always carry its latest state).
     pub fn pop_cmd(&mut self) -> Option<RadioCmd> {
+        if self.out.lost && self.out.q.is_empty() && self.radio.keyed.is_none() && !self.radio.data_keyed {
+            self.resend();
+        }
         if let Some(c) = self.out.pop() {
             return Some(c);
         }
@@ -838,6 +844,26 @@ impl App {
             self.out.cur = NO_SLOT;
         }
         Some(c)
+    }
+
+    /// MODE-6.3: commands were dropped while the Radio task was busy for long, and it takes them again: what it
+    /// must agree on with the screen goes once more. First that nothing transmits (a dropped unkey left it keyed
+    /// until its own time-out), then the slots, the watch, mute, monitor and the APRS slot.
+    #[cold]
+    #[inline(never)]
+    fn resend(&mut self) {
+        self.out.lost = false;
+        self.out.push(RadioCmd::Transmit { slot: self.active, on: false });
+        self.out.push(RadioCmd::Active(self.active));
+        self.out.push(RadioCmd::LowPower(self.low_power()));
+        self.out.push(RadioCmd::SlotOff(self.off));
+        self.out.push(RadioCmd::Watch(self.watch_mask()));
+        self.send_aprs_slot();
+        self.send_mute();
+        for slot in 0..SLOTS as u8 {
+            self.out.push(RadioCmd::Monitor { slot, on: self.monitor & 1 << slot != 0 || self.mon_held == slot + 1 });
+            self.out.sync(slot);
+        }
     }
 
     /// Step `step` of slot `slot`'s whole sync ([`App::pop_cmd`]): its retune, then its settings, then its end tone,
@@ -1732,15 +1758,19 @@ impl App {
             return;
         }
         self.screen.raw(self, Some(key), None, false);
+        // TX-25: a person's other PTT still held (or any, as VOX ends) keeps the transmitter; its own release unkeys
+        let held = self.radio.keyed.is_some() && self.local_ptt & !self.ptt_cut & !self.ptt_block != 0;
         if let Key::Ptt(k) = key {
             // HOME-17 & picker safety: a suppressed PTT never went down for the screen, so it comes up silently
             // and clears its bit while still running `ptt_released` for any active transmission.
             let bit = ptt_block_bit(k);
-            if self.ptt_block & bit == 0 {
+            if self.ptt_block & bit == 0 && !held {
                 self.screen.ptt(self, false);
             }
             self.ptt_block &= !bit;
-            self.ptt_released(); // TX-25: whatever the screen did, PTT up unkeys
+            if !held {
+                self.ptt_released(); // TX-25: whatever the screen did, PTT up unkeys
+            }
         }
         match self.keys.release(key, now) {
             Some(e) if e.press == Press::Short => self.on_key(e, store),

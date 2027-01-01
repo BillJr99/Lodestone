@@ -180,6 +180,82 @@ fn nothing_leaves_the_transmit_screen_while_ptt_is_held() {
     }
 }
 
+/// MODE-6.3, TX-25: a full command queue that drops the unkey leaves the radio keyed until its own time-out; the
+/// lost command goes once more, so the release is prompt and no key-up is replayed.
+#[test]
+fn a_dropped_unkey_is_sent_again() {
+    let mut t = ready();
+    let s = store();
+    t.app.key_down(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    assert_eq!(t.app.radio.keyed, Some(0));
+    let first = t.cmds();
+    assert!(first.iter().any(|c| matches!(c, RadioCmd::Transmit { on: true, .. })), "the key-up went out");
+    // Release: the unkey waits in the queue, and the Radio task is busy.
+    t.app.key_up(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    assert_eq!(t.app.radio.keyed, None);
+    // Fill the 32-deep queue with Keep commands: the oldest, the unkey, is dropped.
+    for _ in 0..40 {
+        t.app.out.push(RadioCmd::TxPlan { tx: 0, region: 0, extend: false, confirmed: false });
+    }
+    // Drain: the radio must end unkeyed, and no key-up is replayed.
+    let c = t.cmds();
+    let mut last = None;
+    for x in first.iter().chain(c.iter()) {
+        if let RadioCmd::Transmit { on, .. } = x {
+            last = Some(*on);
+        }
+    }
+    assert_eq!(last, Some(false), "the radio ends unkeyed: {c:?}");
+    assert!(!c.iter().any(|x| matches!(x, RadioCmd::Transmit { on: true, .. })), "no key-up replayed: {c:?}");
+}
+
+/// TX-25: unkeys only when every PTT is let go: a second PTT tapped with the first held leaves the transmission
+/// going; the last release unkeys.
+#[test]
+fn a_second_ptt_let_go_leaves_the_first_keyed() {
+    let mut t = ready();
+    let s = store();
+    t.app.key_down(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    assert_eq!(t.app.radio.keyed, Some(0));
+    t.app.key_down(Key::PTT, t.t, &s);
+    t.wait(200);
+    t.app.key_up(Key::PTT, t.t, &s);
+    t.wait(200);
+    let c = t.cmds();
+    assert!(!c.iter().any(|c| matches!(c, RadioCmd::Transmit { on: false, .. })), "{c:?}");
+    assert!(t.app.radio.keyed == Some(0) && matches!(t.app.screen(), Screen::Transmit(_)), "{:?}", t.app.screen());
+    t.app.key_up(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    assert!(t.cmds().iter().any(|c| matches!(c, RadioCmd::Transmit { on: false, .. })));
+    assert_eq!((t.app.radio.keyed, t.app.screen()), (None, Screen::Home));
+}
+
+/// TX-25, VOX-13: PTT pressed while VOX has the transmitter keeps it: a pause in the speech (VOX's end) doesn't
+/// unkey with PTT held; its release does.
+#[test]
+fn vox_ending_leaves_a_held_ptt_keyed() {
+    let mut t = ready();
+    let s = store();
+    t.app.set.vox = true;
+    t.live.tx.voice = true;
+    t.wait(200);
+    assert!(t.app.vox_on && t.app.radio.keyed == Some(0));
+    t.app.key_down(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    t.cmds();
+    t.live.tx.voice = false;
+    t.wait(300);
+    let c = t.cmds();
+    assert!(!c.iter().any(|c| matches!(c, RadioCmd::Transmit { on: false, .. })) && t.app.radio.keyed == Some(0), "{c:?}");
+    t.app.key_up(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    assert!(t.cmds().iter().any(|c| matches!(c, RadioCmd::Transmit { on: false, .. })));
+    assert!(t.app.radio.keyed.is_none() && !t.app.vox_on);
+}
+
 /// TX-20.1: out of the region's band: refused with the reason and the fix; OK goes there, BACK closes.
 #[test]
 fn out_of_band_is_refused_with_the_fix() {
