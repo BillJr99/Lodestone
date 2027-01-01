@@ -155,12 +155,12 @@ pub fn feed(app: &mut App, store: &impl ChannelStore) {
     app.radio.feed = None;
 }
 
-/// The Radio task asks what is at a position of a slot's list ([`LiveAll::want`]): answered once per new ask with
+/// The Radio task asks what is at a position of a slot's list ([`LiveAll::wants`]): answered once per new ask with
 /// the channel's receive frequency, or 0 when it is no stop, a stop's mode, bandwidth and receive tone first
 /// (SCAN-28); its transmit frequency too while scan inputs are on (SCAN-22). A zone priority channel is answered
 /// whatever its Skip flag (SCAN-12).
 pub fn answer(app: &mut App, live: &LiveAll, store: &impl ChannelStore) {
-    let asked = [live.want, live.want_too];
+    let asked = [live.wants as u16, (live.wants >> 16) as u16];
     if asked == app.radio.want_seen {
         return;
     }

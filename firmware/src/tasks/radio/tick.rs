@@ -278,16 +278,6 @@ impl Radio {
         self.apply(a).await;
     }
 
-    /// A mode or screen that takes the chips from the watch is running: HF, the satellite screen, ACARS, the crossband
-    /// repeater, the scope, the counter, tone search.
-    pub(super) fn exclusive(&self) -> bool {
-        #[cfg(feature = "tx")]
-        let xb = self.xb.is_some();
-        #[cfg(not(feature = "tx"))]
-        let xb = false;
-        xb || self.hf.is_some() || self.sat.is_some() || self.acars.is_some() || self.scope.is_some() || self.counter.is_some() || self.tsearch.is_some()
-    }
-
     /// SAFE-24: the holds on both receive paths let go when a mode takes the chips: the dual scan's (SCAN-30.4: for the
     /// broadcast or the APRS slot too) and the kept slot's (WATCH-2.2: or no slot is kept now).
     #[inline(never)]
@@ -440,7 +430,7 @@ impl Radio {
 
     #[inline(never)]
     fn rx_heard(&mut self, now: u32) -> Heard {
-        let (listening, both) = (self.hop.chip(), self.kept_both());
+        let both = self.kept_both();
         self.reset_now = now;
         self.rx_setup = 0;
         let listening = self.hop.chip();
@@ -716,7 +706,7 @@ impl Radio {
         self.live.set_dropped(out.dropped);
         // 2a. The tone hint (TSRCH-12, TSRCH-15): on the chip listening, for the slot the watch holds for audio.
         self.hint_tick(now, listening, &sq, &toned, out.audio);
-        // The channel the channel scans need next, for the UI to answer (LiveAll::want).
+        // The channel the channel scans need next, for the UI to answer (LiveAll::wants).
         self.live.set_wants(self.chans.wants(&self.scans));
         out
     }

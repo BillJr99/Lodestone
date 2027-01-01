@@ -87,7 +87,7 @@ impl Radio {
         let sl = self.mate_rx(stop);
         let regs = self.sq_regs[i];
         let soft = regs.filter(|_| !ferrite_core::softsq::chip_decides() && !sl.am);
-        let bk = self.chip(n);
+        let mut bk = self.chip(n);
         let (raw, st) = (bk.rssi(), bk.status());
         let noise = if sl.am { 0 } else { bk.noise() };
         if self.sq_key[i] != self.tuned[i] {
@@ -99,8 +99,7 @@ impl Radio {
         let carrier = match soft {
             Some(r) => self.soft_sq[i].step(&ferrite_core::softsq::Limits::from_regs(r), raw, noise, true, dt),
             None => {
-                let close = ferrite_core::softsq::chip_close_ms(stop);
-                self.chip_sq[i].step(st.squelch_open, true, dt, close)
+                self.chip_sq[i].step(st.squelch_open, true, dt)
             }
         };
         let open = carrier || sl.sq == 0;

@@ -1257,7 +1257,7 @@ impl ChanScans {
         self.cache.get((slot % 3) as u8, at).and_then(|e| e.look())
     }
 
-    /// The (slot, position) to ask the UI for next ([`crate::msg::LiveAll::want`]), over the slots' channel scans:
+    /// The (slot, position) to ask the UI for next ([`crate::msg::LiveAll::wants`]), over the slots' channel scans:
     /// every slot's own stop first, then their priority channels, then one slot's lookahead at a time. A long
     /// prefetch must not keep another slot's stop waiting (SCAN-19, a review of 2027-01-01).
     pub fn want(&self, scans: &[Scan; 3]) -> Option<(u8, u16)> {

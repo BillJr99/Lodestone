@@ -118,7 +118,7 @@ pub struct RadioUi {
     pub feed: Option<crate::chanscan::Feed>,
     pub scan_ver: u32,
     pub refresh: u8,
-    /// The Radio task's last ask for a channel's frequencies, answered ([`ferrite_core::msg::LiveAll::want`]).
+    /// The Radio task's last ask for a channel's frequencies, answered ([`ferrite_core::msg::LiveAll::wants`]).
     pub want_seen: [u16; 2],
     /// SCAN-30.5: the slot whose dual scan has the watch paused, and since when.
     pub dual_pause: Option<(u8, u32)>,

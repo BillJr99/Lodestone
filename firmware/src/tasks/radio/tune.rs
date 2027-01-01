@@ -78,7 +78,8 @@ impl Radio {
     /// on, so none of them takes a voice filter. That is what keeps the crossband's source chip from getting the
     /// filters it must not have.
     pub(super) fn voice_rx_off(&self, s: u8) -> u16 {
-        radio_chip::slot_voice_off(&self.live.mode, s, self.rx_af_off)
+        // SCAN-30: the mate's stop gets the same voice filter off as a slot
+        if self.is_mate(s) { self.rx_af_off } else { radio_chip::slot_voice_off(&self.live.mode, s, self.rx_af_off) }
     }
 
     /// SND-16 (0 7 5 7): chip `n`'s REG_28 noise gate and REG_73 AFC for the set-up, from [`rx_data_bits`],
@@ -178,7 +179,7 @@ impl Radio {
         self.light[n as usize] = (from && !asleep && self.rx_set[n as usize].is_some()).then(|| old.map(|o| o.0) == want.map(|w| w.0));
         self.tuned[n as usize] = want;
         #[cfg(feature = "bench-core")]
-        self.turns.tuned(now_ms() as u32, n, want); // WATCH-17.1, WATCH-17.4: what the chip actually did
+        self.turns.tuned(now_ms() as u32, n, want.map(|(s, f)| (if self.is_mate(s) { self.active } else { s }, f))); // WATCH-17.1, SCAN-30: both chips' stops, WATCH-17.4: what the chip actually did
         if want.is_none() {
             // BCR-23.1: beside a broadcast the chip isn't slept (REG_30 = 0 turns its AF DAC off: a click in the
             // broadcast) but kept receiving, muted; its set-up stays known for the light retune back
@@ -227,6 +228,8 @@ impl Radio {
         };
         let slot = match s {
             s if s < SLOTS as u8 => self.slots[s as usize],
+            // SCAN-30: a dual scan's other stop, as its channel is set up
+            s if self.is_mate(s) => self.mate_rx(f),
             SCOPE_SLOT => {
                 let m = self.scope.as_ref().map_or(0, |sc| sc.mode);
                 SlotRx { freq: f, am: m == 2, narrow: m == 1, ..SlotRx::DEFAULT }
@@ -325,7 +328,7 @@ impl Radio {
     /// (REG_30 = 0 clicks in the shared audio): the broadcast's (BCR-23.1), or the other chip's while both are listened
     /// to (WATCH-2.2: a packet on the kept slot, a call beside it).
     fn beside(&self, n: u8) -> bool {
-        self.beside(n) || self.kept_both()
+        self.beside_bcast(n) || self.kept_both()
     }
 
     /// BCR-23.1: the broadcast plays beside chip `n` (the SI4732 on, not HF mode) and the chip has been awake.
