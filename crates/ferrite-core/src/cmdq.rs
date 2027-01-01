@@ -391,6 +391,7 @@ mod tests {
     fn scan_lists_wait_and_go() {
         let mut r = CmdRing::<16>::new();
         r.push(RadioCmd::ScanSet { slot: 0, len: 40 });
+        r.push(RadioCmd::ScanChans { slot: 0, from: 0, prio_s: 0 });
         r.push(RadioCmd::ScanPrio { slot: 0, k: 0, pos: 7 });
         r.push(RadioCmd::TuneSlot { slot: 0, freq: 100 });
         assert_eq!(r.scans(), (0b001, 0b001));
