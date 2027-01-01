@@ -311,7 +311,7 @@ fn who_opened_first_keeps_the_audio() {
         for x in r.log.iter().filter(|x| (2_500..4_000).contains(&x.t)) {
             assert_eq!((x.audio, x.path, out(x)), (Some(0), Some(1), Some(1)), "{x:?}");
         }
-        assert_eq!(r.log.iter().find(|x| x.t == 4_500).map(|x| out(x)), Some(Some(0)));
+        assert_eq!(r.log.iter().find(|x| x.t == 4_500).map(&out), Some(Some(0)));
     }
     // C the active slot, the call on A first: A still keeps it
     let mut r = Radio::new(Cfg { active: C, ..cfg([U1, U2, APRS]) }, true);

@@ -810,6 +810,7 @@ mod tests {
             cable_log: true,
             aprs_fixed: true,
             scan_tx: true,
+            dual_scan: false,
             tone_level: 131,
             scan_resume: 132,
             scan_prio: 5,

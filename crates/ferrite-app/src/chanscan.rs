@@ -195,7 +195,7 @@ fn answer_one(app: &mut App, slot: u8, pos: u16, store: &impl ChannelStore) {
 fn both_bands(app: &App, slot: u8, n: u16, store: &impl ChannelStore) -> bool {
     let chip = |f| ferrite_core::freq::band(f).1;
     let mut seen = 0u8;
-    for c in (0..n).filter_map(|p| at(app, slot, p, store)).filter(|c| stop(c)) {
+    for c in (0..n).filter_map(|p| at(app, slot, p, store)).filter(stop) {
         if app.set.scan_tx && chip(c.cfg.tx_of(c.rx)) != chip(c.rx) {
             return false;
         }
