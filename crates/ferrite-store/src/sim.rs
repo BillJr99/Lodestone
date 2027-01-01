@@ -33,6 +33,10 @@ pub struct SimFlash {
     pub ops: u64,
     /// Cut the power when `ops` reaches this.
     pub cut_at: Option<u64>,
+    /// Record the ops at each program and erase call, for a test to sample cuts from.
+    pub record: bool,
+    /// The ops before each recorded program and erase call.
+    pub marks: Vec<u64>,
     /// The power is off: everything fails.
     pub dead: bool,
     /// Erases done in each sector (decision 227's wear tests).
@@ -66,7 +70,7 @@ impl SimFlash {
 
     /// A blank chip, as after installing (only calibration, which this never touches, would be left).
     pub fn new() -> Self {
-        SimFlash { mem: vec![0xFF; SIZE], ops: 0, cut_at: None, dead: false, dirty: false, erases: vec![0; CHIP / SECTOR as usize], reads: 0, read_bytes: 0, rng: 0x9E37_79B9_7F4A_7C15, pics: Vec::new() }
+        SimFlash { mem: vec![0xFF; SIZE], ops: 0, cut_at: None, record: false, marks: Vec::new(), dead: false, dirty: false, erases: vec![0; CHIP / SECTOR as usize], reads: 0, read_bytes: 0, rng: 0x9E37_79B9_7F4A_7C15, pics: Vec::new() }
     }
 
     /// A chip holding `bytes` at chip address `at` (what the simulated chip holds of it), blank elsewhere.
@@ -166,6 +170,9 @@ impl Nor for SimFlash {
         if self.dead {
             return Err(NorError);
         }
+        if self.record {
+            self.marks.push(self.ops);
+        }
         assert!(addr / crate::PAGE == (addr + data.len() as u32 - 1) / crate::PAGE, "program at {addr:#x} crosses a page");
         Self::writable(addr, data.len() as u32);
         if Self::place(addr).is_none() {
@@ -198,6 +205,9 @@ impl Nor for SimFlash {
     fn start_erase(&mut self, addr: u32) -> Result {
         if self.dead {
             return Err(NorError);
+        }
+        if self.record {
+            self.marks.push(self.ops);
         }
         assert_eq!(addr % SECTOR, 0, "erase at {addr:#x}: not a sector");
         Self::writable(addr, SECTOR);

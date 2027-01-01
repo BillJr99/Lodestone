@@ -25,6 +25,7 @@ import dev.lodestone.companion.data.benchChecks
 import dev.lodestone.companion.data.pendingChecks
 import dev.lodestone.companion.data.recoveryChecks
 import dev.lodestone.companion.data.safeChecks
+import dev.lodestone.companion.data.TX_SAFETY
 import dev.lodestone.companion.session.ConnectionUi
 import dev.lodestone.companion.session.Stage
 import dev.lodestone.companion.transport.Device
@@ -52,6 +53,13 @@ class BenchScreenTest {
         assertTrue(lines[0], lines[0].startsWith("LODESTONE BENCH REPORT fw=unknown build=unknown pass=1 fail=1 skip=0 unrun=16"))
         assertEquals("B03 PASS", lines[3])
         assertEquals("B12 FAIL", lines[12])
+    }
+
+    @Test fun a_transmit_card_shows_the_fixed_safety_line() {
+        rule.setContent { LodestoneTheme(false) { BenchScreen(AppUiState(), {}) } }
+        for (id in listOf("B12", "B13", "B32", "B47")) {
+            rule.onNodeWithTag("bench-$id-safety").performScrollTo().assertTextContains(TX_SAFETY, substring = true)
+        }
     }
 
     @Test fun regular_bench_screen_offers_the_phone_storage_check() {

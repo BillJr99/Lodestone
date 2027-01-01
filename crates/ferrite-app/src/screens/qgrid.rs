@@ -86,7 +86,7 @@ impl QGrid {
         }
         let h = match groups::greyed(app, p) {
             Some(why) => groups::Help::Why(why),
-            None => groups::Help::Note(groups::entry_of(p).and_then(|e| e.help())),
+            None => groups::Help::Note(groups::kiss_note(app, p).or_else(|| groups::entry_of(p).and_then(|e| e.help()))),
         };
         (path, h)
     }

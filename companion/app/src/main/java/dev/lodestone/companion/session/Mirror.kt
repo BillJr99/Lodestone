@@ -27,6 +27,16 @@ data class Snapshot(
 /** The keypad actions the radio's `KEY` takes (ferrite-core `link::key`). */
 enum class Press(val wire: Int) { Up(0), Down(1), Short(2), Long(3) }
 
+/** One hold-to-talk press. The gesture makes it synchronously and [release] marks it for ever, so a quick tap
+ * cannot send `KEY` PTT `ON` after the finger is gone. */
+class PttPress {
+    @Volatile var released = false
+    fun release() { released = true }
+}
+
+/** What the hold-to-talk button shows: whether a press is sending, and why it cannot start. */
+data class PttUi(val active: Boolean = false, val disabledReason: String? = null)
+
 /** What a [RadioSession.key] call came to. Nothing here says the key did what the user meant: the next refresh shows that. */
 sealed class KeyResult(val message: String?) {
     object Ok : KeyResult(null)

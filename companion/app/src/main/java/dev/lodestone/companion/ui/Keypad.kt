@@ -34,16 +34,24 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.lodestone.companion.session.KEY_KNOB
 import dev.lodestone.companion.session.KeyResult
+import dev.lodestone.companion.session.PttPress
+import dev.lodestone.companion.session.PttUi
 import dev.lodestone.companion.session.Press
 import dev.lodestone.companion.session.Snapshot
 import dev.lodestone.companion.session.monotonicMs
+import dev.lodestone.companion.protocol.Msg
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 object Keypad {
     const val KNOB = KEY_KNOB
     internal const val LONG_PRESS_MS = 700L
     private const val LONG_RELEASE_MS = 750L
+    /** How often the hold button refreshes its finger token, and how old it may be before the keepalive stops. */
+    internal const val PTT_TOKEN_MS = 300L
+    internal const val PTT_TOKEN_FRESH_MS = 600L
 
     val names: Map<Int, String> = mapOf(
         0 to "SIDE1", 1 to "SIDE2", 2 to "VM", 3 to "SLOT",
@@ -94,7 +102,7 @@ object Keypad {
 }
 
 @Composable
-internal fun LiveKeypad(remoteKeys: Boolean?, mirror: Snapshot?, nowMs: Long, actions: AppActions) {
+internal fun LiveKeypad(remoteKeys: Boolean?, phonePtt: Boolean?, ptt: PttUi, pttMessage: String?, mirror: Snapshot?, nowMs: Long, actions: AppActions) {
     Keypad.unavailable(remoteKeys)?.let {
         Banner(it)
         return
@@ -139,7 +147,57 @@ internal fun LiveKeypad(remoteKeys: Boolean?, mirror: Snapshot?, nowMs: Long, ac
             KeypadButton("Knob left", enabled, Modifier.weight(1f)) { send(Keypad.KNOB, it, -1) }
             KeypadButton("Knob right", enabled, Modifier.weight(1f)) { send(Keypad.KNOB, it, 1) }
         }
+        if (phonePtt == true) {
+            PttButton(actions, ptt, pttMessage)
+        }
         message?.let { Banner(it) }
+    }
+}
+
+/** Hold to talk (0 9 2 6): press and hold keys the radio, letting go or a cancelled gesture releases it. */
+@Composable
+private fun PttButton(actions: AppActions, ptt: PttUi, pttMessage: String?) {
+    val scope = rememberCoroutineScope()
+    var message by remember { mutableStateOf<String?>(null) }
+    val tick = remember { java.util.concurrent.atomic.AtomicLong(monotonicMs()) }
+    val enabled = ptt.disabledReason == null && !ptt.active
+    val currentPtt by rememberUpdatedState(ptt)
+    Column {
+        Surface(
+            color = if (ptt.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) {
+                role = Role.Button
+                if (!enabled) disabled()
+            }.pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown().consume()
+                    // Read the reason at press time: the gesture is not keyed on active, so Ok cannot cancel it.
+                    if (currentPtt.disabledReason != null || currentPtt.active) return@awaitEachGesture
+                    // The press token is made synchronously, so a quick tap releases it before pttDown sends ON.
+                    val press = PttPress()
+                    // The session's keepalive loop sends only while this token is fresh, so a hung UI thread stops it.
+                    val refresher = scope.launch {
+                        while (isActive) { tick.set(monotonicMs()); delay(Keypad.PTT_TOKEN_MS) }
+                    }
+                    val down = scope.async {
+                        actions.pttDown(press, Msg.PTT_ACTIVE) { tick.get() + Keypad.PTT_TOKEN_FRESH_MS > monotonicMs() }
+                    }
+                    try {
+                        waitForUpOrCancellation()
+                    } finally {
+                        refresher.cancel()
+                        actions.pttUp(press)
+                    }
+                    scope.launch { message = down.await()?.message }
+                }
+            },
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(if (ptt.active) "Keyed" else "Hold to talk", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        (message ?: pttMessage)?.let { Banner(it) }
     }
 }
 

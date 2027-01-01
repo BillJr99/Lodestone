@@ -127,16 +127,9 @@ impl ferrite_app::persist::Sink for Crc32 {
     }
 }
 
-/// CRC-16/CCITT-FALSE, for the small records.
+/// CRC-16/CCITT-FALSE, for the small records: the link's (one copy in the image).
 pub fn crc16(data: &[u8]) -> u16 {
-    let mut c: u16 = 0xFFFF;
-    for &b in data {
-        c ^= (b as u16) << 8;
-        for _ in 0..8 {
-            c = if c & 0x8000 != 0 { (c << 1) ^ 0x1021 } else { c << 1 };
-        }
-    }
-    c
+    ferrite_core::link::crc16(data)
 }
 
 fn u16_at(b: &[u8], i: usize) -> u16 {

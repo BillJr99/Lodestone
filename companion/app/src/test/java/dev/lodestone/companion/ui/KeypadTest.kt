@@ -43,6 +43,16 @@ class KeypadTest {
         }
     }
 
+    @Test fun infoBit1ReportsPhonePtt() = runTest {
+        val both = Info.parse(infoTail().u8(0x83).toBytes())
+        val keysOnly = Info.parse(infoTail().u8(0x81).toBytes())
+        val neither = Info.parse(infoTail().u8(0x80).toBytes())
+        assertEquals(true, both.phonePtt)
+        assertEquals(false, keysOnly.phonePtt)
+        assertEquals(false, neither.phonePtt)
+        assertEquals(true, both.remoteKeys)
+    }
+
     @Test fun busyMapsToGenericLabel() { assertEquals("Busy", KeyResult.Busy.message) }
     @Test fun invalidShowsRadioText() { assertEquals("Test radio text", KeyResult.Invalid("Test radio text").message) }
     @Test fun okIsSuccess() { assertNull(KeyResult.Ok.message) }

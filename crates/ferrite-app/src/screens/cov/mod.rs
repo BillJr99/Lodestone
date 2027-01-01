@@ -119,6 +119,7 @@ impl T {
         let mut t = T::new();
         t.app.radio.tx_built = true;
         t.dev.tx_built = true;
+        t.app.set.phone_ptt = true; // remote PTT's tests turn it off for the gate
         t.app.set_region(Some(ferrite_core::txplan::Region::Us), false);
         t
     }
@@ -336,6 +337,7 @@ fn menu_rows_fit_at_12px() {
         t.app.scan_mask = 1;
         t.dev.gps = ferrite_core::msg::GpsState::Searching;
         t.dev.tx_built = false;
+        (t.app.log_unread, t.app.inbox, t.app.pages_unread) = (255, 200, 55); // MENU-12.2: the longest counts
         for (i, (name, _)) in crate::screens::advanced::GROUPS.iter().enumerate() {
             for v in [crate::screens::advanced::group_value(&t.app, 1024, &t.dev, i), crate::screens::advanced::group_value(&T::new().app, 1024, &T::new().dev, i)] {
                 let nw = text4_width(name.as_bytes(), &UI_12).min(232 - 25 - 40);

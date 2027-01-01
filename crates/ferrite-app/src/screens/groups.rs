@@ -300,7 +300,7 @@ pub(crate) const SUBS: [((u8, u8), Items); 23] = [
         "S-meter|", common!("Bars"), "|", txtc!("Bars or dBm."), "\0",
         "Power-on text|Callsign|", txtc!("Off, callsign or text."), "\0",
         "Boot screen|Logo|", txtc!("Logo, or the owner card."), "\0",
-        "Theme colour|Cyan|", txtc!("Hue for Custom theme (applies in Custom only)."), "\0",
+        "Theme colour|Cyan|", txtc!("The Custom theme's hue: Cyan, Aqua, Jade, Mint and eight more."), "\0",
         "Peak hold|", common!("On"), "|", txtc!("The receive meter keeps a peak marker, 3 s, then decay."), "\0",
     ))),
     ((7, 4), Items(concat!(
@@ -368,6 +368,7 @@ pub(crate) const SUBS: [((u8, u8), Items); 23] = [
         "Cable port|", common!("Auto"), "|", txtc!("Auto, link or terminal; KISS is 0 5 8."), "\0",
         "CAT control|", common!("Off"), "|", txtc!("FT-817 CAT on cable or Bluetooth; off at boot."), "\0",
         "Remote keys|", common!("Off"), "|", txtc!("Let a cable or Bluetooth client press keys. Never transmits."), "\0",
+        "Phone PTT|", common!("Off"), "|", txtc!("Hold to talk. Over Bluetooth only with the PIN lock on."), "\0",
     ))),
     ((9, 3), Items(concat!(
         "PIN lock|", common!("Off"), "|", txtc!("Ask for the PIN at power on, or unlock too."), "\0",
@@ -464,9 +465,15 @@ pub(crate) fn greyed(app: &App, p: &[u8]) -> Option<&'static str> {
         [5, 6, 1] if app.set.kiss_on() => app.kiss_holds_aprs(), // KISS-10 (0 5 3 stays open: it turns KISS off)
         [8, 8, 5] if !app.radio.tx_built => Some("not in this build"), // TX-48
         [8, 8, 5] if app.remote_in => Some("on the radio only"), // TX-48: never the link's (LINK-19)
-        [9, 2, 4] | [9, 2, 5] if app.remote_in => Some("on the radio only"),
+        [9, 2, 4] | [9, 2, 5] | [9, 2, 6] if app.remote_in => Some("on the radio only"),
         _ => None,
     }
+}
+
+/// KISS-6.3 (ferrite#885): 0 5 3's and 0 5 8's help line while KISS waits for Bluetooth (on Bluetooth, Bluetooth
+/// off), in place of the usual one: what to do. The menu and the quick page (MENU-34) both show it.
+pub(crate) fn kiss_note(app: &App, p: &[u8]) -> Option<crate::text::Txt> {
+    (matches!(p, [5, 3] | [5, 8]) && app.set.kiss_waits_bt()).then_some(txt!("KISS waits. Bluetooth is off: 0 9 2 1."))
 }
 
 /// What the Radio task is told after a setting changes (the knob, #, the terminal).
@@ -1009,6 +1016,10 @@ pub(crate) fn wired(app: &App, dev: &Device, p: &[u8], b: &mut Buf<24>) -> Optio
             pick(b, &ON_OFF, s.remote_keys as u8);
             s.remote_keys
         }
+        [9, 2, 6] => {
+            pick(b, &ON_OFF, s.phone_ptt as u8);
+            s.phone_ptt
+        }
         [9, 4] => {
             b.set(s.region_name().as_bytes());
             false
@@ -1399,6 +1410,8 @@ pub(crate) fn change(app: &mut App, p: &[u8], d: i32) -> bool {
         [9, 2, 4] => return false,
         [9, 2, 5] if !app.remote_in => s.remote_keys = !s.remote_keys, // the next tick lets go of keys and PTT (remote_tick)
         [9, 2, 5] => return false,
+        [9, 2, 6] if !app.remote_in => s.phone_ptt = !s.phone_ptt,
+        [9, 2, 6] => return false,
         [9, 3, 2] if !s.chan_only => app.set_chan_only(), // PIN-5: leaving is hold #
         [9, 3] | [9, 3, 1] => {
             let m = cycle(s.pin_mode, d, PIN_MODES.len());
@@ -1460,6 +1473,8 @@ pub(crate) fn reset(app: &mut App, p: &[u8]) {
         [9, 2, 4] => {}
         [9, 2, 5] if !app.remote_in => s.remote_keys = d.remote_keys,
         [9, 2, 5] => {}
+        [9, 2, 6] if !app.remote_in => s.phone_ptt = d.phone_ptt,
+        [9, 2, 6] => {}
         [3, 1, 3] => s.scope_dwell = d.scope_dwell,
         [5, 3] if s.aprs_select() != 0 => app.set_aprs_select(0),
         [5, 8] => {
@@ -1759,7 +1774,7 @@ impl Group {
                 else { Help::Why("Full: not armed") }
             }
             Some(why) => Help::Why(why),
-            None => Help::Note(self.items().get(self.row as usize).and_then(|e| e.help())),
+            None => Help::Note(kiss_note(app, &p[..pl]).or_else(|| self.items().get(self.row as usize).and_then(|e| e.help()))),
         };
         (path, h)
     }
@@ -1791,7 +1806,7 @@ pub(crate) fn turn_path(app: &mut App, p: &[u8], name: &str, d: i32) {
         // MENU-22: a radio-wide setting changed here offers "* Undo" (the slot's own items keep theirs).
         let was = shown(app, p);
         // Dry TX (TX-48) and volatile CAT control (0 9 2 4) are not saved settings: no undo either.
-        if change(app, p, d) && !matches!(p, [1, 1] | [7, 7] | [7, 7, 1] | [7, 7, 2] | [8, 8, 5] | [9, 2, 4] | [9, 2, 5]) && shown(app, p) != was {
+        if change(app, p, d) && !matches!(p, [1, 1] | [7, 7] | [7, 7, 1] | [7, 7, 2] | [8, 8, 5] | [9, 2, 4] | [9, 2, 5] | [9, 2, 6]) && shown(app, p) != was {
             app.keep_set_undo(p, d, was);
         }
     }
@@ -2120,7 +2135,8 @@ mod golden_tests {
          Link status|\n\
          Cable port|Auto\n\
          CAT control|Off\n\
-         Remote keys|Off",
+         Remote keys|Off\n\
+         Phone PTT|Off",
         "PIN lock|Off\n\
          Channel-only mode|Off\n\
          Change PIN|None",

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 package dev.lodestone.companion.data
 
+import dev.lodestone.companion.repoFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -23,11 +24,14 @@ class BenchChecksTest {
         val r = benchReport("0.9.13", "abc1234", mapOf("B01" to BenchMark.Pass, "B02" to BenchMark.Fail, "B12" to BenchMark.Skip))
         val lines = r.trim().lines()
         assertEquals("LODESTONE BENCH REPORT fw=0.9.13 build=abc1234 pass=1 fail=1 skip=1 unrun=15", lines[0])
-        assertEquals(19, lines.size)
+        assertEquals(26, lines.size)
         assertEquals("B01 PASS", lines[1])
         assertEquals("B02 FAIL", lines[2])
         assertEquals("B12 SKIP", lines[12])
-        assertEquals("B18 UNRUN", lines[18])
+        assertEquals(TX_SAFETY, lines[13])
+        assertEquals("B18 UNRUN", lines[24])
+        assertEquals(TX_SAFETY, lines[25])
+        assertTrue(lines.none { it.startsWith("B01 ") && it.contains(TX_SAFETY) })
     }
 
     @Test
@@ -93,10 +97,9 @@ class BenchChecksTest {
         val tx = pendingChecks.single { it.id == "B32" }
         assertEquals("Transmit timeout at 300 s", tx.title)
         assertTrue(tx.needsTx)
-        assertEquals(((19..27) + listOf(29, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47)).map { "B%02d".format(it) }, pendingChecks.map { it.id })
+        assertEquals(((19..27) + listOf(29, 30) + (31..47) + listOf(50)).map { "B%02d".format(it) }, pendingChecks.map { it.id })
         assertTrue(pendingChecks.all { it.steps.isNotBlank() && it.pass.isNotBlank() })
-        assertEquals(listOf("B20", "B21", "B32", "B35", "B36", "B37", "B39", "B40", "B41", "B43", "B44", "B45", "B46", "B47"), pendingChecks.filter { it.needsTx }.map { it.id })
-        val titles = pendingChecks.joinToString("\n") { it.title.lowercase() }
+        assertEquals(listOf("B20", "B21", "B32", "B35", "B36", "B37", "B39", "B40", "B41", "B43", "B44", "B45", "B46", "B47", "B50"), pendingChecks.filter { it.needsTx }.map { it.id })        val titles = pendingChecks.joinToString("\n") { it.title.lowercase() }
         for (topic in listOf("stored message", "register changes", "dac control", "chirp", "contact log", "rad950", "live view", "bluetooth", "sstv receive", "fm broadcast", "timeout", "si4732", "hf band outlook", "shortwave guide", "ft8 transmit", "ssb voice", "drift", "agc")) {
             assertTrue("pending checks miss $topic", titles.contains(topic))
         }
@@ -362,24 +365,14 @@ class BenchChecksTest {
         val text = pendingReport("fw", "build", mapOf("B19" to BenchMark.Pass), mapOf("B19" to 5L), mapOf("B19" to "manual pass"))
         val lines = text.trim().lines()
         assertEquals("LODESTONE PENDING REPORT fw=fw build=build pass=1 fail=0 skip=0 unrun=${pendingChecks.size - 1} unknown=0", lines[0])
-        assertEquals(pendingChecks.size + 2, lines.size)
-        assertEquals("B19 PASS time=5s evidence=manual pass", lines[1])
-        assertEquals("B25 UNRUN", lines[7])
-        assertEquals("B26 UNRUN", lines[8])
-        assertEquals("B27 UNRUN", lines[9])
-        assertEquals("B29 UNRUN", lines[10])
-        assertEquals("B31 UNRUN", lines[11])
-        assertEquals("B32 UNRUN", lines[12])
-        assertEquals("B33 UNRUN", lines[13])
-        assertEquals("B34 UNRUN", lines[14])
-        assertEquals("B35 UNRUN", lines[15])
-        assertEquals("B36 UNRUN", lines[16])
-        assertEquals("B37 UNRUN", lines[pendingChecks.indexOfFirst { it.id == "B37" } + 1])
-        assertEquals("B38 UNRUN", lines[pendingChecks.indexOfFirst { it.id == "B38" } + 1])
-        assertEquals("B39 UNRUN", lines[pendingChecks.indexOfFirst { it.id == "B39" } + 1])
-        assertEquals("B41 UNRUN", lines[pendingChecks.indexOfFirst { it.id == "B41" } + 1])
-        assertEquals("B42 UNRUN", lines[pendingChecks.indexOfFirst { it.id == "B42" } + 1])
-        assertEquals("bluetooth_throughput bytes=unknown duration_ms=unknown bps=unknown", lines[pendingChecks.size + 1])
+        assertEquals(pendingChecks.size + 2 + pendingChecks.count { it.needsTx }, lines.size)
+        fun lineOf(id: String) = lines.indexOfFirst { it.startsWith("$id ") }
+        assertEquals("B19 PASS time=5s evidence=manual pass", lines[lineOf("B19")])
+        for (id in listOf("B25", "B26", "B27", "B29", "B30", "B31", "B32", "B33", "B34", "B35", "B36", "B37", "B38", "B39", "B41", "B42", "B50"))
+            assertEquals("$id UNRUN", lines[lineOf(id)])
+        for (c in pendingChecks.filter { it.needsTx })
+            assertEquals("${c.id} safety line", TX_SAFETY, lines[lineOf(c.id) + 1])
+        assertEquals("bluetooth_throughput bytes=unknown duration_ms=unknown bps=unknown", lines.last())
     }
 
     @Test
@@ -387,27 +380,68 @@ class BenchChecksTest {
         val text = pendingReport("fw", "build", mapOf("B24" to BenchMark.Unknown))
         val lines = text.trim().lines()
         assertEquals("LODESTONE PENDING REPORT fw=fw build=build pass=0 fail=0 skip=0 unrun=${pendingChecks.size - 1} unknown=1", lines[0])
-        assertEquals(pendingChecks.size + 2, lines.size)
-        assertEquals(pendingChecks.size + 1, lines.drop(1).size)
-        assertEquals("B24 UNKNOWN", lines[6])
-        assertEquals("B26 UNRUN", lines[8])
-        assertEquals("B27 UNRUN", lines[9])
-        assertEquals("B29 UNRUN", lines[10])
-        assertEquals("B31 UNRUN", lines[11])
-        assertEquals("B32 UNRUN", lines[12])
-        assertEquals("B33 UNRUN", lines[13])
-        assertEquals("B34 UNRUN", lines[14])
-        assertEquals("B35 UNRUN", lines[15])
-        assertEquals("B36 UNRUN", lines[16])
-        assertEquals("B37 UNRUN", lines[17])
-        assertEquals("B38 UNRUN", lines[18])
-        assertEquals("B39 UNRUN", lines[19])
-    }
+        assertEquals(pendingChecks.size + 2 + pendingChecks.count { it.needsTx }, lines.size)
+        fun lineOf(id: String) = lines.indexOfFirst { it.startsWith("$id ") }
+        assertEquals("B24 UNKNOWN", lines[lineOf("B24")])
+        assertEquals("B26 UNRUN", lines[lineOf("B26")])
+        assertEquals("B27 UNRUN", lines[lineOf("B27")])
+        assertEquals("B29 UNRUN", lines[lineOf("B29")])
+        assertEquals("B30 UNRUN", lines[lineOf("B30")])
+        assertEquals("B31 UNRUN", lines[lineOf("B31")])
+        assertEquals("B32 UNRUN", lines[lineOf("B32")])
+        assertEquals("B33 UNRUN", lines[lineOf("B33")])
+        assertEquals("B34 UNRUN", lines[lineOf("B34")])
+        assertEquals("B35 UNRUN", lines[lineOf("B35")])
+        assertEquals("B36 UNRUN", lines[lineOf("B36")])
+        assertEquals("B37 UNRUN", lines[lineOf("B37")])
+        assertEquals("B38 UNRUN", lines[lineOf("B38")])
+        assertEquals("B39 UNRUN", lines[lineOf("B39")])
+        assertEquals("B50 UNRUN", lines[lineOf("B50")])
+        }
 
     @Test
     fun the_pending_report_carries_the_recorded_bluetooth_throughput() {
         val text = pendingReport("fw", "build", emptyMap(), throughput = BluetoothThroughput("2048", "1000"))
         val lines = text.trim().lines()
         assertEquals("bluetooth_throughput bytes=2048 duration_ms=1000 bps=2048", lines.last())
+    }
+
+    @Test
+    fun the_docs_table_and_the_kt_checks_agree_on_id_title_and_tx() {
+        val docs = repoFile("docs/lodestone/BENCH-TESTS.md").readLines()
+        val table = linkedMapOf<String, Pair<String, Boolean>>()
+        for (line in docs) {
+            val m = Regex("""^\|\s*(B\d{2})\s*\|\s*(.*?)\s*\|\s*(yes|no)\s*\|""").find(line.trim()) ?: continue
+            table[m.groupValues[1]] = m.groupValues[2] to (m.groupValues[3] == "yes")
+        }
+        val kt = repoFile("companion/app/src/main/java/dev/lodestone/companion/data/BenchChecks.kt").readText()
+        val code = Regex("""BenchCheck\(\s*"(B\d{2})",\s*"([^"]*)",\s*(true|false)""")
+            .findAll(kt).associate { it.groupValues[1] to (it.groupValues[2] to (it.groupValues[3] == "true")) }
+        assertEquals(table.keys.sorted().joinToString(), code.keys.sorted().joinToString())
+        for ((id, d) in table) {
+            assertTrue("$id missing from BenchChecks.kt", code.containsKey(id))
+            assertEquals("$id title", d.first, code.getValue(id).first)
+            assertEquals("$id TX", d.second, code.getValue(id).second)
+        }
+    }
+
+    @Test
+    fun the_report_shows_the_fixed_safety_line_for_every_transmit_check_only() {
+        val lines = benchReport("fw", "build", emptyMap()).trim().lines()
+        for (c in benchChecks.filter { it.needsTx }) {
+            val i = lines.indexOfFirst { it.startsWith("${c.id} ") }
+            assertTrue("${c.id} missing", i >= 0)
+            assertEquals("${c.id} safety", TX_SAFETY, lines[i + 1])
+        }
+        for (c in benchChecks.filter { !it.needsTx }) {
+            val i = lines.indexOfFirst { it.startsWith("${c.id} ") }
+            assertTrue("${c.id} missing", i >= 0)
+            assertFalse("${c.id} must not carry the safety line", lines[i + 1] == TX_SAFETY)
+        }
+        val p = pendingReport("fw", "build", emptyMap())
+        for (c in pendingChecks.filter { it.needsTx })
+            assertTrue("${c.id} pending safety", p.contains("${c.id} UNRUN\n$TX_SAFETY"))
+        for (c in pendingChecks.filter { !it.needsTx })
+            assertFalse("${c.id} must not carry the safety line", p.contains("${c.id} UNRUN\n$TX_SAFETY"))
     }
 }

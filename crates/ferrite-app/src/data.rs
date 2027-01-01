@@ -701,6 +701,11 @@ pub trait Data {
     fn waypoints(&self) -> u16 {
         0
     }
+    /// Room for one more waypoint, counting the writes still queued: the screens ask this before saying "needs a
+    /// GPS fix" when the list is full. `waypoints` itself stays the count of stored records.
+    fn waypoints_room(&self) -> bool {
+        true
+    }
     fn waypoint(&self, _i: u16) -> Option<Waypoint> {
         None
     }

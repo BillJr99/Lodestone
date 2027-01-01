@@ -165,6 +165,12 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // A dialog or another window over the app gives no ON_PAUSE: losing window focus lets go of hold to talk.
+        if (!hasFocus) vm.actions.pttUp(null)
+    }
+
     /**
      * One foreground coarse fix: ACCESS_COARSE_LOCATION, the network provider, from the existing AndroidX core
      * (LocationManagerCompat.getCurrentLocation). A fix older than 120 seconds or none at all lists nothing.
