@@ -708,6 +708,16 @@ A snapshot carries the unique ID of its radio, and the app refuses to restore it
 
 *Each picture is shown in the light theme (top) and the dark theme (below).*
 
+### Amplifier calibration
+
+**More, Amplifier calibration** measures the power amplifier into a rated dummy load and stores the curve in the radio's own CONFIG_FREE flash record, never the factory calibration or option bytes. The phone never keys: tick the dummy-load confirmation, press **Start session**, then at each of the six DAC points press PTT on the radio, read the watts on a wattmeter in line while the radio is not keyed, and type them. The radio keys at most 3 s per point, at least 10 s apart, for at most five minutes; any front-panel key or a link loss stops the session. A falling set or fewer than four points is refused with the reason. The record is read back after a save; **Reset** erases it and the default curve is used, shown as Not calibrated.
+
+<table>
+<tr><td align="center"><img src="docs/lodestone/screenshots/companion/pa-cal-1-light.png" width="170" alt="Amplifier calibration, light"><br><img src="docs/lodestone/screenshots/companion/pa-cal-1-dark.png" width="170" alt="Amplifier calibration, dark"><br><sub>Amplifier calibration</sub></td></tr>
+</table>
+
+*Each picture is shown in the light theme (top) and the dark theme (below).*
+
 ### POCSAG receive
 
 Open **More, POCSAG** and turn on **Listen**. Allow microphone access when Android asks. The phone uses the audio input Android has selected, such as the built-in microphone, a wired headset input, or a USB-C audio adapter. Bluetooth Link carries control data and cannot carry audio.

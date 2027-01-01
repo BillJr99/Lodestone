@@ -292,6 +292,8 @@ callsigns and coordinates are invented. To redraw them, run
 | *Radio 6 Low Battery Dark* | *Radio 6 Low Battery Light* | *Radio 7 Not Connected Dark* |
 | ![Radio 7 Not Connected Light](screenshots/companion/radio-7-not-connected-light.png) | ![Radio Settings 1 Dark](screenshots/companion/radio-settings-1-dark.png) | ![Radio Settings 1 Light](screenshots/companion/radio-settings-1-light.png) |
 | *Radio 7 Not Connected Light* | *Radio Settings 1 Dark* | *Radio Settings 1 Light* |
+| ![PA Cal 1 Dark](screenshots/companion/pa-cal-1-dark.png) | ![PA Cal 1 Light](screenshots/companion/pa-cal-1-light.png) | |
+| *PA Cal 1 Dark* | *PA Cal 1 Light* | |
 | ![Repeaters 1 Empty Dark](screenshots/companion/repeaters-1-empty-dark.png) | ![Repeaters 1 Empty Light](screenshots/companion/repeaters-1-empty-light.png) | ![Repeaters 2 List And Subset Dark](screenshots/companion/repeaters-2-list-and-subset-dark.png) |
 | *Repeaters 1 Empty Dark* | *Repeaters 1 Empty Light* | *Repeaters 2 List And Subset Dark* |
 | ![Repeaters 2 List And Subset Light](screenshots/companion/repeaters-2-list-and-subset-light.png) | ![Repeaters 3 No Position Dark](screenshots/companion/repeaters-3-no-position-dark.png) | ![Repeaters 3 No Position Light](screenshots/companion/repeaters-3-no-position-light.png) |
