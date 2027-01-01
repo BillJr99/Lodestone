@@ -188,7 +188,7 @@ impl Aprs {
         // A different station may draw fewer rows, so give its detail view a fresh page.
         app.page(lcd, (self.station, selected_station.as_ref().map(|s| s.call.as_bytes())));
         // Each heard-list row formats its own station age. The row hash limits the repaint to changed text.
-        let age_key = if self.station { station_age } else { Some(app.now / 1000) };
+        let age_key = if self.station { station_age } else { Some(app.up_s()) };
         if !app.gate((self, data.version(), cx.dev.clock_min, age_key)) {
             return;
         }

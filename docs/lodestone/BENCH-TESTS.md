@@ -58,8 +58,11 @@ Checks B12 to B18, B20, B21 and B32 key the transmitter. Do them by hand into a 
 | B44 | Two PTTs: the last release stops the radio | yes |
 | B45 | Crossband never on a slot APRS or KISS holds | yes |
 | B46 | A beacon asked with Beacon Off is dropped | yes |
+| B47 | A time-out ends a transmission on any screen | yes |
 
 B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. B29 is the receive check for the four modes this slice added (Martin M2, Scottie S2, Scottie DX, PD50): a picture in each, from a bench encoder into a dummy load or a second receiver, saved whole on the radio. Follow [B31](#fm-broadcast-settings-from-the-phone) to compare the phone's FM broadcast settings with the radio menu. Record [HF-SI4732-01](#hf-mode-change-and-si4732-recovery) separately because it has no Companion checklist entry. B32 is the 300 s transmit timeout: key up into a dummy load with the timeout at 300 s and confirm the radio unkeys at five minutes with the beep after, and watch the heat throughout. B33 is the receive-only check for the SI4732 heard-frequency error: zero-beat WWV or another known carrier, record the offset, and keep every correction inside the BFO's range. Each stays open until it is run on a radio or a handset. B34 checks that the shortwave guide names WWV or WWVH from the radio's counter. B35 is the APRSLink email check: into a dummy load, never an antenna, with the callsign set and APRS mode on, log in to WLNK-1, send a short message and read the reply; it keys the transmitter by hand. B36 is the FT8 transmit check: into a dummy load, never an antenna, with the measured slope entered on the Companion's FT8 screen, send a message and check the eight tone levels and the 12.64 s run, then the Stop, link-loss, PTT and slot-end exits (the steps are the [FT8 transmit from Companion](#ft8-transmit-from-companion-firmware-caller) section); it keys the transmitter by hand. B37 is the drift check after transmitting: key into a dummy load, then measure the heard-frequency offset against B33 and confirm the correction stays inside the BFO's range. B38 is the receive-only gain check: compare the audio the Companion receives while the HF gain changes. B41 is the hold-BACK check: into a dummy load, never an antenna, key up by hand, hold BACK and confirm the radio stays on the Transmit screen and keeps transmitting, then release PTT and hold BACK again for home; it also confirms home says TX for a voice transmission. B42 is the receive-only frequency self-calibration: measure the SI4732's residual offset against WWV/WWVH or a signal generator with the stored correction applied, enter it in More, Radio settings, group 10, and the app stores the stored ppm plus the residual in Lodestone's own settings. A second run's residual is within 1 ppm of 0 and the saved value stays within 1 ppm. B43 is the release check into a dummy load: key up, then while the radio is busy release PTT and confirm it unkeys at once with no second key-up. B44 is the two-PTT check into a dummy load: hold two PTTs, release one and confirm the other keeps the radio keyed, then release the last; the VOX part presses PTT while VOX has the transmitter and stops talking. B45 is the crossband check into a dummy load: with APRS mode on C, a repeater with C as a side is refused, and one running stops before C is retuned when APRS takes it. B46 is the beacon check into a dummy load: with Beacon Off and After voice TX on, a voice transmission asks for a beacon that must not go out when Beacon is next turned on.
+ B47 is the time-out check into a dummy load: key up, leave the Transmit screen, and confirm the radio unkeys at the 0 8 1 time-out with the beep after, with no key-up replayed.
+
 The steps and pass criteria for each are in `companion/app/src/main/java/dev/lodestone/companion/data/BenchChecks.kt`.
 
 ## HF band outlook against WWV
@@ -261,6 +264,16 @@ Verifies B43 to B46. Each keys the transmitter: use a dummy load, never an anten
 4. B46: with Beacon Off and After voice TX on, key a voice transmission and release, then set Beacon to Manual: no beacon goes out. Trigger Beacon now: it goes.
 
 Pass: a release always stops the radio, the last PTT release always unkeys, a repeater never runs on a slot APRS or KISS holds, and a beacon asked with Beacon Off is dropped.
+
+## A time-out on any screen
+
+Verifies B47. It keys the transmitter: use a dummy load, never an antenna, and watch the heat throughout.
+
+1. On the radio, open `MENU 0 8 1` and set the time-out to 30 s. Key up on an unused frequency into the dummy load.
+2. Leave the Transmit screen (let a menu time-out run, or use the app).
+3. At 30 s the radio unkeys, shows the time-out and beeps once after the unkey.
+
+Pass: the radio unkeys at the time-out whatever screen is up, and no key-up is replayed.
 
 ## Cable recovery checks
 

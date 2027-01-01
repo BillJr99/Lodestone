@@ -164,7 +164,7 @@ impl View for Car {
         let fix = data.fix().filter(|f| on_globe(f.pos));
         // The radius and the origin change the whole page; the gate then covers everything else.
         app.page(lcd, (self.radius, fix));
-        if !app.gate((self, data.version(), fix, app.now / 1000)) {
+        if !app.gate((self, data.version(), fix, app.up_s())) {
             return;
         }
         let mut r = Buf::<12>::new();
