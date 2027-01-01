@@ -1610,7 +1610,7 @@ mod sim {
 
     /// A channel scan on A over `bands` (V: 2 m, U: 70 cm), B on 70 cm, C on APRS: the ms each stop is listened to in
     /// all over `ms`, and the ticks a call is open, as the Radio task runs it.
-    fn scan_beside(first: bool, bands: &str, call: Option<usize>, ms: u32) -> (Vec<u32>, u32) {
+    fn scan_beside(first: bool, bands: &str, call: Option<usize>, ms: u32) -> (Vec<u32>, u32, u32) {
         use crate::scan::{List, Resume, Scan};
         struct Stops([Freq10; 8]);
         impl List for Stops {
