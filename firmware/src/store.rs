@@ -350,7 +350,9 @@ pub fn work() -> bool {
 #[cfg(feature = "tx")]
 fn publish_pa_table(store: &'static Store) {
     let table = store.pacal().map(|c| c.table).unwrap_or(crate::tasks::radio::default_pa_table());
-    crate::chan::PA_TABLE.signal(table);
+    for (i, b) in table.iter().enumerate() {
+        crate::chan::PA_TABLE[i].store(*b, core::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// The UI task's requests (boot, and CAL-20's check), out of `work`'s frame: the write path's stack stays short.
