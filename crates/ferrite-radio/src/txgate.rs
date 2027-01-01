@@ -1,5 +1,6 @@
 //! The shared transmit gate: the hardware checks every key-up path runs before it touches the
-//! radio, so no caller (a PTT, the FT8 caller, the SSB caller) can miss one.
+//! radio, so no caller (a PTT, the FT8 caller, the SSB caller, the satellite or crossband relay) can
+//! miss one.
 //!
 //! The Radio task fills a [`Gate`] from its own state and calls [`check`] before it consumes the
 //! plan, keys the sequencer or raises the bias. The host tests pin every refusal.
@@ -16,10 +17,18 @@ pub struct Gate {
     pub plan: bool,
     /// Another transmission already owns the path.
     pub in_progress: bool,
-    /// The nearby or PIN lockout is on.
+    /// An earlier exit (FT8 or SSB) did not restore the radio: nothing keys until one does.
+    pub exit_blocked: bool,
+    /// The nearby lockout is on (applies to every path).
     pub locked: bool,
-    /// A person's PTT started this key-up (the PTT-at-power-on check applies).
+    /// The PIN lockout is on. Master had no PIN check at all; a person's key-up is the one place the
+    /// lockout applies, and automatic data (APRS) keeps master's behaviour.
+    pub pin_locked: bool,
+    /// A person's PTT started this key-up.
     pub person: bool,
+    /// The PTT-at-power-on interlock applies (a person's voice, data/APRS, the satellite relay; the
+    /// FT8 caller and the crossband relay are exempt).
+    pub ptt_gate: bool,
     /// A PTT input has read released since power-on.
     pub ptt_released: bool,
     /// The battery is above the cut-off.
@@ -34,6 +43,9 @@ pub struct Gate {
 
 /// The first shared refusal, or `None` when the key-up may proceed to its own sequencer check.
 pub fn check(g: &Gate) -> Option<Refusal> {
+    if g.exit_blocked {
+        return Some(Refusal::Locked);
+    }
     if g.plan_required && !g.plan {
         return Some(Refusal::Locked);
     }
@@ -43,7 +55,13 @@ pub fn check(g: &Gate) -> Option<Refusal> {
     if g.locked {
         return Some(Refusal::Locked);
     }
-    if g.person && !g.ptt_released {
+    // Master's transmit had no PIN check; a person's key-up is where the lockout applies, and an
+    // automatic APRS burst keeps master's behaviour (USER-GUIDE only says a PIN-locked radio cannot
+    // export or load).
+    if g.pin_locked && g.person {
+        return Some(Refusal::Locked);
+    }
+    if g.ptt_gate && !g.ptt_released {
         return Some(Refusal::PttAtBoot);
     }
     if !g.battery_ok {
@@ -68,8 +86,11 @@ mod tests {
             plan_required: true,
             plan: true,
             in_progress: false,
+            exit_blocked: false,
             locked: false,
+            pin_locked: false,
             person: true,
+            ptt_gate: true,
             ptt_released: true,
             battery_ok: true,
             rx_only: false,
@@ -94,8 +115,16 @@ mod tests {
         assert_eq!(check(&g), Some(Refusal::InProgress), "another transmission");
 
         let mut g = ok();
+        g.exit_blocked = true;
+        assert_eq!(check(&g), Some(Refusal::Locked), "an exit did not restore the radio");
+
+        let mut g = ok();
         g.locked = true;
-        assert_eq!(check(&g), Some(Refusal::Locked), "locked");
+        assert_eq!(check(&g), Some(Refusal::Locked), "nearby lockout");
+
+        let mut g = ok();
+        g.pin_locked = true;
+        assert_eq!(check(&g), Some(Refusal::Locked), "a PIN-locked radio refuses a person's key-up");
 
         let mut g = ok();
         g.ptt_released = false;
@@ -118,13 +147,38 @@ mod tests {
         assert_eq!(check(&g), Some(Refusal::NotCalibrated), "outside the calibration window");
     }
 
-    /// A non-person key-up (the FT8 caller) has no PTT-at-power-on check.
+    /// The FT8 caller's explicit exception: no PTT-at-power-on interlock.
     #[test]
-    fn a_non_person_key_up_skips_the_ptt_check() {
+    fn the_ft8_exception_skips_the_ptt_check() {
         let mut g = ok();
         g.person = false;
+        g.ptt_gate = false;
         g.ptt_released = false;
         assert_eq!(check(&g), None);
+    }
+
+    /// A data/APRS key-up keeps the boot-PTT interlock (master checked it unconditionally).
+    #[test]
+    fn a_data_key_up_keeps_the_ptt_check() {
+        let mut g = ok();
+        g.person = false;
+        g.ptt_gate = true;
+        g.ptt_released = false;
+        assert_eq!(check(&g), Some(Refusal::PttAtBoot));
+    }
+
+    /// Master had no PIN check: an automatic APRS burst is not refused by the PIN lock, while a
+    /// person's PTT is.
+    #[test]
+    fn the_pin_lock_refuses_a_person_but_not_automatic_data() {
+        let mut data = ok();
+        data.person = false;
+        data.pin_locked = true;
+        assert_eq!(check(&data), None, "master's behaviour for data");
+
+        let mut person = ok();
+        person.pin_locked = true;
+        assert_eq!(check(&person), Some(Refusal::Locked));
     }
 
     /// The FT8 caller carries its own request, so the plan check does not apply.
@@ -141,5 +195,7 @@ mod tests {
     fn the_first_refusal_wins() {
         let g = Gate { plan: false, in_progress: true, locked: true, ..ok() };
         assert_eq!(check(&g), Some(Refusal::Locked), "the plan check is first");
+        let g = Gate { exit_blocked: true, plan: false, ..ok() };
+        assert_eq!(check(&g), Some(Refusal::Locked), "an incomplete exit is first");
     }
 }
