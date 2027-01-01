@@ -552,7 +552,7 @@ private fun BenchCaseCard(
     Card(Modifier.fillMaxWidth().testTag("bench-${c.id}")) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("${c.id}  ${c.title}" + if (c.needsTx) "  (TX, by hand)" else "", style = MaterialTheme.typography.titleSmall)
-            if (c.needsTx) Text(TX_SAFETY, style = MaterialTheme.typography.bodySmall)
+            if (c.needsTx) Text(TX_SAFETY, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("bench-${c.id}-safety"))
             Text(c.steps, style = MaterialTheme.typography.bodySmall)
             Text("Pass: ${c.pass}", style = MaterialTheme.typography.bodySmall)
             Text("Mark: ${s.mark.word}", modifier = Modifier.testTag("bench-${c.id}-mark"))

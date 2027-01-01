@@ -58,7 +58,7 @@ class BenchScreenTest {
     @Test fun a_transmit_card_shows_the_fixed_safety_line() {
         rule.setContent { LodestoneTheme(false) { BenchScreen(AppUiState(), {}) } }
         for (id in listOf("B12", "B13", "B32", "B47")) {
-            rule.onNodeWithTag("bench-$id").performScrollTo().assertTextContains(TX_SAFETY, substring = true)
+            rule.onNodeWithTag("bench-$id-safety").performScrollTo().assertTextContains(TX_SAFETY, substring = true)
         }
     }
 
