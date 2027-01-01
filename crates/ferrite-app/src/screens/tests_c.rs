@@ -1837,7 +1837,7 @@ fn group_rows_show_live_values() {
 fn kiss_waiting_for_bluetooth_says_so_in_the_help() {
     use crate::screens::groups::Group;
     use crate::screens::qgrid::{Page, QGrid};
-    let mut t = T::new();
+    let t = T::new();
     let help = |app: &App, row: u8| {
         let (path, h) = Group { g: 5, sub: 0, row }.help(app);
         (path, std::string::String::from_utf8(h.load().as_bytes().to_vec()).unwrap())

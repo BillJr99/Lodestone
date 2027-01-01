@@ -78,7 +78,7 @@ fn theme_colour_help_names_real_hues() {
     for n in &names {
         assert!(ferrite_ui::theme::HUES.iter().any(|h| h == *n), "{n} isn't a hue of 0 7 3 4");
     }
-    assert_eq!((more, ferrite_ui::theme::HUES.len() as usize), ("eight more", names.len() + 8));
+    assert_eq!((more, ferrite_ui::theme::HUES.len()), ("eight more", names.len() + 8));
 }
 
 /// CAL-5, CAL-6: the calibration state's names.
