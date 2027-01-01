@@ -1063,7 +1063,7 @@ impl Radio {
             crate::tasks::dsp::TICK_PERIOD_MS.store(period as u32, core::sync::atomic::Ordering::Relaxed); // APRS-56.4
             // SCAN-29.1: a scan's stop just tuned is read the moment it has settled
             let stop = (0..2).find(|&n| self.tuned[n].is_some_and(|(s, _)| self.scans.get(s as usize).is_some_and(|sc| sc.listening())));
-            let period = scan::step_period(period, ticked as u32, stop.map(|n| self.tuned_at[n]));
+            let period = scan::step_period(period, started as u32, ticked as u32, stop.map(|n| self.tuned_at[n]));
             ferrite_core::scan::tick_wake(started, ticked, period, self.scan_due(now_ms()))
         });
         if let Some(t) = tick_at {
