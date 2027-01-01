@@ -5,10 +5,13 @@ package dev.lodestone.companion.ui
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.lodestone.companion.session.ConnectionUi
+import dev.lodestone.companion.session.PttUi
 import dev.lodestone.companion.session.Snapshot
 import org.junit.Rule
 import org.junit.Test
@@ -57,6 +60,17 @@ class LiveKeypadScreenTest {
         rule.onNodeWithText("Hold to talk").assertDoesNotExist()
     }
 
+    @Test fun aWriteReasonDisablesTheHoldToTalkButton() {
+        showKeypad(remoteKeys = true, phonePtt = true, ptt = PttUi(disabledReason = "The radio is busy writing. Try again."))
+        rule.onNodeWithText("Hold to talk").assertIsDisplayed()
+        rule.onNodeWithText("Hold to talk").assertIsNotEnabled()
+    }
+
+    @Test fun theHoldToTalkButtonHasNoClickActionSoTalkBackNeverKeys() {
+        showKeypad(remoteKeys = true, phonePtt = true)
+        rule.onNodeWithText("Hold to talk").assertHasNoClickAction()
+    }
+
     @Test fun disconnectedLiveViewDoesNotShowAnUnreportedFlag() {
         rule.setContent {
             LodestoneTheme(false) { LiveViewScreen(emptyList(), ConnectionUi(), AppActions()) }
@@ -66,12 +80,12 @@ class LiveKeypadScreenTest {
         assertControlsAreAbsent()
     }
 
-    private fun showKeypad(remoteKeys: Boolean?, phonePtt: Boolean? = null) {
+    private fun showKeypad(remoteKeys: Boolean?, phonePtt: Boolean? = null, ptt: PttUi = PttUi()) {
         val now = 1_000L
         val snapshot = Snapshot(listOf("Menu"), partial = false, session = 1L, routeEpoch = 1L, seq = 1L, observedAt = now)
         rule.setContent {
             LodestoneTheme(false) {
-                LiveKeypad(remoteKeys, phonePtt, snapshot, now, AppActions())
+                LiveKeypad(remoteKeys, phonePtt, ptt, null, snapshot, now, AppActions())
             }
         }
     }

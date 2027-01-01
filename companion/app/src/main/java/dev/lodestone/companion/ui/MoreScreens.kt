@@ -485,16 +485,13 @@ fun SstvPrepareScreen(u: SstvUi, a: AppActions, prepared: Boolean) {
 fun LiveViewScreen(lines: List<String>, c: ConnectionUi, a: AppActions, mirror: Snapshot? = null, note: String? = null, nowMs: Long = monotonicMs()) {
     DisposableEffect(Unit) { a.enterLiveView(); onDispose { a.leaveLiveView() } }
     // Hold to talk lets go when the page is paused or stopped: a dialog, rotation, focus loss, background or screen off.
-    val scope = rememberCoroutineScope()
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
-                scope.launch { a.pttUp() }
-            }
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) a.pttUp(null)
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose { a.pttUp(null); lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     val shown = mirror?.lines ?: lines
     val expired = mirror?.expired(nowMs) == true
@@ -520,7 +517,7 @@ fun LiveViewScreen(lines: List<String>, c: ConnectionUi, a: AppActions, mirror: 
         }
         Text("A screenshot is a picture of the radio's text, with its age, not a live capture. Pages are shared together; the app keeps the last three for 10 minutes.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
         note?.let { Banner(it, modifier = Modifier.padding(top = 8.dp).testTag("live-note")) }
-        LiveKeypad(c.info?.remoteKeys, c.info?.phonePtt, mirror, nowMs, a)
+        LiveKeypad(c.info?.remoteKeys, c.info?.phonePtt, c.ptt, c.pttMessage, mirror, nowMs, a)
     }
 }
 

@@ -34,6 +34,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.lodestone.companion.session.KEY_KNOB
 import dev.lodestone.companion.session.KeyResult
+import dev.lodestone.companion.session.PttPress
+import dev.lodestone.companion.session.PttUi
 import dev.lodestone.companion.session.Press
 import dev.lodestone.companion.session.Snapshot
 import dev.lodestone.companion.session.monotonicMs
@@ -100,7 +102,7 @@ object Keypad {
 }
 
 @Composable
-internal fun LiveKeypad(remoteKeys: Boolean?, phonePtt: Boolean?, mirror: Snapshot?, nowMs: Long, actions: AppActions) {
+internal fun LiveKeypad(remoteKeys: Boolean?, phonePtt: Boolean?, ptt: PttUi, pttMessage: String?, mirror: Snapshot?, nowMs: Long, actions: AppActions) {
     Keypad.unavailable(remoteKeys)?.let {
         Banner(it)
         return
@@ -146,7 +148,7 @@ internal fun LiveKeypad(remoteKeys: Boolean?, phonePtt: Boolean?, mirror: Snapsh
             KeypadButton("Knob right", enabled, Modifier.weight(1f)) { send(Keypad.KNOB, it, 1) }
         }
         if (phonePtt == true) {
-            PttButton(actions)
+            PttButton(actions, ptt, pttMessage)
         }
         message?.let { Banner(it) }
     }
@@ -154,39 +156,46 @@ internal fun LiveKeypad(remoteKeys: Boolean?, phonePtt: Boolean?, mirror: Snapsh
 
 /** Hold to talk (0 9 2 6): press and hold keys the radio, letting go or a cancelled gesture releases it. */
 @Composable
-private fun PttButton(actions: AppActions) {
+private fun PttButton(actions: AppActions, ptt: PttUi, pttMessage: String?) {
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf<String?>(null) }
     val tick = remember { java.util.concurrent.atomic.AtomicLong(monotonicMs()) }
+    val enabled = ptt.disabledReason == null && !ptt.active
     Column {
         Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
+            color = if (ptt.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
             shape = RoundedCornerShape(8.dp),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) {
                 role = Role.Button
-            }.pointerInput(Unit) {
+                if (!enabled) disabled()
+            }.pointerInput(enabled) {
+                if (!enabled) return@pointerInput
                 awaitEachGesture {
                     awaitFirstDown().consume()
+                    // The press token is made synchronously, so a quick tap releases it before pttDown sends ON.
+                    val press = PttPress()
                     // The session's keepalive loop sends only while this token is fresh, so a hung UI thread stops it.
                     val refresher = scope.launch {
                         while (isActive) { tick.set(monotonicMs()); delay(Keypad.PTT_TOKEN_MS) }
                     }
                     val down = scope.async {
-                        actions.pttDown(Msg.PTT_ACTIVE) { tick.get() + Keypad.PTT_TOKEN_FRESH_MS > monotonicMs() }
+                        actions.pttDown(press, Msg.PTT_ACTIVE) { tick.get() + Keypad.PTT_TOKEN_FRESH_MS > monotonicMs() }
                     }
                     try {
                         waitForUpOrCancellation()
                     } finally {
                         refresher.cancel()
-                        actions.pttUp()
+                        actions.pttUp(press)
                     }
                     scope.launch { message = down.await()?.message }
                 }
             },
         ) {
-            Box(contentAlignment = Alignment.Center) { Text("Hold to talk", style = MaterialTheme.typography.labelMedium) }
+            Box(contentAlignment = Alignment.Center) {
+                Text(if (ptt.active) "Keyed" else "Hold to talk", style = MaterialTheme.typography.labelMedium)
+            }
         }
-        message?.let { Banner(it) }
+        (message ?: pttMessage)?.let { Banner(it) }
     }
 }
 

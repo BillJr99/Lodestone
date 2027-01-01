@@ -928,6 +928,29 @@ fn remote_ptt_needs_the_pin_on_bluetooth() {
     assert!(keyed(&bt.cmds()));
 }
 
+/// LINK-20, LINK-28, LINK-30: an ALIVE from the other port is refused, and an ALIVE after the PIN lock is set is
+/// `not authorised`; in both cases the keepalive no longer holds it, so the dead man cuts it.
+#[test]
+fn remote_ptt_refuses_other_port_and_locked_keepalives() {
+    let mut pc = Pc::tx();
+    pc.link = Session::new(true);
+    assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0);
+    pc.cmds();
+    pc.link = Session::new(false); // a Bluetooth session: the other port
+    let (s, a) = pc.ptt(Ptt::Alive);
+    assert_eq!((s, text(&a)), (Status::Invalid as u8, "keyed from the other port"));
+    pc.pass(2_100, &LiveAll::default());
+    assert!(!pc.app.remote_keyed(), "the other port never held it");
+    let mut pc = Pc::tx();
+    pc.link = Session::new(false);
+    assert_eq!(pc.ptt(Ptt::On(key::ACTIVE)).0, 0);
+    pc.cmds();
+    (pc.app.set.pin, pc.app.set.pin_len, pc.app.set.pin_mode) = (1234, 4, 1);
+    assert_eq!(pc.ptt(Ptt::Alive).0, Status::NotAuthorised as u8);
+    pc.pass(2_100, &LiveAll::default());
+    assert!(!pc.app.remote_keyed(), "the locked keepalive left the dead man to cut it");
+}
+
 // ---- SLOT (LINK-33) ----
 
 /// LINK-33: `SLOT` reads a slot, changes it through the keypad's paths (as the terminal's `slot`, TERM-35) and

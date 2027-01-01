@@ -618,10 +618,12 @@ remote key-up and keepalive), the INFO bit, the settings round trip, a late ALIV
 re-keying, turning Phone PTT off ending a transmission, and the exit key ending it on the Transmit screen; the
 Companion unit tests cover the hold, the 500 ms keepalive, every release path and the button's hiding.
 
-Who may key over the link: the cable is trusted (LINK-7). A Bluetooth client must be paired with the radio at the
-platform level and, when the radio's PIN lock is on, must give the PIN before any request: `Session::authorised`
+Who may key over the link: the cable is trusted (LINK-7). The BT513 BLE bridge takes a connection with no pairing
+or bond (`companion/app/src/main/java/dev/lodestone/companion/transport/BleTransport.kt:126` `connectGatt`, no
+`createBond`), so with the PIN lock off anyone in Bluetooth range can key while Remote keys (0 9 2 5) and Phone PTT
+(0 9 2 6) are on. With the PIN lock on, a Bluetooth client must give the PIN before any request: `Session::authorised`
 (`crates/ferrite-app/src/link.rs:234`) and the `NotAuthorised` arm at `crates/ferrite-app/src/link.rs:685`. Remote PTT
-then needs Remote keys (0 9 2 5) and Phone PTT (0 9 2 6) on, checked at `crates/ferrite-app/src/link.rs:1319`.
+then needs both settings on, checked at `crates/ferrite-app/src/link.rs:1319`.
 
 Off-air bench, with a rated dummy load and no antenna, power low:
 
