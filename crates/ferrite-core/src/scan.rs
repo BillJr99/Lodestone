@@ -393,11 +393,10 @@ impl Scan {
                 self.st = St::Step(now);
                 self.quiet = false;
             }
-            St::Step(since) | St::Confirm(since) => {
-                if !self.again && self.look.is_none() && now.wrapping_sub(since) > QUIET_MS {
-                    (self.st, self.again, self.quiet) = (St::Step(now), true, false);
-                }
+            St::Step(since) | St::Confirm(since) if !self.again && self.look.is_none() && now.wrapping_sub(since) > QUIET_MS => {
+                (self.st, self.again, self.quiet) = (St::Step(now), true, false);
             }
+            St::Step(_) | St::Confirm(_) => {}
             _ => {}
         }
     }
@@ -1533,8 +1532,9 @@ mod tests {
     fn a_wrong_tone_record_expires_without_wrapping_fresh() {
         let mut s = Scan::new();
         s.wrong_tone(3, 1_000);
-        assert_eq!(s.wait_ms(3, Tone::Ctcss(true), 1_000 + WRONG_TONE_MS - 1), 0, "known");
-        assert_eq!(s.wait_ms(3, Tone::Ctcss(true), 1_000 + (1 << 22)), TONE_WAIT_CTCSS_MS, "a wrapped clock must not make it fresh");
+        s.wrong_tone(3, 2_000);
+        assert_eq!(s.wait_ms(3, Tone::Ctcss(true), 2_000 + WRONG_TONE_MS - 1), 0, "known");
+        assert_eq!(s.wait_ms(3, Tone::Ctcss(true), 2_000 + (1 << 22)), TONE_WAIT_CTCSS_MS, "a wrapped clock must not make it fresh");
     }
 
     /// SCAN-11: a hit count wraps rather than sticking at 255, so a late skip for an old call cannot match a new one.
