@@ -273,12 +273,13 @@ impl PaCalSession {
         if !self.st.active {
             return Action::None;
         }
+        // The session end comes first: a session that runs out while keyed still ends it.
+        if now_ms.wrapping_sub(self.st.started_ms) >= SESSION_MAX_MS {
+            return self.end(now_ms, Refusal::SessionEnded);
+        }
         if self.st.keyed && now_ms.wrapping_sub(self.st.last_key_ms) >= KEY_MAX_MS {
             self.st.keyed = false;
             return Action::Unkey;
-        }
-        if now_ms.wrapping_sub(self.st.started_ms) >= SESSION_MAX_MS {
-            return self.end(now_ms, Refusal::SessionEnded);
         }
         Action::None
     }
