@@ -8,6 +8,9 @@ Updated with every milestone merge (decided 2026-11-29). "Simulated" means built
 
 | Item | State | Branch or commit | Notes |
 |---|---|---|---|
+| Three-digit APRS humidity | done (simulated), merged | lodestone/uaprs-h100-1231 | A weather report that sends `h100` for 100 percent is read as sent, so it shows 100% rather than zero; `digimodes/uaprs/src/parse.rs` and `crates/ferrite-app/src/aprs.rs`, with tests. Receive only. |
+| CHIRP Duplex off and off flag words | done (simulated), merged | lodestone/hunt-import-0101 | A repeater row whose CHIRP Duplex is off imports as a receive-only channel, not simplex or split, and an off flag word in a header reads as off instead of on; Companion import path and its tests. No transmit change. |
+| KISS frame over FRAME_MAX | done (simulated), merged | lodestone/hunt-digi-1231 | A host data frame over 328 bytes is dropped and counted rather than ending the decoder at a buffer one byte too small (`digimodes/uaprs/src/kiss.rs`). Keys nothing. |
 | M0 Base | done | 8b17437 (baseline) | Unmodified Ferrite v0.9.8 builds and tests clean in Docker: 2,440 tests, lint clean; flash 79.1%, RAM 67.4% |
 | Backup, stock SSB patch, guided install | done (simulated) | f3c2eff | `tools/lodestone/backup.py`, `flash-with-stock-patch.sh`, `lodestone-install.py` (33 tests against a fake reader); the stock firmware cannot be read off the radio (the reader replaces the start of the stock application), so the way back to stock is Radtel's .BTF; see docs/lodestone/BACKUP.md |
 | Release tooling | done | c59f5c1 | Offline Docker build, `release.sh` bump and publish, on-demand GitHub workflow |

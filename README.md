@@ -225,6 +225,8 @@ To tune a frequency by hand, type digits: after three digits the decimal point c
 
 The radio's own **Channel packs** screen (`MENU 0 2 7`), its **Nearby bank** row and its **local zone** row are gone; the channel write guard stays, so a managed memory is still left alone by raw channel and settings writes. Lodestone Companion still generates the four US packs and the HearHam nearby bank on the phone (**More -> Channel packs**, **More -> Repeaters, Nearby Repeaters**) and writes the channels over Link, so the starter lists and the bank are still available; see the companion manual.
 
+CHIRP's Duplex of "off" means the transmit is inhibited, so a repeater row with that field imports as a receive-only channel rather than a simplex one. An off flag word such as "OFF" in a CHIRP header now reads as off instead of being taken for on.
+
 ### Setup wizard (Lodestone Companion)
 
 **More, Setup wizard** runs the radio's first-boot steps from the phone: it reads the radio's settings record over Link, shows the callsign to edit and the region to confirm, and writes the callsign back (only a matching read-back counts as saved). The region itself can only be changed on the radio (`MENU 0 9 4`): the radio refuses a region change over the link, so the wizard sends the region back unchanged and says where to change it. A callsign holds letters, digits, `-` and `/`, at most 10 characters; the wizard refuses anything else, as Radio settings does. Nothing here tunes a slot or transmits.
@@ -334,6 +336,8 @@ The Full digipeater evaluation build can use traced WIDE2-N, a one- or two-hop p
 
 The heard list (`0 5 1`) shows stations newest first, with distance and direction when there is a position, and one station's page offers a message or saving it as a waypoint. Messages (`0 5 2`) holds sent and received messages and pages; the composer takes quick messages (nine of them, editable) or typed text with the phone-style keypad, and shows retries ("try 2/5").
 
+A weather report that sends its humidity as three digits, as some stations do, reads as 100 percent rather than zero: the number after `h` is taken as it was sent, so `h100` is 100% and `h50` is 50%.
+
 | ![Heard list](docs/lodestone/screenshots/m1/aprs-heard.png) | ![One station](docs/lodestone/screenshots/m1/aprs-station.png) | ![A received message](docs/lodestone/screenshots/m1/aprs-message.png) |
 | --- | --- | --- |
 | *Heard list* | *One station* | *A received message* |
@@ -400,7 +404,7 @@ app today.
 
 ## KISS TNC over the cable and Bluetooth
 
-Ferrite includes a KISS TNC, and Lodestone keeps it in every build. With APRS mode set to KISS, a host program can send and receive any AX.25 frame of 15 to 328 bytes (without the checksum) at 1200 baud through the radio. The port is chosen with `MENU 0 5 8`: the programming cable (115200 baud by default) or Bluetooth (the Bluetooth link must also be on, `MENU 0 9 2 1`). The simulator does not work as a KISS TNC.
+Ferrite includes a KISS TNC, and Lodestone keeps it in every build. With APRS mode set to KISS, a host program can send and receive any AX.25 frame of 15 to 328 bytes (without the checksum) at 1200 baud through the radio. The port is chosen with `MENU 0 5 8`: the programming cable (115200 baud by default) or Bluetooth (the Bluetooth link must also be on, `MENU 0 9 2 1`). The simulator does not work as a KISS TNC. A host frame longer than 328 bytes is dropped and counted like any other dropped frame, so the decoder keeps running rather than stopping at a buffer one byte too small.
 
 What Lodestone changed (**Simulated**: built and tested on a host and in the simulator's test code; nothing is verified on a radio until the owner tries it, and no frame has been sent over the air):
 
@@ -414,7 +418,7 @@ Limits that remain:
 | Limit | Note |
 | --- | --- |
 | Port 0 only; commands handled: data, TXDELAY, P, SLOTTIME, TXTAIL, Return | FULLDUPLEX (5) is read but the radio stays half duplex; SETHARDWARE (6) does nothing |
-| Frames of 15 to 328 bytes (without the checksum) | Shorter frames are counted as dropped; longer ones cannot arrive |
+| Frames of 15 to 328 bytes (without the checksum) | Shorter frames are counted as dropped; a longer frame is dropped too, instead of ending the decoder |
 | KISS transmit skips FX.25 | Unchanged |
 | The host is not told when a frame has gone out | Counts of sent and heard frames are on the APRS card |
 | No on-radio connected-mode AX.25 or mailbox: a connected session is the host's job | Connected mode is the later packet milestone (M5) |
