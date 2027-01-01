@@ -22,10 +22,10 @@ class RxCALTest {
     }
 
     @Test fun outOfRangeIsRefused() {
-        assertNull(RxCAL.ppm(600_000, 10_000_000))
-        assertNull(RxCAL.ppm(-600_000, 10_000_000))
-        assertEquals(50, RxCAL.ppm(500_000, 10_000_000))
-        assertEquals(-50, RxCAL.ppm(-500_000, 10_000_000))
+        assertNull(RxCAL.ppm(600, 10_000_000))
+        assertNull(RxCAL.ppm(-600, 10_000_000))
+        assertEquals(50, RxCAL.ppm(500, 10_000_000))
+        assertEquals(-50, RxCAL.ppm(-500, 10_000_000))
     }
 
     @Test fun aBadReferenceIsRefused() {
