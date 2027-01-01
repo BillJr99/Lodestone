@@ -55,7 +55,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val bleSession by lazy { RadioSession(BleTransport(app), viewModelScope, notifier = notifier) }
     /** Visible for tests: the demo session's transport, so tests can count the wizard's writes. */
     internal val mockTransport = MockTransport(MockRadio(nearbyWritable = true))
-    private val mockSession by lazy { RadioSession(mockTransport, viewModelScope).also { it.demo = true } }
+    private val mockSession by lazy {
+        // The demo session feeds the same inbound flow as a real one, so the APRSLink exchange can hear
+        // the demo radio's replies; it posts no notification of its own.
+        RadioSession(mockTransport, viewModelScope, notifier = RadioSession.InboundNotifier { m -> _inbound.tryEmit(m) })
+            .also { it.demo = true }
+    }
     private val settings = MutableStateFlow(read())
     private val session = MutableStateFlow<RadioSession?>(null)
     private val sendResult = MutableStateFlow<SendResult?>(null)
