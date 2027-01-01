@@ -210,6 +210,15 @@ class SettingsRecordsTest {
         assertTrue(g.sameAlerts)
     }
 
+    @Test fun settingsRxPpmDecodesAndWritesAtItsByte() {
+        val rec = ByteArray(442)
+        rec[GeneralSettings.RX_PPM_AT] = (-42).toByte()
+        val g = GeneralSettings.parse(rec)
+        assertEquals(-42, g.rxPpm)
+        assertEquals(37, GeneralSettings.parse(g.withRxPpm(37).record).rxPpm)
+        assertEquals(0, GeneralSettings.parse(ByteArray(441)).rxPpm, "an older, shorter record reads 0")
+    }
+
     @Test fun settingsValidationRejectsOutOfRangeIndexes() {
         val g = GeneralSettings.parse(ByteArray(400))
         assertTrue(g.withTz(38).validate()!!.contains("time zone"))

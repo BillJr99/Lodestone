@@ -274,6 +274,7 @@ impl Radio {
             RadioCmd::SlotOff(m) => self.user_off = m,
             RadioCmd::ScanTx(on) => self.scan_tx = on,
             RadioCmd::ToneLevel(l) => self.tone_level = l.min(2),
+            RadioCmd::RxPpm(ppm) => self.rx_ppm = ppm,
             RadioCmd::BeepVol(v) => {
                 // SND-3: Low, Mid, High. The DAC beep at levels 5, 7, 9 (a quiet Low; 11 would be full scale); the DTMF sidetone (on the
                 // BK4829, it goes on air) at the matching points of the generator's old 1-5 scale.

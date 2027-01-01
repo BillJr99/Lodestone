@@ -275,6 +275,9 @@ macro_rules! settings_fields {
             // rows are the truth; `K_AUDIO` folds and unfolds them). Last in the record, so an S6 record still
             // reads its own spk_gain.
             snd15_tx_hpf, snd15_preemph, snd15_rx_hpf, snd15_deemph, snd16_rx_gate,
+        } tail {
+            // M15 row 95: after the voice-filter byte, so every older record keeps its length and reads 0.
+            rx_ppm,
         } }
     };
 }
@@ -388,7 +391,7 @@ const fn flag<S>(_: fn(&S) -> &bool, off: usize) -> Field {
 
 /// The table of `persist!`'s three-part form: the fields, the flag byte and its bools, the fields after it.
 macro_rules! fields {
-    ($t:ty { $($f:ident),* $(,)? } bits { $($b:ident),* $(,)? } then { $($g:ident),* $(,)? } audio { $($a:ident),* $(,)? }) => {
+    ($t:ty { $($f:ident),* $(,)? } bits { $($b:ident),* $(,)? } then { $($g:ident),* $(,)? } audio { $($a:ident),* $(,)? } tail { $($h:ident),* $(,)? }) => {
         [
             $(field::<$t, _>(|s| &s.$f, core::mem::offset_of!($t, $f)),)*
             Field { off: 0, code: K_FLAGS << 5, n: { let n = [$(stringify!($b)),*].len(); assert!(n <= 8); n as u8 } },
@@ -396,14 +399,15 @@ macro_rules! fields {
             $(field::<$t, _>(|s| &s.$g, core::mem::offset_of!($t, $g)),)*
             Field { off: 0, code: K_AUDIO << 5, n: { let n = [$(stringify!($a)),*].len(); n as u8 } },
             $(flag::<$t>(|s| &s.$a, core::mem::offset_of!($t, $a)),)*
+            $(field::<$t, _>(|s| &s.$h, core::mem::offset_of!($t, $h)),)*
         ]
     };
 }
 
 /// The number of entries `fields!` makes.
 macro_rules! fields_len {
-    ($t:ty { $($f:ident),* $(,)? } bits { $($b:ident),* $(,)? } then { $($g:ident),* $(,)? } audio { $($a:ident),* $(,)? }) => {
-        [$(stringify!($f),)* "flags", $(stringify!($b),)* $(stringify!($g),)* "audio", $(stringify!($a),)*].len()
+    ($t:ty { $($f:ident),* $(,)? } bits { $($b:ident),* $(,)? } then { $($g:ident),* $(,)? } audio { $($a:ident),* $(,)? } tail { $($h:ident),* $(,)? }) => {
+        [$(stringify!($f),)* "flags", $(stringify!($b),)* $(stringify!($g),)* "audio", $(stringify!($a),)* $(stringify!($h),)*].len()
     };
 }
 

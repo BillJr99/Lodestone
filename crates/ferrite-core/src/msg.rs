@@ -112,6 +112,9 @@ pub enum RadioCmd {
     /// The CTCSS/DCS level sent: 0 low, 1 the calibration's, 2 high (TONE-16, 0 8 8 1; sent at start-up and when
     /// it changes).
     ToneLevel(u8),
+    /// M15 row 95: the SI4732 receive frequency correction in ppm, ±[`ssb::RX_PPM_MAX`] (sent at start-up and
+    /// when it changes). Receive only; no transmit register is touched.
+    RxPpm(i8),
     /// The transmit timeout in seconds, 30-600 (TX-30, 0 8 1; sent at start-up and when it changes): the UI
     /// unkeys at it, the Radio task's sequencer 5 s later as the backstop.
     TxTimeout(u16),

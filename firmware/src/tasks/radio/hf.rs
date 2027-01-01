@@ -142,7 +142,7 @@ impl Radio {
     /// The shared SI4732 SSB init/patch/tune path; [`Self::si_ssb`] clears the state when this fails.
     pub(super) async fn si_ssb_for(&mut self, freq: Freq10, mode: u8) -> Result<(), si4732::Error> {
         let d = &mut BusyDelay;
-        let (khz, usb, bfo) = ferrite_core::ssb::tune(freq, mode == MODE_USB, mode == MODE_CW);
+        let (khz, usb, bfo) = ferrite_core::ssb::tune_ppm(freq, mode == MODE_USB, mode == MODE_CW, self.rx_ppm as i32);
         if !self.si.patched() {
             self.ssb_at = None;
             if self.si.mode().is_some() {

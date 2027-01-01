@@ -261,6 +261,12 @@ class GeneralSettings(val record: ByteArray) {
     /** A record from the radio holds the timeout byte; anything shorter predates it. */
     val txTimeoutPresent: Boolean get() = record.size > TX_TIMEOUT_AT
 
+    /** M15 row 95: the SI4732 receive correction in ppm, signed, or 0 when the record predates it. */
+    val rxPpm: Int get() = if (rxPpmPresent) record[RX_PPM_AT].toInt() else 0
+
+    /** A record from the radio holds the correction byte (the old spare_local); anything shorter reads 0. */
+    val rxPpmPresent: Boolean get() = record.size > RX_PPM_AT
+
     fun regionName(): String = if (region in 1..8) REGIONS[region - 1] else "Not set"
 
     fun tzText(): String {
@@ -317,6 +323,7 @@ class GeneralSettings(val record: ByteArray) {
     fun withFmMonitor(on: Boolean) = withFlag(FM_MONITOR_AT, on)
     fun withFmSleep(v: Int) = withByte(FM_SLEEP_AT, v)
     fun withTxTimeout(v: Int) = withByte(TX_TIMEOUT_AT, v)
+    fun withRxPpm(ppm: Int) = withByte(RX_PPM_AT, ppm)
 
     companion object {
         const val CALL_AT = 0
@@ -335,6 +342,10 @@ class GeneralSettings(val record: ByteArray) {
         const val FM_MONITOR_AT = 95
         const val FM_SLEEP_AT = 392
         const val TX_TIMEOUT_AT = 399
+        /** M15 row 95: the receive correction byte, after the voice-filter byte at the record's end. */
+        const val RX_PPM_AT = 441
+        /** ssb::RX_PPM_MAX: the range the crystal can need. */
+        const val RX_PPM_MAX = 50
         /** The first byte this class does not decode (home_ch ends here; xb follows). */
         const val MIN_LEN = 99
 
