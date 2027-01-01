@@ -34,18 +34,7 @@ pub fn segs(lcd: &mut impl Panel, x: i32, y: i32, n: u8, lit: u8, sw: i32, pitch
 pub fn wrap(lcd: &mut impl Panel, x: i32, wd: i32, y: i32, lh: i32, max: i32, s: &[u8], f: &'static Font4, fg: u16, bg: u16) -> i32 {
     let (mut rest, mut n) = (s, 0);
     while !rest.is_empty() && n < max {
-        let mut cut = rest.len();
-        if text4_width(rest, f) > wd {
-            cut = 0;
-            for (i, &c) in rest.iter().enumerate() {
-                if c == b' ' && text4_width(&rest[..i], f) <= wd {
-                    cut = i;
-                }
-            }
-            if cut == 0 {
-                cut = w::fit(rest, f, wd).len().max(1);
-            }
-        }
+        let cut = w::line_end(rest, f, wd);
         let base = y + n * lh;
         w::field(lcd, x, wd, base - lh + 4, base + 4, base, &rest[..cut], &w::st(f, fg, bg, Align::Left));
         rest = rest[cut..].strip_prefix(b" ").unwrap_or(&rest[cut..]);
@@ -58,18 +47,7 @@ pub fn wrap(lcd: &mut impl Panel, x: i32, wd: i32, y: i32, lh: i32, max: i32, s:
 pub fn lines(s: &[u8], f: &Font4, wd: i32, max: i32) -> i32 {
     let (mut rest, mut n) = (s, 0);
     while !rest.is_empty() && n < max {
-        let mut cut = rest.len();
-        if text4_width(rest, f) > wd {
-            cut = 0;
-            for (i, &c) in rest.iter().enumerate() {
-                if c == b' ' && text4_width(&rest[..i], f) <= wd {
-                    cut = i;
-                }
-            }
-            if cut == 0 {
-                cut = w::fit(rest, f, wd).len().max(1);
-            }
-        }
+        let cut = w::line_end(rest, f, wd);
         rest = rest[cut..].strip_prefix(b" ").unwrap_or(&rest[cut..]);
         n += 1;
     }

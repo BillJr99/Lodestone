@@ -160,9 +160,12 @@ pub(crate) fn group_value(app: &App, channels: u16, dev: &Device, i: usize) -> B
         1 => {
             let _ = uwrite!(v, "{} used", channels);
         }
+        // MENU-12.2 (ferrite#907): what's new on the group that holds it. The event log's unread entries belong to
+        // Decoders and alerts (a short word: the name is long); APRS counts the unread messages (INBOX-3.1).
+        3 if app.log_unread > 0 => v.set(b"New"),
         3 => v.set(crate::text::load(txt!("Off")).as_bytes()), // no decoder running (a short word: the name is long)
-        4 if app.log_unread > 0 => {
-            let _ = uwrite!(v, "{} new", app.log_unread);
+        4 if app.badge() > 0 => {
+            let _ = uwrite!(v, "{} new", app.badge());
         }
         5 => match dev.gps {
             GpsState::Off => v.set(crate::text::load(txt!("GPS off")).as_bytes()),
