@@ -279,6 +279,8 @@ pub struct FlashStore<N: Nor, D: Data> {
     head: Cell<u8>,
     queued: Cell<u8>,
     running: Cell<bool>,
+    /// The job taken from the queue and not yet finished (its reservation counts until it is).
+    active: Cell<Option<Job>>,
     /// The running job is a channel write (LINK-41.1: only those let a link's channel records queue behind them).
     running_write: Cell<bool>,
     /// The settings and slots being saved, and whether a save is under way (the UI leaves the buffer alone). Sized
@@ -379,6 +381,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
                 head: Cell::new(0),
                 queued: Cell::new(0),
                 running: Cell::new(false),
+                active: Cell::new(None),
                 running_write: Cell::new(false),
                 save_buf: RefCell::new([0; SAVE_LEN]),
                 saving: Cell::new(false),
@@ -989,6 +992,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
         self.head.set(((h + 1) % QUEUE) as u8);
         self.queued.set(self.queued.get() - 1);
         self.running.set(true); // taken: not idle until `run` has done it (decision 339)
+        self.active.set(j);
         j
     }
 
@@ -1002,7 +1006,9 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
         let n = self.queued.get() as usize;
         let h = self.head.get() as usize;
         let jobs = self.jobs.borrow();
-        (0..n).filter(|&k| jobs[(h + k) % QUEUE].as_ref().is_some_and(kind)).count() as u16
+        let queued = (0..n).filter(|&k| jobs[(h + k) % QUEUE].as_ref().is_some_and(kind)).count() as u16;
+        // the job already taken and not finished still holds its reservation
+        queued + u16::from(self.active.get().as_ref().is_some_and(kind))
     }
 
     /// GPS-10: room for one more waypoint, after the ones queued (they were all accepted, and the last ones lost).
@@ -1025,6 +1031,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
         // Decision 339: running (not idle) from the moment the job is taken until it is done, raw writes too, so a
         // `DATA_READ` and a restart wait for it (LINK-59, LINK-62)
         self.running.set(true);
+        self.active.set(Some(job));
         self.running_write.set(matches!(job, Job::Write(_)));
         // Record the receipt before moving the job into the writer.
         let nearby_apply = matches!(job, Job::NearbyApply { .. });
@@ -1034,6 +1041,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
             self.nearby_applying.set(false);
         }
         self.running.set(false);
+        self.active.set(None);
         ok
     }
 
