@@ -298,8 +298,7 @@ impl Outbox {
     fn push(&mut self, c: RadioCmd) {
         // Full only if the Radio task stopped taking commands for long: the least important waiting one goes.
         masked(|| {
-            // What it was is made up for later ([`App::resend`]).
-            self.lost |= self.q.push(c).is_some_and(|c| ferrite_core::cmdq::class(&c) != ferrite_core::cmdq::Class::Drop);
+            let dropped = self.q.push(c);
             // TX-L1: publish the post-push count before any Radio take can preempt it. On firmware this
             // is a static store, so the stack analyzer resolves every call; host builds call the test
             // hook instead, where nothing preempts.
@@ -309,6 +308,8 @@ impl Outbox {
             if let Some(publish) = self.publish {
                 publish(self.q.unkeys());
             }
+            // What was dropped is made up for later ([`App::resend`]).
+            self.lost |= dropped.is_some_and(|c| ferrite_core::cmdq::class(&c) != ferrite_core::cmdq::Class::Drop);
         })
     }
 
