@@ -28,8 +28,16 @@ class PhoneBenchTest(unittest.TestCase):
 
     def test_timeout_check_includes_the_dummy_load_warning(self):
         manual = (ROOT / "docs/lodestone/BENCH-TESTS.md").read_text()
-        warning = next(line for line in manual.splitlines() if "key the transmitter." in line)
-        self.assertRegex(warning, r"\bB32\b.*key the transmitter\..*dummy load")
+        section = manual.split("## Transmit timeout at 300 s", 1)[1].split("\n## ", 1)[0]
+        self.assertRegex(section, r"\bB32\b.*keys? the transmitter.*dummy load")
+
+    def test_docs_table_and_kt_checks_agree(self):
+        source = (ROOT / "companion/app/src/main/java/dev/lodestone/companion/data/BenchChecks.kt").read_text()
+        cards = re.findall(r'BenchCheck\("(B\d+)", "([^"]+)", (true|false)', source)
+        manual = (ROOT / "docs/lodestone/BENCH-TESTS.md").read_text()
+        rows = re.findall(r'^\| (B\d+) \| (.+?) \| (yes|no) \|', manual, re.M)
+        self.assertEqual([(k, t, tx == "true") for k, t, tx in cards],
+                         [(k, t, tx == "yes") for k, t, tx in rows])
 
     def test_si4732_id_matches_the_checklist_and_release_notes(self):
         source = ROOT / "companion/app/src/main/java/dev/lodestone/companion/data/BenchChecks.kt"
