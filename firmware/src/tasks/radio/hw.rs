@@ -21,6 +21,10 @@ impl ferrite_radio::Hw for Radio {
     async fn wait_ms(&mut self, ms: u32) {
         Timer::after_millis(ms as u64).await
     }
+    #[cfg(feature = "tx")]
+    async fn wait_us(&mut self, us: u32) {
+        Timer::after(embassy_time::Duration::from_micros(us as u64)).await
+    }
     fn muted(&mut self, m: bool) {
         self.muted = m;
     }
@@ -39,7 +43,19 @@ impl ferrite_radio::Hw for Radio {
     }
     #[cfg(feature = "tx")]
     fn pa_set(&mut self, v: u8) {
-        crate::hal::pa::set(v);
+        // SSB's interrupt latch: after the timer's stall the interrupt zeroes the bias itself, and a step that
+        // was already in flight must not put positive drive back. The check and the DAC write are one critical
+        // section, so the interrupt lands either before the check (the write is skipped) or after the write (its
+        // zero wins).
+        if v > 0 {
+            critical_section::with(|_| {
+                if !super::ssb::stopped() {
+                    crate::hal::pa::set(v);
+                }
+            });
+        } else {
+            crate::hal::pa::set(v);
+        }
     }
     #[cfg(feature = "tx")]
     fn pa_level(&mut self) -> u8 {
@@ -63,7 +79,7 @@ impl ferrite_radio::Hw for Radio {
             }
         }
     }
-    /// M16 slice 3: the FT8 sequencer's register write with its read-back (TX-7's rule).
+    /// The transmit sequencers' register write with its read-back (TX-7's rule).
     #[cfg(feature = "tx")]
     fn reg(&mut self, n: u8, r: u8, v: u16) -> bool {
         if !self.has(n) {

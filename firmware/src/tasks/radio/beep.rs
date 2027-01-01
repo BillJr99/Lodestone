@@ -47,7 +47,7 @@ impl Radio {
     /// least: one nobody is hearing, a sleeping one before a listening one; a heard chip only if both are heard.
     /// Never while keyed. The task waits through it (at most `tonegen::BEEP_MAX_MS`).
     pub(super) async fn beep(&mut self, hz: u16, ms: u16) {
-        if self.path.keyed().is_some() || hz == 0 {
+        if self.tx_owns() || hz == 0 {
             return;
         }
         // As stock (V0.27, Oct 12, 2026 trace): key beeps come from the MCU's DAC1 (PA4) into the speaker amp, not
@@ -100,7 +100,7 @@ impl Radio {
     pub(super) async fn chime(&mut self, i: u8, level: u8) {
         let packet = i == tonegen::CHIME_PACKET;
         let Some(notes) = tonegen::CHIMES.get(i as usize).filter(|n| packet || n[0].1 != 0) else { return };
-        if self.path.keyed().is_some() {
+        if self.tx_owns() {
             return;
         }
         let playing = SPEAKER_ON.load(core::sync::atomic::Ordering::Relaxed);
@@ -161,7 +161,7 @@ impl Radio {
         let since = || (now_ms() as u32).wrapping_sub(at);
         let end = tonegen::boot_sound_end();
         let playing = SPEAKER_ON.load(core::sync::atomic::Ordering::Relaxed);
-        if self.path.keyed().is_some() || playing || since() > end.saturating_sub(100) {
+        if self.tx_owns() || playing || since() > end.saturating_sub(100) {
             return;
         }
         for n in 0..2u8 {

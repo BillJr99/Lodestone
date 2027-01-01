@@ -20,7 +20,7 @@ impl Radio {
         if let Some(cal) = crate::chan::TX_CAL.try_take() {
             (self.tx.cal, self.tx.gauge) = cal;
         }
-        let grants = !self.tx.seq.keyed() && self.path.keyed().is_none()
+        let grants = !self.tx.seq.keyed() && !self.tx_owns()
             && self.tx.plan.is_none() && self.digi_tx.is_none()
             && self.xb.is_none() && self.sat.is_none() && self.hf.is_none()
             && super::tx::ptt_pressed() == 0

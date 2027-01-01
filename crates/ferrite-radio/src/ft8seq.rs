@@ -30,14 +30,25 @@ pub enum Mode {
     Exit,
 }
 
+/// Whether a local PTT may key the normal transmit path after an FT8 exit. The exit must have
+/// restored the radio (PA off, registers restored, retries included), so a failed restore refuses
+/// the PTT instead of keying over a run that is still up.
+pub fn ptt_refused(exit_ok: bool) -> bool {
+    !exit_ok
+}
+
 /// Carry out an FT8 action list on the radio ([`Hw`]), in order. [`Mode::KeyUp`] stops at the first register
 /// read-back that disagrees, so the key-up never reaches its amplifier step; [`Mode::Exit`] records the first
 /// fault and runs the rest, so an exit always reaches its last step (the bias, the tone off and the chip back to
 /// receive). `ChipTx`/`ChipRx` are deliberately no-ops: the sequencer's own `POWER` writes key and unkey the chip,
 /// so a microphone key-up never clobbers the tone mode.
 pub async fn run<H: Hw>(hw: &mut H, chip: u8, log: &Log, mode: Mode) -> Result<(), Fault> {
+    run_steps(hw, chip, log.as_slice(), mode).await
+}
+
+pub(crate) async fn run_steps<H: Hw>(hw: &mut H, chip: u8, steps: &[Step], mode: Mode) -> Result<(), Fault> {
     let mut first: Option<Fault> = None;
-    for &s in log.iter() {
+    for &s in steps {
         match s {
             Step::Reg(r, v) => {
                 // An exit writes each register up to five times until it reads back; a key-up writes once and
@@ -63,9 +74,12 @@ pub async fn run<H: Hw>(hw: &mut H, chip: u8, log: &Log, mode: Mode) -> Result<(
                 }
             }
             Step::Pa(v) => hw.pa_set(v),
-            Step::WaitUs(us) => hw.wait_ms(us / 1000).await,
+            Step::WaitUs(us) => hw.wait_us(us).await,
             Step::Sel(sel, on) => hw.pin(Pin::Sel(sel), on),
             Step::ChipTx(_) | Step::ChipRx(_) => {}
+            // FT8 has no microphone chip: the shared action list carries the variant, this runner never
+            // emits it.
+            Step::MicReg(_, _) => {}
             Step::Mute(m) => hw.muted(m),
             Step::TimerStart | Step::TimerStop => {}
         }
@@ -185,6 +199,13 @@ impl Seq {
         self.stop_now(out);
     }
 
+    /// The same clean exit on a chip other than the one this sequencer was started for: the recovery
+    /// after a failed exit, when the caller holds the chip but no run.
+    pub fn stop_on(&mut self, chip: u8, out: &mut Log) {
+        self.chip = chip;
+        self.stop_now(out);
+    }
+
     /// Every exit: the bias 0 V and the tone off first, then the chip back to receive. A second start is
     /// accepted only after this ran.
     pub fn stop_now(&mut self, out: &mut Log) {
@@ -200,7 +221,7 @@ impl Seq {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mock::{block_on, Ev, RecHw};
+    use crate::mock::{block_on, Ev, RecHw, State};
     use ferrite_core::freq::{mhz, Freq10};
     use ferrite_core::ft8tx::{Context, Req, TONE_COUNT};
 
@@ -256,19 +277,55 @@ mod tests {
 
         // The first POWER write fails, the retry reads back: no fault and no fallback, the power is off.
         let mut hw = RecHw::new();
-        hw.regs[bk4829::reg::POWER as usize] = 0xFFFF;
+        hw.regs[CHIP as usize][bk4829::reg::POWER as usize] = 0xFFFF;
         hw.reg_fail = Some((bk4829::reg::POWER, 1));
         block_on(run(&mut hw, CHIP, &end, Mode::Exit)).expect("the retry reads back");
-        assert_eq!(hw.regs[bk4829::reg::POWER as usize], 0, "the retry wrote POWER 0");
+        assert_eq!(hw.regs[CHIP as usize][bk4829::reg::POWER as usize], 0, "the retry wrote POWER 0");
         assert!(!hw.evs().iter().any(|e| matches!(e, Ev::Fault(_))), "no fallback: {:?}", hw.evs());
 
         // Every POWER write fails: the receive entry is forced and the fault is shown.
         let mut hw = RecHw::new();
-        hw.regs[bk4829::reg::POWER as usize] = 0xFFFF;
+        hw.regs[CHIP as usize][bk4829::reg::POWER as usize] = 0xFFFF;
         hw.reg_fail = Some((bk4829::reg::POWER, 5));
         let err = block_on(run(&mut hw, CHIP, &end, Mode::Exit)).unwrap_err();
         assert!(matches!(err, Fault::Spi(bk4829::reg::POWER)), "{err:?}");
         assert!(hw.evs().iter().any(|e| matches!(e, Ev::Fault(n) if *n == CHIP)), "the fault is shown: {:?}", hw.evs());
         assert!(hw.evs().iter().any(|e| matches!(e, Ev::Unkey(n) if *n == CHIP)), "the receive entry ran: {:?}", hw.evs());
+    }
+
+    /// L2: the exit fully ends the run before a PTT may key: the bias is 0 V, the tone off, the
+    /// chip back to receive and the POWER register restored. A POWER write that never reads back
+    /// forces the receive entry and returns Err, so the caller refuses the PTT rather than keying.
+    #[test]
+    fn the_exit_fully_restores_the_radio_and_reports_a_failed_restore() {
+        let t = tones(T);
+        let r = req(&t);
+        let mut seq = Seq::new();
+        let mut up = Log::new();
+        seq.start(&r, false, CHIP, BASE_PA, &mut up).unwrap();
+        let end = seq.tick(TONE_COUNT as u32 * SYMBOL_MS);
+        assert!(!seq.active(), "the slot end releases the path");
+
+        // A clean exit leaves the radio fully restored.
+        let mut hw = RecHw::new();
+        block_on(run(&mut hw, CHIP, &end, Mode::Exit)).expect("the clean exit");
+        let st = hw.check(&State::default());
+        assert_eq!(st.pa, 0, "the bias is off");
+        assert_eq!(st.keyed, None, "the chip is back to receive");
+        assert_eq!(hw.regs[CHIP as usize][reg::POWER as usize], 0, "POWER is restored");
+        assert_eq!(hw.regs[CHIP as usize][reg::TONE as usize], 0, "the tone is off");
+
+        // A POWER write that never reads back forces the receive entry and reports the fault.
+        let mut hw = RecHw::new();
+        hw.regs[CHIP as usize][reg::POWER as usize] = 0xFFFF;
+        hw.reg_fail = Some((reg::POWER, 5));
+        let err = block_on(run(&mut hw, CHIP, &end, Mode::Exit)).unwrap_err();
+        assert!(matches!(err, Fault::Spi(reg::POWER)), "{err:?}");
+        let st = hw.check(&State::default());
+        assert_eq!(st.pa, 0, "the bias is still off");
+        assert_eq!(st.keyed, None, "the fallback unkeyed the chip");
+        assert!(hw.evs().iter().any(|e| matches!(e, Ev::Unkey(n) if *n == CHIP)), "the receive entry ran");
+        assert!(ptt_refused(false), "a failed restore refuses the PTT");
+        assert!(!ptt_refused(true), "a clean restore lets the PTT key");
     }
 }

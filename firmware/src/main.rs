@@ -99,7 +99,7 @@ type Vector = unsafe extern "C" fn();
 static __INTERRUPTS: [Vector; 96] = {
     let mut v: [Vector; 96] = [stray; 96];
     v[hal::time_driver::IRQ as usize] = tmr3;
-    #[cfg(all(feature = "tx", feature = "bench-core"))]
+    #[cfg(feature = "tx")]
     {
         v[hal::edge::IRQ as usize] = tmr5;
     }
@@ -120,10 +120,15 @@ extern "C" fn stray() {
 extern "C" fn tmr3() {
     hal::time_driver::on_interrupt()
 }
-/// TERM-33 `afsk-bk`'s bit timer (decision 134); a bench build's (TERM-38).
-#[cfg(all(feature = "tx", feature = "bench-core"))]
+/// TMR5: the SSB 6 kHz step timer, or a bench build's `afsk-bk` bit timer (TERM-33) when SSB is not armed.
+#[cfg(feature = "tx")]
 extern "C" fn tmr5() {
-    tasks::radio::afskbk::on_interrupt()
+    #[cfg(feature = "bench-core")]
+    if !tasks::radio::ssb::on_timer() {
+        tasks::radio::afskbk::on_interrupt();
+        return;
+    }
+    tasks::radio::ssb::on_interrupt()
 }
 extern "C" fn usart1() {
     hal::uart::isr(UART_BT)
@@ -306,6 +311,11 @@ impl ferrite_core::threadloop::Thread for Main {
         unsafe { self.0.poll() };
         IN_POLL.store(false, Relaxed);
         THREAD_CYCLES.fetch_add(hal::time::cycles().wrapping_sub(c0), Relaxed); // SELF-9.4 (interrupts in it too)
+        #[cfg(feature = "tx")]
+        if tasks::radio::ssb::watchdog_ok() {
+            hal::wdt::feed();
+        }
+        #[cfg(not(feature = "tx"))]
         hal::wdt::feed();
         // SAFE-8.3 (ferrite#73): the stack reached its floor, over the statics or nearly: a fault, recorded as such,
         // rather than running on with what it may have overwritten.
