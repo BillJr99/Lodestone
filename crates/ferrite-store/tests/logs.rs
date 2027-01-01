@@ -894,3 +894,37 @@ fn heard_shows_every_message_the_log_only_ours() {
     s.extra.aprs.receive(&[], 3_700, me, &cfg);
     assert_eq!(line(b"VA7FER-1").2, Some(600 - (3_700 - 280) / 60));
 }
+
+/// GPS-10 (0.9.20 2a8bf90f): queued waypoint and contact writes count against the most, so a full list refuses a
+/// new one even while earlier writes are still queued (they were all accepted, and the last ones lost).
+#[test]
+fn queued_waypoints_and_contacts_count_against_the_most() {
+    let s = mount(SimFlash::new());
+    while s.waypoints() < ferrite_store::logs::WP_MAX - 1 {
+        assert!(s.add_waypoint(&wp(1000)));
+    }
+    s.set_deferred(true);
+    assert!(s.add_waypoint(&wp(1001)), "one room");
+    assert!(!s.add_waypoint(&wp(1002)), "the queued one counts");
+    while let Some(j) = s.next_job() {
+        s.run(j);
+    }
+    s.set_deferred(false);
+    assert_eq!(s.waypoints(), ferrite_store::logs::WP_MAX);
+    assert!(!s.add_waypoint(&wp(1003)));
+
+    let s = mount(SimFlash::new());
+    let c = |n: u32| {
+        let mut call = Buf::<10>::from(b"VE3");
+        for d in [n / 1000, n / 100 % 10, n / 10 % 10, n % 10] {
+            call.push(&[b'A' + d as u8]);
+        }
+        Contact { call, name: Buf::from(b"x") }
+    };
+    while s.contacts() < ferrite_store::logs::CONTACT_MAX - 1 {
+        assert!(s.request(Op::SaveContact(c(s.contacts() as u32))), "contact {}", s.contacts());
+    }
+    s.set_deferred(true);
+    assert!(s.request(Op::SaveContact(c(9000))), "one room");
+    assert!(!s.request(Op::SaveContact(c(9001))), "the queued one counts");
+}

@@ -27,7 +27,7 @@ use crate::settings::{self, FlashSource, MAX_PAYLOAD, SAVE_LEN};
 use crate::{block, scratch, Crc32, Nor, NorError, Result, SECTOR};
 use ferrite_app::aprs::AprsCfg;
 use core::cell::{Cell, RefCell};
-use ferrite_app::chan::{ChanWrite, Channel, ChannelStore, Name, ZoneId, MAX_CHANNELS, NO_ZONE};
+use ferrite_app::chan::{free_nums, ChanWrite, Channel, ChannelStore, Name, ZoneId, MAX_CHANNELS, NO_ZONE};
 use ferrite_app::data::*;
 use ferrite_app::nearby::{NearbyOwnership, NearbyRecord};
 use ferrite_app::persist::{Persist, Sink, Source};
@@ -995,6 +995,19 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
     /// Writes are waiting.
     pub fn has_jobs(&self) -> bool {
         self.queued.get() > 0
+    }
+
+    /// The queued jobs of a kind.
+    fn waiting(&self, kind: fn(&Job) -> bool) -> u16 {
+        let n = self.queued.get() as usize;
+        let h = self.head.get() as usize;
+        let jobs = self.jobs.borrow();
+        (0..n).filter(|&k| jobs[(h + k) % QUEUE].as_ref().is_some_and(kind)).count() as u16
+    }
+
+    /// GPS-10: room for one more waypoint, after the ones queued (they were all accepted, and the last ones lost).
+    fn wp_room(&self) -> bool {
+        self.wps.len() + self.waiting(|j| matches!(j, Job::Waypoint(_))) < logs::WP_MAX
     }
 
     /// LINK-61: a raw write was made this power-on (a restart waits longer for the store then: LINK-62).
@@ -2213,7 +2226,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
 
     /// A waypoint (the simulator's sample; the link's `WAYPOINT` later, GPS-13).
     pub fn add_waypoint(&self, w: &Waypoint) -> bool {
-        self.ok() && self.wps.len() < logs::WP_MAX && self.submit(Job::Waypoint(*w))
+        self.ok() && self.wp_room() && self.submit(Job::Waypoint(*w))
     }
 
     /// Our message to `peer` with `text` moved on (the APRS task: tried again, acked, failed).
@@ -2392,7 +2405,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
             }
             // GPS-10: at a fix, never at the fixed position standing in for one (GPS-3).
             Op::MarkHere => match self.extra.fix().filter(|f| f.age_s != ferrite_app::gpsdata::FIXED_AGE) {
-                Some(f) if self.wps.len() < logs::WP_MAX => {
+                Some(f) if self.wp_room() => {
                     let mut name = Buf::<16>::from(b"Marked ");
                     let n = self.wps.len() + 1;
                     for d in [n / 1000, n / 100 % 10, n / 10 % 10, n % 10].into_iter().skip_while(|&d| d == 0) {
@@ -2403,12 +2416,12 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
                 _ => false,
             },
             Op::SaveStation(i) => match self.extra.station(i) {
-                Some(Station { call, pos: Some(pos), .. }) if self.wps.len() < logs::WP_MAX => {
+                Some(Station { call, pos: Some(pos), .. }) if self.wp_room() => {
                     self.submit(Job::Waypoint(Waypoint { name: Buf::from(call.as_bytes()), pos, src: WpSrc::Aprs }))
                 }
                 _ => false,
             },
-            Op::AddWaypoint(pos, name) => self.wps.len() < logs::WP_MAX && self.submit(Job::Waypoint(Waypoint { name, pos, src: WpSrc::Grid })),
+            Op::AddWaypoint(pos, name) => self.wp_room() && self.submit(Job::Waypoint(Waypoint { name, pos, src: WpSrc::Grid })),
             Op::DeleteWaypoint(i) => match self.wps.get(&self.f, i) {
                 Some(w) => self.submit(Job::DeleteWaypoint(w)),
                 None => false,
@@ -2417,10 +2430,10 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
             Op::PutWaypoint(i, w) => match self.wps.get(&self.f, i) {
                 Some(old) if old == w => true,
                 Some(old) => self.submit(Job::SetWaypoint(old, w)),
-                None => self.wps.len() < logs::WP_MAX && self.submit(Job::Waypoint(w)),
+                None => self.wp_room() && self.submit(Job::Waypoint(w)),
             },
             // APRS-37: a new callsign needs room; a saved one is renamed.
-            Op::SaveContact(c) => (!self.contacts.0.full() || self.contacts.find(&self.f, c.call.as_bytes()).is_ok()) && self.submit(Job::Contact(c)),
+            Op::SaveContact(c) => (self.contacts.0.len() + self.waiting(|j| matches!(j, Job::Contact(_))) < logs::CONTACT_MAX || self.contacts.find(&self.f, c.call.as_bytes()).is_ok()) && self.submit(Job::Contact(c)),
             Op::DeleteContact(c) => self.contacts.find(&self.f, c.as_bytes()).is_ok() && self.submit(Job::DeleteContact(c)),
             _ => return None,
         })
@@ -2723,8 +2736,8 @@ impl<N: Nor, D: Data> ChannelStore for FlashStore<N, D> {
         Some((c, self.rank(zkey(c.zone), num)))
     }
 
-    fn free_num(&self, from: u16) -> Option<u16> {
-        (0..MAX_CHANNELS).map(|k| (from + k) % MAX_CHANNELS).find(|&n| !self.nearby_protects(n) && self.key_of(n) == FREE)
+    fn free_num(&self, from: u16, d: i32) -> Option<u16> {
+        free_nums(from, d).find(|&n| !self.nearby_protects(n) && self.key_of(n) == FREE)
     }
 
     fn zone_of(&self, n: u16) -> Option<ZoneId> {
@@ -3223,7 +3236,7 @@ mod tests {
         assert!(store.data_crc(ch_addr(17), CH_LEN as u32).is_none());
         assert!(store.data_crc(ch_addr(16), CH_LEN as u32 + 1).is_none());
         assert!(store.data_crc(ch_addr(16), CH_LEN as u32).is_some());
-        assert_eq!(store.free_num(17), Some(22));
+        assert_eq!(store.free_num(17, 1), Some(22));
         assert!(store.apply(ChanWrite::Delete(16)));
     }
 
@@ -3300,7 +3313,7 @@ mod tests {
         let store = Store::mount(store.into_parts().0, NoData);
         assert!(matches!(store.nearby_ownership(), NearbyOwnership::Free));
         assert!(store.get(17).is_none());
-        assert_eq!(store.free_num(17), Some(17));
+        assert_eq!(store.free_num(17, 1), Some(17));
     }
 
     /// A radio that last saved with the firmware from before the removals (610 bytes of settings and slots, written by
@@ -3413,7 +3426,7 @@ mod tests {
         block(settings::save(&store.f, &payload_bytes[..len])).unwrap();
         let store = Store::mount(store.into_parts().0, NoData);
         assert!(matches!(store.nearby.get(), NearbyOwnership::Indeterminate));
-        assert!(store.free_num(0).is_none());
+        assert!(store.free_num(0, 1).is_none());
         assert!(!store.apply(ChanWrite::Delete(17)));
     }
 

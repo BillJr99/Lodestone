@@ -102,6 +102,8 @@ impl View for Gps {
                 if d.request(Op::MarkHere) {
                     app.waypoint_on_top();
                     app.toast_r(txtr!("Waypoint marked"), txt!("here"));
+                } else if d.waypoints() >= crate::link::lists::WAYPOINTS_MAX {
+                    app.toast_r(txtr!("2032 waypoints"), txt!("delete one first"));
                 } else {
                     app.toast_r(txtr!("No GPS fix"), txt!("can't mark here"));
                 }
@@ -181,9 +183,9 @@ fn speed_u(kmh: u16, units: u8, b: &mut Buf<40>) {
     };
 }
 
-/// An altitude: feet in imperial, metres otherwise.
+/// An altitude: feet in imperial, metres otherwise. (In 64 bits: a compressed report carries up to 4,670 km.)
 fn alt_u(m: i32, units: u8, b: &mut Buf<40>) {
-    let _ = if units == 1 { uwrite!(b, "{} ft", m * 3281 / 1000) } else { uwrite!(b, "{} m", m) };
+    let _ = if units == 1 { uwrite!(b, "{} ft", (m as i64 * 3281 / 1000) as i32) } else { uwrite!(b, "{} m", m) };
 }
 
 
