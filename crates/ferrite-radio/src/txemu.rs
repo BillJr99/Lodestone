@@ -992,7 +992,7 @@ mod tests {
             let mut x = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
             let mut next = || {
                 x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                (x >> 8)
+                x >> 8
             };
             let mut e = Emu::new();
             e.ready();
