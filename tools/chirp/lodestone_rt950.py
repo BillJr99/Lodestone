@@ -361,8 +361,10 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
         name = ""
         rx = None
         vals = {}
-        flags = set()
-        rest = []
+        # The tokens after the name and receive, in order: (key, value) for `key=value`,
+        # (flag, None) for a bare flag. The order matters for skip/priority, which exclude
+        # each other (term/cmd.rs field's `flag`).
+        order = []
         i = 0
         while i < len(items):
             t = items[i]
@@ -373,10 +375,16 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
             elif "=" in t:
                 k, v = t.split("=", 1)
                 vals[k] = v
+                order.append((k, v))
             else:
-                flags.add(t)
+                order.append((t, None))
             i += 1
-        return name, rx, vals, flags
+        return name, rx, vals, order
+
+    @staticmethod
+    def _flag_on(word):
+        """term/cmd.rs on_off(): a bare flag is on; a value is off only for `off`/`no`."""
+        return word is None or str(word).strip().lower() not in ("off", "no")
 
     def get_memory(self, number):
         if number not in self._channels:
@@ -384,7 +392,7 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
             mem.empty = True
             return mem
         items = self._channels[number].items
-        name, rx, vals, flags = self._get_items(items)
+        name, rx, vals, order = self._get_items(items)
         mem = chirp_common.Memory(number)
         mem.name = name
         mem.freq = (_freq_mhz(rx) or 0) * 10
@@ -400,7 +408,17 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
             sign = duplex[0]
             mem.duplex = sign
             mem.offset = (_freq_mhz(duplex[1:]) or 0) * 10
-        if vals.get("rxonly") or "rxonly" in flags:
+        rx_only = False
+        skip = ""
+        for k, v in order:
+            on = self._flag_on(v)
+            if k == "rxonly":
+                rx_only = on
+            elif k == "skip":
+                skip = "S" if on else ("" if skip == "S" else skip)
+            elif k == "priority":
+                skip = "P" if on else ("" if skip == "P" else skip)
+        if rx_only:
             mem.duplex = "off"
             mem.offset = 0
         mem.mode = vals.get("mode", "FM")
@@ -408,8 +426,7 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
                      "mid": chirp_common.PowerLevel("Mid"),
                      "high": chirp_common.PowerLevel("High")}.get(
                          vals.get("power", ""), None)
-        mem.skip = "S" if "skip" in flags else (
-            "P" if "priority" in flags else "")
+        mem.skip = skip
         tx_w = vals.get("txtone", vals.get("tone", "off"))
         rx_w = vals.get("rxtone", vals.get("tone", "off"))
         self._apply_tones(mem, tx_w, rx_w)
@@ -561,7 +578,7 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
             if tx != rx:
                 raise errors.InvalidValueError(
                     "HF channels must be simplex below 64 MHz")
-        elif not rx_only and any(lo <= tx < hi for lo, hi in cc.CW_ONLY):
+        if not rx_only and any(lo <= tx < hi for lo, hi in cc.CW_ONLY):
             raise errors.InvalidValueError(
                 "transmit frequency in a CW-only sub-band: no FM privilege "
                 "there")

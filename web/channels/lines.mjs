@@ -40,7 +40,7 @@ export const US_BANDS = [
 
 // US sub-bands where FM has no privilege (CW only), copied exactly from the same converter in
 // the same units. The check below keeps the converter's half-open edges.
-export const CW_ONLY = [[500000, 510000], [14400000, 14410000]];
+export const CW_ONLY = [[5000000, 5010000], [14400000, 14410000]];
 
 function bandOf(f10) {
   for (let i = 0; i < US_BANDS.length; i++) {
@@ -165,16 +165,22 @@ function checkZoneWord(word, what) {
   if (key === "scan" || key === "shown" || key === "distance") {
     checkOnOffWord(val, what);
   } else if (key === "resume") {
-    if (!/^(radio|global|carrier|stop)$/i.test(val) && !/^(?:[1-9]|10)s$/i.test(val)) {
+    if (!/^(radio|global|carrier|stop)$/i.test(val) && !secs(val, 10)) {
       throw new Error(`${what}: resume ${val} is not radio, 1s to 10s, carrier or stop`);
     }
   } else if (key === "dwell") {
-    if (!/^radio$/i.test(val) && !/^(?:[1-9][0-9]{0,2})s$/i.test(val)) {
+    if (!/^radio$/i.test(val) && !secs(val, 254)) {
       throw new Error(`${what}: dwell ${val} is not radio, or 1s to 254s`);
     }
-  } else if (!/^(none|[1-9][0-9]{0,3})$/i.test(val)) {
-    throw new Error(`${what}: ${key} ${val} is not none, or a channel number`);
+  } else if (!/^(none|[1-9][0-9]{0,4})$/i.test(val) || (val.toLowerCase() !== "none" && parseInt(val, 10) > 4000)) {
+    throw new Error(`${what}: ${key} ${val} is not none, or a channel number from 1 to 4000`);
   }
+}
+
+// crates/ferrite-app/src/term/cmd.rs secs(): a plain number with an optional s, 1..max.
+function secs(val, max) {
+  const m = /^([1-9][0-9]*)s?$/i.exec(val);
+  return m !== null && parseInt(m[1], 10) <= max;
 }
 
 // MHz text to integer 10 Hz units, exact: the converter's rule. A sixth decimal is allowed only

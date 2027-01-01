@@ -1,0 +1,21 @@
+== Lodestone Companion 0.1.0 (build 1)
+e: file:///w/src/companion/app/src/main/java/dev/lodestone/companion/data/RxCAL.kt:19:30 Unresolved reference 'sign'.
+e: file:///w/src/companion/app/src/main/java/dev/lodestone/companion/data/RxCAL.kt:19:50 None of the following candidates is applicable:
+fun BigDecimal.div(other: BigDecimal): BigDecimal
+fun BigInteger.div(other: BigInteger): BigInteger
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileDebugKotlin'.
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 2m 22s
+[bill-dockrun dockrun-20270101-063722-1235187 slot exit 0]

@@ -79,6 +79,9 @@ impl App {
             _ => false,
         };
         if want && !on {
+            if self.tx_busy() {
+                return; // TX-22 (ferrite#935): the Transmit screen stays while keyed
+            }
             self.lpm_enter();
         } else if !want && on {
             self.lpm_leave(false);

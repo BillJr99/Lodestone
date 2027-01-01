@@ -328,7 +328,9 @@ class MockRadio(
                     sentMessages += to to text
                     val m = AprsMessage(false, MessageState.Pending, 1, 0, to, text)
                     messages.add(0, m)
-                    val id = msgId++
+                    // The firmware's own cycle (crates/ferrite-app/src/aprs_live.rs): 1..99, then back to 1.
+                    val id = msgId
+                    msgId = if (msgId >= 99) 1 else msgId + 1
                     listOf(answer(f, Status.Ok, byteArrayOf(1, id.toByte())))
                 }
             }

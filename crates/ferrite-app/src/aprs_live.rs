@@ -1512,6 +1512,11 @@ impl AprsLive {
         if self.on_since.get().is_none() {
             self.on_since.set(Some(now_s));
         }
+        // APRS-27 (ferrite#150): Beacon Off (0 5 6 1) stops the beacon after voice too; Manual, timed and smart keep it.
+        // Dropped, not kept: it went out when the beacon was next turned on (APRS-10.1).
+        if cfg.mode() == 0 {
+            self.after_voice.set(false);
+        }
         // Ours that ran out of tries.
         for c in &self.out {
             if let Some(o) = c.get().filter(|o| o.tries >= cfg.tries() && now_s >= o.next_s) {
@@ -1609,7 +1614,7 @@ impl AprsLive {
             }
         }
         // APRS-27 (ferrite#150): Beacon Off (0 5 6 1) stops the beacon after voice too; Manual, timed and smart keep it
-        let beacon = beacon || self.after_voice.get() && auto_ok && cfg.mode() != 0;
+        let beacon = beacon || self.after_voice.get() && auto_ok;
         if beacon && (auto_ok || self.beacon_now.get()) {
             // GPS-33: never a fix older than the beacon interval as current (the fixed position stands in as
             // itself, GPS-3). An automatic beacon waits for a fresh fix, then is skipped (the caller logs it); one
@@ -3093,6 +3098,21 @@ mod tests {
         for t in [100, 131, 200] {
             assert_eq!(a.tick(t, Sending::All, true, b"VE3XYZ", Some(fix()), &cfg, &mut out).len, 0, "nothing at {t}");
         }
+    }
+
+    /// APRS-27, APRS-10.1: the beacon a voice transmission asked for with Beacon Off is dropped, not kept:
+    /// turning Beacon to Manual hours later sends nothing; a fresh ask sends one.
+    #[test]
+    fn a_beacon_after_voice_with_beacon_off_is_dropped() {
+        let a = AprsLive::new();
+        let mut out = [0u8; FRAME_MAX];
+        let off = AprsCfg { beacon: 0, after_voice: true, ..AprsCfg::DEFAULT };
+        let manual = AprsCfg { beacon: 1, ..off };
+        a.after_voice();
+        assert_eq!(a.tick(100, Sending::All, true, b"VE3XYZ", Some(fix()), &off, &mut out).len, 0);
+        assert_eq!(a.tick(4000, Sending::All, true, b"VE3XYZ", Some(fix()), &manual, &mut out).len, 0, "nothing asked for since");
+        a.after_voice();
+        assert_eq!(a.tick(4100, Sending::All, true, b"VE3XYZ", Some(fix()), &manual, &mut out).what, "Beacon");
     }
 
     /// The information field of the frame `tick` wrote.

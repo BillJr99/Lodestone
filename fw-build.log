@@ -1,0 +1,19 @@
+===RX===
+   Compiling ferrite-radio v0.9.8 (/work/crates/ferrite-radio)
+   Compiling st7789 v0.1.0 (/work/drivers/st7789)
+   Compiling w25q v0.1.0 (/work/drivers/w25q)
+   Compiling keypad v0.1.0 (/work/drivers/keypad)
+   Compiling si4732 v0.1.0 (/work/drivers/si4732)
+   Compiling embassy-futures v0.1.2
+   Compiling ferrite-store v0.9.8 (/work/crates/ferrite-store)
+    Finished `release` profile [optimized + full debuginfo] target(s) in 1m 51s
+===TX===
+   Compiling ferrite-core v0.9.8 (/work/crates/ferrite-core)
+   Compiling ferrite-app v0.9.8 (/work/crates/ferrite-app)
+   Compiling bk4829 v0.1.0 (/work/drivers/bk4829)
+   Compiling ferrite v0.9.8 (/work/firmware)
+   Compiling ferrite-ui v0.9.8 (/work/crates/ferrite-ui)
+   Compiling ferrite-radio v0.9.8 (/work/crates/ferrite-radio)
+   Compiling ferrite-store v0.9.8 (/work/crates/ferrite-store)
+    Finished `release` profile [optimized + full debuginfo] target(s) in 1m 05s
+[bill-dockrun dockrun-20270101-062717-1152269 exit 0]
