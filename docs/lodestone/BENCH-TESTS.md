@@ -50,8 +50,9 @@ Checks B12 to B18, B20, B21 and B32 key the transmitter. Do them by hand into a 
 | B34 | Shortwave guide names WWV or WWVH on the counter | no |
 | B35 | APRSLink email to WLNK-1 on the bench | yes |
 | B36 | FT8 transmit from Companion on the bench | yes |
+| B42 | SI4732 receive frequency correction | no |
 
-B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. B29 is the receive check for the four modes this slice added (Martin M2, Scottie S2, Scottie DX, PD50): a picture in each, from a bench encoder into a dummy load or a second receiver, saved whole on the radio. Follow [B31](#fm-broadcast-settings-from-the-phone) to compare the phone's FM broadcast settings with the radio menu. Record [HF-SI4732-01](#hf-mode-change-and-si4732-recovery) separately because it has no Companion checklist entry. B32 is the 300 s transmit timeout: key up into a dummy load with the timeout at 300 s and confirm the radio unkeys at five minutes with the beep after, and watch the heat throughout. B33 is the receive-only check for the SI4732 heard-frequency error: zero-beat WWV or another known carrier, record the offset, and keep every correction inside the BFO's range. Each stays open until it is run on a radio or a handset. B34 checks that the shortwave guide names WWV or WWVH from the radio's counter. B35 is the APRSLink email check: into a dummy load, never an antenna, with the callsign set and APRS mode on, log in to WLNK-1, send a short message and read the reply; it keys the transmitter by hand. B36 is the FT8 transmit check: into a dummy load, never an antenna, with the measured slope entered on the Companion's FT8 screen, send a message and check the eight tone levels and the 12.64 s run, then the Stop, link-loss, PTT and slot-end exits (the steps are the [FT8 transmit from Companion](#ft8-transmit-from-companion-firmware-caller) section); it keys the transmitter by hand.
+B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. B29 is the receive check for the four modes this slice added (Martin M2, Scottie S2, Scottie DX, PD50): a picture in each, from a bench encoder into a dummy load or a second receiver, saved whole on the radio. Follow [B31](#fm-broadcast-settings-from-the-phone) to compare the phone's FM broadcast settings with the radio menu. Record [HF-SI4732-01](#hf-mode-change-and-si4732-recovery) separately because it has no Companion checklist entry. B32 is the 300 s transmit timeout: key up into a dummy load with the timeout at 300 s and confirm the radio unkeys at five minutes with the beep after, and watch the heat throughout. B33 is the receive-only check for the SI4732 heard-frequency error: zero-beat WWV or another known carrier, record the offset, and keep every correction inside the BFO's range. Each stays open until it is run on a radio or a handset. B34 checks that the shortwave guide names WWV or WWVH from the radio's counter. B35 is the APRSLink email check: into a dummy load, never an antenna, with the callsign set and APRS mode on, log in to WLNK-1, send a short message and read the reply; it keys the transmitter by hand. B36 is the FT8 transmit check: into a dummy load, never an antenna, with the measured slope entered on the Companion's FT8 screen, send a message and check the eight tone levels and the 12.64 s run, then the Stop, link-loss, PTT and slot-end exits (the steps are the [FT8 transmit from Companion](#ft8-transmit-from-companion-firmware-caller) section); it keys the transmitter by hand. B42 is the receive-only frequency self-calibration: measure the SI4732's offset against WWV/WWVH or a signal generator, enter it in More, Radio settings, group 10, and the app stores the ppm correction in Lodestone's own settings.
 The steps and pass criteria for each are in `companion/app/src/main/java/dev/lodestone/companion/data/BenchChecks.kt`.
 
 ## HF band outlook against WWV
@@ -580,6 +581,26 @@ Companion's FT8 screen:
 
 Record the commit and the results. No agent keys a radio; the operator confirms the transmit limits and
 attaches the load before any check, and nothing is sent over the air.
+
+## SI4732 receive frequency correction
+
+Receive only: no transmitter is keyed and no transmit register is written. The SI4732 hears a little off the
+frequency shown (PocketFox reports up to 300 Hz, repeatable for each tuned kHz). The correction is one ppm
+value, measured against a known carrier and stored in Lodestone's own settings (never the factory calibration),
+applied to the SI4732 tuning only.
+
+1. Open HF mode in USB with the SSB patch loaded and leave the transmitter off. Tune to WWV or WWVH on 5, 10
+   or 15 MHz, or a signal generator of known frequency.
+2. Zero-beat the carrier in 10 Hz steps and record the shown and true frequencies; the offset is shown minus
+   true. Repeat at a second tuned kHz and confirm the offsets repeat within a few Hz.
+3. On the phone, open More, Radio settings, group 10. Enter the reference carrier in MHz and the offset in Hz.
+   The app computes ppm (rounded, inside +/-50) and shows it.
+4. Confirm with Save correction. The radio reads the record back; only a matching read-back counts. Reset to 0
+   restores no correction.
+5. Tune again and confirm the heard frequency moved by the correction while the tune command is unchanged.
+
+Host tests cover the sign, the rounding, the +/-50 ppm clamp and the correction at the top of the HF range.
+The leakage method (a BK4829 reference into the SI4732) was left out because it writes transmit registers.
 
 ## B30. RTTY reception in Companion
 
