@@ -33,6 +33,8 @@ pub enum Ev {
     /// The PA drive (DAC2) value.
     Pa(u8),
     Wait(u32),
+    /// A sequencer's microsecond wait, recorded in microseconds.
+    WaitUs(u32),
     Key(u8),
     Fault(u8),
     Unkey(u8),
@@ -51,33 +53,36 @@ pub struct RecHw {
     /// The read-back result `key_chip` gives.
     pub key_ok: bool,
     pub pa_level: u8,
-    /// The chip registers `Hw::reg` writes and reads back (the transmit sequencers' steps).
-    pub regs: [u16; 128],
+    /// Each chip's tuned frequency (Hz), as the firmware's `tuned`: `key_chip` succeeds only when it
+    /// matches the approved carrier.
+    pub tuned: [Option<u32>; 2],
+    /// The approved carrier each chip must be tuned to for its key read-back.
+    pub want_freq: [Option<u32>; 2],
+    /// The interrupt's stall latch: a positive PA write is dropped while it is set.
+    pub stop: bool,
+    /// Each chip's registers `Hw::reg` writes and reads back (the transmit sequencers' steps). Two chips, two
+    /// banks: a single bank hid the microphone-chip bug.
+    pub regs: [[u16; 128]; 2],
     /// The `Hw::reg` call that fails (0-based), for the FT8 key-up fault cases; `None` for no failure.
     pub reg_fail_at: Option<usize>,
     /// How many `Hw::reg` calls this mock has seen.
     pub reg_calls: usize,
     /// The first `times` calls to this register fail, for the retry and fallback cases.
     pub reg_fail: Option<(u8, usize)>,
-    /// How many `Hw::reg` calls each register has seen.
-    pub reg_writes: [usize; 128],
-    /// The successful register writes in order (the SSB order tests).
-    pub reg_log: std::vec::Vec<(u8, u16)>,
+    /// How many `Hw::reg` calls each register has seen, per chip.
+    pub reg_writes: [[usize; 128]; 2],
+    /// The successful register writes in order, with the chip: `(chip, reg, value)`.
+    pub reg_log: std::vec::Vec<(u8, u8, u16)>,
 }
 
 impl RecHw {
     pub fn new() -> Self {
-        RecHw { t: 0, log: Vec::new(), relay: false, si_used: false, key_ok: true, pa_level: 200, regs: [0; 128], reg_fail_at: None, reg_calls: 0, reg_fail: None, reg_writes: [0; 128], reg_log: std::vec::Vec::new() }
+        RecHw { t: 0, log: Vec::new(), relay: false, si_used: false, key_ok: true, pa_level: 200, tuned: [None; 2], want_freq: [None; 2], stop: false, regs: [[0; 128]; 2], reg_fail_at: None, reg_calls: 0, reg_fail: None, reg_writes: [[0; 128]; 2], reg_log: std::vec::Vec::new() }
     }
 
-    /// The last value written to `reg`.
-    pub fn reg_last(&self, reg: u8) -> Option<u16> {
-        self.reg_log.iter().rev().find(|w| w.0 == reg).map(|w| w.1)
-    }
-
-    /// Where the first write to `reg` is.
-    pub fn reg_first(&self, reg: u8) -> Option<usize> {
-        self.reg_log.iter().position(|w| w.0 == reg)
+    /// The last value written to `reg` on `chip`.
+    pub fn reg_last(&self, chip: u8, reg: u8) -> Option<u16> {
+        self.reg_log.iter().rev().find(|w| w.0 == chip && w.1 == reg).map(|w| w.2)
     }
 
     fn rec(&mut self, e: Ev) {
@@ -179,6 +184,10 @@ impl Hw for RecHw {
         self.rec(Ev::Wait(ms));
         self.t += ms;
     }
+    async fn wait_us(&mut self, us: u32) {
+        self.rec(Ev::WaitUs(us));
+        self.t += us.div_ceil(1_000);
+    }
     fn muted(&mut self, m: bool) {
         self.rec(Ev::Muted(m));
     }
@@ -192,16 +201,22 @@ impl Hw for RecHw {
         self.rec(Ev::Pa(0));
     }
     fn pa_set(&mut self, v: u8) {
+        // The firmware's guarded write: after the interrupt's stall latch no positive drive is written.
+        if v > 0 && self.stop {
+            return;
+        }
         self.rec(Ev::Pa(v));
     }
     fn pa_level(&mut self) -> u8 {
         self.pa_level
     }
     fn key_chip(&mut self, n: u8) -> bool {
-        if self.key_ok {
+        // TX-7: the read-back checks the chip is on the approved carrier, not the last tuned frequency.
+        let ok = self.key_ok && self.tuned[n as usize] == self.want_freq[n as usize];
+        if ok {
             self.rec(Ev::Key(n));
         }
-        self.key_ok
+        ok
     }
     fn chip_fault(&mut self, n: u8) {
         self.rec(Ev::Fault(n));
@@ -210,17 +225,17 @@ impl Hw for RecHw {
         self.rec(Ev::Unkey(n));
     }
     #[cfg(feature = "tx")]
-    fn reg(&mut self, _n: u8, r: u8, v: u16) -> bool {
+    fn reg(&mut self, n: u8, r: u8, v: u16) -> bool {
         let fail = self.reg_fail_at == Some(self.reg_calls);
         self.reg_calls += 1;
-        let count = self.reg_writes[r as usize];
-        self.reg_writes[r as usize] = count + 1;
+        let count = self.reg_writes[n as usize][r as usize];
+        self.reg_writes[n as usize][r as usize] = count + 1;
         if fail || matches!(self.reg_fail, Some((fr, times)) if fr == r && count < times) {
             return false;
         }
-        self.regs[r as usize] = v;
-        self.reg_log.push((r, v));
-        self.regs[r as usize] == v
+        self.regs[n as usize][r as usize] = v;
+        self.reg_log.push((n, r, v));
+        self.regs[n as usize][r as usize] == v
     }
     async fn end_tone(&mut self) {
         self.rec(Ev::EndTone);
