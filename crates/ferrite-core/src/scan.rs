@@ -1235,12 +1235,28 @@ impl ChanScans {
     /// every slot's own stop first, then their priority channels, then one slot's lookahead at a time. A long
     /// prefetch must not keep another slot's stop waiting (SCAN-19, a review of 2027-01-01).
     pub fn want(&self, scans: &[Scan; 3]) -> Option<(u8, u16)> {
+        self.want_from(scans, None)
+    }
+
+    /// The next ask after `but`, already answered. The dual-scan lane builds on this.
+    pub fn want_past(&self, scans: &[Scan; 3], but: (u8, u16)) -> Option<(u8, u16)> {
+        self.want_from(scans, Some(but))
+    }
+
+    /// SCAN-19: an ordinary scan can ask for two channels at a time, so a long list goes as fast as a short one.
+    /// [`Self::want`] publishes one, as the status carries one; the dual scan uses both.
+    pub fn wants(&self, scans: &[Scan; 3]) -> [Option<(u8, u16)>; 2] {
+        let first = self.want(scans);
+        [first, first.and_then(|f| self.want_past(scans, f))]
+    }
+
+    fn want_from(&self, scans: &[Scan; 3], skip: Option<(u8, u16)>) -> Option<(u8, u16)> {
         for i in 0..3 {
             if !self.on[i] {
                 continue;
             }
             let here = chan_at(&scans[i], self.tx);
-            if self.spans[i].valid(here) && self.cache.get(i as u8, here).is_none() {
+            if self.spans[i].valid(here) && self.cache.get(i as u8, here).is_none() && Some((i as u8, here)) != skip {
                 return Some((i as u8, here));
             }
         }
@@ -1249,15 +1265,30 @@ impl ChanScans {
                 continue;
             }
             if let Some(p) = (0..PRIO_MAX as u8).filter_map(|k| self.spans[i].prio(k)).find(|&p| self.cache.get(i as u8, p).is_none()) {
-                return Some((i as u8, p));
+                if Some((i as u8, p)) != skip {
+                    return Some((i as u8, p));
+                }
             }
         }
         for i in 0..3 {
             if !self.on[i] {
                 continue;
             }
-            if let Some(p) = want_but(&scans[i], i as u8, &self.spans[i], &self.cache, self.tx, NO_WANT) {
-                return Some((i as u8, p));
+            let here = chan_at(&scans[i], self.tx);
+            let n = self.spans[i].len as u32;
+            if n == 0 {
+                continue;
+            }
+            let mut at = here as u32 % n;
+            for _ in 0..AHEAD {
+                at = if scans[i].up() { (at + 1) % n } else { (at + n - 1) % n };
+                if at == here as u32 {
+                    break;
+                }
+                let p = at as u16;
+                if self.spans[i].valid(p) && self.cache.get(i as u8, p).is_none() && Some((i as u8, p)) != skip {
+                    return Some((i as u8, p));
+                }
             }
         }
         None
@@ -2016,6 +2047,21 @@ mod tests {
             assert!(w[1].0 - w[0].0 >= STEP_MS, "each stop listened a full step: {:?}", w);
         }
         assert!(asked >= 6, "fetched as needed");
+    }
+
+    /// SCAN-19: an ordinary scan can ask for two channels at a time, the second past the first.
+    #[test]
+    fn an_ordinary_scan_asks_two_at_a_time() {
+        let mut cs = ChanScans::new();
+        cs.on[0] = true;
+        cs.spans[0] = ChanSpan { len: 40, ..ChanSpan::new() };
+        let mut s = Scan::new();
+        s.start(0, 0);
+        let scans = [s, Scan::new(), Scan::new()];
+        let first = cs.want(&scans);
+        let [a, b] = cs.wants(&scans);
+        assert_eq!(a, first);
+        assert!(a.is_some() && b.is_some() && b != a, "{a:?} {b:?}");
     }
 
     /// SCAN-19: a slot's own stop is asked for before any lookahead, so one slot's prefetch cannot starve another's
