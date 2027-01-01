@@ -93,9 +93,9 @@ class BenchChecksTest {
         val tx = pendingChecks.single { it.id == "B32" }
         assertEquals("Transmit timeout at 300 s", tx.title)
         assertTrue(tx.needsTx)
-        assertEquals(((19..27) + listOf(29, 31, 32, 33, 34, 35, 36, 37, 38, 39, 41, 42, 43, 44, 45, 46, 47)).map { "B%02d".format(it) }, pendingChecks.map { it.id })
+        assertEquals(((19..27) + listOf(29, 31, 32, 33, 34, 35, 36, 37, 38, 39, 41, 42, 43, 44, 45, 46, 47, 50)).map { "B%02d".format(it) }, pendingChecks.map { it.id })
         assertTrue(pendingChecks.all { it.steps.isNotBlank() && it.pass.isNotBlank() })
-        assertEquals(listOf("B20", "B21", "B32", "B35", "B36", "B37", "B39", "B41", "B43", "B44", "B45", "B46", "B47"), pendingChecks.filter { it.needsTx }.map { it.id })
+        assertEquals(listOf("B20", "B21", "B32", "B35", "B36", "B37", "B39", "B41", "B43", "B44", "B45", "B46", "B47", "B50"), pendingChecks.filter { it.needsTx }.map { it.id })
         val titles = pendingChecks.joinToString("\n") { it.title.lowercase() }
         for (topic in listOf("stored message", "register changes", "dac control", "chirp", "contact log", "rad950", "live view", "bluetooth", "sstv receive", "fm broadcast", "timeout", "si4732", "hf band outlook", "shortwave guide", "ft8 transmit", "ssb voice", "drift", "agc")) {
             assertTrue("pending checks miss $topic", titles.contains(topic))
@@ -369,6 +369,7 @@ class BenchChecksTest {
         assertEquals("B39 UNRUN", lines[pendingChecks.indexOfFirst { it.id == "B39" } + 1])
         assertEquals("B41 UNRUN", lines[pendingChecks.indexOfFirst { it.id == "B41" } + 1])
         assertEquals("B42 UNRUN", lines[pendingChecks.indexOfFirst { it.id == "B42" } + 1])
+        assertEquals("B50 UNRUN", lines[pendingChecks.indexOfFirst { it.id == "B50" } + 1])
         assertEquals("bluetooth_throughput bytes=unknown duration_ms=unknown bps=unknown", lines[pendingChecks.size + 1])
     }
 
@@ -392,6 +393,7 @@ class BenchChecksTest {
         assertEquals("B37 UNRUN", lines[17])
         assertEquals("B38 UNRUN", lines[18])
         assertEquals("B39 UNRUN", lines[19])
+        assertEquals("B50 UNRUN", lines[pendingChecks.indexOfFirst { it.id == "B50" } + 1])
     }
 
     @Test

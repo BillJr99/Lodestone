@@ -88,8 +88,12 @@ pub mod build {
 /// Answers carry the request's type with this bit set.
 pub const ANSWER: u8 = 0x80;
 
-/// The last byte of an `INFO` answer (after the key layouts): flags. Bit 0 is set while Remote keys (0 9 2 5) is on.
+/// The last byte of an `INFO` answer (after the key layouts): flags. Bit 0 is set while Remote keys (0 9 2 5) is on,
+/// bit 1 while Phone PTT (0 9 2 6) is on too.
 pub const INFO_FLAG_REMOTE_KEYS: u8 = 0x01;
+/// Bit 1: the phone's hold-to-talk is allowed (Phone PTT on and Remote keys on). An old radio answers it clear, so
+/// the button stays hidden rather than failing a press.
+pub const INFO_FLAG_PHONE_PTT: u8 = 0x02;
 
 /// Requests, PC to radio. The numbers are part of the published protocol: never reuse one.
 pub mod msg {

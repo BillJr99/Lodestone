@@ -19,6 +19,10 @@ data class ConnectionUi(
     val baud: Int = 9600,
     val error: String? = null,
     val demo: Boolean = false,
+    /** Hold-to-talk: whether a press is sending, and why it cannot start. */
+    val ptt: PttUi = PttUi(),
+    /** The hold-to-talk loop's last refusal, for the button to show. */
+    val pttMessage: String? = null,
 )
 
 /** What the KISS screen shows. */

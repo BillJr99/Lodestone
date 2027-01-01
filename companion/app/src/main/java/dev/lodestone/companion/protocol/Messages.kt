@@ -26,8 +26,15 @@ object Msg {
     const val BEGIN = 0x13
     /** The write session ends. */
     const val END = 0x14
-    /** A keypad key (the key code, then its action). Remote PTT and the PTT codes are never sent by this app. */
+    /** A keypad key (the key code, then its action), the knob, or remote PTT ([KEY_PTT], LINK-20). */
     const val KEY = 0x30
+    /** Remote PTT's action byte (LINK-20): [PTT_ON] then the slot, [PTT_ALIVE], or [PTT_OFF]. */
+    const val KEY_PTT = 0x80
+    const val PTT_OFF = 0
+    const val PTT_ON = 1
+    const val PTT_ALIVE = 2
+    /** The slot byte for the active slot, as the radio's PTT A keys. */
+    const val PTT_ACTIVE = 0xFF
     /** The rest of a long answer: UI's first byte is 1 while more follows. */
     const val MORE = 0x32
     const val UI = 0x33
@@ -178,9 +185,12 @@ data class Hello(val protocol: Int, val maxPayload: Int, val authorised: Boolean
 data class Info(val version: String, val channels: Int, val zones: Int, val presets: Int, val callsign: String, val remoteKeys: Boolean? = null,
     /** The radio's unique ID (LINK-35.1), 24 hex digits; null when the radio sent none or has not read it yet. */
     val uid: String? = null,
+    /** Phone PTT (0 9 2 6) is allowed: Remote keys on and the phone's hold-to-talk on. Null before an INFO answer. */
+    val phonePtt: Boolean? = null,
 ) {
     companion object {
         const val FLAG_REMOTE_KEYS = 0x01
+        const val FLAG_PHONE_PTT = 0x02
         const val UID_LEN = 12
 
         fun parse(d: ByteArray): Info {
@@ -192,11 +202,13 @@ data class Info(val version: String, val channels: Int, val zones: Int, val pres
                 r.u8()
                 r.bytes(UID_LEN).takeIf { id -> id.any { it != 0.toByte() } }?.joinToString("") { "%02x".format(it) }
             } else null
-            val remoteKeys = if (r.left >= 3) {
+            val flags = if (r.left >= 3) {
                 r.pos += 2
-                r.u8() and FLAG_REMOTE_KEYS != 0
+                r.u8()
             } else null
-            return Info(v, ch, z, p, callsign, remoteKeys, uid)
+            val remoteKeys = if (flags != null) flags and FLAG_REMOTE_KEYS != 0 else null
+            val phonePtt = if (flags != null) flags and FLAG_PHONE_PTT != 0 else null
+            return Info(v, ch, z, p, callsign, remoteKeys, uid, phonePtt)
         }
     }
 }

@@ -119,6 +119,7 @@ impl T {
         let mut t = T::new();
         t.app.radio.tx_built = true;
         t.dev.tx_built = true;
+        t.app.set.phone_ptt = true; // remote PTT's tests turn it off for the gate
         t.app.set_region(Some(ferrite_core::txplan::Region::Us), false);
         t
     }

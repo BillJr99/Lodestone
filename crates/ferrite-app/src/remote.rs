@@ -212,9 +212,16 @@ impl App {
         if !self.set.remote_keys {
             // Remote keys turned off (0 9 2 5): the keys held are let go and a remote transmission ends.
             self.remote_keys_release(now, store);
+        }
+        if !self.set.remote_keys || !self.set.phone_ptt {
+            // Phone PTT turned off (0 9 2 6) ends it too; the keepalive is refused from here on.
             self.remote_unkey(RemoteEnd::Off, now, store);
         }
         let Some(r) = self.remote else { return };
+        // A Bluetooth key-up needs the PIN lock on: turning it off ends it (the bridge pairs with no bond).
+        if r.by == crate::remote::BY_BT && !self.pin_required() {
+            return self.remote_unkey(RemoteEnd::Off, now, store);
+        }
         if now.wrapping_sub(r.last) >= key::KEEPALIVE_MS {
             // M16 slice 3: the keepalive gone, the FT8 slot ends now too.
             #[cfg(feature = "tx")]
