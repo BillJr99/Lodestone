@@ -343,8 +343,9 @@ fun RadioSettingsScreen(c: ConnectionUi, a: AppActions) {
                 },
                 style = small(), modifier = Modifier.padding(top = 4.dp),
             )
-            Button(enabled = !saving && ppm != null, onClick = {
-                val next = g10.withRxPpm(ppm)
+            val savePpm = ppm
+            Button(enabled = !saving && savePpm != null, onClick = {
+                val next = g10.withRxPpm(savePpm!!)
                 save(SettingWhat.SETTINGS, g10.record, next.record, next.validate()) { saved(SettingWhat.SETTINGS, it) }
             }) { Text("Save correction") }
             Button(enabled = !saving, onClick = {
