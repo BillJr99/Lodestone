@@ -1016,6 +1016,33 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
         self.wps.len() + self.waiting(|j| matches!(j, Job::Waypoint(_))) < logs::WP_MAX
     }
 
+    /// APRS-37: room for one more contact, counting the queued and active writes as the distinct new callsigns
+    /// they add. A rename of a stored contact, or of one a pending write already adds, takes no new slot.
+    fn contact_room(&self, c: &Contact) -> bool {
+        if self.contacts.find(&self.f, c.call.as_bytes()).is_ok() {
+            return true;
+        }
+        let n = self.queued.get() as usize;
+        let h = self.head.get() as usize;
+        let jobs = self.jobs.borrow();
+        let mut calls: [Buf<10>; QUEUE + 1] = [Buf::new(); QUEUE + 1];
+        let mut k = 0;
+        for j in (0..n).filter_map(|i| jobs[(h + i) % QUEUE].as_ref()).chain(self.active.get().iter()) {
+            if let Job::Contact(o) = j {
+                if self.contacts.find(&self.f, o.call.as_bytes()).is_err()
+                    && !calls[..k].iter().any(|x| x.as_bytes() == o.call.as_bytes())
+                {
+                    calls[k] = o.call;
+                    k += 1;
+                }
+            }
+        }
+        if !calls[..k].iter().any(|x| x.as_bytes() == c.call.as_bytes()) {
+            k += 1;
+        }
+        self.contacts.0.len() + k as u16 <= logs::CONTACT_MAX
+    }
+
     /// LINK-61: a raw write was made this power-on (a restart waits longer for the store then: LINK-62).
     pub fn raw(&self) -> bool {
         self.raw.get()
@@ -2472,7 +2499,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
                 None => self.wp_room() && self.submit(Job::Waypoint(w)),
             },
             // APRS-37: a new callsign needs room; a saved one is renamed.
-            Op::SaveContact(c) => (self.contacts.0.len() + self.waiting(|j| matches!(j, Job::Contact(_))) < logs::CONTACT_MAX || self.contacts.find(&self.f, c.call.as_bytes()).is_ok()) && self.submit(Job::Contact(c)),
+            Op::SaveContact(c) => self.contact_room(&c) && self.submit(Job::Contact(c)),
             Op::DeleteContact(c) => self.contacts.find(&self.f, c.as_bytes()).is_ok() && self.submit(Job::DeleteContact(c)),
             _ => return None,
         })
