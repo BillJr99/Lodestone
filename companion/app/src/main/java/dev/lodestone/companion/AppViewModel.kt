@@ -3,6 +3,7 @@
 package dev.lodestone.companion
 
 import android.app.Application
+import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -78,6 +79,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val memoryEditorUi = MutableStateFlow(MemoryEditorUi())
     private var memoryEditor: dev.lodestone.companion.data.MemoryEditor? = null
     private var memoryFileName: String? = null
+    /** The file the open dump came from, so an activity recreate cannot lose the destination of Save. */
+    var memoryUri: Uri? = null
     private val snapshotFile = java.io.File(app.filesDir, "settings_snapshot.bin")
     private var savedSnapshot: SettingsSnapshot? =
         runCatching { if (snapshotFile.isFile) SettingsSnapshot.decode(snapshotFile.readBytes()) else null }.getOrNull()
