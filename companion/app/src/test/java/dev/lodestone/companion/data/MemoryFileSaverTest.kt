@@ -24,7 +24,7 @@ class MemoryFileSaverTest {
     private val old = "old".toByteArray(Charsets.UTF_8)
     private val bytes = "new".toByteArray(Charsets.UTF_8)
 
-    private class FakeIo(private val result: () -> MemoryFileSaver.Write) : MemoryFileSaver.Io {
+    private inner class FakeIo(private val result: () -> MemoryFileSaver.Write) : MemoryFileSaver.Io {
         val writes = mutableListOf<String>()
         override fun read(uri: Uri) = old
         override fun write(uri: Uri, bytes: ByteArray): MemoryFileSaver.Write {
