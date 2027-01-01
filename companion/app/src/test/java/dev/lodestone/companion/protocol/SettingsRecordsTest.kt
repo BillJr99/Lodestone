@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 package dev.lodestone.companion.protocol
 
+import dev.lodestone.companion.data.RxCAL
 import org.junit.Assert.*
 import org.junit.Test
 
