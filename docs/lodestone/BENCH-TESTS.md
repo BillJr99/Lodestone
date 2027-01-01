@@ -714,3 +714,17 @@ digits) needs at least one stop on VHF and one on UHF, none needing the HF relay
 
 Record the commit and the results. Host tests cover stopping on either chip, the wrong-tone memory, a PTT and a
 menu during the scan, and that no transmit command is issued. No agent keys a radio; nothing is sent over the air.
+
+## B52. Tone search stops on the right tone
+
+Receive only: the transmitter is never keyed and no transmit register is written.
+
+1. Program two channels on one busy frequency with different CTCSS tones, and a third with no tone. Start Tone
+   search. It stops only on the channel whose receive tone it hears, and names that tone.
+2. With the strongest carrier present, drop it (stop the signal). The squelch closes promptly and the radio is
+   silent again rather than hanging on noise.
+3. Run an AM scan while another slot is watched. The scan keeps moving and the watched slot still takes its turns;
+   a wrong tone on one stop does not hold either of them.
+
+Record the commit and the results. Host tests cover the tone match, the drop's silence, and the AM scan beside a
+watched slot. No agent keys a radio; nothing is sent over the air.
