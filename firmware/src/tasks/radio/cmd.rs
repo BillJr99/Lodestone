@@ -140,11 +140,13 @@ impl Radio {
                 // The SSB polar path: the user's PTT on a USB/LSB slot whose SsbTx parameter is on. Off by
                 // default; the caller refuses an unknown region and a non-phone segment.
                 if on && self.tx.ssb_mode[slot as usize % SLOTS] != 0 {
+                    self.xb_hold(true).await;
                     self.ssb_key(slot).await;
                     return;
                 }
                 if !on && self.ssb_active() {
                     self.ssb_stop().await;
+                    self.xb_hold(false).await;
                     return;
                 }
                 // L2: an SSB run owns the transmit path. A PTT on a slot that is not the SSB slot is

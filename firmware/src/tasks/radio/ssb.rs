@@ -79,19 +79,30 @@ impl Radio {
     /// flag, so a second transmission is refused before any action. The region comes from the last `TxPlan`; an
     /// unknown region is refused rather than assumed US. The whole signal must sit inside a US phone segment.
     pub(super) async fn ssb_key(&mut self, slot: u8) {
-        // The two transmit paths are exclusive: stop an FT8 run first.
-        if self.ft8.is_some() {
-            self.ft8_stop().await;
-        }
-        let Some((f, region, _extend, _flags)) = self.tx.plan else {
-            log(b"ssb no plan", 0);
+        // The two transmit paths are exclusive: stop an FT8 run first, and only key SSB when the
+        // exit restored the radio.
+        if self.ft8.is_some() && ferrite_radio::ft8seq::ptt_refused(self.ft8_stop().await) {
+            log(b"ssb ft8 exit fault", 0);
             return;
-        };
+        }
         let mode = self.tx.ssb_mode[slot as usize % SLOTS];
         if mode == 0 {
             return;
         }
         let lsb = mode == 2;
+        // The shared gate: the plan, the calibration update, the common hardware checks and the
+        // sequencer's own check.
+        let plan = match self.tx_gate(slot, true, true, self.slots[slot as usize % 4].freq, Region::Us, false, 0, TxKind::Voice, self.tx.power[slot as usize % 4], None) {
+            Ok(p) => p,
+            Err(why) => {
+                log(b"ssb gate refused ", why as u32);
+                return;
+            }
+        };
+        let Some((f, region, _extend, _flags)) = plan else {
+            log(b"ssb no plan", 0);
+            return;
+        };
         let dial_hz = f * 10;
         if !ferrite_core::txplan::ssb_in_segment(dial_hz, lsb) {
             log(b"ssb segment", dial_hz);
@@ -129,6 +140,7 @@ impl Radio {
         }
         self.ssb_mic_on(mic_chip);
         if let Err(f) = ssbseq::run(self, chip, &up, ssbseq::Mode::KeyUp).await {
+            self.ssb_mic_off(mic_chip);
             let mut down = Log::new();
             seq.stop_now(&mut down);
             let _ = ssbseq::run(self, chip, &down, ssbseq::Mode::Exit).await;

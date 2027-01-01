@@ -33,6 +33,8 @@ pub use run::reg_retry;
 pub mod ft8seq;
 #[cfg(feature = "tx")]
 pub mod ssbseq;
+#[cfg(feature = "tx")]
+pub mod txgate;
 #[cfg(test)]
 mod ft8exec;
 #[cfg(test)]
