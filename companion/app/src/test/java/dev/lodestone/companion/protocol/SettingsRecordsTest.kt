@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 package dev.lodestone.companion.protocol
 
+import dev.lodestone.companion.data.RxCAL
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -208,6 +209,17 @@ class SettingsRecordsTest {
         assertEquals("Cyberpunk", g.themeName())
         assertTrue(g.bluetooth)
         assertTrue(g.sameAlerts)
+    }
+
+    @Test fun settingsRxPpmDecodesAndWritesAtItsByte() {
+        val rec = ByteArray(442)
+        rec[GeneralSettings.RX_PPM_AT] = (-42).toByte()
+        val g = GeneralSettings.parse(rec)
+        assertEquals(-42, g.rxPpm)
+        assertEquals(37, GeneralSettings.parse(g.withRxPpm(37).record).rxPpm)
+        assertEquals("an older, shorter record reads 0", 0, GeneralSettings.parse(ByteArray(441)).rxPpm)
+        assertEquals("receive correction out of range", g.withRxPpm(RxCAL.PPM_MAX + 1).validate())
+        assertEquals("receive correction out of range", g.withRxPpm(-RxCAL.PPM_MAX - 1).validate())
     }
 
     @Test fun settingsValidationRejectsOutOfRangeIndexes() {
