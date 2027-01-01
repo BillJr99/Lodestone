@@ -216,6 +216,7 @@ class AprsMailTest {
         assertTrue(m.failure!!.contains("no acknowledgement"))
         assertTrue(m.failure!!.contains("line 1"))
         assertFalse(m.complete)
+        assertFalse("a timed-out line closes the compose", m.composing)
         // The radio tried the line its whole schedule, and the exchange asked it to stop it.
         assertEquals(FakeGateway.TRIES, g.onAir.count { it.first == 2 })
         assertEquals(listOf("WLNK-1" to "first"), g.stopped)
@@ -231,6 +232,7 @@ class AprsMailTest {
         assertTrue(m.failure!!.contains("rejected"))
         assertTrue(m.failure!!.contains("line 1"))
         assertFalse(m.complete)
+        assertFalse("a rejected line closes the compose", m.composing)
     }
 
     @Test
@@ -556,6 +558,10 @@ class AprsMailTest {
         assertFalse(m.sendLine("first"))
         assertTrue(m.failure!!.contains("rejected"))
         assertEquals(listOf("WLNK-1" to "first"), g.stopped)
+        // A rejection ends the compose: no further line or /EX can go, and the screen's Send line
+        // must not come back on.
+        assertFalse("a rejection closes the compose", m.composing)
+        assertFalse(m.finish())
     }
 
     @Test

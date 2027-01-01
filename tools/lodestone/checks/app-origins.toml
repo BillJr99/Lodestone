@@ -215,6 +215,11 @@ verdict = "mit"
 why = "mock BBS and cases written here for the PolyForm session"
 
 [[file]]
+path = "companion/app/src/test/java/dev/lodestone/companion/session/RadioSessionTest.kt"
+verdict = "mit"
+why = "session cases; the MSG_SEND number cycle (1..99 then 1) matches the firmware's own APRS task"
+
+[[file]]
 path = "companion/app/src/test/java/dev/lodestone/companion/session/SatSyncSessionTest.kt"
 verdict = "mit"
 why = "exercises this app's sync flow against MockRadio"

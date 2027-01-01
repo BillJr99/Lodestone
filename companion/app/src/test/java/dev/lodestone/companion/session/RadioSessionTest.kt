@@ -93,6 +93,15 @@ class RadioSessionTest {
         assertEquals(5, s.messages.value.size)
     }
 
+    @Test fun messageNumbersRunOneTo99AndWrapToOne() = runTest(UnconfinedTestDispatcher()) {
+        val t = MockTransport(); val s = session(t); s.connect(dev)
+        var last = 0
+        repeat(99) { last = (s.sendMessage("w3abc-9", "m$it") as SendResult.Queued).id!! }
+        assertEquals(99, last)
+        // The firmware wraps at 99 (crates/ferrite-app/src/aprs_live.rs: id >= 99 -> 1), so the mock must too.
+        assertEquals(1, (s.sendMessage("w3abc-9", "after the wrap") as SendResult.Queued).id)
+    }
+
     @Test fun composeChecksAreLocalAndClear() = runTest(UnconfinedTestDispatcher()) {
         val t = MockTransport(); val s = session(t); s.connect(dev)
         val before = t.writes
