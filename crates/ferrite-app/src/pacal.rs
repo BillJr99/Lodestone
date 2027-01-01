@@ -20,7 +20,7 @@ pub const SESSION_MAX_MS: u32 = 5 * 60_000;
 /// The six fixed DAC points.
 pub const POINT_COUNT: usize = 6;
 /// The speech gate the record keeps (ussb::pa::DEFAULT_GATE): the calibrated table does not change it.
-pub const DEFAULT_GATE: u8 = 10;
+pub const DEFAULT_GATE: u8 = ussb::pa::DEFAULT_GATE;
 /// The starting table, `ussb::pa::DEFAULT_LUT`; a `const` so [`PaCalSession::new`] is const.
 const DEFAULT_LUT: [u8; 17] = [0, 56, 115, 170, 183, 191, 197, 203, 209, 216, 222, 227, 232, 237, 242, 248, 255];
 
