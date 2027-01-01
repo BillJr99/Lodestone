@@ -969,6 +969,59 @@ fn crossband_repeater() {
     assert_ne!(t.app.radio.mode, Mode::Xb, "both sides on one chip");
 }
 
+/// XB-2, XB-13: a repeater with C as a side is refused while APRS mode or KISS holds C (their frequency, not the
+/// one the page shows).
+#[test]
+fn crossband_refuses_a_side_aprs_holds() {
+    for (sel, want) in [(2u8, "Slot C held by APRS mode"), (3, "Slot C held by KISS")] {
+        let mut t = ready();
+        t.app.set_region(Some(Region::Us), false);
+        t.app.set_callsign(b"VA3ABC");
+        t.app.set_vfo(0, 44_600_000);
+        t.app.set_vfo(2, 14_694_000);
+        t.app.set.xb.side1 = 0;
+        t.app.set.xb.side2 = crate::aprs::APRS_SLOT;
+        if sel == 3 {
+            t.app.set.kiss_via = 1; // KISS on the cable: Bluetooth is off in the test
+        }
+        t.app.set_aprs_select(sel);
+        t.wait(100);
+        assert!(t.app.aprs_slot(crate::aprs::APRS_SLOT));
+        t.app.open(Dest::Crossband);
+        t.cmds();
+        t.tap(Key::Hash);
+        let c = t.cmds();
+        assert!(!c.iter().any(|c| matches!(c, RadioCmd::Crossband(Some(_)))), "refused: {c:?}");
+        let body = t.app.toast.map(|x| String::from_utf8_lossy(x.body.as_bytes()).into_owned()).unwrap_or_default();
+        assert_eq!(body, want, "APRS select {sel}");
+    }
+}
+
+/// XB-13: APRS taking C while the repeater runs on it stops the repeater before C is retuned, so no pass goes out
+/// on the APRS frequency.
+#[test]
+fn aprs_taking_c_stops_a_repeater_on_c() {
+    let mut t = ready();
+    t.app.set_region(Some(Region::Us), false);
+    t.app.set_callsign(b"VA3ABC");
+    t.app.set_vfo(0, 44_600_000);
+    t.app.set_vfo(2, 14_694_000);
+    t.app.set.xb.side1 = 0;
+    t.app.set.xb.side2 = crate::aprs::APRS_SLOT;
+    t.app.open(Dest::Crossband);
+    t.cmds();
+    t.tap(Key::Hash);
+    assert!(t.cmds().iter().any(|c| matches!(c, RadioCmd::Crossband(Some(_)))), "starts with C free");
+    assert_eq!(t.app.radio.mode, Mode::Xb);
+    t.app.set_aprs_mode(true);
+    let cmds = t.cmds();
+    let off = cmds.iter().position(|x| matches!(x, RadioCmd::Crossband(None)));
+    let tuned = cmds.iter().position(|x| matches!(x, RadioCmd::TuneSlot { slot: crate::aprs::APRS_SLOT, .. }));
+    assert!(off.is_some(), "the repeater stops: {cmds:?}");
+    assert!(tuned.is_none_or(|u| off.unwrap() < u), "stops before C is retuned: {cmds:?}");
+    assert_ne!(t.app.radio.mode, Mode::Xb);
+}
+
 /// HOME-3: the other two layouts draw, keep home's keys, and record activity.
 #[test]
 fn home_layouts() {
