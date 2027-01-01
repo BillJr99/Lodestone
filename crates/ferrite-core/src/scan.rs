@@ -28,6 +28,8 @@ pub const FAST_STEP_MS: u32 = 15;
 /// 2026): a carrier at the squelch's edge reads under the noise threshold from 12 ms, an empty channel never within 10
 /// of it by then, also after a change of chip; the chip's squelch bit needs about 40 ms.
 pub const QUIET_MS: u32 = 13;
+/// SCAN-21.3: a stop tuned this much later than the scan chose it waited for its chip ([`Scan::heard_from`]).
+const WAITED_MS: i32 = 10;
 /// A carrier-drop resume: after the carrier drops on a hit, it waits this long before going on (SCAN-20.2; a timed
 /// resume waits its own time instead, SCAN-5.1).
 pub const RESUME_WAIT_MS: u32 = 2_000;
@@ -277,6 +279,7 @@ impl Scan {
     /// The step at the position starts again now: its frequency arrived late (a channel scan's [`PENDING`]),
     /// so it gets its full listen once tuned.
     pub fn restep(&mut self, now: u32) {
+        self.quiet = false; // SCAN-29.4: read on the stop before
         if let St::Step(_) | St::Confirm(_) = self.st {
             self.st = St::Step(now);
         }
@@ -315,6 +318,24 @@ impl Scan {
     /// hit or in its resume wait (ordinary receive, the open delay stock's).
     pub fn listening(&self) -> bool {
         self.look.is_some() || matches!(self.st, St::Step(_) | St::Confirm(_))
+    }
+
+    /// SCAN-29, SCAN-29.4: what the chip reads, for the next tick: `quiet` on `tuned`. It counts only when that is the
+    /// scan's own stop (`stop`): a frequency that came between two ticks is tuned at the end of the next one, which
+    /// still read the stop before.
+    pub fn read(&mut self, tuned: Freq10, stop: Freq10, quiet: bool) {
+        self.quiet = quiet && tuned == stop;
+    }
+
+    /// SCAN-21.3: the chip and the receive path have had this stop since `at`: a step or a priority look that waited
+    /// for them (another slot's turn, a chip's wake) counts from there, not from when the scan chose it. A tune's own
+    /// few ms aren't a wait.
+    pub fn heard_from(&mut self, at: u32) {
+        let late = |since: u32| (at.wrapping_sub(since) as i32) > WAITED_MS;
+        match (&mut self.look, &mut self.st) {
+            (Some((_, since)), _) | (None, St::Step(since) | St::Confirm(since)) if late(*since) => *since = at,
+            _ => {}
+        }
     }
 
     fn skipped(&self, i: u16) -> bool {
@@ -792,10 +813,15 @@ pub fn chan_at(scan: &Scan, tx: bool) -> u16 {
 /// the stop it is on, then its priority channels, then the next [`AHEAD`] positions in the scan's direction; the
 /// first not yet answered.
 pub fn want(scan: &Scan, slot: u8, span: &ChanSpan, cache: &FreqCache, tx: bool) -> Option<u16> {
+    want_but(scan, slot, span, cache, tx, NO_WANT)
+}
+
+/// [`want`], past position `but`, which is asked for already.
+fn want_but(scan: &Scan, slot: u8, span: &ChanSpan, cache: &FreqCache, tx: bool, but: u16) -> Option<u16> {
     if !scan.running() || span.is_empty() {
         return None;
     }
-    let missing = |p: u16| span.valid(p) && cache.get(slot, p).is_none();
+    let missing = |p: u16| p != but && span.valid(p) && cache.get(slot, p).is_none();
     let here = chan_at(scan, tx);
     if missing(here) {
         return Some(here);
@@ -1057,7 +1083,21 @@ impl ChanScans {
 
     /// The (slot, position) to ask the UI for next ([`crate::msg::LiveAll::want`]), over the slots' channel scans.
     pub fn want(&self, scans: &[Scan; 3]) -> Option<(u8, u16)> {
-        (0..3).filter(|&i| self.on[i]).find_map(|i| want(&scans[i], i as u8, &self.spans[i], &self.cache, self.tx).map(|p| (i as u8, p)))
+        self.want_but(scans, None)
+    }
+
+    /// The next ask, past `but` ([`want_but`]).
+    pub(super) fn want_but(&self, scans: &[Scan; 3], but: Option<(u8, u16)>) -> Option<(u8, u16)> {
+        (0..3).filter(|&i| self.on[i]).find_map(|i| {
+            let b = but.filter(|b| b.0 == i as u8).map_or(NO_WANT, |b| b.1);
+            want_but(&scans[i], i as u8, &self.spans[i], &self.cache, self.tx, b).map(|p| (i as u8, p))
+        })
+    }
+
+    /// SCAN-19: an ordinary scan asks for two channels at a time, so a long list goes as fast as a short one.
+    pub fn wants(&self, scans: &[Scan; 3]) -> [Option<(u8, u16)>; 2] {
+        let first = self.want(scans);
+        [first, first.and_then(|_| self.want_but(scans, first))]
     }
 }
 
@@ -1586,6 +1626,21 @@ mod tests {
         assert!(asked >= 6, "fetched as needed");
     }
 
+    /// SCAN-19: an ordinary scan asks for two channels at a time, the second past the first.
+    #[test]
+    fn an_ordinary_scan_asks_two_at_a_time() {
+        let mut cs = ChanScans::new();
+        cs.on[0] = true;
+        cs.spans[0] = ChanSpan { len: 40, ..ChanSpan::new() };
+        let mut s = Scan::new();
+        s.start(0, 0);
+        let scans = [s, Scan::new(), Scan::new()];
+        let first = cs.want(&scans);
+        let [a, b] = cs.wants(&scans);
+        assert_eq!(a, first);
+        assert!(a.is_some() && b.is_some() && b != a, "{a:?} {b:?}");
+    }
+
     /// The cache keeps what is being listened on and the priority channels when it fills; it is by slot.
     #[test]
     fn cache_keeps_what_is_in_use() {
@@ -1988,5 +2043,27 @@ mod tests {
         assert_eq!(own.at_stop(0, None), Some((false, true, 0)), "and comes back as AM");
         assert_eq!(own.end(0, false), Some((false, true, 0)));
         assert_eq!(own.end(0, false), None, "nothing left to put back");
+    }
+
+    /// SCAN-29.4: "empty" read on the last stop while the next one's frequency was awaited says nothing about the next:
+    /// it was left at once, unheard, so a scan of more than [`CACHE`] channels missed every call on such a stop.
+    #[test]
+    fn a_stop_that_was_awaited_isnt_left_on_the_last_ones_reading() {
+        use crate::msg::RadioCmd as C;
+        let (mut cs, mut scans) = (ChanScans::new(), [Scan::new(); 3]);
+        cs.cmd(&C::ScanSet { slot: 0, len: 40 }, &mut scans, 0);
+        cs.cmd(&C::ScanChans { slot: 0, from: 0, prio_s: 0 }, &mut scans, 0);
+        cs.tick(0, &mut scans[0], STEP_MS, false);
+        assert_eq!(scans[0].pos(), 1);
+        scans[0].quiet = true; // the chip is still on stop 0, which is empty
+        cs.tick(0, &mut scans[0], STEP_MS + 10, false);
+        assert!(cs.cmd(&C::ScanEntry { slot: 0, pos: 1, rx: mhz(446) }, &mut scans, 90).is_some());
+        // the next tick: the chip is on stop 0 until its end, and reads that empty again
+        scans[0].read(mhz(145), mhz(446), true);
+        cs.tick(0, &mut scans[0], 100, false);
+        assert_eq!(scans[0].pos(), 1, "nothing is known of stop 1 yet");
+        scans[0].read(mhz(446), mhz(446), true);
+        cs.tick(0, &mut scans[0], 115, false);
+        assert_eq!(scans[0].pos(), 2, "its own reading ends it");
     }
 }
