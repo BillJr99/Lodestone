@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// The queued transmit plan: frequency, region, extend and flags.
+type TxPlan = (Freq10, Region, bool, u8);
+/// The shared gate's result: the plan it consumed (the FT8 caller has none) and the request.
+type Gated = (Option<TxPlan>, Req);
+
 /// The `tx` build's transmit side (manual chapter 15).
 #[cfg(feature = "tx")]
 impl Radio {
@@ -144,7 +149,7 @@ impl Radio {
             && cfg!(feature = "digi-eval") && id != 0 && DIGI_TX_PERMIT.load(Acquire) == id
             && expected_route != 0 && crate::chan::DIGI_RX_EPOCH.load(Acquire) == expected_route
             && !crate::chan::DRY_TX.load(Acquire) && elapsed < 1_500
-            && self.digi_tx.is_none() && self.path.keyed().is_none()
+            && self.digi_tx.is_none() && !self.tx_owns()
             && self.hf.is_none() && self.sat.is_none()
             && self.xb.is_none() && self.scope.is_none()
             && self.counter.is_none() && self.tsearch.is_none()
@@ -217,6 +222,107 @@ impl Radio {
         over
     }
 
+    /// The sequencer's request for a key-up at `f`, from the slot's own state. Every key-up path
+    /// builds the same request, so the checks cannot drift between them. `rx` overrides the slot's
+    /// own receive frequency (the FT8 caller keys a frequency the slot may not be tuned to).
+    fn tx_req(
+        &mut self,
+        slot: u8,
+        f: Freq10,
+        region: Region,
+        extend: bool,
+        flags: u8,
+        kind: TxKind,
+        person: bool,
+        power: u8,
+        rx: Option<Freq10>,
+    ) -> Req {
+        let s = slot as usize % 4;
+        let home = slot < SLOTS as u8;
+        let managed = home && self.slots[s].managed;
+        let rx = rx.unwrap_or_else(|| {
+            if managed {
+                self.slots[s].rx_freq()
+            } else if home {
+                self.slots[s].freq
+            } else {
+                f
+            }
+        });
+        Req {
+            tx: f,
+            rx,
+            kind,
+            person,
+            confirmed: flags & 1 != 0, // only the emergency prompt's second PTT (TX-3, TX-35)
+            am: if home { self.slots[s].am } else { self.hf.is_some_and(|h| h.mode == 2) },
+            rx_only: home && self.slots[s].rx_only,
+            busy: home && self.slots[s].busy && self.live.slots[s].carrier, // SQL-13.1: a carrier, not level 0 or monitor
+            // HF mode's own slot (3): refused unless HF mode is on and it is a BK4829 HF frequency. The
+            // satellite slot (4) and the other non-home slots are not HF mode's and keep `false`.
+            hf_si: slot == HF_SLOT && self.hf.is_none_or(|h| h.si),
+            si_on: self.si.mode().is_some() && self.hf.is_none(),
+            region,
+            extend,
+            cal_ok: self.tx.cal.is_some(),
+            cal_window: self.tx.cal.as_ref().is_some_and(|c| c.in_window(f)),
+            batt_ok: self.battery_ok(),
+            power: power.min(2),
+        }
+    }
+
+    /// The shared transmit gate. Every key-up path (a PTT, the FT8 caller, the SSB caller, the satellite
+    /// and crossband relays) runs this before it touches the radio: it takes the queued plan and the
+    /// calibration update, runs the common hardware checks and the sequencer's own check, and marks
+    /// RF_STATE busy. It returns the plan the path consumed (the FT8 and crossband callers have none).
+    /// `ptt_gate` is the PTT-at-power-on interlock: a person's voice, data/APRS and the satellite relay
+    /// carry it; the FT8 caller and the crossband relay are the explicit exceptions.
+    pub(super) fn tx_gate(
+        &mut self,
+        slot: u8,
+        person: bool,
+        ptt_gate: bool,
+        use_plan: bool,
+        f: Freq10,
+        region: Region,
+        extend: bool,
+        flags: u8,
+        kind: TxKind,
+        power: u8,
+        rx: Option<Freq10>,
+    ) -> Result<Gated, Refusal> {
+        if let Some(c) = crate::chan::TX_CAL.try_take() {
+            (self.tx.cal, self.tx.gauge) = c;
+        }
+        let plan = if use_plan { self.tx.plan.take() } else { None };
+        let (f, region, extend, flags) = plan.unwrap_or((f, region, extend, flags));
+        let req = self.tx_req(slot, f, region, extend, flags, kind, person, power, rx);
+        let g = ferrite_radio::txgate::Gate {
+            plan_required: use_plan,
+            plan: plan.is_some(),
+            in_progress: self.tx.seq.keyed()
+                || self.path.keyed().is_some()
+                || self.ssb_active()
+                || self.tx.life.ft8_active(),
+            exit_blocked: self.tx.life.cleanup().is_some(),
+            locked: Self::nearby_locked(),
+            pin_locked: crate::chan::PIN_LOCKED.load(core::sync::atomic::Ordering::Relaxed),
+            person,
+            ptt_gate,
+            ptt_released: self.ptt_seen_released(),
+            battery_ok: req.batt_ok,
+            rx_only: req.rx_only,
+            cal_ok: req.cal_ok,
+            cal_window: req.cal_window,
+        };
+        if let Some(r) = ferrite_radio::txgate::check(&g) {
+            return Err(r);
+        }
+        self.tx.seq.check(&req, &self.path, now_ms() as u32)?;
+        crate::chan::RF_STATE.fetch_or(crate::chan::RF_BUSY_KEYED, core::sync::atomic::Ordering::Relaxed);
+        Ok((plan, req))
+    }
+
     /// Key up or unkey a slot (3 = HF mode's frequency); `data`: a data key-up at that power level (APRS).
     pub(super) async fn transmit(&mut self, slot: u8, on: bool, data: Option<u8>) {
         let now = now_ms() as u32;
@@ -235,22 +341,9 @@ impl Radio {
         if self.key_up_over(slot) {
             return;
         }
-        if let Some(c) = crate::chan::TX_CAL.try_take() {
-            (self.tx.cal, self.tx.gauge) = c;
-        }
-        let Some((f, region, extend, flags)) = self.tx.plan.take() else {
-            return self.refuse(slot, Refusal::Locked);
-        };
-        if Self::nearby_locked() {
-            return self.refuse(slot, Refusal::Locked);
-        }
-        if !self.ptt_seen_released() {
-            return self.refuse(slot, Refusal::PttAtBoot);
-        }
         let s = slot as usize % 4;
         let home = slot < SLOTS as u8;
         let managed = home && self.slots[s].managed;
-        let rx = if managed { self.slots[s].rx_freq() } else if home { self.slots[s].freq } else { f };
         // TERM-33: a PTT key-up with a test armed goes out as a data key-up (REG_7D 0x34, the audio stage after the
         // PA ramp, no end tone or ID) at the slot's power, still a person's (the emergency prompt holds); the
         // arming is used up only once the key-up is made.
@@ -263,39 +356,33 @@ impl Radio {
         let testing = test.is_some() || fsk;
         #[cfg(not(feature = "bench-core"))]
         let testing = false; // TERM-38: `txtest` is a bench build's
+        let kind = if data.is_some() || testing { TxKind::Data } else { TxKind::Voice };
+        let power = data.unwrap_or(self.tx.power[s]).min(2);
+        // The HF slot (3) has no entry in the three-slot array: its frequency comes from the queued
+        // plan, as master's did, so the gate's fallback never indexes past the array.
+        let plan_f = if home { self.slots[s].freq } else { self.tx.plan.map_or(0, |p| p.0) };
+        // The shared gate takes the plan and the calibration update, runs the common hardware checks and
+        // the sequencer's own check, and marks RF_STATE busy. A normal voice or data/APRS key-up carries
+        // the boot-PTT interlock.
+        let (plan, req) = match self.tx_gate(slot, data.is_none(), true, true, plan_f, Region::Us, false, 0, kind, power, None) {
+            Ok(v) => v,
+            Err(r) => return self.refuse(slot, r),
+        };
+        let Some((f, region, extend, flags)) = plan else {
+            return self.refuse(slot, Refusal::Locked);
+        };
+        let rx = if managed { self.slots[s].rx_freq() } else if home { self.slots[s].freq } else { f };
         // TX audit F11: the UI's refusals made again here from the Radio task's own state. HF mode: AM on chip 1
         // is receive only; the SI4732's frequencies and modes (HF-24) and HF mode already left refuse.
-        let hf = if home { None } else { Some(self.hf) };
         if managed != (flags & 2 != 0)
             || managed && (data.is_some() || testing || extend || self.tx.power[s] != 0 || self.slots[s].am
                 || !ferrite_core::txplan::nearby_pair(rx, f, u8::from(self.slots[s].narrow), region))
         {
             return self.refuse(slot, Refusal::Locked);
         }
-        let req = Req {
-            tx: f,
-            rx,
-            kind: if data.is_some() || testing { TxKind::Data } else { TxKind::Voice },
-            person: data.is_none(),
-            confirmed: flags & 1 != 0, // only the emergency prompt's second PTT (TX-3, TX-35)
-            am: if home { self.slots[s].am } else { self.hf.is_some_and(|h| h.mode == 2) },
-            rx_only: home && self.slots[s].rx_only,
-            busy: home && self.slots[s].busy && self.live.slots[s].carrier, // SQL-13.1: a carrier, not level 0 or monitor
-            hf_si: hf.is_some_and(|h| h.is_none_or(|h| h.si)),
-            si_on: self.si.mode().is_some() && self.hf.is_none(),
-            region,
-            extend,
-            cal_ok: self.tx.cal.is_some(),
-            cal_window: self.tx.cal.is_some_and(|c| c.in_window(f)),
-            batt_ok: self.battery_ok(),
-            power: data.unwrap_or(self.tx.power[s]).min(2),
-        };
-        if let Err(r) = self.tx.seq.check(&req, &self.path, now) {
-            return self.refuse(slot, r);
-        }
         // TX-11 (TX audit F16): the PA lookup refuses outside its rows, before anything is touched.
         // CAL-6.1: a band whose curves failed a check is locked (the rest of the radio transmits).
-        let pa = match self.tx.cal.map(|c| c.pa(f, req.power)) {
+        let pa = match self.tx.cal.map(|c| c.pa(f, power)) {
             Some(Ok(pa)) => pa,
             Some(Err(why)) => return self.refuse(slot, why),
             None => return self.refuse(slot, Refusal::NotCalibrated),
@@ -309,7 +396,6 @@ impl Radio {
         self.tx.data = data;
         // TX-43 (TX audit F9): the cable stops before the key-up, not after it; the snapshot after this command
         // sets RF_STATE as it turned out. GPS-22 (F15): PB10 low now, as stock's PTT press (0x0801C6D4).
-        crate::chan::RF_STATE.fetch_or(crate::chan::RF_BUSY_KEYED, core::sync::atomic::Ordering::Relaxed);
         crate::tasks::gps::pb10_low_now();
         self.speaker(false, Why::Off);
         // PWR-4: no Battery Save sleep from here on; decision 111: the other chip sleeps while keyed, unless a kept
@@ -624,36 +710,62 @@ impl Radio {
     }
 
     pub(super) fn refuse(&mut self, slot: u8, why: Refusal) {
+        self.tx.plan = None;
         let refusals = self.live.tx.refusals.wrapping_add(1); // TX-50
         // TX-24.2: refused because a transmission is under way: that one carries on, still keyed (reporting it
-        // unkeyed stopped an SSTV picture when an APRS frame or a PTT came due during it)
-        if why == Refusal::InProgress {
+        // unkeyed stopped an SSTV picture when an APRS frame or a PTT came due during it). The same holds for
+        // any refusal while an SSB or FT8 run, the sequencer or the path still holds the key-up: a planless
+        // competing request must not publish an unkeyed radio.
+        let active = self.live.tx.keyed
+            || self.ssb_active()
+            || self.tx.life.ft8_active()
+            || self.tx.seq.keyed()
+            || self.path.keyed().is_some();
+        if why == Refusal::InProgress || active {
             (self.live.tx.refused, self.live.tx.refusals) = (Some(why), refusals);
             log(b"tx refused ", why as u32);
             return;
         }
+        // Nothing is keyed: the gate's early busy bit goes with it, so a refused key-up cannot block the UI.
+        self.gate_busy_clear();
         self.live.tx = TxLive { keyed: false, slot, mic: 0, refused: Some(why), refusals, dtmf_sent: self.live.tx.dtmf_sent, voice: self.live.tx.voice, ptt_stuck: self.live.tx.ptt_stuck, mic_src: 0 };
         log(b"tx refused ", why as u32);
+    }
+
+    /// The gate set RF_BUSY_KEYED; a caller that refuses or faults after the gate clears it when nothing is
+    /// keyed, so a refused key-up cannot block the UI until the next snapshot tick. A live transmission keeps
+    /// the bit.
+    pub(super) fn gate_busy_clear(&mut self) {
+        let active = self.live.tx.keyed
+            || self.ssb_active()
+            || self.tx.life.ft8_active()
+            || self.tx.seq.keyed()
+            || self.path.keyed().is_some();
+        if !active {
+            crate::chan::RF_STATE.fetch_and(!crate::chan::RF_BUSY_KEYED, core::sync::atomic::Ordering::Relaxed);
+        }
     }
 
 /// FT8 transmit (M16 slice 3): the Companion's request, planned and keyed. Off by default: nothing runs unless
 /// the Companion asks, and the planner's refusals all apply (no measured slope, US data segment, band, busy,
 /// CAT, dry TX). The chip is tuned by the sequencer's own carrier word.
 pub(super) async fn ft8_key(&mut self, gen: u32) {
-    if self.ft8.is_some() {
-        self.ft8_stop().await;
-    }
     let Some(p) = ferrite_core::ft8tx::take(gen) else {
         log(b"ft8 stale ", gen);
-        return;
+        return self.refuse(self.active, Refusal::Locked);
     };
     // The region comes with the request (M1): no US default when it is unknown.
     let Some(region) = ferrite_core::ft8tx::region_of(p.region) else {
         log(b"ft8 no region ", p.region as u32);
-        return;
+        return self.refuse(self.active, Refusal::Locked);
     };
     let extend = self.tx.region.map(|(_, e)| e).unwrap_or(false);
     let slot = self.active as usize % SLOTS;
+    // The shared gate: the same hardware checks and the sequencer's own check as a PTT. The FT8 caller
+    // carries its own request (no plan) and is the explicit exception to the boot-PTT interlock.
+    if let Err(r) = self.tx_gate(slot as u8, false, false, false, p.offset, region, extend, 0, TxKind::Data, self.tx.power[slot], Some(p.offset)) {
+        return self.refuse(slot as u8, r);
+    }
     let ctx = ferrite_core::ft8tx::Context {
         tx_image: true,
         enabled: true,
@@ -675,80 +787,35 @@ pub(super) async fn ft8_key(&mut self, gen: u32) {
     };
     if let Err(r) = ferrite_core::ft8tx::plan(&req) {
         log(b"ft8 refused ", r as u32);
-        return;
+        return self.refuse(slot as u8, Refusal::Locked);
     }
     let chip = Sel::tx(p.offset).chip();
     if !self.has(chip) {
         log(b"ft8 no chip ", chip as u32);
-        return;
+        return self.refuse(slot as u8, Refusal::Locked);
     }
     let base_pa = match self.tx.cal.map(|c| c.pa(p.offset, self.tx.power[slot])) {
         Some(Ok(pa)) => pa,
         Some(Err(_)) | None => {
             log(b"ft8 not calibrated ", p.offset);
-            return;
+            return self.refuse(slot as u8, Refusal::NotCalibrated);
         }
     };
-    let mut seq = ferrite_radio::ft8seq::Seq::new();
-    let mut up = ferrite_core::ssbtx::Log::new();
     // The slot clock's zero is the time of key-up: the firmware ticks with its uptime, not the slot-relative start.
-    if let Err(r) = seq.start_at(&req, now_ms() as u32, self.path.keyed().is_some(), chip, base_pa, &mut up) {
-        log(b"ft8 start refused ", r as u32);
-        return;
-    }
-    if let Err(f) = ferrite_radio::ft8seq::run(self, chip, &up, ferrite_radio::ft8seq::Mode::KeyUp).await {
-        let mut down = ferrite_core::ssbtx::Log::new();
-        seq.stop_now(&mut down);
-        let _ = ferrite_radio::ft8seq::run(self, chip, &down, ferrite_radio::ft8seq::Mode::Exit).await;
-        log(b"ft8 key fault ", match f { ferrite_radio::ft8seq::Fault::Spi(r) => r as u32 });
-        return;
+    let up = match self.tx.life.ft8_start(slot as u8, &req, self.path.keyed().is_some(), chip, base_pa, now_ms() as u32) {
+        Ok(up) => up,
+        Err(r) => {
+            log(b"ft8 start refused ", r as u32);
+            return self.refuse(slot as u8, Refusal::Locked);
+        }
+    };
+    if !ferrite_radio::life::setup(self, &up).await {
+        return self.refuse(slot as u8, Refusal::Locked);
     }
     log(b"ft8 key ", p.offset);
     self.live.tx.keyed = true;
-    self.ft8 = Some(Ft8Run { seq, chip });
 }
 
-/// M16 slice 3: the user's stop, a link loss or a PTT press. The sequencer's clean exit, at once.
-pub(super) async fn ft8_stop(&mut self) {
-    let Some(run) = self.ft8.take() else { return };
-    let Ft8Run { mut seq, chip, .. } = run;
-    let mut down = ferrite_core::ssbtx::Log::new();
-    seq.stop_now(&mut down);
-    if let Err(f) = ferrite_radio::ft8seq::run(self, chip, &down, ferrite_radio::ft8seq::Mode::Exit).await {
-        log(b"ft8 exit fault ", match f { ferrite_radio::ft8seq::Fault::Spi(r) => r as u32 });
-    }
-    self.live.tx.keyed = false;
-    log(b"ft8 stop", 0);
-}
-
-/// M16 slice 3: the slot clock. A local PTT press ends it at once; the sequencer's own exit ends it at the slot's
-/// end. The chips and paths stay the transmission's.
-pub(super) async fn ft8_tick(&mut self, now: u32) {
-    let Some(mut run) = self.ft8.take() else { return };
-    if ptt_pressed() != 0 {
-        let mut down = ferrite_core::ssbtx::Log::new();
-        run.seq.stop_now(&mut down);
-        let _ = ferrite_radio::ft8seq::run(self, run.chip, &down, ferrite_radio::ft8seq::Mode::Exit).await;
-        self.live.tx.keyed = false;
-        log(b"ft8 ptt", 0);
-        return;
-    }
-    let out = run.seq.tick(now);
-    if let Err(f) = ferrite_radio::ft8seq::run(self, run.chip, &out, ferrite_radio::ft8seq::Mode::Exit).await {
-        let mut down = ferrite_core::ssbtx::Log::new();
-        run.seq.stop_now(&mut down);
-        let _ = ferrite_radio::ft8seq::run(self, run.chip, &down, ferrite_radio::ft8seq::Mode::Exit).await;
-        self.live.tx.keyed = false;
-        log(b"ft8 fault ", match f { ferrite_radio::ft8seq::Fault::Spi(r) => r as u32 });
-        return;
-    }
-    if run.seq.active() {
-        self.ft8 = Some(run);
-    } else {
-        self.live.tx.keyed = false;
-        log(b"ft8 done", 0);
-    }
-}
 }
 
 /// The PTT inputs pressed now (low when pressed): `ferrite_radio::ptt`'s PTT A (PE3), PTT B (PE2), the connector's
@@ -762,6 +829,6 @@ pub(super) fn ptt_pressed() -> u8 {
 
 /// SND-12: a speaker mic plugged in (the input task's debounced detect).
 #[cfg(feature = "tx")]
-fn acc_plugged() -> bool {
+pub(super) fn acc_plugged() -> bool {
     crate::chan::ACCESSORY.load(core::sync::atomic::Ordering::Relaxed) & ferrite_core::acc::ON != 0
 }

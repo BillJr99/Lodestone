@@ -117,6 +117,19 @@ pub fn ptt(app: &mut App, slot: u8) {
     key(app, slot);
 }
 
+/// TX-30: unkey at the timeout; PTT must come up before the next transmission. Every tick, whatever screen shows:
+/// no key leaves the Transmit screen (TX-22), and the time-out still ends it there or anywhere else.
+pub(crate) fn timeout(app: &mut App) {
+    if app.radio.keyed.is_some() && app.now.wrapping_sub(app.radio.t0) >= app.set.tx_timeout_s() * 1000 {
+        app.ptt_released();
+        if matches!(app.screen, Screen::Transmit(_)) {
+            app.back();
+        }
+        app.toast_rr(txtr!("TX timeout"), txtr!("release PTT"), false);
+        app.timeout_beep = app.now.wrapping_add(400).max(1); // TX-30.2: a beep once it is off
+    }
+}
+
 /// The dialer's Send (DTMF-1): the transmit checks, then the sequence to the Radio task, keyed like PTT; the
 /// Radio task waits the first digit delay, sends each digit (DTMF-3) and says so, and the Transmit screen unkeys.
 /// Not on an emergency frequency (its second-PTT prompt is for a person talking). True when it keyed.
@@ -322,13 +335,14 @@ pub fn data_key(app: &mut App, slot: u8, power: u8, what: &[u8]) -> bool {
 }
 
 /// SSTV-5.2: a picture's data transmission on `slot`, any slot (no APRS gate): the automatic transmission's checks
-/// (TX-35), then the plan and the data key-up at `power`. Unkey with [`data_unkey`].
+/// (TX-35), then the plan and the data key-up at `power`. Never on a slot turned off (HOME-15.4). Unkey with
+/// [`data_unkey`].
 pub fn sstv_key(app: &mut App, slot: u8, power: u8) -> bool {
     if app.cat_port() != crate::cat::CatPort::Off {
         not_sent(app, b"SSTV", txtr!("CAT active").read().as_bytes());
         return false;
     }
-    if app.tx_busy() || app.remote_tx_refused() || !auto_tx(app, slot, b"SSTV") {
+    if app.tx_busy() || app.remote_tx_refused() || app.off_refuse(slot) || !auto_tx(app, slot, b"SSTV") {
         return false;
     }
     data_begin(app); // TX-24.1: the broadcast stops first
@@ -397,6 +411,7 @@ pub fn short(r: Refusal) -> crate::text::Txt {
         Refusal::Battery => txt!("battery low"),
         Refusal::Locked => txt!("transmit locked"),
         Refusal::InProgress => txt!("already transmitting"),
+        Refusal::CleanupPending => txt!("RX recovery pending"),
         Refusal::NoCallsign => txt!("no callsign set"),
         Refusal::RxOnlyBuild => txt!("receive-only build"),
         Refusal::ReceiveOnlyHere => txt!("receive only here"),
@@ -424,6 +439,7 @@ pub fn short_resident(r: Refusal) -> crate::text::Text {
         Refusal::Battery => txtr!("battery low").read(),
         Refusal::Locked => txtr!("transmit locked").read(),
         Refusal::InProgress => txtr!("already transmitting").read(),
+        Refusal::CleanupPending => txtr!("RX recovery pending").read(),
         Refusal::NoCallsign => txtr!("no callsign set").read(),
         Refusal::RxOnlyBuild => txtr!("receive-only build").read(),
         Refusal::ReceiveOnlyHere => txtr!("receive only here").read(),
@@ -455,6 +471,7 @@ pub(crate) fn fix(app: &App, r: Refusal) -> Option<(crate::text::Resident, crate
         Refusal::RelayMismatch => Some((txtr!("MENU 5"), txtr!("Offset"), Dest::Value(Item::Offset))),
         Refusal::AmRxOnly | Refusal::WfmRxOnly => Some((txtr!("MENU 3"), txtr!("Mode"), Dest::Value(Item::Mode))),
         Refusal::InProgress
+        | Refusal::CleanupPending
         | Refusal::ReceiveOnlyHere
         | Refusal::Crossband
         | Refusal::Emergency
@@ -614,15 +631,6 @@ impl View for Transmit {
             app.radio.keyed = None;
             app.beep_refused(); // SND-4: the Radio task's refusals beep as the UI's do
             app.screen = Screen::TxRefused(TxRefused { why: r, slot: self.slot });
-            return;
-        }
-        // TX-30: unkey at the timeout; PTT must come up before the next transmission. Whatever screen shows
-        // (no key leaves the Transmit screen, TX-22), the time-out still ends it.
-        if app.radio.keyed.is_some() && app.now.wrapping_sub(app.radio.t0) >= app.set.tx_timeout_s() * 1000 {
-            app.ptt_released();
-            app.back();
-            app.toast_rr(txtr!("TX timeout"), txtr!("release PTT"), false);
-            app.timeout_beep = app.now.wrapping_add(400).max(1); // TX-30.2: a beep once it is off
         }
     }
 
@@ -992,6 +1000,7 @@ fn refused_text(app: &App, cx: &Cx<impl ChannelStore>, why: Refusal, f: Freq10) 
             return (buf, line.read());
         }
         Refusal::InProgress => (txt!("Another transmission is in progress."), None),
+        Refusal::CleanupPending => (txt!("Receive failed to restart. Wait for recovery and try again."), None),
         Refusal::NoCallsign => (txt!("Automatic transmit needs a callsign."), Some(txt!("OK sets it, on its own page:"))),
         Refusal::RxOnlyBuild => (txt!("This build of Lodestone has no transmit code."), Some(txt!("Flash a transmit build. The version:"))),
         Refusal::ReceiveOnlyHere => (txt!("Receive only here: below 18 MHz, USB, LSB and CW are on the SI4732."), None),

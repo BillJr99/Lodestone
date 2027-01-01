@@ -99,6 +99,8 @@ mod scope;
 mod hw;
 #[cfg(feature = "tx")]
 mod tx;
+#[cfg(feature = "tx")]
+pub(crate) mod ssb;
 mod nearby;
 #[cfg(all(feature = "tx", feature = "bench-core"))]
 pub mod afskbk;
@@ -354,6 +356,8 @@ struct Radio {
     /// the `tx` build's).
     scan_tx: bool,
     tone_level: u8,
+    /// M15 row 95: the SI4732 receive frequency correction in ppm (receive only).
+    rx_ppm: i8,
     /// The beep volume's tone gain (SND-3, 0 7 5 2: `tonegen::beep_gain`).
     beep_gain: u8,
     /// The DAC beep's level (1-11, `hal::tone`), from the beep volume (SND-3: Low, Mid, High -> 5, 7, 9).
@@ -409,19 +413,9 @@ struct Radio {
     tx: Tx,
     #[cfg(feature = "tx")]
     digi_tx: Option<(u16, u32)>,
-    /// FT8 transmit (M16 slice 3) while it runs: the sequencer and the chip it keys.
-    #[cfg(feature = "tx")]
-    ft8: Option<Ft8Run>,
     /// The crossband repeater while it runs (168 + 8 bytes).
     #[cfg(feature = "tx")]
     xb: Option<XbRun>,
-}
-
-/// The FT8 transmission running (M16 slice 3): the sequencer, the generation it was started with and the chip.
-#[cfg(feature = "tx")]
-struct Ft8Run {
-    seq: ferrite_radio::ft8seq::Seq,
-    chip: u8,
 }
 
 /// The crossband repeater running: the engine, each side's slot, and the receive path's turn while ready.
@@ -608,6 +602,15 @@ struct Tx {
     /// TERM-34 `txtest suite` while it runs (`suite`).
     #[cfg(feature = "bench-core")]
     suite: Option<suite::SuiteRun>,
+    /// The SSB voice transmission running now (`ssb`), and each slot's SSB polar mode (0 off, 1 USB, 2 LSB).
+    #[cfg(feature = "tx")]
+    ssb: Option<ssb::SsbRun>,
+    #[cfg(feature = "tx")]
+    ssb_mode: [u8; SLOTS],
+    /// The transmit lifecycle (SSB and FT8 sequencers, the pending cleanup, the stall latch), shared
+    /// with the host emulation (`ferrite_radio::life`).
+    #[cfg(feature = "tx")]
+    life: ferrite_radio::life::Life,
 }
 
 /// DTMF-1: the dialled digit (0-15) of `len`, whether its tone is on, and when the next step is due (ms).
@@ -627,6 +630,15 @@ enum TestEv {
     Edge,
     /// The suite's next step is due.
     Step,
+}
+
+/// What woke the main loop for a transmit test or the SSB step.
+enum Wake {
+    #[cfg(all(feature = "tx", feature = "bench-core"))]
+    Test(TestEv),
+    #[cfg(feature = "tx")]
+    /// The SSB 6 kHz step timer raised a step.
+    Ssb,
 }
 
 fn now_ms() -> u64 {
@@ -861,6 +873,16 @@ fn si_apply(si: &mut Si4732<SiBus>, o: SiOpts) -> Result<(), si4732::Error> {
     }
 }
 
+/// An MCU reset can leave either radio powered. Stop both before the restart
+/// limit can halt boot. Writes need no ID detection or read alignment.
+#[cfg(feature = "tx")]
+pub(crate) fn boot_tx_off() {
+    let mut wire = ThreeWire::new(Out(BK_SCK), Io(BK_SDA), BusyDelay);
+    for cs in BK_CS {
+        wire.write(&mut Out(cs), bk4829::reg::POWER, 0);
+    }
+}
+
 /// Each chip: find the read alignment from its ID, then stock's start-up. Once at power-on; not inlined, so
 /// tools/slowcheck.py can tell its register tables (unnamed constants, in the slow flash) from the hot ones.
 #[inline(never)]
@@ -976,6 +998,7 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
         toned_slots: 0,
         scan_tx: false,
         tone_level: 1,
+        rx_ppm: 0,
         beep_gain: tonegen::beep_gain(3), // Mid
         beep_level: 7,
         hf: None,
@@ -1006,8 +1029,6 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
         fsk: None,
         #[cfg(feature = "tx")]
         digi_tx: None,
-        #[cfg(feature = "tx")]
-        ft8: None,
         #[cfg(feature = "tx")]
         tx: Tx {
             seq: TxSeq::new(),
@@ -1058,6 +1079,12 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
             bk: None,
             #[cfg(feature = "bench-core")]
             suite: None,
+            #[cfg(feature = "tx")]
+            ssb: None,
+            #[cfg(feature = "tx")]
+            ssb_mode: [0; SLOTS],
+            #[cfg(feature = "tx")]
+            life: ferrite_radio::life::Life::new(),
         },
         #[cfg(feature = "tx")]
         xb: None,
@@ -1066,17 +1093,24 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
 }
 
 impl Radio {
+    fn tx_owns(&self) -> bool {
+        let keyed = self.path.keyed().is_some();
+        #[cfg(feature = "tx")]
+        let keyed = self.tx.life.owns(keyed);
+        keyed
+    }
+
     #[inline(never)]
     fn tick_at(&self, started: u64, ticked: u64) -> (u64, Option<u64>) {
         // Wake for the next command, the next Battery Save phase change, or (awake) the next tick. HF mode's tick
         // never steps Battery Save, so its deadline isn't waited on there (decision 163: a deadline the tick doesn't
         // move goes past and the wait fires every 1 ms, starving the UI and the link).
-        let mut at = self.save.deadline().filter(|_| self.hf.is_none()).unwrap_or(u64::MAX); // satellite mode steps it (busy)
+        let mut at = self.save.deadline().filter(|_| self.hf.is_none() && !self.tx_owns()).unwrap_or(u64::MAX); // satellite mode steps it (busy)
         // Broadcast FM's report (fm_poll) runs on the tick, also while Battery Save has the BK4829s asleep (BCR-19).
         // SCAN-21: a fast scan step's end ticks on time too (on the 10 ms tick alone a step waited for the next), but
         // only a due time still ahead of the last tick's start, and never within MIN_GAP_MS of its end
         // (`scan::tick_wake`, decision 165: a due time the tick didn't move woke it every 1 ms and hung the radio).
-        let tick_at = (!self.save.asleep() || self.kept() != 0 || self.hf.is_some() || self.sat.is_some() || self.fm.is_some() || self.seek.is_some()).then(|| {
+        let tick_at = (self.tx_owns() || !self.save.asleep() || self.kept() != 0 || self.hf.is_some() || self.sat.is_some() || self.fm.is_some() || self.seek.is_some()).then(|| {
             let period = if self.busy() { TICK_MS } else { POLL_MS };
             crate::tasks::dsp::TICK_PERIOD_MS.store(period as u32, core::sync::atomic::Ordering::Relaxed); // APRS-56.4
             // SCAN-29.1, WATCH-17.7: a scan's stop or a watch's slot just tuned is read the moment it has settled
@@ -1200,56 +1234,94 @@ pub async fn task() {
         // the UI sees changes).
         #[cfg(all(feature = "tx", feature = "bench-core"))]
         let (bk_on, suite_at) = (r.afsk_bk_on(), r.suite_due());
-        #[cfg(all(feature = "tx", feature = "bench-core"))]
-        let test = async {
-            let edge = async {
-                if bk_on {
-                    afskbk::EDGE.wait().await
-                } else {
-                    core::future::pending().await
-                }
-            };
-            match suite_at {
-                Some(at) => match embassy_futures::select::select(edge, Timer::at(Instant::from_millis(at))).await {
-                    embassy_futures::select::Either::First(()) => TestEv::Edge,
-                    embassy_futures::select::Either::Second(()) => TestEv::Step,
-                },
-                None => {
-                    edge.await;
-                    TestEv::Edge
+        #[cfg(feature = "tx")]
+        let wake_ev = async {
+            #[cfg(feature = "bench-core")]
+            {
+                let ssb = async {
+                    ssb::EDGE.wait().await;
+                    Wake::Ssb
+                };
+                let test = async {
+                    let edge = async {
+                        if bk_on {
+                            afskbk::EDGE.wait().await
+                        } else {
+                            core::future::pending().await
+                        }
+                    };
+                    match suite_at {
+                        Some(at) => match embassy_futures::select::select(edge, Timer::at(Instant::from_millis(at))).await {
+                            embassy_futures::select::Either::First(()) => TestEv::Edge,
+                            embassy_futures::select::Either::Second(()) => TestEv::Step,
+                        },
+                        None => {
+                            edge.await;
+                            TestEv::Edge
+                        }
+                    }
+                };
+                match embassy_futures::select::select(ssb, test).await {
+                    embassy_futures::select::Either::First(w) => w,
+                    embassy_futures::select::Either::Second(ev) => Wake::Test(ev),
                 }
             }
+            #[cfg(not(feature = "bench-core"))]
+            {
+                ssb::EDGE.wait().await;
+                Wake::Ssb
+            }
         };
-        #[cfg(not(all(feature = "tx", feature = "bench-core")))]
-        let test = core::future::pending::<TestEv>();
+        #[cfg(not(feature = "tx"))]
+        let wake_ev = core::future::pending::<Wake>();
         // The terminal's requests to this task are all bench commands (TERM-38): a user build never waits on them.
         #[cfg(feature = "bench-core")]
         let debug = DEBUG_REQ.receive();
         #[cfg(not(feature = "bench-core"))]
         let debug = core::future::pending::<core::convert::Infallible>();
-        match select4(RADIO.receive(), Timer::at(wake), debug, test).await {
-            Either4::Fourth(_ev) => {
-                #[cfg(all(feature = "tx", feature = "bench-core"))]
-                match _ev {
-                    TestEv::Edge => r.afsk_bk_edge(),
-                    TestEv::Step => r.suite_next(),
+        match select4(RADIO.receive(), Timer::at(wake), debug, wake_ev).await {
+            Either4::Fourth(ev) => {
+                #[cfg(feature = "tx")]
+                match ev {
+                    Wake::Ssb => r.ssb_edge().await,
+                    #[cfg(feature = "bench-core")]
+                    Wake::Test(TestEv::Edge) => r.afsk_bk_edge(),
+                    #[cfg(feature = "bench-core")]
+                    Wake::Test(TestEv::Step) => r.suite_next(),
+                }
+                #[cfg(not(feature = "tx"))]
+                let _ = ev;
+                // MODE-7: an SSB edge must not postpone the regular tick. The edge can be serviced a few
+                // microseconds before a whole-millisecond boundary and cross it, and `wake_at` never waits on
+                // a time already past, so a due tick is run here rather than pushed to the next millisecond.
+                #[cfg(feature = "tx")]
+                if tick_at.is_some_and(|t| now_ms() >= t) {
+                    started = now_ms();
+                    r.tick().await;
+                    ticked = now_ms();
                 }
                 continue;
             }
             Either4::First(c) => {
                 #[cfg(feature = "tx")]
-                let nearby_control = matches!(c, RadioCmd::NearbyCheck { .. } | RadioCmd::NearbyRelease(_));
-                #[cfg(feature = "tx")]
-                if let Some((id, _)) = r.digi_tx.filter(|_| !nearby_control) {
-                    // The dedicated lease cannot be carried across a queued retune, mode change or other key-up.
-                    r.digi_unkey(id).await;
+                let admitted = r.admit(c).await;
+                #[cfg(not(feature = "tx"))]
+                let admitted = true;
+                if admitted {
+                    #[cfg(feature = "tx")]
+                    let nearby_control = matches!(c, RadioCmd::NearbyCheck { .. } | RadioCmd::NearbyRelease(_));
+                    #[cfg(feature = "tx")]
+                    if let Some((id, _)) = r.digi_tx.filter(|_| !nearby_control) {
+                        // The dedicated lease cannot be carried across a queued retune, mode change or other key-up.
+                        r.digi_unkey(id).await;
+                    }
+                    if !matches!(c, RadioCmd::DigiKey { .. } | RadioCmd::TxPlan { .. }
+                        | RadioCmd::NearbyCheck { .. } | RadioCmd::NearbyRelease(_))
+                    {
+                        r.route_begin();
+                    }
+                    r.cmd(c).await;
                 }
-                if !matches!(c, RadioCmd::DigiKey { .. } | RadioCmd::TxPlan { .. }
-                    | RadioCmd::NearbyCheck { .. } | RadioCmd::NearbyRelease(_))
-                {
-                    r.route_begin();
-                }
-                r.cmd(c).await;
                 // MODE-7: commands are taken first, but the tick still runs on time between them.
                 if tick_at.is_some_and(|t| now_ms() >= t) {
                     started = now_ms();

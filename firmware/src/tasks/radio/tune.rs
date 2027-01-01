@@ -154,7 +154,7 @@ impl Radio {
         let asleep = self.maybe_awake & 1 << n == 0;
         // BCR-23.1: a chip kept receiving beside the broadcast stays so while the watch doesn't want it
         let kept = self.rx_kept & 1 << n != 0 && self.rx_set[n as usize].is_some() && self.beside_bcast(n);
-        if !self.has(n) || self.tuned[n as usize] == want && (want.is_some() || asleep || kept) {
+        if !self.has(n) || radio_chip::tune_unchanged(self.tuned[n as usize], want, asleep, kept) {
             return None;
         }
         if self.digi_rx.is_some_and(|(chip, _)| chip == n) {
@@ -325,6 +325,7 @@ impl Radio {
     /// Battery Save's phase change: both chips sleep together (WATCH-8), but for one a kept slot has (APRS mode's
     /// C, PWR-4: its decoder runs); waking, the next tick tunes them.
     pub(super) async fn apply(&mut self, a: Action) {
+        if self.tx_owns() { return; }
         match a {
             Action::None => return,
             // TX-29 (TX audit F12): never while keyed, whatever asks; the unkey's wait is inside its plan.
@@ -390,7 +391,7 @@ impl Radio {
         if self.hf.is_some() || self.save.asleep() && self.kept() == 0 {
             return None;
         }
-        if self.scope.is_some() || self.counter.is_some() || self.path.keyed().is_some() {
+        if self.scope.is_some() || self.counter.is_some() || self.tx_owns() {
             return None;
         }
         let tuned = |i: usize| self.tuned.iter().any(|t| t.is_some_and(|(s, _)| s as usize == i));
@@ -424,7 +425,7 @@ impl Radio {
         // only 100 ms
         // SQL-22: an open squelch read every tick, so a carrier's drop is seen within 10 ms (it was 50 on a lone slot)
         ferrite_core::softsq::fast_tick(
-            set.count_ones() > 1 || self.aprs_slots != 0 || self.scans.iter().any(|s| s.running()) || self.path.keyed().is_some() || self.counter.is_some() || self.scope.is_some() || self.seek.is_some() || xb,
+            set.count_ones() > 1 || self.aprs_slots != 0 || self.scans.iter().any(|s| s.running()) || self.tx_owns() || self.counter.is_some() || self.scope.is_some() || self.seek.is_some() || xb,
             self.live.slots.iter().any(|s| s.squelch_open),
         )
     }
@@ -436,6 +437,8 @@ impl Radio {
         if (slot as usize) < SLOTS && self.scan_own.param(slot as usize, param, value) {
             return self.scan_look(slot as usize);
         }
+        // HF shares its SSB setting with the normalized slot used at key-up.
+        let slot = if matches!(param, Param::SsbTx) { slot % SLOTS as u8 } else { slot };
         let Some(s) = self.slots.get_mut(slot as usize) else { return };
         match param {
             // NFM and NAM narrow, AM and NAM AM (VFO-4.2: NAM is AM through the narrow filter)
@@ -449,6 +452,7 @@ impl Radio {
                 let sq = value.clamp(0, 9) as u8;
                 let changed = s.sq != sq;
                 s.sq = sq;
+                if self.tx_owns() { return; }
                 if changed && slot == self.active { self.watch_absent(); }
                 for n in 0..2u8 {
                     if let Some((ts, f)) = self.tuned[n as usize] {
@@ -471,6 +475,8 @@ impl Radio {
             Param::Power => return self.tx.power[slot as usize % 4] = value.clamp(0, 2) as u8,
             #[cfg(feature = "tx")]
             Param::EndTone => return self.tx.end[slot as usize % 4] = (value as u8).min(tonegen::END_TONES.len() as u8 - 1),
+            #[cfg(feature = "tx")]
+            Param::SsbTx => return self.tx.ssb_mode[slot as usize] = value as u8,
             Param::Tail => {
                 s.rx_tail = value & 1 != 0;
                 #[cfg(feature = "tx")]
@@ -479,7 +485,7 @@ impl Radio {
                 }
             }
             #[cfg(not(feature = "tx"))]
-            Param::TxTone | Param::Power | Param::EndTone => return,
+            Param::TxTone | Param::Power | Param::EndTone | Param::SsbTx => return,
             // TX audit F11: kept for the key-up's own refusals (TX-21, CHAN-4); nothing to retune.
             Param::BusyLock => return s.busy = value != 0,
             Param::RxOnly => return s.rx_only = value != 0,

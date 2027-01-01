@@ -256,6 +256,95 @@ fn vox_ending_leaves_a_held_ptt_keyed() {
     assert!(t.app.radio.keyed.is_none() && !t.app.vox_on);
 }
 
+/// TX-30: the time-out ends a transmission on any screen (no key leaves the Transmit screen, but a
+/// time-out still ends it).
+#[test]
+fn the_timeout_ends_a_transmission_on_any_screen() {
+    let mut t = ready();
+    t.app.set.tx_timeout = 1; // 30 s
+    ptt(&mut t, true);
+    assert_eq!(t.app.radio.keyed, Some(0));
+    t.app.go_home();
+    assert_eq!(t.app.screen(), Screen::Home);
+    t.wait(30_000);
+    assert_eq!(t.app.radio.keyed, None, "the time-out ends it on home");
+    assert!(t.cmds().iter().any(|c| matches!(c, RadioCmd::Transmit { slot: 0, on: false })));
+}
+
+/// TX-30, MODE-6.3: the millisecond clock coming round (49.7 days) does not stop the time-out, and
+/// `up_s` keeps counting.
+#[test]
+fn the_clock_coming_round_keeps_the_timeout_and_up_s() {
+    let mut t = ready();
+    let s = store();
+    t.app.set.tx_timeout = 1; // 30 s
+    t.t = u32::MAX - 5_000;
+    t.app.key_down(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    t.wait(200);
+    assert_eq!(t.app.radio.keyed, Some(0));
+    // tick past the round by hand: the harness's wait would overflow its end
+    for _ in 0..300 {
+        t.t = t.t.wrapping_add(100);
+        t.app.tick(t.t, &t.live, &s);
+    }
+    assert_eq!(t.app.radio.keyed, None, "the time-out fires across the round");
+    assert_eq!(t.app.rounds, 1, "one round counted");
+    assert!(t.app.up_s() >= 30, "up_s goes on: {}", t.app.up_s());
+}
+
+/// TX-30.5: a PTT held past the time-out does nothing until it is let go, with VOX on too.
+#[test]
+fn vox_does_not_key_a_held_ptt_again_after_the_timeout() {
+    let mut t = ready();
+    t.app.set.tx_timeout = 1;
+    t.app.set.vox = true;
+    ptt(&mut t, true);
+    t.wait(31_000);
+    assert_eq!(t.app.radio.keyed, None, "timed out");
+    t.cmds();
+    t.live.tx.voice = true;
+    t.wait(60_000);
+    assert!(!t.cmds().iter().any(|c| matches!(c, RadioCmd::Transmit { on: true, .. })), "keyed again with PTT still held");
+    t.live.tx.voice = false;
+    ptt(&mut t, false);
+    t.live.tx.voice = true;
+    t.wait(200);
+    assert_eq!(t.app.radio.keyed, Some(0), "VOX after the PTT came up");
+    t.live.tx.voice = false;
+    t.wait(200);
+    assert_eq!(t.app.radio.keyed, None);
+}
+
+/// INBOX-12: an alert waits for the unkey rather than take the Transmit screen.
+#[test]
+fn an_alert_waits_until_the_unkey() {
+    let mut t = ready();
+    ptt(&mut t, true);
+    t.app.notify(b"SAME", b"Tornado warning", true);
+    assert!(!matches!(t.app.screen(), Screen::Alert(_)), "no alert over the Transmit screen");
+    ptt(&mut t, false);
+    t.wait(100);
+    assert!(matches!(t.app.screen(), Screen::Alert(_)), "opens after the unkey");
+}
+
+/// MODE-6.3, MODE-2: a mode's start dropped from a full queue goes again with the resend.
+#[test]
+fn a_dropped_mode_start_is_sent_again() {
+    let mut t = ready();
+    t.open(Dest::HfMode);
+    t.app.set.hf.freq = mhz(29) + 60_000;
+    t.app.set.hf.mode = crate::screens::hf::FM;
+    t.wait(100);
+    assert!(matches!(t.app.radio.mode, Mode::Hf));
+    t.cmds();
+    t.app.out.lost = true; // its start was the command dropped
+    let c = t.cmds();
+    t.wait(100);
+    let c2 = t.cmds();
+    assert!(c.iter().chain(c2.iter()).any(|c| matches!(c, RadioCmd::Hf { on: false, .. })), "stopped: {c:?} {c2:?}");
+    assert!(matches!(t.app.radio.mode, Mode::Hf), "and started again");
+}
+
 /// TX-20.1: out of the region's band: refused with the reason and the fix; OK goes there, BACK closes.
 #[test]
 fn out_of_band_is_refused_with_the_fix() {

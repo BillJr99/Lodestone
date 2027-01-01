@@ -31,6 +31,8 @@ pub enum Fault {
 pub struct Exec<'a, H: Hw, B: Bus> {
     hw: &'a mut H,
     bus: &'a mut B,
+    /// The microphone chip's bus: a separate register bank from the transmitting chip's.
+    bus2: &'a mut B,
     fail_at: Option<usize>,
     n: usize,
     /// The actions actually carried out, in order, for a test's assertions.
@@ -38,8 +40,8 @@ pub struct Exec<'a, H: Hw, B: Bus> {
 }
 
 impl<'a, H: Hw, B: Bus> Exec<'a, H, B> {
-    pub fn new(hw: &'a mut H, bus: &'a mut B) -> Self {
-        Exec { hw, bus, fail_at: None, n: 0, applied: Vec::new() }
+    pub fn new(hw: &'a mut H, bus: &'a mut B, bus2: &'a mut B) -> Self {
+        Exec { hw, bus, bus2, fail_at: None, n: 0, applied: Vec::new() }
     }
 
     /// Fail the action at index `i` (0-based) of the next [`Exec::run`] before it runs. The
@@ -70,10 +72,17 @@ impl<'a, H: Hw, B: Bus> Exec<'a, H, B> {
                     return Err(Fault::Spi(r));
                 }
             }
+            Step::MicReg(r, v) => {
+                self.bus2.write(r, v);
+                if self.bus2.read(r) != v {
+                    return Err(Fault::Spi(r));
+                }
+            }
             Step::Pa(v) => self.hw.pa_set(v),
             Step::WaitUs(us) => {
-                // The mock's clock ticks in milliseconds; a sub-millisecond wait moves it by none.
-                let ms = us / 1000;
+                // The mock's clock ticks in milliseconds; a sub-millisecond wait rounds up, so a 50 us
+                // gap is at least 50 us and never a zero wait.
+                let ms = us.div_ceil(1_000);
                 if ms > 0 {
                     block_on(self.hw.wait_ms(ms));
                 }
@@ -123,17 +132,24 @@ mod tests {
 
         let mut hw = RecHw::new();
         let mut bus = RecBus::new();
-        let mut ex = Exec::new(&mut hw, &mut bus);
+        let mut bus2 = RecBus::new();
+        let mut ex = Exec::new(&mut hw, &mut bus, &mut bus2);
         ex.run(&up).unwrap();
         ex.run(&down).unwrap();
         drop(ex);
 
-        let regs: Vec<u8> = bus.writes.iter().map(|w| w.0).collect();
-        let first = |r: u8| regs.iter().position(|&x| x == r).unwrap();
-        assert!(first(reg::POWER) < first(reg::PA), "out of receive before the PA: {regs:?}");
-        assert!(first(reg::PA) < first(reg::LDO), "the PA before the LDO: {regs:?}");
-        assert!(first(reg::LDO) < first(reg::DEVIATION), "the LDO before REG_40: {regs:?}");
+        let tx: Vec<u8> = bus.writes.iter().map(|w| w.0).collect();
+        let mic: Vec<u8> = bus2.writes.iter().map(|w| w.0).collect();
+        let first = |regs: &Vec<u8>, r: u8| regs.iter().position(|&x| x == r).unwrap();
+        // The transmitting chip: out of receive, the PA muted, then the deviation field.
+        assert!(first(&tx, reg::POWER) < first(&tx, reg::PA), "out of receive before the PA: {tx:?}");
+        assert!(first(&tx, reg::PA) < first(&tx, reg::DEVIATION), "the PA before REG_40: {tx:?}");
+        // The microphone chip: its own LDO and POWER, never the transmitting chip's.
+        assert!(first(&mic, reg::LDO) < first(&mic, reg::POWER), "the mic LDO before its POWER: {mic:?}");
+        assert!(!tx.contains(&reg::LDO), "the mic LDO never reached the transmitting chip: {tx:?}");
         assert_eq!(bus.last(reg::DEVIATION), Some(val::DEV_KEEP | val::DEV_EXPONENT << 8));
+        // The exit restores the mic chip's saved register on the mic chip.
+        assert_eq!(bus2.last(reg::POWER), Some(REG30), "the mic chip's saved POWER is restored");
 
         let pa0 = down.iter().position(|s| *s == Step::Pa(0)).unwrap();
         let timer = down.iter().position(|s| *s == Step::TimerStop).unwrap();
@@ -163,9 +179,10 @@ mod tests {
 
         let mut hw = RecHw::new();
         let mut bus = RecBus::new();
+        let mut bus2 = RecBus::new();
         bus.stuck = Some((reg::DEVIATION, written ^ 0xFFFF));
         let r = {
-            let mut ex = Exec::new(&mut hw, &mut bus);
+            let mut ex = Exec::new(&mut hw, &mut bus, &mut bus2);
             ex.run(&step)
         };
         assert_eq!(r, Err(Fault::Spi(reg::DEVIATION)));
@@ -174,7 +191,7 @@ mod tests {
         let mut down = Log::new();
         s.stop_now(&k, REG30, &mut down);
         {
-            let mut ex = Exec::new(&mut hw, &mut bus);
+            let mut ex = Exec::new(&mut hw, &mut bus, &mut bus2);
             ex.run(&down).unwrap();
         }
         assert_eq!(hw.check(&State::default()).pa, 0, "the exit still zeroes the bias");
@@ -191,8 +208,9 @@ mod tests {
         let mut hw = RecHw::new();
         hw.key_ok = false;
         let mut bus = RecBus::new();
+        let mut bus2 = RecBus::new();
         let r = {
-            let mut ex = Exec::new(&mut hw, &mut bus);
+            let mut ex = Exec::new(&mut hw, &mut bus, &mut bus2);
             ex.run(&up)
         };
         assert_eq!(r, Err(Fault::ChipKey(1)));
@@ -202,7 +220,7 @@ mod tests {
         let mut down = Log::new();
         s.stop_now(&k, REG30, &mut down);
         {
-            let mut ex = Exec::new(&mut hw, &mut bus);
+            let mut ex = Exec::new(&mut hw, &mut bus, &mut bus2);
             ex.run(&down).unwrap();
         }
         let st = hw.check(&State::default());
@@ -221,7 +239,8 @@ mod tests {
 
         let mut hw = RecHw::new();
         let mut bus = RecBus::new();
-        let mut ex = Exec::new(&mut hw, &mut bus);
+        let mut bus2 = RecBus::new();
+        let mut ex = Exec::new(&mut hw, &mut bus, &mut bus2);
         ex.fail_at(5);
         let r = ex.run(&up);
         assert_eq!(r, Err(Fault::Injected));
@@ -237,7 +256,7 @@ mod tests {
         let st = hw.check(&State::default());
         assert_eq!(st.pa, 0, "the bias ends clean");
         assert_eq!(st.keyed, None, "no chip is left keyed");
-        assert_eq!(bus.last(reg::POWER), Some(REG30), "the mic chip's saved register is restored");
+        assert_eq!(bus2.last(reg::POWER), Some(REG30), "the mic chip's saved register is restored");
     }
 
     /// Gap case 5: the exit puts the transmitting chip back and leaves no second chip in TX.
@@ -247,12 +266,13 @@ mod tests {
         let k = key();
         let mut hw = RecHw::new();
         let mut bus = RecBus::new();
+        let mut bus2 = RecBus::new();
         let mut up = Log::new();
         s.key_up(&k, false, REG30, &mut up).unwrap();
         let mut down = Log::new();
         s.stop_now(&k, REG30, &mut down);
 
-        let mut ex = Exec::new(&mut hw, &mut bus);
+        let mut ex = Exec::new(&mut hw, &mut bus, &mut bus2);
         ex.run(&up).unwrap();
         ex.run(&down).unwrap();
         drop(ex);
@@ -312,15 +332,16 @@ mod tests {
 
         let mut hw = RecHw::new();
         let mut bus = RecBus::new();
+        let mut bus2 = RecBus::new();
         let raised = {
-            let mut ex = Exec::new(&mut hw, &mut bus);
+            let mut ex = Exec::new(&mut hw, &mut bus, &mut bus2);
             ex.run(&up).unwrap();
             ex.run(&rise).unwrap();
             drop(ex);
             hw.check(&State::default()).pa
         };
         assert!(raised > 0, "the running step raised the bias");
-        let mut ex = Exec::new(&mut hw, &mut bus);
+        let mut ex = Exec::new(&mut hw, &mut bus, &mut bus2);
         ex.run(&stall).unwrap();
         ex.run(&late).unwrap();
         drop(ex);
