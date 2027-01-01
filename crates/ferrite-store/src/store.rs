@@ -1002,7 +1002,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
         let n = self.queued.get() as usize;
         let h = self.head.get() as usize;
         let jobs = self.jobs.borrow();
-        (0..n).filter(|&k| jobs[(h + k) % QUEUE].as_ref().is_some_and(|j| kind(j))).count() as u16
+        (0..n).filter(|&k| jobs[(h + k) % QUEUE].as_ref().is_some_and(kind)).count() as u16
     }
 
     /// GPS-10: room for one more waypoint, after the ones queued (they were all accepted, and the last ones lost).
