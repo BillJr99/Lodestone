@@ -135,6 +135,18 @@ pub struct At {
 
 impl At {
     pub const NONE: At = At { key: FREE, i: 0, num: 0 };
+
+    /// The cursor once channel `num` has gone from zone key `old` to `new`: the place moves with it, so a write
+    /// under a long list leaves the next look a few reads on, not a walk from the list's end.
+    fn after(self, num: u16, old: ZoneId, new: ZoneId) -> At {
+        let on = |z: ZoneId| z == self.key || self.key == ALL && z != FREE;
+        match (on(old), on(new)) {
+            (a, b) if self.key == FREE || a == b || num > self.num => self,
+            (true, _) if num == self.num => At::NONE,
+            (true, _) => At { i: self.i - 1, ..self },
+            _ => At { i: self.i + 1, ..self },
+        }
+    }
 }
 
 /// What a zone key means for a channel record's zone: a zone past the last there can be counts as none.
@@ -160,9 +172,13 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
 
     /// Channel `num`'s record, if it holds a channel under `key` (a zone, no zone, or [`ALL`]).
     pub(crate) fn member(&self, key: ZoneId, num: u16) -> Option<[u8; CH_LEN]> {
-        let [lo, sq] = self.peek(num);
-        if sq == 0xFF || key != ALL && lo != key as u8 {
-            return None;
+        // most of the records are this key's: the look would be a second read of nearly each
+        let most = key == NO_ZONE && self.loose.get() > MAX_CHANNELS / 2;
+        if key != ALL && !most {
+            let [lo, sq] = self.peek(num);
+            if sq == 0xFF || key != ALL && lo != key as u8 {
+                return None;
+            }
         }
         let b = self.read_ch(num);
         (ch_valid(&b) && (key == ALL || zkey(ch_zone(&b)) == key)).then_some(b)
@@ -208,7 +224,8 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
         if dist((len as i32, 0)) < dist(from) {
             from = (len as i32, MAX_CHANNELS as i32);
         }
-        if c.key == key && c.num < MAX_CHANNELS && c.i < len && dist((c.i as i32, 0)) < dist(from) {
+        if c.key == key && c.num < MAX_CHANNELS && c.i < len && dist((c.i as i32, 0)) <= dist(from) {
+            // (a tie is the cursor's: a list's last channel was as near its end, and that a walk from the last record)
             from = (c.i as i32, c.num as i32);
         }
         if from.0 == i as i32 {
@@ -338,8 +355,10 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
     /// A channel record changed from zone key `old` to `new` ([`FREE`]: no channel): the totals, the zones' counts,
     /// the slot lists and the cursors follow.
     pub(crate) fn note(&self, num: u16, old: ZoneId, new: ZoneId) {
-        self.at_all.set(At::NONE);
-        self.at_zone.set(At::NONE);
+        // The cursors keep their channels, their places moved with it: clearing them had the next look walk the
+        // list from its end after every write (a long scan's writes then held the radio).
+        self.at_zone.set(self.at_zone.get().after(num, old, new));
+        self.at_all.set(self.at_all.get().after(num, old, new));
         self.cver.set(self.cver.get().wrapping_add(1));
         if old == new {
             return;
@@ -401,8 +420,14 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
     #[inline(never)]
     pub(crate) fn build(&self, k: usize, z: ZoneId) {
         let mut l = Members::empty(z);
-        if self.ok() {
+        // no pass for more loose channels than a list holds, and none past a zone's last channel
+        let n = if z == NO_ZONE { self.loose.get() } else { self.zone_len_of(z) };
+        l.over = z == NO_ZONE && n > ZONE_CAP;
+        if self.ok() && !l.over {
             for num in 0..MAX_CHANNELS {
+                if l.n == n {
+                    break;
+                }
                 if self.member(z, num).is_some() {
                     l.insert(num);
                 }

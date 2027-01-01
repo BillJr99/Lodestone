@@ -97,9 +97,8 @@ class BenchChecksTest {
         val tx = pendingChecks.single { it.id == "B32" }
         assertEquals("Transmit timeout at 300 s", tx.title)
         assertTrue(tx.needsTx)
-        assertEquals(((19..27) + listOf(29, 30) + (31..39) + (41..47)).map { "B%02d".format(it) }, pendingChecks.map { it.id })
-        assertTrue(pendingChecks.all { it.steps.isNotBlank() && it.pass.isNotBlank() })
-        assertEquals(listOf("B20", "B21", "B32", "B35", "B36", "B37", "B39", "B41", "B43", "B44", "B45", "B46", "B47"), pendingChecks.filter { it.needsTx }.map { it.id })
+        assertEquals(((19..27) + listOf(29, 30) + (31..39) + (41..47) + listOf(50)).map { "B%02d".format(it) }, pendingChecks.map { it.id })        assertTrue(pendingChecks.all { it.steps.isNotBlank() && it.pass.isNotBlank() })
+        assertEquals(listOf("B20", "B21", "B32", "B35", "B36", "B37", "B39", "B41", "B43", "B44", "B45", "B46", "B47", "B50"), pendingChecks.filter { it.needsTx }.map { it.id })
         val titles = pendingChecks.joinToString("\n") { it.title.lowercase() }
         for (topic in listOf("stored message", "register changes", "dac control", "chirp", "contact log", "rad950", "live view", "bluetooth", "sstv receive", "fm broadcast", "timeout", "si4732", "hf band outlook", "shortwave guide", "ft8 transmit", "ssb voice", "drift", "agc")) {
             assertTrue("pending checks miss $topic", titles.contains(topic))
@@ -359,12 +358,11 @@ class BenchChecksTest {
         assertEquals(pendingChecks.size + 2 + pendingChecks.count { it.needsTx }, lines.size)
         fun lineOf(id: String) = lines.indexOfFirst { it.startsWith("$id ") }
         assertEquals("B19 PASS time=5s evidence=manual pass", lines[lineOf("B19")])
-        for (id in listOf("B25", "B26", "B27", "B29", "B30", "B31", "B32", "B33", "B34", "B35", "B36", "B37", "B38", "B39", "B41", "B42"))
+        for (id in listOf("B25", "B26", "B27", "B29", "B30", "B31", "B32", "B33", "B34", "B35", "B36", "B37", "B38", "B39", "B41", "B42", "B50"))
             assertEquals("$id UNRUN", lines[lineOf(id)])
         for (c in pendingChecks.filter { it.needsTx })
             assertEquals("${c.id} safety line", TX_SAFETY, lines[lineOf(c.id) + 1])
-        assertEquals("bluetooth_throughput bytes=unknown duration_ms=unknown bps=unknown", lines.last())
-    }
+        assertEquals("bluetooth_throughput bytes=unknown duration_ms=unknown bps=unknown", lines.last())    }
 
     @Test
     fun an_unknown_pending_check_is_counted_in_the_header_and_kept_in_the_rows() {
@@ -387,7 +385,8 @@ class BenchChecksTest {
         assertEquals("B37 UNRUN", lines[lineOf("B37")])
         assertEquals("B38 UNRUN", lines[lineOf("B38")])
         assertEquals("B39 UNRUN", lines[lineOf("B39")])
-    }
+        assertEquals("B50 UNRUN", lines[lineOf("B50")])
+        }
 
     @Test
     fun the_pending_report_carries_the_recorded_bluetooth_throughput() {

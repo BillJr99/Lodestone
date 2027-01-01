@@ -3,6 +3,7 @@
 package dev.lodestone.companion
 
 import android.app.Application
+import android.media.AudioManager
 import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
@@ -49,6 +50,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = AppPrefs(app)
     private val tokens: TokenStore = runCatching { EncryptedTokenStore(app) }.getOrElse { MemoryTokenStore() }
     private val notifications = MessageNotifications(app)
+    private val audio = getApplication<Application>().getSystemService(AudioManager::class.java)
+    /** An incoming call or another app taking audio focus ends a hold-to-talk press. */
+    private val audioFocus: AudioManager.OnAudioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
+        if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) actions.pttUp(null)
+    }
     /** Every new inbound message, for the APRSLink exchange's gateway; the notification is the same event. */
     private val _inbound = MutableSharedFlow<AprsMessage>(extraBufferCapacity = 64)
     val inbound: SharedFlow<AprsMessage> = _inbound
@@ -941,6 +947,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         override fun enterLiveView() { mirrorNote.value = null; cur().enterLiveView() }
         override fun leaveLiveView() { cur().leaveLiveView() }
+        override suspend fun pttDown(press: PttPress, slot: Int, finger: () -> Boolean): KeyResult? {
+            val s = cur()
+            val granted = audio?.requestAudioFocus(audioFocus, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN) ==
+                AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            if (!granted) return KeyResult.NotSent("A call is using the audio. Try again.")
+            s.onPttEnd = { audio?.abandonAudioFocus(audioFocus) }
+            val result = s.pttDown(press, slot, finger)
+            if (result != KeyResult.Ok) audio?.abandonAudioFocus(audioFocus)
+            return result
+        }
+        override fun pttUp(press: PttPress?) {
+            viewModelScope.launch { cur().pttUp(press) }
+            audio?.abandonAudioFocus(audioFocus)
+        }
         override fun screenshot() {
             val s = cur()
             val snap = s.mirror.value ?: return
