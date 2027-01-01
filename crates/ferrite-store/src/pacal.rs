@@ -70,9 +70,9 @@ mod tests {
     #[test]
     fn a_record_round_trips_and_is_read_back() {
         let f = Flash::new(SimFlash::new());
-        assert_eq!(write(&f, cal()).unwrap(), true, "the first write stores");
+        assert!(write(&f, cal()).unwrap(), "the first write stores");
         assert_eq!(read(&f).unwrap(), Some(cal()));
-        assert_eq!(write(&f, cal()).unwrap(), false, "the same record writes nothing");
+        assert!(!write(&f, cal()).unwrap(), "the same record writes nothing");
         assert_eq!(read(&f).unwrap(), Some(cal()));
     }
 
@@ -86,8 +86,15 @@ mod tests {
 
     #[test]
     fn the_record_stays_out_of_the_factory_calibration() {
-        // CONFIG_FREE is 0xC000..0xE000; the factory calibration is 0xF000..0x10000.
-        assert!(CONFIG_FREE.end <= ferrite_core::layout::CALIBRATION.start);
-        assert!(AT + LEN as u32 <= CONFIG_FREE.end);
+        // CONFIG_FREE is 0xC000..0xE000; the factory calibration is 0xF000..0x10000. The helpers keep
+        // these comparisons out of clippy’s constant folder.
+        fn record_end() -> u32 {
+            AT + LEN as u32
+        }
+        fn factory_start() -> u32 {
+            ferrite_core::layout::CALIBRATION.start
+        }
+        assert!(record_end() <= CONFIG_FREE.end);
+        assert!(CONFIG_FREE.end <= factory_start());
     }
 }

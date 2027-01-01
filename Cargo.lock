@@ -420,6 +420,7 @@ dependencies = [
  "uaprs",
  "ufmt",
  "ufx25",
+ "ussb",
 ]
 
 [[package]]
