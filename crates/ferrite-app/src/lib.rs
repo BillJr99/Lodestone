@@ -517,6 +517,8 @@ pub struct App {
     /// Where each scanning slot is stopped on a hit (held there, through the resume wait); 0 when it isn't, or
     /// only passing a busy step. PTT transmits there (SCAN-19).
     scan_hit: [Freq10; SLOTS],
+    /// SCAN-19: each scanning slot's hit count now, so a late skip says which call it was for.
+    hit_no: [u8; SLOTS],
     /// Slots with monitor latched (SIDE1 tap): MON on the card.
     pub(crate) monitor: u8,
     /// SQL-9.1: the slot (plus 1; 0 none) whose squelch SIDE1 held alone opened, closed when SIDE1 is let go.
@@ -686,6 +688,7 @@ impl App {
             range_scan: None,
             relay_mask: 0,
             scan_hit: [0; SLOTS],
+            hit_no: [0; SLOTS],
             heard: [0; SLOTS],
             last_rx: (0xFF, 0, 0, i16::MIN),
             meter_peak: i16::MIN,
@@ -903,6 +906,16 @@ impl App {
     pub(crate) fn sync_now(&mut self, slot: u8) {
         if self.out.sync & 1 << slot == 0 || slot == aprs::APRS_SLOT && self.ariss_c_is_keying_or_keyed() {
             return;
+        }
+        // SCAN-19: room for all of it and the key-up after it: a running scan's list, its answers and more, goes
+        // again later. The full queue dropped the slot's settings, the first its frequency (MODE-6).
+        let (lists, starts) = self.out.q.scans();
+        let again = lists & !starts;
+        if again != 0 {
+            self.out.q.drop_scans(again);
+            for s in 0..SLOTS {
+                self.radio.refresh |= ((again & 1 << s != 0) as u8) << s;
+            }
         }
         for step in 0..=slot::params(&DEFAULT_CFG).len() as u8 + 3 {
             let c = self.slot_step(slot, step);
@@ -1851,6 +1864,7 @@ impl App {
             relay |= (s.relay as u8) << i;
             self.heard[i] = s.heard_tone;
             self.scan_hit[i] = if s.scanning && s.held { s.freq } else { 0 };
+            self.hit_no[i] = s.hits;
             // Stop on hit clears scanning before the final held frequency reaches the UI.
             if s.held && s.freq != 0 {
                 self.last_hit[i] = s.freq; // SCAN-6
