@@ -69,7 +69,10 @@ fn start_up_sends_every_slot_whole() {
     // TX-30.1, VOX-13), the tones' four (TxTones, the callsign's two chunks, DTMF timing); per slot: tune, ten
     // parameters (split included), end tone, tail and receive-only (CHAN-4, TX audit F11).
     assert!(v.iter().any(|c| matches!(c, RadioCmd::SiOpts(_))), "BCR-32: the SI4732's receive settings");
-    assert_eq!(v.len(), 16 + 3 * 14);
+    // M15 row 95: the one extra start-up message over the count below is the receive correction, and only it.
+    assert_eq!(v.iter().filter(|c| matches!(c, RadioCmd::RxPpm(_))).count(), 1, "one receive correction");
+    assert!(v.contains(&RadioCmd::RxPpm(0)), "the default correction, at start-up");
+    assert_eq!(v.len(), 16 + 3 * 14 + 1);
     // Stepping through channels faster than the commands drain: the slot goes out once, as it is now.
     let mut t = T::new();
     t.tap(Key::VfoMem);

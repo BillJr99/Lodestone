@@ -245,4 +245,36 @@ class RadioSettingsScreenTest {
         rule.onNodeWithText("FM sleep").performScrollTo().assertExists()
     }
 
+    /** M15 row 95: the stored correction is already applied when the offset is measured, so Save writes their sum. */
+    @Test fun correctionSavesStoredPlusMeasured() {
+        val settings = ByteArray(442).also {
+            it[GeneralSettings.REGION_AT] = 1
+            it[GeneralSettings.RX_PPM_AT] = 10
+        }
+        val radio = object : Radio() {
+            override suspend fun readSettingRecord(session: Long, what: Int): ByteArray = when (what) {
+                SettingWhat.SETTINGS -> settings
+                SettingWhat.APRS -> aprs
+                else -> RadioSettings(1, 1, 0, 0, 0, 0, 0).encode()
+            }
+        }
+        show(radio)
+        type("Reference carrier (MHz)", "10.00000")
+        type("Measured offset (Hz)", "20")
+        rule.onNodeWithText("Save correction").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(1, radio.written.size)
+        assertEquals(12, GeneralSettings.parse(radio.written.single().second).rxPpm)
+        assertEquals("the radio's own record is untouched", 10, settings[GeneralSettings.RX_PPM_AT].toInt())
+    }
+
+    /** M15 row 95: a record from before the correction byte has nothing to save into, so both buttons are off. */
+    @Test fun anOlderRadioWithoutThePpmByteDisablesTheButtons() {
+        val radio = Radio()
+        show(radio)
+        rule.onNodeWithText("Save correction").performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithText("Reset to 0").performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithText("This radio firmware has no receive correction").assertExists()
+    }
+
 }

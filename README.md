@@ -225,6 +225,8 @@ To tune a frequency by hand, type digits: after three digits the decimal point c
 
 The radio's own **Channel packs** screen (`MENU 0 2 7`), its **Nearby bank** row and its **local zone** row are gone; the channel write guard stays, so a managed memory is still left alone by raw channel and settings writes. Lodestone Companion still generates the four US packs and the HearHam nearby bank on the phone (**More -> Channel packs**, **More -> Repeaters, Nearby Repeaters**) and writes the channels over Link, so the starter lists and the bank are still available; see the companion manual.
 
+CHIRP's Duplex of "off" means the transmit is inhibited, so a repeater row with that field imports as a receive-only channel rather than a simplex one. An off flag word such as "OFF" in a CHIRP header now reads as off instead of being taken for on.
+
 ### Setup wizard (Lodestone Companion)
 
 **More, Setup wizard** runs the radio's first-boot steps from the phone: it reads the radio's settings record over Link, shows the callsign to edit and the region to confirm, and writes the callsign back (only a matching read-back counts as saved). The region itself can only be changed on the radio (`MENU 0 9 4`): the radio refuses a region change over the link, so the wizard sends the region back unchanged and says where to change it. A callsign holds letters, digits, `-` and `/`, at most 10 characters; the wizard refuses anything else, as Radio settings does. Nothing here tunes a slot or transmits.
@@ -306,7 +308,7 @@ When a transmit is refused the radio shows why and, where there is one, the menu
 
 While PTT is held, the Transmit screen stays put: hold BACK is a long D on air (DTMF-11) and leaves neither the Transmit screen nor a satellite's; a dialled call still ends with it. Home shows TX for a voice transmission too, until the unkey.
 
-A command the Radio task never took (a full queue) is sent again, so a PTT release always stops the radio; a second PTT still held, or a PTT held as VOX ends, keeps the transmitter and the last release unkeys. A crossband repeater never runs on a slot APRS or KISS holds, and a beacon asked with Beacon Off is dropped rather than sent when Beacon is next turned on.
+A command the Radio task never took (a full queue) is sent again, so a PTT release always stops the radio; a second PTT still held, or a PTT held as VOX ends, keeps the transmitter and the last release unkeys. A crossband repeater never runs on a slot APRS or KISS holds, and a beacon asked with Beacon Off is dropped rather than sent when Beacon is next turned on. The time-out ends a transmission on whatever screen is up, and it survives the 49.7-day clock round; an alert arriving while you transmit waits for the unkey.
 
 **Bench testing experimental transmit modes.** Before flashing an experimental build, keep a known-good firmware image for your exact radio model and revision, along with that radio's backup. See [Going back to stock](#going-back-to-stock) for recovery. Before using any experimental SSB, CW or AM transmit mode on the air, verify it on the radio with a dummy load rated for the test frequency and power in place of the antenna. Check the RF output and confirm it stops when you release PTT or cancel sending.
 
@@ -334,6 +336,8 @@ The Full digipeater evaluation build can use traced WIDE2-N, a one- or two-hop p
 
 The heard list (`0 5 1`) shows stations newest first, with distance and direction when there is a position, and one station's page offers a message or saving it as a waypoint. Messages (`0 5 2`) holds sent and received messages and pages; the composer takes quick messages (nine of them, editable) or typed text with the phone-style keypad, and shows retries ("try 2/5").
 
+A weather report that sends its humidity as three digits, as some stations do, reads as 100 percent rather than zero: the number after `h` is taken as it was sent, so `h100` is 100% and `h50` is 50%.
+
 | ![Heard list](docs/lodestone/screenshots/m1/aprs-heard.png) | ![One station](docs/lodestone/screenshots/m1/aprs-station.png) | ![A received message](docs/lodestone/screenshots/m1/aprs-message.png) |
 | --- | --- | --- |
 | *Heard list* | *One station* | *A received message* |
@@ -352,7 +356,7 @@ The heard list (`0 5 1`) shows stations newest first, with distance and directio
 
 **Fox hunt core, not on the radio yet.** Strength 0 through 9 maps to a pitch from 200 Hz to 800 Hz, and a fixed log stores strength, latitude, longitude and time for a later screen and the Companion map. This change does not add that screen, the tone, or the map.
 
-**Bench tests.** Open More, Bench tests for local diagnostics and manual radio checks. R01 through R11 cover [cable recovery](docs/lodestone/BACKUP.md). B26 is a non-transmit Bluetooth ordinary-data throughput measurement: the operator records only the whole byte count and the duration in milliseconds of an ordinary data readback, and the report shows the computed B/s (unknown when either is missing or invalid); the dump contents are never recorded. B41 is the hold-BACK check into a dummy load: key up by hand, hold BACK and confirm the radio stays on the Transmit screen and keeps transmitting, then release PTT and hold BACK again for home, and confirm home says TX while a voice transmission is up. B43 to B46 are the release-path checks into a dummy load: a release always stops the radio, the last of two PTTs (or a PTT held as VOX ends) unkeys, a crossband repeater never runs on a slot APRS or KISS holds, and a beacon asked with Beacon Off is dropped. Share the report to send results. Run `python3 tools/bench.py --suite cable-recovery --dry-plan` to list the manual checks. The command never contacts a radio. Record results in Companion.
+**Bench tests.** Open More, Bench tests for local diagnostics and manual radio checks. R01 through R11 cover [cable recovery](docs/lodestone/BACKUP.md). B26 is a non-transmit Bluetooth ordinary-data throughput measurement: the operator records only the whole byte count and the duration in milliseconds of an ordinary data readback, and the report shows the computed B/s (unknown when either is missing or invalid); the dump contents are never recorded. B41 is the hold-BACK check into a dummy load: key up by hand, hold BACK and confirm the radio stays on the Transmit screen and keeps transmitting, then release PTT and hold BACK again for home, and confirm home says TX while a voice transmission is up. B43 to B47 are the release-path checks into a dummy load: a release always stops the radio, the last of two PTTs (or a PTT held as VOX ends) unkeys, a crossband repeater never runs on a slot APRS or KISS holds, a beacon asked with Beacon Off is dropped, and a time-out ends a transmission on any screen. Share the report to send results. Run `python3 tools/bench.py --suite cable-recovery --dry-plan` to list the manual checks. The command never contacts a radio. Record results in Companion.
 **APRS message threads.** The Messages list groups messages by callsign-SSID, newest thread first. A thread opens with all of its messages, oldest first, up to the 496 the message ring holds, with one row for every callsign-SSID however many there are, and the new count in the list header is the number of unread messages the threads hold. Hardware verification is listed in `docs/lodestone/BENCH-TESTS.md`.
 
 The Lodestone plan for APRS (inbox and outbox with threads, retries, scheduled beacons and telemetry) is in [Roadmap](#roadmap) and is **Planned**.
@@ -400,7 +404,7 @@ app today.
 
 ## KISS TNC over the cable and Bluetooth
 
-Ferrite includes a KISS TNC, and Lodestone keeps it in every build. With APRS mode set to KISS, a host program can send and receive any AX.25 frame of 15 to 328 bytes (without the checksum) at 1200 baud through the radio. The port is chosen with `MENU 0 5 8`: the programming cable (115200 baud by default) or Bluetooth (the Bluetooth link must also be on, `MENU 0 9 2 1`). The simulator does not work as a KISS TNC.
+Ferrite includes a KISS TNC, and Lodestone keeps it in every build. With APRS mode set to KISS, a host program can send and receive any AX.25 frame of 15 to 328 bytes (without the checksum) at 1200 baud through the radio. The port is chosen with `MENU 0 5 8`: the programming cable (115200 baud by default) or Bluetooth (the Bluetooth link must also be on, `MENU 0 9 2 1`). The simulator does not work as a KISS TNC. A host frame longer than 328 bytes is dropped and counted like any other dropped frame, so the decoder keeps running rather than stopping at a buffer one byte too small.
 
 What Lodestone changed (**Simulated**: built and tested on a host and in the simulator's test code; nothing is verified on a radio until the owner tries it, and no frame has been sent over the air):
 
@@ -414,7 +418,7 @@ Limits that remain:
 | Limit | Note |
 | --- | --- |
 | Port 0 only; commands handled: data, TXDELAY, P, SLOTTIME, TXTAIL, Return | FULLDUPLEX (5) is read but the radio stays half duplex; SETHARDWARE (6) does nothing |
-| Frames of 15 to 328 bytes (without the checksum) | Shorter frames are counted as dropped; longer ones cannot arrive |
+| Frames of 15 to 328 bytes (without the checksum) | Shorter frames are counted as dropped; a longer frame is dropped too, instead of ending the decoder |
 | KISS transmit skips FX.25 | Unchanged |
 | The host is not told when a frame has gone out | Counts of sent and heard frames are on the APRS card |
 | No on-radio connected-mode AX.25 or mailbox: a connected session is the host's job | Connected mode is the later packet milestone (M5) |
