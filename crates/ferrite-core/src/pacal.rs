@@ -63,6 +63,10 @@ impl PaCal {
         }
         let mut table = [0u8; LUT];
         table.copy_from_slice(&b[4..4 + LUT]);
+        // A table that keys the bias on silence, falls, or carries unknown flags is no record.
+        if table[0] != 0 || !table.windows(2).all(|w| w[0] <= w[1]) || flags & !CALIBRATED != 0 {
+            return None;
+        }
         Some(Self { gate: b[3], table, flags })
     }
 }
@@ -84,7 +88,7 @@ mod tests {
     /// A bad magic, version or CRC reads as no record.
     #[test]
     fn a_bad_record_reads_as_none() {
-        let c = PaCal::new(10, [1; LUT]);
+        let c = PaCal::new(10, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
         let mut b = [0u8; LEN];
         c.encode(&mut b);
         let mut bad = b;
@@ -96,5 +100,19 @@ mod tests {
         let mut bad = b;
         bad[LEN - 1] ^= 0xFF;
         assert_eq!(PaCal::decode(&bad), None, "crc");
+    }
+
+    /// A table that keys the bias on silence, falls, or carries unknown flags is no record.
+    #[test]
+    fn a_bad_table_reads_as_none() {
+        let mut b = [0u8; LEN];
+        PaCal::new(10, [255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).encode(&mut b);
+        assert_eq!(PaCal::decode(&b), None, "table[0] must be 0");
+        PaCal::new(10, [0, 1, 2, 3, 4, 0, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]).encode(&mut b);
+        assert_eq!(PaCal::decode(&b), None, "the table must not fall");
+        let mut c = PaCal::new(10, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+        c.flags = 0xFF;
+        c.encode(&mut b);
+        assert_eq!(PaCal::decode(&b), None, "unknown flags");
     }
 }
