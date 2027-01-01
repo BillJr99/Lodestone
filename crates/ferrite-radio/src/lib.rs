@@ -43,6 +43,8 @@ mod mock;
 mod ssbexec;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod txemu;
 
 /// Disconnected host adapter. It has no driver, GPIO, transport, or embedded implementation.
 #[cfg(all(feature = "tx", not(target_os = "none")))]

@@ -82,8 +82,7 @@ impl Radio {
         // The two transmit paths are exclusive: stop an FT8 run first, and only key SSB when the
         // exit restored the radio.
         if self.ft8.is_some() && ferrite_radio::ft8seq::ptt_refused(self.ft8_stop().await) {
-            log(b"ssb ft8 exit fault", 0);
-            return;
+            return self.refuse(slot, Refusal::Locked);
         }
         let mode = self.tx.ssb_mode[slot as usize % SLOTS];
         if mode == 0 {
