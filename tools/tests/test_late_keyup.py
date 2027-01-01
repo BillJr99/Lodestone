@@ -40,7 +40,7 @@ class LateKeyUp(unittest.TestCase):
         self.assertLess(gate.index("self.tx.plan.take()"), gate.index("txgate::check"), "tx_gate")
         src = body("radio/sat.rs", "sat_key")
         self.assertRegex(src, r"if self\.key_up_over\(\w+\) \{\s*return;", "sat_key")
-        self.assertLess(src.index("key_up_over("), src.index("self.tx.plan.take()"), "sat_key")
+        self.assertLess(src.index("key_up_over("), src.index("self.tx_gate("), "sat_key")
         # after the crossband's own unkey, which can wait too
         src = body("radio/cmd.rs", "cmd")
         self.assertLess(src.index("self.xb_hold(true)"), src.index("self.transmit(slot, on, None)"))
