@@ -19,7 +19,7 @@ pub const LIMIT_US: u32 = 180 * 1_000_000;
 
 /// Whether a local PTT on a slot may take the normal transmit path while an SSB run is active.
 /// The run owns the transmit path; a slot whose `ssb_mode` is 0 is not the SSB slot, so the PTT
-/// is refused with [`ferrite_core::txplan::Refusal::InProgress`] before the normal path is touched.
+/// is refused with `InProgress` before the normal path is touched.
 pub fn ptt_refused(ssb_active: bool, ssb_mode: u8) -> bool {
     ssb_active && ssb_mode == 0
 }
