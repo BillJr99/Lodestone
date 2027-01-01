@@ -31,8 +31,12 @@ pub struct SimFlash {
     pub mem: Vec<u8>,
     /// Operations so far (programmed bytes and erases).
     pub ops: u64,
+    /// Program and erase calls so far (a page program is one call, whatever its bytes).
+    pub calls: u64,
     /// Cut the power when `ops` reaches this.
     pub cut_at: Option<u64>,
+    /// Cut the power when a program or erase call count reaches this.
+    pub cut_call: Option<u64>,
     /// The power is off: everything fails.
     pub dead: bool,
     /// Erases done in each sector (decision 227's wear tests).
@@ -66,7 +70,7 @@ impl SimFlash {
 
     /// A blank chip, as after installing (only calibration, which this never touches, would be left).
     pub fn new() -> Self {
-        SimFlash { mem: vec![0xFF; SIZE], ops: 0, cut_at: None, dead: false, dirty: false, erases: vec![0; CHIP / SECTOR as usize], reads: 0, read_bytes: 0, rng: 0x9E37_79B9_7F4A_7C15, pics: Vec::new() }
+        SimFlash { mem: vec![0xFF; SIZE], ops: 0, calls: 0, cut_at: None, cut_call: None, dead: false, dirty: false, erases: vec![0; CHIP / SECTOR as usize], reads: 0, read_bytes: 0, rng: 0x9E37_79B9_7F4A_7C15, pics: Vec::new() }
     }
 
     /// A chip holding `bytes` at chip address `at` (what the simulated chip holds of it), blank elsewhere.
@@ -102,6 +106,7 @@ impl SimFlash {
 
     /// The power back on after a cut.
     pub fn power_on(&mut self) {
+        self.cut_call = None;
         self.dead = false;
         self.cut_at = None;
     }
@@ -166,6 +171,11 @@ impl Nor for SimFlash {
         if self.dead {
             return Err(NorError);
         }
+        self.calls += 1;
+        if self.cut_call.is_some_and(|c| self.calls >= c) {
+            self.dead = true;
+            return Err(NorError);
+        }
         assert!(addr / crate::PAGE == (addr + data.len() as u32 - 1) / crate::PAGE, "program at {addr:#x} crosses a page");
         Self::writable(addr, data.len() as u32);
         if Self::place(addr).is_none() {
@@ -197,6 +207,11 @@ impl Nor for SimFlash {
 
     fn start_erase(&mut self, addr: u32) -> Result {
         if self.dead {
+            return Err(NorError);
+        }
+        self.calls += 1;
+        if self.cut_call.is_some_and(|c| self.calls >= c) {
+            self.dead = true;
             return Err(NorError);
         }
         assert_eq!(addr % SECTOR, 0, "erase at {addr:#x}: not a sector");

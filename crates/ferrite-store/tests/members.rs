@@ -451,6 +451,21 @@ fn a_write_keeps_the_places_in_the_lists() {
     assert!(looks > 0 && reads_n < looks * 25, "{reads_n} reads for {looks} looks");
 }
 
+/// The cut's cheap check: every channel is in its original zone or, for zone 3's, in none, and the counts agree
+/// with the records. [`agrees`] pages every position of every zone and is far too slow to run at every program and
+/// erase of a delete.
+fn cut_ok(s: &Store, what: &str) {
+    for n in 0..300u16 {
+        let orig = if n % 3 == 0 { 3 } else { n % 3 };
+        let z = s.get(n).map(|c| c.zone);
+        assert!(z == Some(orig) || z == Some(NO_ZONE), "{what}: channel {n} in {z:?}");
+    }
+    for z in (0..s.zones()).chain([NO_ZONE]) {
+        assert_eq!(s.zone_len(z), truth(s, z).len() as u16, "{what}: zone {z}");
+    }
+    assert_eq!(s.count(), 300, "{what}: count");
+}
+
 /// CHAN-12 (0.9.20 318000f7): a cut at any program or erase of a zone's delete (its channels go 64 to a rewrite) loses
 /// no channel and changes none but for its zone: each of the zone's is still in it or in none, every count is right
 /// after the next mount, and asked again the delete finishes.
@@ -466,8 +481,9 @@ fn a_cut_in_a_zones_delete_loses_no_channel() {
     s.autosave(5000, &a);
     assert!(!s.counts_pending());
     let base = s.into_parts().0;
-    // a whole delete's op count, to cut inside it
-    let start = base.ops;
+    // a whole delete's program and erase calls, to cut at each one (a page program is one call, whatever its
+    // bytes: cutting at every programmed byte would be hundreds of thousands of cuts)
+    let start = base.calls;
     let s = Store::mount(base.clone(), NoData);
     s.set_deferred(true);
     assert!(s.request(Op::DeleteZone(3)));
@@ -476,16 +492,16 @@ fn a_cut_in_a_zones_delete_loses_no_channel() {
     }
     let total = {
         let g = s.nor();
-        g.ops - start
+        g.calls - start
     };
-    assert!(total > 40, "{total} ops");
+    assert!(total > 40 && total < 20_000, "{total} calls");
     let marks: Vec<u64> = (start..start + total).collect();
     for &cut in &marks {
         let s = Store::mount(base.clone(), NoData);
         s.set_deferred(true);
         {
             let mut g = s.nor();
-            g.cut_at = Some(cut);
+            g.cut_call = Some(cut);
         }
         let _ = s.request(Op::DeleteZone(3));
         while let Some(j) = s.next_job() {
@@ -496,15 +512,15 @@ fn a_cut_in_a_zones_delete_loses_no_channel() {
         let mut f = s.into_parts().0;
         f.power_on();
         let s = Store::mount(f, NoData);
-        agrees(&s, &format!("cut at {cut}"));
+        cut_ok(&s, &format!("cut at call {cut}"));
         // asked again, the delete finishes (the zone may already be gone: its record cut away)
         if s.zones() > 3 {
-            assert!(s.request(Op::DeleteZone(3)), "cut at {cut}");
+            assert!(s.request(Op::DeleteZone(3)), "cut at call {cut}");
             while let Some(j) = s.next_job() {
                 s.run(j);
             }
         }
-        assert_eq!(s.zone_len(3), 0, "cut at {cut}");
+        assert_eq!(s.zone_len(3), 0, "cut at call {cut}");
     }
 }
 
