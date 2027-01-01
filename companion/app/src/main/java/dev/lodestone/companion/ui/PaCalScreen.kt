@@ -28,7 +28,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dev.lodestone.companion.protocol.PaCalState
-import dev.lodestone.companion.session.RadioSession
+import dev.lodestone.companion.session.Stage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -43,7 +43,7 @@ private val POINTS = listOf(144, 168, 192, 216, 240, 255)
  * The phone never keys. The dummy load must be confirmed every session.
  */
 @Composable
-fun PaCalScreen(session: RadioSession, actions: AppActions) {
+fun PaCalScreen(c: ConnectionUi, a: AppActions) {
     var state by remember { mutableStateOf<PaCalState?>(null) }
     var missing by remember { mutableStateOf(false) }
     var confirmed by remember { mutableStateOf(false) }
@@ -53,16 +53,17 @@ fun PaCalScreen(session: RadioSession, actions: AppActions) {
     val scope = rememberCoroutineScope()
 
     suspend fun refresh() {
-        val s = session.paCalState()
+        val s = a.paCalState()
         if (s == null) missing = true
         state = s
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(c.stage) {
+        missing = false
         refresh()
         while (!missing) {
             delay(500)
-            val s = session.paCalState() ?: break
+            val s = a.paCalState() ?: break
             state = s
             if (!s.active) break
         }
@@ -72,7 +73,8 @@ fun PaCalScreen(session: RadioSession, actions: AppActions) {
         Column(Modifier.padding(16.dp)) {
             Text("Amplifier calibration", style = MaterialTheme.typography.titleLarge)
             Text(
-                "This radio firmware has no amplifier calibration. Update the radio firmware to calibrate the PA.",
+                if (c.stage != Stage.Ready) "Connect to the radio first. The calibration runs over the Link session."
+                else "This radio firmware has no amplifier calibration. Update the radio firmware to calibrate the PA.",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(top = 8.dp),
             )
@@ -141,7 +143,7 @@ fun PaCalScreen(session: RadioSession, actions: AppActions) {
                     val w = watts.toIntOrNull() ?: return@Button
                     busy = true
                     scope.launch {
-                        message = session.paCalWatts(s.point, w)
+                        message = a.paCalWatts(s.point, w)
                         watts = ""
                         refresh()
                         busy = false
@@ -154,7 +156,7 @@ fun PaCalScreen(session: RadioSession, actions: AppActions) {
                 onClick = {
                     busy = true
                     scope.launch {
-                        message = session.paCalSkip(s.point)
+                        message = a.paCalSkip(s.point)
                         refresh()
                         busy = false
                     }
@@ -185,7 +187,7 @@ fun PaCalScreen(session: RadioSession, actions: AppActions) {
                 onClick = {
                     busy = true
                     scope.launch {
-                        message = session.paCalStart(true)
+                        message = a.paCalStart(true)
                         refresh()
                         busy = false
                     }
@@ -197,7 +199,7 @@ fun PaCalScreen(session: RadioSession, actions: AppActions) {
                 onClick = {
                     busy = true
                     scope.launch {
-                        message = session.paCalCancel()
+                        message = a.paCalCancel()
                         refresh()
                         busy = false
                     }
@@ -209,7 +211,7 @@ fun PaCalScreen(session: RadioSession, actions: AppActions) {
                 onClick = {
                     busy = true
                     scope.launch {
-                        message = session.paCalSave()
+                        message = a.paCalSave()
                         refresh()
                         busy = false
                     }
@@ -221,7 +223,7 @@ fun PaCalScreen(session: RadioSession, actions: AppActions) {
                 onClick = {
                     busy = true
                     scope.launch {
-                        message = session.paCalReset()
+                        message = a.paCalReset()
                         refresh()
                         busy = false
                     }
