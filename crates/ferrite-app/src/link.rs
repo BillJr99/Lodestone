@@ -453,6 +453,10 @@ impl Session {
             }
         };
         if want != self.pa_cal_armed {
+            if want.is_some() {
+                // Every point needs its own queued plan: the shared gate takes one plan per key-up.
+                app.out.push(pa_cal_plan(app));
+            }
             app.out.push(ferrite_core::msg::RadioCmd::PaCalArm(want));
             self.pa_cal_armed = want;
         }
@@ -1560,6 +1564,22 @@ fn ft8(app: &mut App, p: &[u8], o: &mut Out) -> Status {
     let gen = ferrite_core::ft8tx::publish(&tones, offset, slope, start_ms, region);
     app.out.push(ferrite_core::msg::RadioCmd::Ft8Tx(gen));
     Status::Ok
+}
+
+/// Card lode-pa-cal: the transmit plan for the armed point, from the active slot. Queued before every arm so
+/// the shared gate has a plan when the person’s PTT keys.
+fn pa_cal_plan(app: &App) -> ferrite_core::msg::RadioCmd {
+    let slot = app.active();
+    let region = ferrite_core::txplan::Region::ALL
+        .iter()
+        .position(|&r| r == app.set.tx_region())
+        .unwrap_or(0) as u8;
+    ferrite_core::msg::RadioCmd::TxPlan {
+        tx: crate::screens::transmit::tx_freq(app, slot),
+        region,
+        extend: false,
+        confirmed: false,
+    }
 }
 
 /// Decimal `n` into `b`, most significant first; the bytes written.

@@ -141,7 +141,7 @@ impl Radio {
         // The shared gate: the plan, the calibration update, the common hardware checks and the
         // sequencer's own check. The HF slot (3) has no entry in the three-slot array, so its frequency
         // comes from the queued plan.
-        let plan_f = self.tx.plan.map_or(self.slots[sl].freq(), |p| p.0);
+        let plan_f = self.tx.plan.map_or(0, |p| p.0);
         // Card lode-pa-cal: the radio’s own region must be the US; an unknown or other region refuses.
         if cal.is_some() && !matches!(self.tx.region, Some((Region::Us, _))) {
             return self.refuse(slot, Refusal::OutOfBand);
