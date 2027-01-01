@@ -470,6 +470,12 @@ pub(crate) fn greyed(app: &App, p: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// KISS-6.3 (ferrite#885): 0 5 3's and 0 5 8's help line while KISS waits for Bluetooth (on Bluetooth, Bluetooth
+/// off), in place of the usual one: what to do. The menu and the quick page (MENU-34) both show it.
+pub(crate) fn kiss_note(app: &App, p: &[u8]) -> Option<crate::text::Txt> {
+    (matches!(p, [5, 3] | [5, 8]) && app.set.kiss_waits_bt()).then_some(txt!("KISS waits. Bluetooth is off: 0 9 2 1."))
+}
+
 /// What the Radio task is told after a setting changes (the knob, #, the terminal).
 #[derive(Clone, Copy)]
 enum Tell {
@@ -1768,7 +1774,7 @@ impl Group {
                 else { Help::Why("Full: not armed") }
             }
             Some(why) => Help::Why(why),
-            None => Help::Note(self.items().get(self.row as usize).and_then(|e| e.help())),
+            None => Help::Note(kiss_note(app, &p[..pl]).or_else(|| self.items().get(self.row as usize).and_then(|e| e.help()))),
         };
         (path, h)
     }
