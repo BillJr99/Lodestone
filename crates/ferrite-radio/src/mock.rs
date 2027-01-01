@@ -254,6 +254,15 @@ impl Hw for RecHw {
         if fail || matches!(self.reg_fail, Some((fr, times)) if fr == r && count < times) {
             return false;
         }
+        // FT8 keys with the tone-mode POWER write, not the microphone key operation.
+        if r == bk4829::reg::POWER {
+            let tone = ferrite_core::ssbtx::val::POWER_TONE;
+            if v == tone {
+                self.rec(Ev::Key(n));
+            } else if self.regs[n as usize][r as usize] == tone {
+                self.rec(Ev::Unkey(n));
+            }
+        }
         self.regs[n as usize][r as usize] = v;
         self.reg_log.push((n, r, v));
         self.regs[n as usize][r as usize] == v

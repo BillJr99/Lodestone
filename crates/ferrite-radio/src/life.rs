@@ -170,7 +170,8 @@ pub async fn tick(d: &mut impl Driver, now: u32) {
     let chip = f.chip;
     if !f.active() {
         d.life().phase = Phase::Exiting(Exit { chip, mic_chip: chip, log: out, ssb: false });
-    } else if ft8seq::run(d.io(), chip, &out, ft8seq::Mode::KeyUp).await.is_ok() {
+    } else if ft8seq::run(d.io(), chip, &out, ft8seq::Mode::Exit).await.is_ok() {
+        // As on master, a running tone update retries transient register errors.
         return;
     }
     finalize(d).await;

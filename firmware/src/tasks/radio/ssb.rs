@@ -33,8 +33,9 @@ const SLOPE_1E4: u16 = 10_000;
 
 /// Steps the timer has raised.
 static CHANGES: AtomicU32 = AtomicU32::new(0);
-/// Steps the Radio task has carried out.
+/// First missed deadline, retained until the transmit chip acknowledges POWER off.
 static STALLED_AT: AtomicU32 = AtomicU32::new(0);
+/// Steps the Radio task has carried out.
 static SENT: AtomicU32 = AtomicU32::new(0);
 /// The interrupt's stall latch.
 pub(crate) static STOP: AtomicBool = AtomicBool::new(false);
@@ -57,7 +58,7 @@ pub fn on_interrupt() {
     EDGE.signal(());
 }
 
-/// Whether the interrupt's stall latch is set: no positive PA drive may be written after it.
+/// The independent watchdog must expire if the radio task cannot complete the unkey.
 pub(crate) fn watchdog_ok() -> bool {
     !STOP.load(core::sync::atomic::Ordering::Acquire) || !life::overdue(now_us(), STALLED_AT.load(Relaxed))
 }

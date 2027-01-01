@@ -12,32 +12,25 @@ impl Radio {
         }
         let Some(h) = self.lease.expired(now_ms() as u32) else { return };
         log(b"mode lease ran out, stopped ", h as u32);
-        self.cmd(h.stop_cmd()).await;
+        let c = h.stop_cmd();
+        #[cfg(feature = "tx")]
+        if !self.admit(c).await { return; }
+        self.cmd(c).await;
         self.live.lease_drops = self.live.lease_drops.wrapping_add(1);
     }
 
-    /// One command from the UI.
+    /// Account for every release, including one consumed by cleanup. The gate
+    /// checks the normalized target. Keep the original managed flag for routing.
+    #[cfg(feature = "tx")]
+    pub(super) async fn admit(&mut self, c: RadioCmd) -> bool {
+        self.tx.unkeys.take(&c);
+        let active = self.active;
+        ferrite_radio::life::command(self, c, active).await.is_some()
+    }
+
+    /// One admitted command.
     pub(super) async fn cmd(&mut self, c: RadioCmd) {
         let managed = matches!(c, RadioCmd::TuneManaged { .. });
-        #[cfg(feature = "tx")]
-        let c = {
-            self.tx.unkeys.take(&c);
-            let active = self.active;
-            let Some(c) = ferrite_radio::life::command(self, c, active).await else { return };
-            c
-        };
-        #[cfg(feature = "tx")]
-        let nearby_control = matches!(c, RadioCmd::NearbyCheck { .. } | RadioCmd::NearbyRelease(_));
-        #[cfg(feature = "tx")]
-        if let Some((id, _)) = self.digi_tx.filter(|_| !nearby_control) {
-            // The dedicated lease cannot be carried across a queued retune, mode change or other key-up.
-            self.digi_unkey(id).await;
-        }
-        if !matches!(c, RadioCmd::DigiKey { .. } | RadioCmd::TxPlan { .. }
-            | RadioCmd::NearbyCheck { .. } | RadioCmd::NearbyRelease(_))
-        {
-            self.route_begin();
-        }
         let Some(c) = self.cmd_now(c) else { return };
         match c {
             RadioCmd::TuneSlot { slot, freq } => {
@@ -204,7 +197,6 @@ impl Radio {
     #[inline(never)]
     fn cmd_now(&mut self, c: RadioCmd) -> Option<RadioCmd> {
         let now = now_ms() as u32;
-        #[cfg(not(feature = "tx"))]
         // The single-receiver command is the active slot's tune.
         let c = match c {
             RadioCmd::Tune(freq) => RadioCmd::TuneSlot { slot: self.active, freq },

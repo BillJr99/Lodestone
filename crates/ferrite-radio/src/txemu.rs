@@ -399,12 +399,6 @@ impl Emu {
         (st.pa, st.keyed, self.rf_state)
     }
 
-    /// Drop the recorded events, so a later `state()` replays only what follows (the FT8 key-up's
-    /// amplifier step is keyed by its POWER register, which the safety replay does not model).
-    pub fn clear_log(&mut self) {
-        self.hw.log.clear();
-    }
-
     /// The invariant: PA above zero only while an approved key-up is active on its approved frequency.
     pub fn invariant(&self) {
         let st = self.hw.check(&State::default());
@@ -463,12 +457,6 @@ impl Default for Emu {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// The last PA drive recorded, for the FT8 cases where the safety replay does not model the
-/// FT8 chip's keying (its POWER register keys it, not a `ChipTx` action).
-fn last_pa(e: &Emu) -> u8 {
-    e.hw.evs().into_iter().filter_map(|v| match v { Ev::Pa(v) => Some(v), _ => None }).next_back().unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -599,14 +587,13 @@ mod tests {
         e.hw.reg_fail = Some((ferrite_core::ssbtx::reg::POWER, 99));
         assert!(!e.ft8_stop(), "the FT8 exit fails");
         assert!(e.life.cleanup().is_some());
-        assert_eq!(last_pa(&e), 0, "the exit still drives the PA line off");
+        assert_eq!(e.state().0, 0, "the exit still drives the PA line off");
         e.ssb_mode[1] = 1;
         assert_eq!(e.ssb_key(1), Err(Refusal::Locked), "SSB is blocked");
         // A later stop re-runs the retained list: a success is the verified recovery.
         e.hw.reg_fail = None;
         assert!(e.ft8_stop(), "the recovery exit succeeds");
         assert!(e.life.cleanup().is_none(), "a verified recovery clears the inhibit");
-        e.clear_log();
         e.ssb_key(1).expect("SSB keys after the recovery");
         assert_eq!(e.state(), (0, Some(CHIP), true), "the SSB run is keyed");
         e.ssb_stop();
@@ -660,7 +647,7 @@ mod tests {
         e.ptt_pressed = true;
         e.ft8_tick(e.now_ms);
         assert!(!e.live_keyed, "the PTT ended the FT8 run");
-        assert_eq!(last_pa(&e), 0, "the exit drove the PA line off");
+        assert_eq!(e.state().0, 0, "the exit drove the PA line off");
 
         e.ft8_key().expect("the FT8 key-up");
         e.hw.reg_fail = Some((ferrite_core::ssbtx::reg::POWER, 99));
@@ -1083,6 +1070,9 @@ mod tests {
                         let events = &e.hw.log[start..];
                         assert!(!events.iter().any(|(_, ev)| matches!(ev, Ev::Key(_) | Ev::Pa(1..))));
                         assert!(!matches!(allowed, Some(Tune(_) | TuneManaged { .. })));
+                        if phase == 0 {
+                            assert!(allowed.is_some() && events.is_empty(), "idle FM command {cmd:?}");
+                        }
                         if phase == 4 && matches!(cmd, Transmit { on: true, .. } | Ft8Tx(_) | DigiKey { .. } | TransmitData { on: true, .. }) {
                             assert!(allowed.is_none() && events.is_empty());
                         }
@@ -1093,6 +1083,10 @@ mod tests {
                             assert_eq!(events[0].1, Ev::Pa(0));
                             assert_eq!(e.life.cleanup().is_some(), fault != 0, "{cmd:?} phase {phase} fault {fault}");
                             assert!(!e.live_keyed && !e.xb_hold);
+                            assert_eq!(e.state(), (0, None, false));
+                            if ssb && phase == 2 && fault == 3 {
+                                assert!(e.timer, "failed chip confirmation must leave the guard armed");
+                            }
                             if fault == 0 {
                                 assert_eq!(e.hw.reg_last(CHIP, bk4829::reg::POWER), Some(0));
                                 assert!(!e.timer);
@@ -1109,7 +1103,9 @@ mod tests {
         let mut e = Emu::new();
         e.ready();
         e.ft8_key().unwrap();
+        assert_eq!(e.state(), (180, Some(CHIP), true));
         e.ft8_tick(20_000);
+        assert_eq!(e.state(), (0, None, false));
         keyed_usb(&mut e);
         e.xb_hold = true;
         e.now_us = ssbseq::LIMIT_US + 1;
@@ -1117,6 +1113,47 @@ mod tests {
         assert_eq!(e.hw.evs().iter().filter(|ev| **ev == Ev::WaitUs(100_000)).count(), 1);
         assert!(!e.timer && !e.xb_hold && !e.mic_owner && !e.hw.stop);
         assert!(e.life.cleanup().is_none());
+    }
+
+    #[test]
+    fn ft8_retries_one_bad_tone_write_then_exits_on_a_persistent_fault() {
+        let mut e = Emu::new();
+        e.ready();
+        e.ft8_key().unwrap();
+        e.hw.reg_fail_at = Some(e.hw.reg_calls);
+        e.ft8_tick(0);
+        assert_eq!(e.state(), (180, Some(CHIP), true));
+        assert!(e.hw.reg_last(CHIP, bk4829::reg::TONE).is_some());
+        e.hw.reg_fail = Some((bk4829::reg::TONE, 99));
+        e.ft8_tick(160);
+        assert_eq!(e.state(), (0, None, false));
+        assert!(e.life.cleanup().is_some());
+        e.hw.reg_fail = None;
+        e.dispatch(RadioCmd::Ft8Stop);
+        assert!(e.life.cleanup().is_none());
+    }
+
+    #[test]
+    fn setup_register_faults_and_chip_rejection_use_the_same_exit() {
+        for ssb in [true, false] {
+            // Both lists write five registers. Only SSB also calls key_chip.
+            for at in 0..5 + usize::from(ssb) {
+                let mut e = Emu::new();
+                e.ready();
+                e.ssb_mode[1] = 1;
+                e.xb_hold = true;
+                if ssb && at == 5 {
+                    e.hw.key_ok = false;
+                } else {
+                    e.hw.reg_fail_at = Some(at);
+                }
+                let result = if ssb { e.ssb_key(1) } else { e.ft8_key() };
+                assert_eq!(result, Err(Refusal::Locked), "ssb {ssb} at {at}");
+                assert_eq!(e.state(), (0, None, false));
+                assert!(!e.timer && !e.mic_owner && !e.xb_hold);
+                assert!(e.life.cleanup().is_none());
+            }
+        }
     }
 
     #[test]

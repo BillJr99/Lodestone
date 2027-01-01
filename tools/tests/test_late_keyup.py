@@ -27,9 +27,13 @@ class LateKeyUp(unittest.TestCase):
         self.assertLess(src.index("app.unkeys_asked()"), src.index("RADIO.try_send("))
 
     def test_every_command_is_counted_before_it_runs(self):
-        src = body("radio/cmd.rs", "cmd")
-        self.assertIn("self.tx.unkeys.take(&c);", src)
-        self.assertLess(src.index("self.tx.unkeys.take(&c);"), src.index("match c {"))
+        src = body("radio/cmd.rs", "admit")
+        self.assertLess(src.index("self.tx.unkeys.take(&c);"), src.index("life::command("))
+        task = body("radio/mod.rs", "task")
+        self.assertLess(task.index("r.admit(c).await"), task.index("r.route_begin()"))
+        self.assertLess(task.index("r.admit(c).await"), task.index("r.cmd(c).await"))
+        lease = body("radio/cmd.rs", "lease_check")
+        self.assertLess(lease.index("self.admit(c).await"), lease.index("self.cmd(c).await"))
 
     def test_both_key_ups_look_before_they_key(self):
         # transmit() takes its plan in the shared gate; sat_key() takes it inline.
