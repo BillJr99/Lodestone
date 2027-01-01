@@ -112,6 +112,9 @@ pub enum RadioCmd {
     /// The CTCSS/DCS level sent: 0 low, 1 the calibration's, 2 high (TONE-16, 0 8 8 1; sent at start-up and when
     /// it changes).
     ToneLevel(u8),
+    /// M15 row 95: the SI4732 receive frequency correction in ppm, ±[`ssb::RX_PPM_MAX`] (sent at start-up and
+    /// when it changes). Receive only; no transmit register is touched.
+    RxPpm(i8),
     /// The transmit timeout in seconds, 30-600 (TX-30, 0 8 1; sent at start-up and when it changes): the UI
     /// unkeys at it, the Radio task's sequencer 5 s later as the backstop.
     TxTimeout(u16),
@@ -1340,9 +1343,24 @@ pub struct GpsSky {
     pub sat: [SkySat; 16],
 }
 
+/// M15 row 95: a new receive correction may retune the SI4732 only when the radio is not keyed, the receive path
+/// is clear and the transmit sequencer is idle. A key-up retunes on its own and so takes the new value.
+pub fn rx_ppm_retunes(path_keyed: bool, tx_keyed: bool) -> bool {
+    !path_keyed && !tx_keyed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// M15 row 95: a receive correction never retunes while the radio is keyed.
+    #[test]
+    fn a_receive_correction_never_retunes_while_keyed() {
+        assert!(rx_ppm_retunes(false, false), "idle: retune at once");
+        assert!(!rx_ppm_retunes(true, false), "the receive path is keyed");
+        assert!(!rx_ppm_retunes(false, true), "the transmit sequencer is keyed");
+        assert!(!rx_ppm_retunes(true, true), "both keyed");
+    }
 
     /// SQL-21: an exclusive mode reading only A leaves B and C closed, carrier-free and with empty meters, whatever
     /// they showed before (C mid-packet: open, a carrier); A's own reading stays.

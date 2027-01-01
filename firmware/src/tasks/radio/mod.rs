@@ -340,6 +340,8 @@ struct Radio {
     /// the `tx` build's).
     scan_tx: bool,
     tone_level: u8,
+    /// M15 row 95: the SI4732 receive frequency correction in ppm (receive only).
+    rx_ppm: i8,
     /// The beep volume's tone gain (SND-3, 0 7 5 2: `tonegen::beep_gain`).
     beep_gain: u8,
     /// The DAC beep's level (1-11, `hal::tone`), from the beep volume (SND-3: Low, Mid, High -> 5, 7, 9).
@@ -955,6 +957,7 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
         hints: [Hint::new(); SLOTS],
         scan_tx: false,
         tone_level: 1,
+        rx_ppm: 0,
         beep_gain: tonegen::beep_gain(3), // Mid
         beep_level: 7,
         hf: None,
