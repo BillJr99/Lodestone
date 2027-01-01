@@ -566,7 +566,7 @@ impl View for Transmit {
         b.set(b"TX");
     }
 
-    /// TX-22: while keyed, no key does anything (hold BACK still goes home, and PTT up unkeys).
+    /// TX-22: while keyed, no key does anything here, and none leaves ([`App::on_key`]); PTT up unkeys.
     fn key(self, _: &mut App, _: KeyEvent, _: &impl ChannelStore) {}
 
     /// While keyed: SIDE2 sends the tone burst for as long as it is held (TONE-13), and the digits, \* and #
@@ -614,7 +614,8 @@ impl View for Transmit {
             app.screen = Screen::TxRefused(TxRefused { why: r, slot: self.slot });
             return;
         }
-        // TX-30: unkey at the timeout; PTT must come up before the next transmission.
+        // TX-30: unkey at the timeout; PTT must come up before the next transmission. Whatever screen shows
+        // (no key leaves the Transmit screen, TX-22), the time-out still ends it.
         if app.radio.keyed.is_some() && app.now.wrapping_sub(app.radio.t0) >= app.set.tx_timeout_s() * 1000 {
             app.ptt_released();
             app.back();
