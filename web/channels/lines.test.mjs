@@ -146,6 +146,18 @@ test("kept words must match the terminal's grammar", () => {
   assert.throws(() => toLines({ format: "radio-channels", version: 1, zones: [{ name: "Z", members: ["c1"], extra: { lodestone: { number: 1, words: ["frobnicate=1"] } } }], channels: [ch({})] }), /frobnicate/);
 });
 
+test("zone word numbers match the terminal's ranges", () => {
+  const z = (words) => ({ format: "radio-channels", version: 1, zones: [{ name: "Z", members: [], extra: { lodestone: { number: 1, words } } }], channels: [] });
+  // crates/ferrite-app/src/term/cmd.rs: secs() takes 1..=254 (dwell) or 1..=10 (resume) with
+  // or without the s, and index() takes a channel number 1..=4000.
+  for (const w of ["dwell=254", "dwell=254s", "dwell=1s", "resume=10", "resume=10s", "pri1=4000", "pri2=none"]) {
+    assert.doesNotThrow(() => toLines(z([w])), w);
+  }
+  for (const w of ["dwell=255s", "dwell=300s", "dwell=1000s", "pri1=4001", "pri2=5000"]) {
+    assert.throws(() => toLines(z([w])), new RegExp(w.split("=")[0]), w);
+  }
+});
+
 test("a stale NAM or priority never beats the shared field", () => {
   const ch = (o) => ({ id: "c1", name: "A", rxHz: 146520000, txHz: 146520000, mode: "FM", rxTone: null, txTone: null, power: "low", scan: true, squelch: 4, digital: null, extra: null, ...o });
   const f = (...c) => ({ format: "radio-channels", version: 1, zones: [], channels: c });
