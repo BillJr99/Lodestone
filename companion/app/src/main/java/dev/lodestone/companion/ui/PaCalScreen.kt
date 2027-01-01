@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dev.lodestone.companion.protocol.PaCalState
+import dev.lodestone.companion.session.ConnectionUi
 import dev.lodestone.companion.session.Stage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch

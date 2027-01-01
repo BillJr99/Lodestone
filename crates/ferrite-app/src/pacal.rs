@@ -214,7 +214,7 @@ impl PaCalSession {
                 if self.st.keyed {
                     return Action::Refuse(Refusal::Keyed);
                 }
-                return match cal::table(&self.st.readings) {
+                match cal::table(&self.st.readings) {
                     Ok(table) => {
                         self.st.calibrated = true;
                         self.st.table = table;
@@ -222,7 +222,7 @@ impl PaCalSession {
                     }
                     Err(cal::Refusal::TooFewPoints) => Action::Refuse(Refusal::TooFewPoints),
                     Err(cal::Refusal::NotRising) => Action::Refuse(Refusal::NotRising),
-                };
+                }
             }
             Cmd::Reset => {
                 self.st.calibrated = false;

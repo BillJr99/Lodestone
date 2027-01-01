@@ -24,7 +24,7 @@ use crate::term::cmd::{self, Done, DumpPos, Line, List};
 use ferrite_core::msg::LiveAll;
 use crate::term::debug::{Job, Step};
 use ferrite_core::msg::{DebugAns, DebugReq, Device};
-use ferrite_radio::pacal::{Action as PaAction, Cmd as PaCmd, PaCalSession, Refusal as PaRefusal, BETWEEN_MS, DEFAULT_GATE, POINTS};
+use crate::pacal::{Action as PaAction, Cmd as PaCmd, PaCalSession, Refusal as PaRefusal, BETWEEN_MS, DEFAULT_GATE, POINTS};
 use ferrite_core::VERSION;
 use ferrite_ui::text::Buf;
 

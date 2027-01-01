@@ -1151,7 +1151,7 @@ fn pa_cal_from_the_link() {
             armed = Some(a);
         }
     }
-    assert_eq!(armed, Some(Some((0, ferrite_radio::pacal::POINTS[0]))));
+    assert_eq!(armed, Some(Some((0, crate::pacal::POINTS[0]))));
     // One reading, then a save: fewer than four points is refused with the reason.
     assert_eq!(pc.ask(msg::PA_CAL, &[2, 0, 1, 0]).0, Status::Ok as u8);
     let (s, a) = pc.ask(msg::PA_CAL, &[4]);

@@ -984,7 +984,8 @@ class RadioSession(
     private suspend fun paCal(payload: ByteArray): String? {
         if (mode != LinkMode.Link) return "The calibration needs a connected Link session."
         if (!ready(LinkMode.Link)) return "The link to the radio is not ready. Nothing was sent."
-        return when (val a = ask(Msg.PA_CAL, payload)) {
+        val a = ask(Msg.PA_CAL, payload)
+        return when (a.status) {
             Status.Ok -> null
             Status.UnknownType -> "This radio firmware has no amplifier calibration."
             Status.Invalid -> a.data.takeIf { it.isNotEmpty() }?.let { String(it, Charsets.US_ASCII) }

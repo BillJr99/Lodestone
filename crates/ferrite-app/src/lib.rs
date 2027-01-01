@@ -48,6 +48,7 @@ pub mod ports;
 pub mod radio_data;
 pub mod remote;
 pub mod nearby;
+pub mod pacal;
 pub mod sample;
 pub mod sat;
 pub mod sstv;
