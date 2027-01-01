@@ -1615,7 +1615,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
         // the last's record are that channel's original and final membership.
         let mut done: [u16; QUEUE + 1] = [u16::MAX; QUEUE + 1];
         let mut dn = 0;
-        for &(num, rec, old) in more[..n].iter().flatten() {
+        for &(num, _, old) in more[..n].iter().flatten() {
             if done[..dn].contains(&num) {
                 continue;
             }

@@ -51,7 +51,7 @@ pub fn ch_num(addr: u32) -> Option<u16> {
     }
     let rel = addr - CHANNELS.start;
     let num = rel / SECTOR * CH_PER_SECTOR + rel % SECTOR / CH_LEN as u32;
-    (num < MAX_CHANNELS as u32).then(|| num as u16)
+    (num < MAX_CHANNELS as u32).then_some(num as u16)
 }
 
 /// LINK-71: the lists' flash sectors, hashed one by one: 64 of channels (63 a sector), 5 of zones (127 a sector),
