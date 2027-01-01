@@ -1413,7 +1413,9 @@ mod tests {
         l.unread(0b101);
         assert_eq!(l.hushed(), 0b101, "a read slot keeps its hush");
         l.unread(0b001);
-        assert_eq!(l.hushed(), 0, "a slot an exclusive mode stops reading is no longer hushed");
+        assert_eq!(l.hushed(), 0b001, "only the slot still read keeps its hush");
+        l.unread(0);
+        assert_eq!(l.hushed(), 0, "an exclusive mode that reads nothing hushes none of them");
     }
 
     #[test]
