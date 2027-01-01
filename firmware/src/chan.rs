@@ -98,7 +98,7 @@ pub static TX_CAL: Signal<M, (Option<ferrite_core::txcal::TxCal>, ferrite_core::
 /// or the default curve when no record checks out.
 #[cfg(feature = "tx")]
 pub static PA_TABLE: [AtomicU8; 17] = {
-    const D: [u8; 17] = ussb::pa::DEFAULT_LUT;
+    const D: [u8; 17] = crate::tasks::radio::default_pa_table();
     let mut t = [const { AtomicU8::new(0) }; 17];
     let mut i = 0;
     while i < 17 {

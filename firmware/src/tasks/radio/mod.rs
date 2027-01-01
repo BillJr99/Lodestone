@@ -940,7 +940,7 @@ fn start_chips(r: &mut Radio) {
 /// Card lode-pa-cal H5: the default PA curve, published with no stored record. Kept in the Radio
 /// task's module so only that module names the PA table (`ferrite-checks` one-owner rule).
 #[cfg(feature = "tx")]
-pub(crate) fn default_pa_table() -> [u8; 17] {
+pub(crate) const fn default_pa_table() -> [u8; 17] {
     ussb::pa::DEFAULT_LUT
 }
 
