@@ -18,6 +18,7 @@ impl Radio {
                 self.run(&s).await;
             }
         }
+        self.tail_reset_cancel(); // SQL-22: a cleared chip forgets its tail mute; a scan’s wait ends
         self.tuned = [None; 2]; // the counter, or the engines afterwards, tune them again
         let first = (0..2u8).find(|&n| self.has(n)).unwrap_or(0);
         let both = self.has(0) && self.has(1);
@@ -51,6 +52,7 @@ impl Radio {
                 } else {
                     // Refused (the relay energised by a slot, say): one chip at a time, as before.
                     c.both = false;
+                    self.tail_reset_cancel(); // SQL-22: a cleared chip forgets its tail mute; a scan’s wait ends
                     self.tuned = [None; 2];
                     log(b"counter: both chips ", 0);
                 }
@@ -109,6 +111,7 @@ impl Radio {
                     self.tune_chip(n, None).await;
                     c.chip = other;
                 }
+                self.tail_reset_cancel(); // SQL-22: a cleared chip forgets its tail mute; a scan’s wait ends
                 self.tuned[c.chip as usize] = None; // starts its scan on the next tick
             }
         }
@@ -118,6 +121,7 @@ impl Radio {
     /// Tone search on or off (TSRCH-1, TSRCH-3): an exclusive mode like the counter; watch and scans pause. Off,
     /// the engines tune the chips again, so the slot's own tone detector is back (`tune_finish`).
     pub(super) fn tone_search(&mut self, slot: u8, on: bool) {
+        self.tail_reset_cancel(); // SQL-22: a cleared chip forgets its tail mute; a scan’s wait ends
         self.tuned = [None; 2]; // tuned below, or by the engines afterwards
         let slot = slot.min(SLOTS as u8 - 1);
         self.tsearch = on.then_some((slot, ferrite_core::tonesearch::Search::new()));

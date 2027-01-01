@@ -115,6 +115,7 @@ impl Radio {
         let mut s = Steps::default();
         let _ = self.path.rx(want, cause, now_ms() as u32, &mut s); // refused: stays as it is
         self.run(&s).await;
+        self.tuned_at = [now_ms() as u32; 2]; // SCAN-29, WATCH-17.7: a chip just given the path settles as a tuned one
     }
 
     /// Tune chip `n` to a slot (or sleep it): only when it changes. Waking and sleeping take PWR-21's settle
@@ -253,6 +254,11 @@ impl Radio {
             _ => radio_chip::tune_rest_sq(&mut self.chip(n), &setup, sq),
         }
         self.rx_set[n as usize] = Some(setup);
+        let now = now_ms() as u32;
+        self.tuned_at[n as usize] = now;
+        if let Some(sc) = self.scans.get_mut(s as usize) {
+            sc.back(now); // SCAN-29.2: only a step the chip was away from
+        }
         self.rx_data_sync(n, &setup);
         // TERM-42: the bench's receive AF filter override over the FM tune's REG_2B (APRS-55's bits too: it wins).
         #[cfg(feature = "bench-core")]
@@ -417,7 +423,12 @@ impl Radio {
         let xb = xb || self.fsk.is_some();
         // APRS-56.5: the APRS slot's squelch read every tick (10 ms), not every poll (50 ms): a packet's flags may last
         // only 100 ms
-        set.count_ones() > 1 || self.aprs_slots != 0 || self.scans.iter().any(|s| s.running()) || self.tx_owns() || self.counter.is_some() || self.scope.is_some() || self.seek.is_some() || xb
+        // SQL-22: a watched call's chip reads every tick, so its drop is seen within 10 ms (it was 50 on a lone
+        // slot). An always-open squelch with no tail mute keeps the usual poll.
+        ferrite_core::softsq::fast_tick(
+            set.count_ones() > 1 || self.aprs_slots != 0 || self.scans.iter().any(|s| s.running()) || self.tx_owns() || self.counter.is_some() || self.scope.is_some() || self.seek.is_some() || xb,
+            self.tail_mute.iter().any(|t| t.0.armed()),
+        )
     }
 
     /// A slot's setting from the UI; the chip it is on retunes on the next tick.
@@ -488,11 +499,15 @@ impl Radio {
     /// Whichever chip has `slot` tunes it again on the next tick.
     pub(super) fn retune(&mut self, slot: u8) {
         if slot == self.active { self.watch_absent(); }
-        for t in &mut self.tuned {
+        for (t, k) in self.tuned.iter_mut().zip(&mut self.sq_key) {
             if t.is_some_and(|(s, _)| s == slot) {
                 *t = Some((slot, 0)); // a frequency no slot has: the next tick's tune_chip sees a change
+                // SCAN-20: and what was heard doesn't count for it: a scan's next stop on the same frequency with
+                // another tone had the last one's match, and its audio, until the next reading
+                *k = None;
             }
         }
+        self.tail_reset(); // SQL-22: a retune starts its stop from its own level
     }
 
     /// SCAN-27: one part of a range preset for `slot`'s next scan ([`RadioCmd::ScanRangeSet`]).
@@ -579,6 +594,7 @@ impl Radio {
         let s = &mut self.slots[i];
         if (s.narrow, s.am, s.rx_tone) != (narrow, am, rx_tone) {
             (s.narrow, s.am, s.rx_tone) = (narrow, am, rx_tone);
+            self.rx_setup |= 1 << i; // this tick's reading was for the old set-up
             self.retune(i as u8);
         }
     }

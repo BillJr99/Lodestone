@@ -1002,7 +1002,7 @@ mod tests {
             DigiKey { id: 0, power: 0, requested_ms: 0 },
             DigiUnkey(0),
             TxPlan { tx: DIAL, region: 0, extend: true, confirmed: true },
-            ScanSkip { slot: 1 },
+            ScanSkip { slot: 1, hits: 0 },
             ScanSet { slot: 1, len: 0 },
             ScanPrio { slot: 1, k: 0, pos: 0 },
             ScanChans { slot: 1, from: 0, prio_s: 0 },
