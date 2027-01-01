@@ -72,8 +72,9 @@ impl<'a, H: Hw, B: Bus> Exec<'a, H, B> {
             }
             Step::Pa(v) => self.hw.pa_set(v),
             Step::WaitUs(us) => {
-                // The mock's clock ticks in milliseconds; a sub-millisecond wait moves it by none.
-                let ms = us / 1000;
+                // The mock's clock ticks in milliseconds; a sub-millisecond wait rounds up, so a 50 us
+                // gap is at least 50 us and never a zero wait.
+                let ms = us.div_ceil(1_000);
                 if ms > 0 {
                     block_on(self.hw.wait_ms(ms));
                 }
@@ -88,6 +89,9 @@ impl<'a, H: Hw, B: Bus> Exec<'a, H, B> {
                 }
             }
             Step::ChipRx(n) => self.hw.unkey_chip(n),
+            // FT8 has no microphone chip: the shared action list carries the variant, this runner never
+            // emits it.
+            Step::MicReg(_, _) => {}
             Step::Mute(m) => self.hw.muted(m),
         }
         self.applied.push(s);

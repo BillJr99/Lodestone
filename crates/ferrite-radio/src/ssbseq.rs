@@ -45,73 +45,86 @@ pub enum Mode {
     Exit,
 }
 
+/// Carry out one SSB action on the radio ([`Hw`]). [`Mode::KeyUp`] returns the fault at once, so a
+/// key-up never reaches the amplifier step after a failed write; [`Mode::Exit`] is the unkey path: a
+/// failed register write is retried up to five times and reported, so the bias 0 V and the chip back to
+/// receive always happen. `ChipTx`/`ChipRx` key and unkey the chip, as the tables ask.
+pub async fn step<H: Hw>(hw: &mut H, chip: u8, mic_chip: u8, s: Step, mode: Mode) -> Result<(), Fault> {
+    match s {
+        Step::Reg(r, v) => {
+            // An exit writes each register up to five times until it reads back; a key-up writes once and
+            // stops, so a fault never reaches its amplifier step.
+            let ok = if mode == Mode::KeyUp {
+                hw.reg(chip, r, v)
+            } else {
+                crate::reg_retry(hw, chip, r, v)
+            };
+            if !ok {
+                // The unkey's last write still disagrees: force the plain receive entry the PTT path uses
+                // (`tx_off`) and show the fault.
+                if mode == Mode::Exit && r == ferrite_core::ssbtx::reg::POWER {
+                    hw.unkey_chip(chip);
+                    hw.chip_fault(chip);
+                }
+                return Err(Fault::Spi(r));
+            }
+            Ok(())
+        }
+        Step::MicReg(r, v) => {
+            // The microphone chip's own registers: a separate bank from the transmitting chip's.
+            let ok = if mode == Mode::KeyUp {
+                hw.reg(mic_chip, r, v)
+            } else {
+                crate::reg_retry(hw, mic_chip, r, v)
+            };
+            if !ok {
+                return Err(Fault::Spi(r));
+            }
+            Ok(())
+        }
+        Step::Pa(v) => {
+            hw.pa_set(v);
+            Ok(())
+        }
+        Step::WaitUs(us) => {
+            hw.wait_us(us).await;
+            Ok(())
+        }
+        Step::Sel(sel, on) => {
+            hw.pin(Pin::Sel(sel), on);
+            Ok(())
+        }
+        Step::ChipTx(n) => {
+            if hw.key_chip(n) {
+                Ok(())
+            } else {
+                hw.chip_fault(n);
+                Err(Fault::ChipKey(n))
+            }
+        }
+        Step::ChipRx(n) => {
+            hw.unkey_chip(n);
+            Ok(())
+        }
+        Step::Mute(m) => {
+            hw.muted(m);
+            Ok(())
+        }
+        Step::TimerStart | Step::TimerStop => {
+            hw.log(b"ssb timer ", matches!(s, Step::TimerStart) as u32);
+            Ok(())
+        }
+    }
+}
+
 /// Carry out an SSB action list on the radio ([`Hw`]), in order. [`Mode::KeyUp`] returns at the first fault, so a
 /// key-up never reaches the amplifier step after a failed write; [`Mode::Exit`] is the unkey path: a failed
 /// register write is retried up to five times and the list runs on, so the bias 0 V and the chip back to receive
-/// always happen,
-/// and the hardware PA line is driven off at the end. `ChipTx`/`ChipRx` key and unkey the chip, as the tables ask.
-pub async fn run<H: Hw>(hw: &mut H, chip: u8, log: &Log, mode: Mode) -> Result<(), Fault> {
+/// always happen, and the hardware PA line is driven off at the end.
+pub async fn run<H: Hw>(hw: &mut H, chip: u8, mic_chip: u8, log: &Log, mode: Mode) -> Result<(), Fault> {
     let mut first: Option<Fault> = None;
     for &s in log.iter() {
-        let fault = match s {
-            Step::Reg(r, v) => {
-                // An exit writes each register up to five times until it reads back; a key-up writes once and
-                // stops, so a fault never reaches its amplifier step.
-                let ok = if mode == Mode::KeyUp {
-                    hw.reg(chip, r, v)
-                } else {
-                    crate::reg_retry(hw, chip, r, v)
-                };
-                if !ok {
-                    if mode == Mode::KeyUp {
-                        return Err(Fault::Spi(r));
-                    }
-                    if first.is_none() {
-                        first = Some(Fault::Spi(r));
-                    }
-                    // The unkey's last write still disagrees: force the plain receive entry the PTT path uses
-                    // (`tx_off`) and show the fault.
-                    if r == ferrite_core::ssbtx::reg::POWER {
-                        hw.unkey_chip(chip);
-                        hw.chip_fault(chip);
-                    }
-                }
-                None
-            }
-            Step::Pa(v) => {
-                hw.pa_set(v);
-                None
-            }
-            Step::WaitUs(us) => {
-                hw.wait_ms(us / 1000).await;
-                None
-            }
-            Step::Sel(sel, on) => {
-                hw.pin(Pin::Sel(sel), on);
-                None
-            }
-            Step::ChipTx(n) => {
-                if hw.key_chip(n) {
-                    None
-                } else {
-                    hw.chip_fault(n);
-                    Some(Fault::ChipKey(n))
-                }
-            }
-            Step::ChipRx(n) => {
-                hw.unkey_chip(n);
-                None
-            }
-            Step::Mute(m) => {
-                hw.muted(m);
-                None
-            }
-            Step::TimerStart | Step::TimerStop => {
-                hw.log(b"ssb timer ", matches!(s, Step::TimerStart) as u32);
-                None
-            }
-        };
-        if let Some(f) = fault {
+        if let Err(f) = step(hw, chip, mic_chip, s, mode).await {
             if mode == Mode::KeyUp {
                 return Err(f);
             }
@@ -283,16 +296,16 @@ mod tests {
     fn key_up_writes_the_table_in_order_with_the_bias_at_zero_first() {
         let (_s, up) = started(1_000);
         let mut hw = RecHw::new();
-        crate::mock::block_on(run(&mut hw, 1, &up, Mode::KeyUp)).unwrap();
+        crate::mock::block_on(run(&mut hw, 1, 0, &up, Mode::KeyUp)).unwrap();
 
-        let regs: Vec<u8> = hw.reg_log.iter().map(|w| w.0).collect();
-        let first = |r: u8| hw.reg_first(r).unwrap();
-        assert!(first(reg::POWER) < first(reg::PA), "out of receive before the PA: {regs:?}");
-        assert!(first(reg::PA) < first(reg::LDO), "the PA before the LDO: {regs:?}");
-        assert!(first(reg::LDO) < first(reg::DEVIATION), "the LDO before REG_40: {regs:?}");
+        let regs: Vec<u8> = hw.reg_log.iter().map(|w| w.1).collect();
+        let pos = |chip: u8, r: u8| hw.reg_log.iter().position(|w| w.0 == chip && w.1 == r).unwrap();
+        assert!(pos(1, reg::POWER) < pos(1, reg::PA), "out of receive before the PA: {regs:?}");
+        assert!(pos(1, reg::PA) < pos(0, reg::LDO), "the PA before the mic LDO: {regs:?}");
+        assert!(pos(0, reg::LDO) < pos(1, reg::DEVIATION), "the mic LDO before REG_40: {regs:?}");
         let pa = hw.evs().into_iter().find(|e| matches!(e, Ev::Pa(_)));
         assert_eq!(pa, Some(Ev::Pa(0)), "the first bias write is 0 V");
-        assert_eq!(hw.reg_last(reg::DEVIATION), Some(val::DEV_KEEP | val::DEV_EXPONENT << 8));
+        assert_eq!(hw.reg_last(1, reg::DEVIATION), Some(val::DEV_KEEP | val::DEV_EXPONENT << 8));
         assert_eq!(hw.check(&State::default()).keyed, Some(1), "the chip is keyed");
     }
 
@@ -305,7 +318,7 @@ mod tests {
         let mut s2 = s;
         s2.stop_now(&mut down);
         let mut hw = RecHw::new();
-        crate::mock::block_on(run(&mut hw, 1, &down, Mode::Exit)).unwrap();
+        crate::mock::block_on(run(&mut hw, 1, 0, &down, Mode::Exit)).unwrap();
 
         let pa0 = down.iter().position(|s| *s == Step::Pa(0)).unwrap();
         let timer = down.iter().position(|s| *s == Step::TimerStop).unwrap();
@@ -313,7 +326,7 @@ mod tests {
         let chips: Vec<&Step> =
             down.iter().filter(|&s| matches!(s, Step::ChipTx(_) | Step::ChipRx(_))).collect();
         assert_eq!(chips.last(), Some(&&Step::ChipRx(1)), "the keyed chip goes back last: {down:?}");
-        assert_eq!(hw.reg_last(reg::POWER), Some(REG30), "the mic chip's saved register is restored");
+        assert_eq!(hw.reg_last(0, reg::POWER), Some(REG30), "the mic chip's saved register is restored");
         assert_eq!(hw.check(&State::default()).keyed, None, "no chip left keyed");
         assert_eq!(hw.evs().last(), Some(&Ev::Pa(0)), "the hardware PA line is driven off last: {:?}", hw.evs());
     }
@@ -325,7 +338,7 @@ mod tests {
         let mut hw = RecHw::new();
 
         let first = s.tick(1_000, 1_000, 90, 130);
-        crate::mock::block_on(run(&mut hw, 1, &first, Mode::KeyUp)).unwrap();
+        crate::mock::block_on(run(&mut hw, 1, 0, &first, Mode::KeyUp)).unwrap();
         let writes = hw.reg_log.len();
         assert!(first.iter().any(|st| matches!(st, Step::Reg(r, _) if *r == reg::DEVIATION)), "{first:?}");
         assert!(first.iter().any(|st| matches!(st, Step::Pa(v) if *v > 0)), "{first:?}");
@@ -446,7 +459,7 @@ mod tests {
         let (_s, up) = started(1_000);
         let mut hw = RecHw::new();
         hw.reg_fail = Some((reg::POWER, 5));
-        let err = crate::mock::block_on(run(&mut hw, 1, &up, Mode::KeyUp)).unwrap_err();
+        let err = crate::mock::block_on(run(&mut hw, 1, 0, &up, Mode::KeyUp)).unwrap_err();
         assert_eq!(err, Fault::Spi(reg::POWER));
         assert!(!hw.evs().iter().any(|e| matches!(e, Ev::Pa(_))), "the amplifier step ran: {:?}", hw.evs());
         assert!(!hw.evs().iter().any(|e| matches!(e, Ev::Key(_))), "a chip was keyed: {:?}", hw.evs());
@@ -465,14 +478,14 @@ mod tests {
         // The first PA write fails, the retry reads back: no fault and no fallback.
         let mut hw = RecHw::new();
         hw.reg_fail = Some((reg::PA, 1));
-        crate::mock::block_on(run(&mut hw, 1, &down, Mode::Exit)).expect("the retry reads back");
-        assert_eq!(hw.regs[reg::PA as usize], val::PA_MUTED, "the retry wrote PA muted");
+        crate::mock::block_on(run(&mut hw, 1, 0, &down, Mode::Exit)).expect("the retry reads back");
+        assert_eq!(hw.regs[1][reg::PA as usize], val::PA_MUTED, "the retry wrote PA muted");
         assert!(!hw.evs().iter().any(|e| matches!(e, Ev::Fault(_))), "no fallback: {:?}", hw.evs());
 
         // Every POWER write fails: the receive entry is forced and the fault is shown.
         let mut hw = RecHw::new();
         hw.reg_fail = Some((reg::POWER, 5));
-        let err = crate::mock::block_on(run(&mut hw, 1, &down, Mode::Exit)).unwrap_err();
+        let err = crate::mock::block_on(run(&mut hw, 1, 0, &down, Mode::Exit)).unwrap_err();
         assert_eq!(err, Fault::Spi(reg::POWER));
         assert!(hw.evs().iter().any(|e| matches!(e, Ev::Fault(n) if *n == 1)), "the fault is shown: {:?}", hw.evs());
         assert!(hw.evs().iter().any(|e| matches!(e, Ev::Unkey(n) if *n == 1)), "the receive entry ran: {:?}", hw.evs());
@@ -485,11 +498,11 @@ mod tests {
         let (mut s, up) = started(1_000);
         let mut hw = RecHw::new();
         hw.reg_fail = Some((reg::POWER, 5));
-        assert_eq!(crate::mock::block_on(run(&mut hw, 1, &up, Mode::KeyUp)), Err(Fault::Spi(reg::POWER)));
+        assert_eq!(crate::mock::block_on(run(&mut hw, 1, 0, &up, Mode::KeyUp)), Err(Fault::Spi(reg::POWER)));
 
         let mut down = Log::new();
         s.stop_now(&mut down);
-        let _ = crate::mock::block_on(run(&mut hw, 1, &down, Mode::Exit));
+        let _ = crate::mock::block_on(run(&mut hw, 1, 0, &down, Mode::Exit));
         assert_eq!(hw.check(&State::default()).keyed, None, "the unkey left nothing keyed");
         assert_eq!(hw.evs().last(), Some(&Ev::Pa(0)), "the PA line is off: {:?}", hw.evs());
     }
@@ -505,10 +518,12 @@ mod tests {
             s2.stop_now(&mut down);
             let mut hw = RecHw::new();
             hw.reg_fail = Some((fail, 5));
-            let err = crate::mock::block_on(run(&mut hw, 1, &down, Mode::Exit)).unwrap_err();
+            let err = crate::mock::block_on(run(&mut hw, 1, 0, &down, Mode::Exit)).unwrap_err();
             assert_eq!(err, Fault::Spi(fail), "the fault is {fail}");
-            let expected = if fail == reg::POWER { 6 } else { 5 };
-            assert_eq!(hw.reg_writes[fail as usize], expected, "fail {fail}: five tries per write");
+            // PA and POWER are written on the transmitting chip, LDO on the microphone chip: five
+            // tries each.
+            let chip = if fail == reg::LDO { 0 } else { 1 };
+            assert_eq!(hw.reg_writes[chip as usize][fail as usize], 5, "fail {fail}: five tries per write");
             assert_eq!(hw.check(&State::default()).keyed, None, "fail {fail}: nothing keyed");
             assert_eq!(hw.evs().last(), Some(&Ev::Pa(0)), "fail {fail}: the PA line is off");
         }
@@ -520,16 +535,16 @@ mod tests {
     fn a_timeout_runs_the_unkey_and_leaves_nothing_keyed() {
         let (mut s, up) = started(1_000);
         let mut hw = RecHw::new();
-        crate::mock::block_on(run(&mut hw, 1, &up, Mode::KeyUp)).unwrap();
+        crate::mock::block_on(run(&mut hw, 1, 0, &up, Mode::KeyUp)).unwrap();
         assert_eq!(hw.check(&State::default()).keyed, Some(1), "keyed before the limit");
 
         hw.reg_fail = Some((reg::PA, 5));
-        hw.reg_writes[reg::PA as usize] = 0;
+        hw.reg_writes[1][reg::PA as usize] = 0;
         let down = s.tick(1_000 + LIMIT, 1_000, 90, 130);
         assert!(!s.active(), "the limit keys down");
         let mode = if s.active() { Mode::KeyUp } else { Mode::Exit };
         assert_eq!(mode, Mode::Exit);
-        let err = crate::mock::block_on(run(&mut hw, 1, &down, mode)).unwrap_err();
+        let err = crate::mock::block_on(run(&mut hw, 1, 0, &down, mode)).unwrap_err();
         assert_eq!(err, Fault::Spi(reg::PA));
         assert_eq!(hw.check(&State::default()).keyed, None, "the timeout unkey left nothing keyed");
         assert_eq!(hw.evs().last(), Some(&Ev::Pa(0)), "the PA line is off: {:?}", hw.evs());

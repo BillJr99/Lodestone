@@ -70,9 +70,12 @@ pub async fn run<H: Hw>(hw: &mut H, chip: u8, log: &Log, mode: Mode) -> Result<(
                 }
             }
             Step::Pa(v) => hw.pa_set(v),
-            Step::WaitUs(us) => hw.wait_ms(us / 1000).await,
+            Step::WaitUs(us) => hw.wait_us(us).await,
             Step::Sel(sel, on) => hw.pin(Pin::Sel(sel), on),
             Step::ChipTx(_) | Step::ChipRx(_) => {}
+            // FT8 has no microphone chip: the shared action list carries the variant, this runner never
+            // emits it.
+            Step::MicReg(_, _) => {}
             Step::Mute(m) => hw.muted(m),
             Step::TimerStart | Step::TimerStop => {}
         }
@@ -192,6 +195,13 @@ impl Seq {
         self.stop_now(out);
     }
 
+    /// The same clean exit on a chip other than the one this sequencer was started for: the recovery
+    /// after a failed exit, when the caller holds the chip but no run.
+    pub fn stop_on(&mut self, chip: u8, out: &mut Log) {
+        self.chip = chip;
+        self.stop_now(out);
+    }
+
     /// Every exit: the bias 0 V and the tone off first, then the chip back to receive. A second start is
     /// accepted only after this ran.
     pub fn stop_now(&mut self, out: &mut Log) {
@@ -263,15 +273,15 @@ mod tests {
 
         // The first POWER write fails, the retry reads back: no fault and no fallback, the power is off.
         let mut hw = RecHw::new();
-        hw.regs[bk4829::reg::POWER as usize] = 0xFFFF;
+        hw.regs[CHIP as usize][bk4829::reg::POWER as usize] = 0xFFFF;
         hw.reg_fail = Some((bk4829::reg::POWER, 1));
         block_on(run(&mut hw, CHIP, &end, Mode::Exit)).expect("the retry reads back");
-        assert_eq!(hw.regs[bk4829::reg::POWER as usize], 0, "the retry wrote POWER 0");
+        assert_eq!(hw.regs[CHIP as usize][bk4829::reg::POWER as usize], 0, "the retry wrote POWER 0");
         assert!(!hw.evs().iter().any(|e| matches!(e, Ev::Fault(_))), "no fallback: {:?}", hw.evs());
 
         // Every POWER write fails: the receive entry is forced and the fault is shown.
         let mut hw = RecHw::new();
-        hw.regs[bk4829::reg::POWER as usize] = 0xFFFF;
+        hw.regs[CHIP as usize][bk4829::reg::POWER as usize] = 0xFFFF;
         hw.reg_fail = Some((bk4829::reg::POWER, 5));
         let err = block_on(run(&mut hw, CHIP, &end, Mode::Exit)).unwrap_err();
         assert!(matches!(err, Fault::Spi(bk4829::reg::POWER)), "{err:?}");
@@ -298,12 +308,12 @@ mod tests {
         let st = hw.check(&State::default());
         assert_eq!(st.pa, 0, "the bias is off");
         assert_eq!(st.keyed, None, "the chip is back to receive");
-        assert_eq!(hw.regs[reg::POWER as usize], 0, "POWER is restored");
-        assert_eq!(hw.regs[reg::TONE as usize], 0, "the tone is off");
+        assert_eq!(hw.regs[CHIP as usize][reg::POWER as usize], 0, "POWER is restored");
+        assert_eq!(hw.regs[CHIP as usize][reg::TONE as usize], 0, "the tone is off");
 
         // A POWER write that never reads back forces the receive entry and reports the fault.
         let mut hw = RecHw::new();
-        hw.regs[reg::POWER as usize] = 0xFFFF;
+        hw.regs[CHIP as usize][reg::POWER as usize] = 0xFFFF;
         hw.reg_fail = Some((reg::POWER, 5));
         let err = block_on(run(&mut hw, CHIP, &end, Mode::Exit)).unwrap_err();
         assert!(matches!(err, Fault::Spi(reg::POWER)), "{err:?}");
