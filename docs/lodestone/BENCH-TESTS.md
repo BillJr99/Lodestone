@@ -50,9 +50,11 @@ Checks B12 to B18, B20, B21 and B32 key the transmitter. Do them by hand into a 
 | B34 | Shortwave guide names WWV or WWVH on the counter | no |
 | B35 | APRSLink email to WLNK-1 on the bench | yes |
 | B36 | FT8 transmit from Companion on the bench | yes |
-| B37 | SSB voice transmit into a dummy load | yes |
+| B37 | SI4732 drift after transmitting | yes |
+| B38 | AGC gain in the audio sent to the Companion | no |
+| B39 | SSB voice transmit into a dummy load | yes |
 
-B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. B29 is the receive check for the four modes this slice added (Martin M2, Scottie S2, Scottie DX, PD50): a picture in each, from a bench encoder into a dummy load or a second receiver, saved whole on the radio. Follow [B31](#fm-broadcast-settings-from-the-phone) to compare the phone's FM broadcast settings with the radio menu. Record [HF-SI4732-01](#hf-mode-change-and-si4732-recovery) separately because it has no Companion checklist entry. B32 is the 300 s transmit timeout: key up into a dummy load with the timeout at 300 s and confirm the radio unkeys at five minutes with the beep after, and watch the heat throughout. B33 is the receive-only check for the SI4732 heard-frequency error: zero-beat WWV or another known carrier, record the offset, and keep every correction inside the BFO's range. Each stays open until it is run on a radio or a handset. B34 checks that the shortwave guide names WWV or WWVH from the radio's counter. B35 is the APRSLink email check: into a dummy load, never an antenna, with the callsign set and APRS mode on, log in to WLNK-1, send a short message and read the reply; it keys the transmitter by hand. B36 is the FT8 transmit check: into a dummy load, never an antenna, with the measured slope entered on the Companion's FT8 screen, send a message and check the eight tone levels and the 12.64 s run, then the Stop, link-loss, PTT and slot-end exits (the steps are the [FT8 transmit from Companion](#ft8-transmit-from-companion-firmware-caller) section); it keys the transmitter by hand. B37 is the SSB voice check: into a rated dummy load, never an antenna, power Low, key a USB or LSB slot whose SsbTx parameter is on by hand, speak and release, and measure the PA output with a wattmeter and a second receiver (the steps are the [SSB voice on the radio](#ssb-voice-on-the-radio) section); it keys the transmitter by hand.
+B19 to B21 are the further checks already written in this document below. B22 to B25 come from the open bench items in `docs/lodestone/HANDOFF.md`: the CHIRP conversion import, the Companion contact log, the RAD950 hardware timing calibration, and the K1 Live View keypad with the handset remote-key confirmation. B26 is the non-transmit Bluetooth ordinary-data throughput measurement: record only the whole byte count and the duration in milliseconds, never the dump contents. B27 is the HF band outlook against WWV: compare the rough low, mid and high estimates with what you hear. B29 is the receive check for the four modes this slice added (Martin M2, Scottie S2, Scottie DX, PD50): a picture in each, from a bench encoder into a dummy load or a second receiver, saved whole on the radio. Follow [B31](#fm-broadcast-settings-from-the-phone) to compare the phone's FM broadcast settings with the radio menu. Record [HF-SI4732-01](#hf-mode-change-and-si4732-recovery) separately because it has no Companion checklist entry. B32 is the 300 s transmit timeout: key up into a dummy load with the timeout at 300 s and confirm the radio unkeys at five minutes with the beep after, and watch the heat throughout. B33 is the receive-only check for the SI4732 heard-frequency error: zero-beat WWV or another known carrier, record the offset, and keep every correction inside the BFO's range. Each stays open until it is run on a radio or a handset. B34 checks that the shortwave guide names WWV or WWVH from the radio's counter. B35 is the APRSLink email check: into a dummy load, never an antenna, with the callsign set and APRS mode on, log in to WLNK-1, send a short message and read the reply; it keys the transmitter by hand. B36 is the FT8 transmit check: into a dummy load, never an antenna, with the measured slope entered on the Companion's FT8 screen, send a message and check the eight tone levels and the 12.64 s run, then the Stop, link-loss, PTT and slot-end exits (the steps are the [FT8 transmit from Companion](#ft8-transmit-from-companion-firmware-caller) section); it keys the transmitter by hand. B37 is the drift check after transmitting: key into a dummy load, then measure the heard-frequency offset against B33 and confirm the correction stays inside the BFO's range. B38 is the receive-only gain check: compare the audio the Companion receives while the HF gain changes. B39 is the SSB voice check: into a rated dummy load, never an antenna, power Low, key a USB or LSB slot whose SsbTx parameter is on by hand, speak and release, and measure the PA output with a wattmeter and a second receiver (the steps are the [SSB voice on the radio](#ssb-voice-on-the-radio) section); it keys the transmitter by hand.
 The steps and pass criteria for each are in `companion/app/src/main/java/dev/lodestone/companion/data/BenchChecks.kt`.
 
 ## HF band outlook against WWV
@@ -89,6 +91,24 @@ Verifies B35. It keys the transmitter: into a dummy load, never an antenna, with
 2. Compose a short message to an address, send each line, and finish with /EX.
 3. List the inbox and read the reply.
 4. Pass: each line is acknowledged, the message is delivered, and the reply reads. The radio's own APRS transmit rules (path, Dry TX) apply.
+
+## SI4732 drift after transmitting
+
+Verifies B37. It keys the transmitter: into a dummy load, never an antenna. The heard-frequency correction is the BFO-only one from B33.
+
+1. Receive WWV or another carrier of known frequency and record the offset as in B33.
+2. Key the transmitter on an HF frequency into the dummy load, then unkey and let the receiver settle.
+3. Measure the same carrier again and record the new offset against the first.
+4. Pass: the drift is recorded and the implied correction stays inside the BFO's +/-16383 Hz range.
+
+## AGC gain in the audio to the Companion
+
+Verifies B38. It does not key the transmitter and it sends no radio command: it only listens (AUDIO) over the cable.
+
+1. Connect the radio by cable and start listening (AUDIO) in the Companion or the host tool.
+2. Receive a steady HF signal and note the audio level.
+3. Change the HF gain between Auto and a fixed value and note the audio level again.
+4. Pass: the gain change reaches the audio stream; the received audio level follows the gain.
 
 ## Transmit effect of the compiler size changes
 
@@ -544,14 +564,9 @@ a register read-back that disagrees, a chip whose key read-back fails, a failure
 through a key-up, the mic chip's restore, and a full action log. They still cannot establish
 physical calibration.
 
-The firmware caller tests (`cargo test -p ferrite-radio ssbseq`) pin the same lessons on the
-radio's own caller: a key-up stops at the first failed register write and never reaches the PA
-step, an exit runs on past a fault so the bias 0 V and the chip restore still happen, an unknown
-region refuses while index 0 is the US, and the real path-keyed state is passed.
-
 ## SSB voice on the radio
 
-Verifies B37. It keys the transmitter: a rated dummy load, never an antenna, power Low. Key a USB or LSB slot whose
+Verifies B39. It keys the transmitter: a rated dummy load, never an antenna, power Low. Key a USB or LSB slot whose
 SsbTx parameter is on by hand, speak into the microphone, and release. On a second receiver through
 the load, check that the opposite sideband is at least 25 dB down, that the carrier drops in pauses,
 and that RF is 0 W at release with no tail. Measure the PA finals into the replacement `PaBias`

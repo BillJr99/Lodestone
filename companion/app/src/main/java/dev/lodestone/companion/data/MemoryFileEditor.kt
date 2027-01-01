@@ -41,6 +41,9 @@ object MemoryFileRules {
     /** The radio's eight modes (ferrite-app slot::MODES). */
     val MODES = listOf("FM", "NFM", "AM", "USB", "LSB", "CW", "WFM", "NAM")
 
+    /** The modes a channel at or above [HF_TOP] takes (ferrite-app slot::SLOT_MODE_IDS: FM, NFM, AM, NAM, WFM). */
+    val NON_HF_MODES = listOf("FM", "NFM", "AM", "NAM", "WFM")
+
     /** The most zones the radio keeps (crates/ferrite-app/src/chan.rs MAX_ZONES). */
     const val MAX_ZONES = 512
 
@@ -221,6 +224,9 @@ class MemoryEditor(text: String) {
             MemoryFileRules.CW_ONLY.any { tx in it.first until it.last }
         ) {
             return "The transmit frequency is in a CW-only sub-band: no FM privilege there."
+        }
+        if (rx >= MemoryFileRules.HF_TOP && edit.mode !in MemoryFileRules.NON_HF_MODES) {
+            return "The mode ${edit.mode} is not accepted on a channel at or above ${MemoryFileRules.mhz5(MemoryFileRules.HF_TOP)} MHz."
         }
         if (rx < MemoryFileRules.HF_TOP) {
             // hf.rs channel_mode_ok: AM anywhere, USB/LSB/CW below 30 MHz, FM/NFM from 18 MHz; simplex.

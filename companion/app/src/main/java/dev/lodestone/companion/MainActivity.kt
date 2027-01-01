@@ -28,7 +28,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import dev.lodestone.companion.data.ContentResolverMemoryFileIo
 import dev.lodestone.companion.data.ForegroundFix
+import dev.lodestone.companion.data.MemoryFileSaver
 import dev.lodestone.companion.data.ThemeChoice
 import dev.lodestone.companion.guide.ShortwaveGuide
 import dev.lodestone.companion.ui.*
@@ -118,29 +120,22 @@ class MainActivity : ComponentActivity() {
             vm.memorySaveFailed("The file could not be read, so nothing was written."); return
         }
         val bytes = text.toByteArray(Charsets.UTF_8)
-        val old = runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+        val io = ContentResolverMemoryFileIo(contentResolver)
+        val old = io.read(uri)
         if (old == null) {
             vm.memorySaveFailed("The file could not be read, so nothing was written.")
             return
         }
-        val dir = java.io.File(filesDir, "memory-backups")
         val base = uri.lastPathSegment?.substringAfterLast('/') ?: "memory"
-        val tmp = java.io.File(cacheDir, "memory-save-${System.currentTimeMillis()}.tmp")
-        val ok = runCatching {
-            dir.mkdirs()
-            java.io.File(dir, "$base-${System.currentTimeMillis()}.txt").writeBytes(old)
-            tmp.writeBytes(bytes)
-            contentResolver.openOutputStream(uri, "wt")?.use { it.write(tmp.readBytes()) } != null
-        }.getOrDefault(false)
-        tmp.delete()
-        if (ok) { vm.memorySaved(); return }
-        val restored = runCatching {
-            contentResolver.openOutputStream(uri, "wt")?.use { it.write(old) } != null
-        }.getOrDefault(false)
-        vm.memorySaveFailed(
-            if (restored) "The file could not be written; the original was restored."
-            else "The file could not be written and the original could not be restored."
-        )
+        when (MemoryFileSaver(io, java.io.File(filesDir, "memory-backups"), cacheDir).save(uri, base, old, bytes)) {
+            MemoryFileSaver.Result.SAVED -> vm.memorySaved()
+            MemoryFileSaver.Result.UNCHANGED ->
+                vm.memorySaveFailed("The file could not be written; the original was left unchanged.")
+            MemoryFileSaver.Result.RESTORED ->
+                vm.memorySaveFailed("The file could not be written; the original was restored.")
+            MemoryFileSaver.Result.UNRECOVERED ->
+                vm.memorySaveFailed("The file could not be written and the original could not be restored.")
+        }
     }
 
     private var awaitingAudioPermission = false
