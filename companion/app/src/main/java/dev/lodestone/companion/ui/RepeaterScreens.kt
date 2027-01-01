@@ -56,10 +56,7 @@ fun RepeatersScreen(u: RepeaterUi, a: AppActions, onImport: () -> Unit) {
         Slider(budget, { budget = it }, valueRange = 128f..4096f, onValueChangeFinished = { a.setSubsetParams(u.params.copy(byteBudget = budget.roundToInt())) })
         val sub = u.subset
         if (sub != null) {
-            Banner("${sub.chosen.size} repeaters chosen, the nearest first (${sub.inRadius} in range). " + when (sub.limit) {
-                "count" -> "Stopped at the count limit."; "bytes" -> "Stopped at the byte budget."; "none" -> "None within the radius: widen it."; else -> "All in range are included."
-            } + if (sub.withoutPosition > 0) " Repeaters with no position (${sub.withoutPosition}) are never chosen." else "" +
-                if (sub.rxOnly > 0) " Receive-only repeaters (${sub.rxOnly}) are never chosen." else "", modifier = Modifier.padding(top = 4.dp).testTag("subset-summary"))
+            Banner(subsetSummary(sub), modifier = Modifier.padding(top = 4.dp).testTag("subset-summary"))
         } else Banner("The subset is chosen from the radio's GPS position. Connect to a radio with a fix (or a fixed position) to see it.", modifier = Modifier.padding(top = 4.dp))
         Button(onClick = a::sendSubset, enabled = u.canSend && sub != null && sub.chosen.isNotEmpty(), modifier = Modifier.padding(top = 8.dp).testTag("send-subset")) { Text("Send subset to the radio") }
         if (!u.canSend) Text("Sending is off in this build: the radio's channel record format is not wired in yet. Demo mode shows the flow.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))

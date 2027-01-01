@@ -383,8 +383,8 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
 
     @staticmethod
     def _flag_on(word):
-        """term/cmd.rs on_off(): a bare flag is on; `off` or `no` is off."""
-        return word is None or str(word).strip().lower() in ("on", "yes")
+        """term/cmd.rs on_off(): a bare flag is on; a value is off only for `off`/`no`."""
+        return word is None or str(word).strip().lower() not in ("off", "no")
 
     def get_memory(self, number):
         if number not in self._channels:

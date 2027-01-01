@@ -177,6 +177,28 @@ class MemoryFileEditorTest {
         assertEquals("", ch("$base skip=off priority=off"))
     }
 
+    @Test fun flagWordsMeanOnUnlessOffOrNo() {
+        // cmd.rs on_off(): a bare flag is on; a value is off only for `off` or `no`.
+        fun rxOnlyOf(word: String): Boolean {
+            val l = "ch 1 \"A\" 146.52000 offset=simplex mode=NFM tone=off power=low rxonly=$word zone=1"
+            return MemoryEditor("# Ferrite dump v1\nzone 1 \"Home\"\n$l\nend\n").channel(1)!!.rxOnly
+        }
+        for (w in listOf("on", "yes", "1", "true", "", "ON", "Yes")) assertTrue("rxonly=$w", rxOnlyOf(w))
+        for (w in listOf("off", "no", "OFF", "No")) assertFalse("rxonly=$w", rxOnlyOf(w))
+    }
+
+    @Test fun aLaterFlagWordWins() {
+        fun ch(line: String) = MemoryEditor("# Ferrite dump v1\nzone 1 \"Home\"\n$line\nend\n").channel(1)!!
+        val base = "ch 1 \"A\" 146.52000 offset=simplex mode=NFM tone=off power=low"
+        assertFalse(ch("$base rxonly rxonly=off zone=1").rxOnly)
+        assertTrue(ch("$base rxonly=off rxonly zone=1").rxOnly)
+        assertEquals("", ch("$base skip skip=off zone=1").skip)
+        assertEquals("skip", ch("$base skip=off skip zone=1").skip)
+        // priority=off clears only a priority, so the earlier skip stands.
+        assertEquals("skip", ch("$base skip priority=off zone=1").skip)
+        assertEquals("skip", ch("$base priority=off skip zone=1").skip)
+    }
+
     @Test fun aToneIsEditedAndADcsWordIsAccepted() {
         val e = MemoryEditor(area)
         assertNull(e.edit(1, edit(txTone = "100.0", rxTone = "100.0")))

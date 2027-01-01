@@ -326,28 +326,31 @@ class MemoryEditor(text: String) {
             val name = items.getOrElse(0) { "" }
             val rx = MemoryFileRules.freq10(items.getOrElse(1) { "" }) ?: 0L
             val vals = HashMap<String, String>()
-            val flags = HashSet<String>()
-            // term/cmd.rs on_off(): a bare flag is on, `off` or `no` is off (any other word is refused there).
+            // term/cmd.rs on_off(): a bare flag is on; a value is off only for `off` or `no`
+            // (any other word is on, as the radio's on_off treats an unrecognised word as a refusal).
             val flagOn = { v: String? -> v != null && !v.equals("off", true) && !v.equals("no", true) }
-            // Skip and Priority exclude each other and the last one wins (cmd.rs field's `flag`).
+            // rxonly, skip and priority are read in order: the last word wins (cmd.rs field's `flag`).
+            var rxOnly = false
             var skip = ""
             for (t in items.drop(2)) {
                 val k = t.substringBefore('=')
                 if (k.length == t.length) {
-                    flags += k
                     when (k) {
+                        "rxonly" -> rxOnly = true
                         "skip" -> skip = "skip"
                         "priority" -> skip = "priority"
                     }
                 } else {
-                    vals[k] = t.substringAfter('=', "")
+                    val v = t.substringAfter('=', "")
+                    vals[k] = v
+                    val on = flagOn(v)
                     when (k) {
-                        "skip" -> if (flagOn(vals[k])) skip = "skip" else if (skip == "skip") skip = ""
-                        "priority" -> if (flagOn(vals[k])) skip = "priority" else if (skip == "priority") skip = ""
+                        "rxonly" -> rxOnly = on
+                        "skip" -> if (on) skip = "skip" else if (skip == "skip") skip = ""
+                        "priority" -> if (on) skip = "priority" else if (skip == "priority") skip = ""
                     }
                 }
             }
-            val rxOnly = flags.contains("rxonly") || flagOn(vals["rxonly"])
             val offset = vals["offset"] ?: "simplex"
             val tx = when {
                 rxOnly -> rx
