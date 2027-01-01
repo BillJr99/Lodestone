@@ -278,16 +278,14 @@ pub enum RadioCmd {
     /// arms; `None` disarms. The phone never keys: the person’s PTT does, and the firmware keys at most three
     /// seconds through the SSB unkey path.
     PaCalArm(Option<(u8, u8)>),
-    /// Card lode-pa-cal: a front-panel key (not PTT) pressed. A running calibration arm stops.
-    PaCalKey,
-    /// Card lode-pa-cal: the person's local PTT on `slot`. The only command that may key an armed
-    /// calibration point; remote, VOX, beacon, crossband and other automatic key-ups are refused while
-    /// a session runs.
-    PaCalPtt { slot: u8 },
+    /// Card lode-pa-cal: a front-panel key (not PTT) pressed, or the person's local PTT on a running
+    /// session (`true`). A running calibration arm stops on a key; the local PTT is the only thing that
+    /// may key an armed point.
+    PaCalKey(bool),
 }
 
 /// Card lode-pa-cal: a calibration session is running. The UI keeps every non-local key-up off it and
-/// turns a person's local PTT into [`RadioCmd::PaCalPtt`].
+/// turns a person's local PTT into [`RadioCmd::PaCalKey`] with `true`.
 pub static PA_CAL_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// One calibration key-up's most, in milliseconds.

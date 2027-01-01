@@ -1601,7 +1601,7 @@ impl App {
         if !matches!(key, Key::Ptt(_))
             && ferrite_core::msg::PA_CAL_ACTIVE.load(core::sync::atomic::Ordering::Relaxed)
         {
-            self.out.push(ferrite_core::msg::RadioCmd::PaCalKey);
+            self.out.push(ferrite_core::msg::RadioCmd::PaCalKey(false));
         }
         if store.nearby_applying() {
             if let Key::Ptt(key) = key {

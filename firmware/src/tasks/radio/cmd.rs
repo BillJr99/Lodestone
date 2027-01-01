@@ -221,27 +221,24 @@ impl Radio {
                 }
             }
             #[cfg(feature = "tx")]
-            RadioCmd::PaCalKey => {
-                // Any front-panel key except PTT stops the calibration: disarm, drop the carrier and tell
-                // the UI. It arrives only while a session runs (the UI gates it).
-                self.tx.pa_cal_arm.take();
-                if self.tx.pa_cal_active {
-                    self.tx.pa_cal_active = false;
-                    self.pa_cal_exit().await;
-                }
-                self.live.pa_cal = ferrite_core::msg::PA_CAL_STOPPED;
-            }
-            #[cfg(feature = "tx")]
-            RadioCmd::PaCalPtt { slot } => {
-                // The person’s local PTT on the planned slot: the firmware holds its own gap and session
-                // end, and takes the arm at the key-up (lode-pa-cal H4).
-                if !self.tx.pa_cal_active {
+            RadioCmd::PaCalKey(ptt) => {
+                // `false`: any front-panel key except PTT stops the calibration: disarm, drop the carrier
+                // and tell the UI. `true`: the person's local PTT on the planned slot keys the armed point.
+                // Both arrive only while a session runs (the UI gates them).
+                if !ptt {
+                    self.tx.pa_cal_arm.take();
+                    if self.tx.pa_cal_active {
+                        self.tx.pa_cal_active = false;
+                        self.pa_cal_exit().await;
+                    }
+                    self.live.pa_cal = ferrite_core::msg::PA_CAL_STOPPED;
                     return;
                 }
-                let now = super::ssb::now_us();
-                if slot != self.tx.pa_cal_slot || self.tx.pa_cal_arm.is_none() {
+                let slot = self.tx.pa_cal_slot;
+                if !self.tx.pa_cal_active || self.tx.pa_cal_arm.is_none() {
                     return self.refuse(slot, Refusal::CalSession);
                 }
+                let now = super::ssb::now_us();
                 if now.wrapping_sub(self.tx.pa_cal_started_us) >= PA_CAL_SESSION_MAX_US {
                     self.tx.pa_cal_active = false;
                     self.tx.pa_cal_arm = None;
@@ -538,7 +535,7 @@ impl Radio {
             RadioCmd::SatTone { tone, hd, power } => self.sat_tone(tone, hd, power),
             // Transmit code is out of this build: the UI refuses first (RX-only build).
             #[cfg(not(feature = "tx"))]
-            RadioCmd::Transmit { .. } | RadioCmd::TxCut { .. } | RadioCmd::TransmitData { .. } | RadioCmd::TxPlan { .. } | RadioCmd::DigiKey { .. } | RadioCmd::DigiUnkey(_) | RadioCmd::Ft8Tx(_) | RadioCmd::Ft8Stop | RadioCmd::PaCalArm(_) | RadioCmd::PaCalKey | RadioCmd::PaCalPtt { .. } => {}
+            RadioCmd::Transmit { .. } | RadioCmd::TxCut { .. } | RadioCmd::TransmitData { .. } | RadioCmd::TxPlan { .. } | RadioCmd::DigiKey { .. } | RadioCmd::DigiUnkey(_) | RadioCmd::Ft8Tx(_) | RadioCmd::Ft8Stop | RadioCmd::PaCalArm(_) | RadioCmd::PaCalKey(_) => {}
             #[cfg(feature = "tx")]
             RadioCmd::NearbyCheck { freq, token } => self.nearby_check(freq, token),
             #[cfg(feature = "tx")]
@@ -553,7 +550,7 @@ impl Radio {
             #[cfg(feature = "tx")]
             RadioCmd::Crossband(_) | RadioCmd::Transmit { .. } | RadioCmd::TxCut { .. }
             | RadioCmd::TransmitData { .. } | RadioCmd::DigiKey { .. } | RadioCmd::DigiUnkey(_)
-            | RadioCmd::Ft8Tx(_) | RadioCmd::Ft8Stop | RadioCmd::PaCalArm(_) | RadioCmd::PaCalKey | RadioCmd::PaCalPtt { .. } => return Some(c),
+            | RadioCmd::Ft8Tx(_) | RadioCmd::Ft8Stop | RadioCmd::PaCalArm(_) | RadioCmd::PaCalKey(_) => return Some(c),
         }
         None
     }

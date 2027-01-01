@@ -108,13 +108,13 @@ pub fn ptt(app: &mut App, slot: u8) {
         return refuse(app, slot, r);
     }
     // Card lode-pa-cal H2: a running session keys only on the person’s local PTT. A remote key-up
-    // (the Companion, the terminal) is refused with plain words; the local one goes as PaCalPtt.
+    // (the Companion, the terminal) is refused with plain words; the local one goes as a calibration PTT.
     #[cfg(feature = "tx")]
     if ferrite_core::msg::PA_CAL_ACTIVE.load(core::sync::atomic::Ordering::Relaxed) {
         if app.virtual_ptt {
             return refuse(app, slot, Refusal::CalSession);
         }
-        app.out.push(RadioCmd::PaCalPtt { slot });
+        app.out.push(RadioCmd::PaCalKey(true));
         return;
     }
     let emergency = txplan::emergency(tx_freq(app, slot));
