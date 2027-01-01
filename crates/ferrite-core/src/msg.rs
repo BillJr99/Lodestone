@@ -438,6 +438,8 @@ pub struct Live {
 
 /// Slots on the radio: A, B and C (manual chapter 6).
 pub const SLOTS: usize = 3;
+/// DISP-15.10: the hushed bits live in `LiveAll::watch_flags`'s middle bits, which need the slots to fit.
+const _: () = assert!(SLOTS <= 3, "HUSHED_SLOTS shares watch_flags with BCAST_HEARD at bit 7");
 
 /// One slot's receiver now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1049,7 +1051,6 @@ impl LiveAll {
     const DROPPED_SLOTS: u8 = (1 << SLOTS) - 1;
     /// DISP-15.10 (ferrite#902): a bit per slot in [`LiveAll::watch_flags`]'s middle bits, so the snapshot keeps its
     /// 372-byte budget. Bits 6 and 7 stay clear: the field is only that wide.
-    const _: () = assert!(SLOTS <= 3, "HUSHED_SLOTS shares watch_flags with BCAST_HEARD at bit 7");
     const HUSHED_SLOTS: u8 = ((1 << SLOTS) - 1) << 3;
 
     /// DISP-15.10: open for a carrier without the slot's receive tone, past the first few such signals
