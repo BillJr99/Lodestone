@@ -217,6 +217,7 @@ impl Radio {
         let sq = h.sq;
         self.decoders_turn(now, Some(sq)); // DEC-7.2: the same turn as during a sound
         let out = self.rx_turn(now, &h);
+        self.reset_now = 0;
         // BCR-23.1: while the broadcast plays both band receive selects stay on (the path machine's hold, SAFE-24:
         // never the HF select or the relay; a key-up clears both first), so a hop between VHF and UHF moves no pin
         let both = self.fm.is_some() && self.has(0) && self.has(1);
@@ -303,14 +304,27 @@ impl Radio {
     /// mode or a retune cannot leave an armed mute waking the task every 3 ms or holding a chip muted. The chip that
     /// had the speaker is unmuted first: the reset never leaves it silent.
     pub(super) fn tail_reset(&mut self) {
+        self.tail_reset_as(false);
+    }
+
+    /// A mode change clears the chips: the scans they carried lose their tone waits and a priority look under way.
+    pub(super) fn tail_reset_cancel(&mut self) {
+        self.tail_reset_as(true);
+    }
+
+    fn tail_reset_as(&mut self, cancel: bool) {
         let muted = self.tail_chip.filter(|&n| self.tail_mute[n as usize].1);
         self.tail_mute = [(ferrite_core::softsq::TailMute::DEFAULT, false); 2];
         self.tail_chip = None;
-        // SCAN-20.4: a mode change or retune ends any tone wait on a chip's slot
-        let now = now_ms() as u32;
+        // SCAN-20.4: a mode change or retune ends any tone wait on a chip's slot. The tick's own clock, not a later
+        // one: the same tick evaluates the scan, and a start time ahead of it reads as an age past the dwell.
+        let now = if self.reset_now != 0 { self.reset_now } else { now_ms() as u32 };
         for n in 0..2u8 {
             if let Some((s, _)) = self.tuned[n as usize] {
                 if (s as usize) < SLOTS {
+                    if cancel {
+                        self.scans[s as usize].end_look();
+                    }
                     self.scans[s as usize].break_step(now);
                 }
             }
@@ -355,6 +369,8 @@ impl Radio {
 
     #[inline(never)]
     fn rx_heard(&mut self, now: u32) -> Heard {
+        self.reset_now = now;
+        self.rx_setup = 0;
         let listening = self.hop.chip();
         let sampled_tuning = listening.and_then(|n| self.tuned[n as usize]);
         // 1. What each chip heard for the slot it was on: the carrier squelch (watch) and the tone (audio); for a
@@ -598,7 +614,7 @@ impl Radio {
             sl.held = self.scans[i].on_hit();
             sl.chan = if self.chans.is_on(i) { self.chans.chan(&self.scans[i]) + 1 } else { 0 };
             if o.hit.is_some() {
-                sl.hits = sl.hits.saturating_add(1);
+                sl.hits = sl.hits.wrapping_add(1);
                 sl.last_hit = sl.freq;
                 sl.hit_chan = sl.chan;
                 log([b"scan hit A ", b"scan hit B ", b"scan hit C "][i % 3], sl.freq); // its frequency, 10 Hz
@@ -645,7 +661,10 @@ impl Radio {
         let monitor_on = self.monitor & !(self.user_mute | self.user_off) & 1 << mon != 0; // HOME-15: muted or off, not heard
         let audio = if monitor_on && !(roles && out.audio == Some(0)) { Some(mon) } else { out.audio };
         let monitor_active = monitor_on && audio == Some(mon);
-        let audio_chip = audio.and_then(heard_chip).filter(|&n| monitor_active || toned[n as usize]);
+        let audio_chip = audio.and_then(heard_chip).filter(|&n| {
+            // a set-up changed under it this tick: the captured tone match is the old channel's
+            monitor_active || (toned[n as usize] && self.tuned[n as usize].is_none_or(|(s, _)| self.rx_setup & 1 << s == 0))
+        });
         for s in 0..SLOTS {
             let b = 1u8 << s;
             self.route.tone(

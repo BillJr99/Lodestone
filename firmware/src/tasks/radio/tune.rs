@@ -593,6 +593,7 @@ impl Radio {
         let s = &mut self.slots[i];
         if (s.narrow, s.am, s.rx_tone) != (narrow, am, rx_tone) {
             (s.narrow, s.am, s.rx_tone) = (narrow, am, rx_tone);
+            self.rx_setup |= 1 << i; // this tick's reading was for the old set-up
             self.retune(i as u8);
         }
     }

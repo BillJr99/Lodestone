@@ -236,6 +236,11 @@ struct Radio {
     sq_at: [u32; 2],
     /// SCAN-29: when each chip was last tuned, or the receive path last moved (ms).
     tuned_at: [u32; 2],
+    /// The tick's own ms clock while it runs: scan resets use it, never a later `now_ms()` that the same tick would
+    /// evaluate as already past (a review of 2027-01-01).
+    reset_now: u32,
+    /// Slots whose receive setup changed during this tick: their last reading is not evidence for the new setup.
+    rx_setup: u8,
     /// SQL-18.7: stock's debounce over each chip's own squelch bit (the default, 0 9 5 Chip).
     chip_sq: [ferrite_core::softsq::ChipSq; 2],
     /// SQL-22: each chip's quick mute when a strong carrier drops, and whether it mutes now.
@@ -939,6 +944,8 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
         sq_key: [None; 2],
         sq_at: [0; 2],
         tuned_at: [0; 2],
+        reset_now: 0,
+        rx_setup: 0,
         chip_sq: [ferrite_core::softsq::ChipSq::DEFAULT; 2],
         tail_mute: [(ferrite_core::softsq::TailMute::DEFAULT, false); 2],
         tail_chip: None,

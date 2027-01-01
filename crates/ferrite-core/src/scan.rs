@@ -271,8 +271,9 @@ pub struct Scan {
     pub quiet: bool,
     /// SCAN-29.2: this step already started again once.
     again: bool,
-    /// SCAN-20.5: the stops whose carrier hadn't their tone, and when that was (64 ms units).
-    wrong: [(u16, u16); WRONG],
+    /// SCAN-20.5: the stops whose carrier hadn't their tone, and when that was (full ms: a truncated clock wraps
+    /// every 69.9 min and makes an expired stop look fresh again).
+    wrong: [(u16, u32); WRONG],
 }
 
 impl Default for Scan {
@@ -383,12 +384,27 @@ impl Scan {
     }
 
     /// SCAN-20.4: a retune or a mode change ends a tone wait: the stop's own listen starts again rather than holding
-    /// a stale wait across the move.
+    /// a stale wait across the move. A plain step or confirm is restarted only once per acquisition (as [`Self::back`]):
+    /// a watched slot's ordinary reacquisition restarts it every turn, and a step that never runs out its dwell again
+    /// leaves an AM scan on one channel for good (the wait itself, a tone, always ends).
     pub fn break_step(&mut self, now: u32) {
-        if matches!(self.st, St::Tone(_) | St::Step(_) | St::Confirm(_)) {
-            self.st = St::Step(now);
-            self.quiet = false;
+        match self.st {
+            St::Tone(_) => {
+                self.st = St::Step(now);
+                self.quiet = false;
+            }
+            St::Step(since) | St::Confirm(since) => {
+                if !self.again && self.look.is_none() && now.wrapping_sub(since) > QUIET_MS {
+                    (self.st, self.again, self.quiet) = (St::Step(now), true, false);
+                }
+            }
+            _ => {}
         }
+    }
+
+    /// A mode takes the chip away: a priority look under way is over (a retune for the look's own stop keeps it).
+    pub fn end_look(&mut self) {
+        self.look = None;
     }
 
     /// SCAN-21.3: the chip and the receive path have had this stop since `at`: a step or a priority look that waited
@@ -404,19 +420,18 @@ impl Scan {
 
     /// SCAN-20.5: how long the carrier at `pos` may keep the scan waiting for its tone now.
     fn wait_ms(&self, pos: u16, tone: Tone, now: u32) -> u32 {
-        let known = self.wrong.iter().any(|&(p, at)| p == pos && (((now >> 6) as u16).wrapping_sub(at) as u32) << 6 < WRONG_TONE_MS);
+        let known = self.wrong.iter().any(|&(p, at)| p == pos && now.wrapping_sub(at) < WRONG_TONE_MS);
         if known { 0 } else { tone.wait_ms() }
     }
 
     /// The carrier at `pos` had its whole wait and not its tone: known from the second time in a row.
     fn wrong_tone(&mut self, pos: u16, now: u32) {
-        let t = (now >> 6) as u16;
-        let old = |w: &(u16, u16)| w.0 == u16::MAX || (t.wrapping_sub(w.1) as u32) << 6 >= 2 * WRONG_TONE_MS;
+        let old = |w: &(u16, u32)| w.0 == u16::MAX || now.wrapping_sub(w.1) >= 2 * WRONG_TONE_MS;
         let (i, again) = match self.wrong.iter().position(|w| w.0 & !ONCE == pos) {
             Some(i) => (i, !old(&self.wrong[i])),
-            None => (self.wrong.iter().position(old).unwrap_or_else(|| (0..WRONG).max_by_key(|&i| t.wrapping_sub(self.wrong[i].1)).unwrap_or(0)), false),
+            None => (self.wrong.iter().position(old).unwrap_or_else(|| (0..WRONG).max_by_key(|&i| now.wrapping_sub(self.wrong[i].1)).unwrap_or(0)), false),
         };
-        self.wrong[i] = (if again { pos } else { pos | ONCE }, t);
+        self.wrong[i] = (if again { pos } else { pos | ONCE }, now);
     }
 
     /// Nothing at `pos` now: the next carrier there is a new one.
@@ -523,9 +538,11 @@ impl Scan {
         p
     }
 
-    /// A hit at `pos`: counted; the scan ends there with resume "Stop" (SCAN-5).
+    /// A hit at `pos`: counted; the scan ends there with resume "Stop" (SCAN-5). The stop is a good one, so its
+    /// wrong-tone history goes.
     fn hit(&mut self, out: &mut Out) {
-        self.hits = self.hits.saturating_add(1);
+        self.forget(self.pos);
+        self.hits = self.hits.wrapping_add(1);
         out.hit = Some(self.pos);
         if self.resume == Resume::Never {
             self.st = St::Off;
@@ -565,7 +582,8 @@ impl Scan {
             if counts && tone.heard() {
                 self.look = None;
                 self.pos = p.unwrap_or(self.pos);
-                self.hits = self.hits.saturating_add(1);
+                self.forget(self.pos);
+                self.hits = self.hits.wrapping_add(1);
                 (self.st, out.hit) = (St::Hit(None), Some(self.pos));
                 return out;
             }
@@ -609,6 +627,10 @@ impl Scan {
                     self.wrong_tone(self.pos, now);
                 }
                 if quiet || !open || now.wrapping_sub(since) >= wait {
+                    // the carrier went away: the next one there is a new call, not the last one's failure
+                    if quiet || !open {
+                        self.forget(self.pos);
+                    }
                     self.leave(l, now, &mut out);
                 }
             }
@@ -1209,23 +1231,36 @@ impl ChanScans {
         self.cache.get((slot % 3) as u8, at).and_then(|e| e.look())
     }
 
-    /// The (slot, position) to ask the UI for next ([`crate::msg::LiveAll::want`]), over the slots' channel scans.
+    /// The (slot, position) to ask the UI for next ([`crate::msg::LiveAll::want`]), over the slots' channel scans:
+    /// every slot's own stop first, then their priority channels, then one slot's lookahead at a time. A long
+    /// prefetch must not keep another slot's stop waiting (SCAN-19, a review of 2027-01-01).
     pub fn want(&self, scans: &[Scan; 3]) -> Option<(u8, u16)> {
-        self.want_but(scans, None)
-    }
-
-    /// The next ask, past `but` ([`want_but`]).
-    pub(super) fn want_but(&self, scans: &[Scan; 3], but: Option<(u8, u16)>) -> Option<(u8, u16)> {
-        (0..3).filter(|&i| self.on[i]).find_map(|i| {
-            let b = but.filter(|b| b.0 == i as u8).map_or(NO_WANT, |b| b.1);
-            want_but(&scans[i], i as u8, &self.spans[i], &self.cache, self.tx, b).map(|p| (i as u8, p))
-        })
-    }
-
-    /// SCAN-19: an ordinary scan asks for two channels at a time, so a long list goes as fast as a short one.
-    pub fn wants(&self, scans: &[Scan; 3]) -> [Option<(u8, u16)>; 2] {
-        let first = self.want(scans);
-        [first, first.and_then(|_| self.want_but(scans, first))]
+        for i in 0..3 {
+            if !self.on[i] {
+                continue;
+            }
+            let here = chan_at(&scans[i], self.tx);
+            if self.spans[i].valid(here) && self.cache.get(i as u8, here).is_none() {
+                return Some((i as u8, here));
+            }
+        }
+        for i in 0..3 {
+            if !self.on[i] {
+                continue;
+            }
+            if let Some(p) = (0..PRIO_MAX as u8).filter_map(|k| self.spans[i].prio(k)).find(|&p| self.cache.get(i as u8, p).is_none()) {
+                return Some((i as u8, p));
+            }
+        }
+        for i in 0..3 {
+            if !self.on[i] {
+                continue;
+            }
+            if let Some(p) = want_but(&scans[i], i as u8, &self.spans[i], &self.cache, self.tx, NO_WANT) {
+                return Some((i as u8, p));
+            }
+        }
+        None
     }
 }
 
@@ -1443,6 +1478,74 @@ mod tests {
         };
         assert_eq!(at(1_000, 900), Some(false), "its tone didn't come through");
         assert_eq!(at(2_500, 160), Some(true), "it does the next lap");
+    }
+
+    /// SCAN-20.4: a plain step is restarted once per acquisition, so a watched slot’s ordinary reacquisition cannot
+    /// hold a step (an AM scan on one channel for good) while a mode change still ends a tone wait at once.
+    #[test]
+    fn a_routine_retune_restarts_a_step_once() {
+        let mut s = Scan::new();
+        s.start(0, 0);
+        assert_eq!(s.tick(&Chans, 20, false).tune, None);
+        s.break_step(20);
+        assert!(matches!(s.st, St::Step(20)));
+        assert!(s.again);
+        s.break_step(30);
+        assert!(matches!(s.st, St::Step(20)), "the dwell keeps running across the reacquisition");
+        assert_eq!(s.tick(&Chans, 20 + STEP_MS + 1, false).tune, Some(mhz(146) + 1_250), "and runs out");
+        // a tone wait always ends
+        let mut s = Scan::new();
+        s.start(0, 0);
+        s.tick_toned(&Chans, 35, true, Tone::Ctcss(false));
+        assert!(matches!(s.st, St::Tone(_)));
+        s.break_step(1_000);
+        assert!(matches!(s.st, St::Step(1_000)));
+    }
+
+    /// SCAN-20.5: a carrier that drops during the tone wait is gone; the next one there gets its whole wait again.
+    #[test]
+    fn a_carrier_drop_forgets_a_wrong_tone() {
+        let long = STEP_MS / 2 + TONE_WAIT_CTCSS_MS;
+        let mut s = Scan::new();
+        let at = |s: &mut Scan, t: u32| {
+            (s.pos, s.st, s.look) = (3, St::Step(t), None);
+            (t + 1..t + 1_000).find_map(|n| {
+                let o = s.tick_toned(&Chans, n, n - t > 20, Tone::Ctcss(false));
+                (o.hit.is_some() || s.pos != 3).then_some(n - t)
+            }).expect("left or stopped")
+        };
+        assert_eq!(at(&mut s, 500), long, "the whole wait once");
+        // the next visit waits, then the carrier drops mid-wait
+        (s.pos, s.st, s.look) = (3, St::Step(2_500), None);
+        let mut t = 2_500;
+        while !matches!(s.st, St::Tone(_)) {
+            s.tick_toned(&Chans, t, true, Tone::Ctcss(false));
+            t += 1;
+        }
+        assert!(t < 2_500 + long, "waiting for the tone");
+        s.tick_toned(&Chans, t + 1, false, Tone::Ctcss(false));
+        assert_ne!(s.pos, 3, "left on the drop");
+        assert_eq!(at(&mut s, 4_000), long, "the drop forgot the last call's failure");
+    }
+
+    /// SCAN-20.5: a wrong-tone record expires by the full clock, not by a 64 ms counter that wraps every 69.9 min.
+    #[test]
+    fn a_wrong_tone_record_expires_without_wrapping_fresh() {
+        let mut s = Scan::new();
+        s.wrong_tone(3, 1_000);
+        assert_eq!(s.wait_ms(3, Tone::Ctcss(true), 1_000 + WRONG_TONE_MS - 1), 0, "known");
+        assert_eq!(s.wait_ms(3, Tone::Ctcss(true), 1_000 + (1 << 22)), TONE_WAIT_CTCSS_MS, "a wrapped clock must not make it fresh");
+    }
+
+    /// SCAN-11: a hit count wraps rather than sticking at 255, so a late skip for an old call cannot match a new one.
+    #[test]
+    fn hit_counts_wrap_past_255() {
+        let mut s = Scan::new();
+        s.hits = 255;
+        let mut out = Out::default();
+        s.hit(&mut out);
+        assert_eq!(s.hits, 0);
+        assert_eq!(out.hit, Some(0));
     }
 
     /// SCAN-20.5, SCAN-29.3: and a priority channel's: the next looks take a step's half from the call being heard.
@@ -1905,19 +2008,34 @@ mod tests {
         assert!(asked >= 6, "fetched as needed");
     }
 
-    /// SCAN-19: an ordinary scan asks for two channels at a time, the second past the first.
+    /// SCAN-19: a slot's own stop is asked for before any lookahead, so one slot's prefetch cannot starve another's
+    /// scan (a review of 2027-01-01). Slots 0 and 1 have their whole window cached and slot 2's current stop is not.
     #[test]
-    fn an_ordinary_scan_asks_two_at_a_time() {
+    fn every_slots_stop_is_asked_before_the_lookahead() {
         let mut cs = ChanScans::new();
-        cs.on[0] = true;
-        cs.spans[0] = ChanSpan { len: 40, ..ChanSpan::new() };
-        let mut s = Scan::new();
-        s.start(0, 0);
-        let scans = [s, Scan::new(), Scan::new()];
-        let first = cs.want(&scans);
-        let [a, b] = cs.wants(&scans);
-        assert_eq!(a, first);
-        assert!(a.is_some() && b.is_some() && b != a, "{a:?} {b:?}");
+        for i in 0..3 {
+            cs.on[i] = true;
+            cs.spans[i] = ChanSpan { len: 17, ..ChanSpan::new() };
+        }
+        let mut scans = [Scan::new(), Scan::new(), Scan::new()];
+        for s in scans.iter_mut() {
+            s.start(0, 0);
+        }
+        // slots 0 and 1 fill the 32-entry cache with their windows; two of slot 0's entries are pushed out
+        for i in 0..2u8 {
+            for p in 0..17u16 {
+                cs.cache.put_rx(i, p, mhz(146) + p as u32 * 1_250, &[]);
+            }
+        }
+        assert!(cs.cache.get(0, 0).is_none(), "the cache overflowed slot 0's window");
+        let mut asked = [0u32; 3];
+        for _ in 0..40 {
+            let Some((s, p)) = cs.want(&scans) else { break };
+            asked[s as usize] += 1;
+            assert!(p < 17, "asked outside the list: {p}");
+            cs.cache.put_rx(s, p, mhz(146) + p as u32 * 1_250, &cs.keeps(&scans));
+        }
+        assert_eq!(asked[2], 1, "slot 2's stop is asked once, not starved: {asked:?}");
     }
 
     /// The cache keeps what is being listened on and the priority channels when it fills; it is by slot.

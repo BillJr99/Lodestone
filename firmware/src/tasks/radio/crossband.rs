@@ -15,8 +15,8 @@ impl Radio {
                     self.xb_unkey(&x, false, now).await;
                 }
             }
+            self.tail_reset_cancel(); // SQL-22: a cleared chip forgets its tail mute; a scan’s wait ends
             self.tuned = [None; 2];
-            self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
             self.live.mode = ModeLive::Off;
             self.speaker(false, Why::Off);
             log(b"xb off", 0);
@@ -32,8 +32,8 @@ impl Radio {
         // XB-13: Battery Save's receivers awake; watch and scans simply don't run while it does.
         let a = self.save.activity(now_ms());
         self.apply(a).await;
+        self.tail_reset_cancel(); // SQL-22: a cleared chip forgets its tail mute; a scan’s wait ends
         self.tuned = [None; 2];
-        self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
         self.speaker(false, Why::Off);
         let rep = Repeater::new(cfg, now);
         self.live.mode = ModeLive::Xb(rep.live);
@@ -50,8 +50,8 @@ impl Radio {
         }
         x.rep.hold(on, now);
         if !on {
+            self.tail_reset_cancel(); // SQL-22: a cleared chip forgets its tail mute; a scan’s wait ends
             self.tuned = [None; 2]; // back on the sides on the next tick
-            self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
         }
         self.xb = Some(x);
     }
@@ -272,8 +272,8 @@ impl Radio {
     /// After any unkey of a pass: the transmitting chip back to its side's receive settings on the next tick.
     fn xb_after_unkey(&mut self, _x: &XbRun) {
         if let Some(n) = self.tx.chip.take() {
+            self.tail_reset_cancel(); // SQL-22: a cleared chip forgets its tail mute; a scan’s wait ends
             self.tuned[n as usize] = None;
-            self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
         }
         self.tx.data = None;
         self.live.tx.keyed = false;

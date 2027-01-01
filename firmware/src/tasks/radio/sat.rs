@@ -34,8 +34,8 @@ impl Radio {
                 self.sat_unkey().await;
             }
             if self.sat.take().is_some() {
+                self.tail_reset_cancel(); // SQL-22: a cleared chip forgets its tail mute; a scan’s wait ends
                 self.tuned = [None; 2];
-                self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
                 self.live.mode = ModeLive::Off;
                 self.speaker(false, Why::Off);
                 let a = self.slots[self.active as usize].freq;
@@ -49,8 +49,8 @@ impl Radio {
             // SAT-14: Battery Save's receivers awake (the tick steps it as busy); watch and scans don't run.
             let a = self.save.activity(now_ms());
             self.apply(a).await;
+            self.tail_reset_cancel(); // SQL-22: a cleared chip forgets its tail mute; a scan’s wait ends
             self.tuned = [None; 2];
-            self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
             self.speaker(false, Why::Off);
             log(b"sat on, khz ", f / 100);
         }

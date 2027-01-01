@@ -43,8 +43,8 @@ impl Radio {
             if radio_chip::hf_off_powers_down(was_si) {
                 let _ = self.broadcast(BroadcastCmd::Off).await;
             }
+            self.tail_reset_cancel(); // SQL-22: a cleared chip forgets its tail mute; a scan’s wait ends
             self.tuned = [None; 2];
-            self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
             self.live.mode = ModeLive::Off;
             let f = self.slots[self.active as usize].freq;
             let mut s = Steps::default();
@@ -115,8 +115,8 @@ impl Radio {
                 was.map(|h| h.mode).unwrap_or(0),
                 mode,
             ) {
+                self.tail_reset_cancel(); // SQL-22: a cleared chip forgets its tail mute; a scan’s wait ends
                 self.tuned[1] = None;
-                self.tail_reset(); // SQL-22: a cleared chip forgets its tail mute
             }
             self.tune_chip(1, Some((HF_SLOT, freq))).await;
             self.chip(1).af_out(AfOut::Normal);
