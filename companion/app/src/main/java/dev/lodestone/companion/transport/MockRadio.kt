@@ -185,6 +185,10 @@ class MockRadio(
     /** When set, KEY answers Refused (the radio's Remote keys setting is Off). */
     @Volatile var refuseKeys = false
     var remoteKeys = false
+    /** Phone PTT (0 9 2 6): the INFO bit and the KEY PTT gate. */
+    var phonePtt = false
+    /** Whether the mock's remote PTT is keyed, so a late ALIVE is refused. */
+    var pttKeyed = false
     var nowMs = 0L
     var longReleaseAtMs = 0L; private set
     val keyWrites get() = keys.size
@@ -312,7 +316,7 @@ class MockRadio(
                 } else settingsWrite(p).let { (status, why) -> listOf(answer(f, status, why.toByteArray(Charsets.US_ASCII))) }
             }
             Msg.AUTH -> if (pin == null || String(p, Charsets.US_ASCII) == pin) { authed = true; listOf(answer(f, Status.Ok)) } else listOf(answer(f, Status.Refused))
-            Msg.INFO -> listOf(answer(f, Status.Ok, Writer().text("Lodestone 0.1.0 (mock)").u16(120).u16(4).u8(2).u16(300).u8(1).text(callsign).u8(1 or 0x40).bytes(uid?.chunked(2)?.map { it.toInt(16).toByte() }?.toByteArray() ?: ByteArray(Info.UID_LEN)).u8(0).u8(0).u8(if (remoteKeys) Info.FLAG_REMOTE_KEYS else 0).toBytes()))
+            Msg.INFO -> listOf(answer(f, Status.Ok, Writer().text("Lodestone 0.1.0 (mock)").u16(120).u16(4).u8(2).u16(300).u8(1).text(callsign).u8(1 or 0x40).bytes(uid?.chunked(2)?.map { it.toInt(16).toByte() }?.toByteArray() ?: ByteArray(Info.UID_LEN)).u8(0).u8(0).u8((if (remoteKeys) Info.FLAG_REMOTE_KEYS else 0) or (if (remoteKeys && phonePtt) Info.FLAG_PHONE_PTT else 0)).toBytes()))
             Msg.STATE -> listOf(answer(f, Status.Ok, encodeState(state)))
             Msg.SUBSCRIBE -> { subMask = p.firstOrNull()?.toInt() ?: 0; listOf(answer(f, Status.Ok, Writer().u8(subMask).u8(1).u16(0).toBytes())) }
             Msg.MSGS -> {
@@ -448,6 +452,15 @@ class MockRadio(
                 listOf(when {
                     forced != null -> answer(f, forced, if (forced == Status.Invalid) text else ByteArray(0))
                     refuseKeys || !remoteKeys -> answer(f, Status.Refused)
+                    (p.firstOrNull()?.toInt() ?: -1) and 0xFF == Msg.KEY_PTT -> {
+                        if (!phonePtt) answer(f, Status.Refused)
+                        else when (p.getOrNull(1)?.toInt()) {
+                            Msg.PTT_ON -> { pttKeyed = true; answer(f, Status.Ok, byteArrayOf(p.getOrElse(2) { 0 })) }
+                            Msg.PTT_ALIVE -> if (pttKeyed) answer(f, Status.Ok) else answer(f, Status.Invalid, "not keyed".toByteArray(Charsets.US_ASCII))
+                            Msg.PTT_OFF -> { pttKeyed = false; answer(f, Status.Ok) }
+                            else -> answer(f, Status.BadArg)
+                        }
+                    }
                     nowMs < longReleaseAtMs -> answer(f, Status.Busy)
                     else -> {
                         if (p.size == 2 && (p[0].toInt() and 0xff) in 0..21 && p[1].toInt() == 3) {

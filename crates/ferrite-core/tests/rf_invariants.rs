@@ -337,9 +337,10 @@ fn sizes() {
     assert_eq!(size_of::<Path>(), 48);
     assert_eq!(size_of::<Steps>(), 33);
     assert_eq!(size_of::<TxSeq>(), 36);
-    assert_eq!(size_of::<ferrite_core::watch::Watch>(), 56); // 46 + padding: WATCH-17.3's last look per chip; APRS-21.4's 8
+    assert_eq!(size_of::<ferrite_core::watch::Watch>(), 64); // SCAN-21.4's look and WATCH-17.7's quiet bits
     // 60 - 4: SCAN-5.1's timed resume counts from the drop, so St::Hit carries only the drop time.
-    assert_eq!(size_of::<ferrite_core::scan::Scan>(), 56);
+    // 92: SCAN-29's two flags; SCAN-20.5's 4 known-wrong stops at full-ms stamps, 32 bytes.
+    assert_eq!(size_of::<ferrite_core::scan::Scan>(), 92);
     // The repeater: 168 bytes, 100 of them the running screen's XbLive (the 60-column strip); held only while
     // the repeater runs, in the Radio task's state.
     assert_eq!(size_of::<ferrite_core::xb::Repeater>(), 168);

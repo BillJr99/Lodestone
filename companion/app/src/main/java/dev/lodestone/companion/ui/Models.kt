@@ -141,6 +141,8 @@ open class AppActions {
     open fun setFrequency(slot: Int, mhz: Double) {}
     open fun setMode(slot: Int, mode: Int) {}
     open fun refreshScreen() {}
+    /** Reads the radio's own read-only `bench`/`ui radio` readback; null when it cannot be read. */
+    open suspend fun readBenchTelemetry(): String? = null
     open fun refreshWaypoints() {}
     open suspend fun pressLiveKey(
         snapshot: dev.lodestone.companion.session.Snapshot,
@@ -148,6 +150,10 @@ open class AppActions {
         press: dev.lodestone.companion.session.Press,
         steps: Int,
     ): dev.lodestone.companion.session.KeyResult? = null
+    /** Live View hold-to-talk (0 9 2 6): [press] is the gesture's token, [finger] its fresh token. */
+    open suspend fun pttDown(press: dev.lodestone.companion.session.PttPress, slot: Int, finger: () -> Boolean): dev.lodestone.companion.session.KeyResult? = null
+    /** Lets go of a hold-to-talk press; a null press releases whatever is current. */
+    open fun pttUp(press: dev.lodestone.companion.session.PttPress?) {}
     /** Live View opened or closed: a visit's mirror is torn down when it ends. */
     open fun enterLiveView() {}
     open fun leaveLiveView() {}

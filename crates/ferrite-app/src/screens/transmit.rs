@@ -327,6 +327,7 @@ pub fn data_key(app: &mut App, slot: u8, power: u8, what: &[u8]) -> bool {
         return false;
     }
     data_begin(app);
+    app.sync_now(slot); // as a PTT's: all its settings before the key-up
     let region = txplan::Region::ALL.iter().position(|&r| r == app.set.tx_region()).unwrap_or(0) as u8;
     app.out.push(RadioCmd::TxPlan { tx: tx_freq(app, slot), region, extend: app.set.extend_tx, confirmed: false });
     app.out.push(RadioCmd::TransmitData { slot, power, on: true });
@@ -345,6 +346,7 @@ pub fn sstv_key(app: &mut App, slot: u8, power: u8) -> bool {
         return false;
     }
     data_begin(app); // TX-24.1: the broadcast stops first
+    app.sync_now(slot);
     let region = txplan::Region::ALL.iter().position(|&r| r == app.set.tx_region()).unwrap_or(0) as u8;
     app.out.push(RadioCmd::TxPlan { tx: tx_freq(app, slot), region, extend: app.set.extend_tx, confirmed: false });
     app.out.push(RadioCmd::TransmitData { slot, power, on: true });
@@ -644,10 +646,11 @@ impl View for Transmit {
             lcd.fill_r(7, y + 1, 226, 20, 2, RED);
             lcd.fill(7, y + 12, 226, 9, RED);
             lcd.text4_rows(15, y + 15, b"TRANSMIT", &UI_12B, WHITE, RED, y + 2, y + 20);
-            // LINK-20: keyed over the link, small beside the title.
+            // LINK-20: keyed over the link, small beside the title; named by the link that keys it.
             if remote {
                 let x = 15 + text4_width(b"TRANSMIT", &UI_12B) + 8;
-                lcd.text4_rows(x, y + 15, b"Remote", &UI_12, WHITE, RED, y + 2, y + 20);
+                let label: &[u8] = if app.remote.is_some_and(|r| r.by == crate::remote::BY_BT) { b"Remote BT" } else { b"Remote cable" };
+                lcd.text4_rows(x, y + 15, label, &UI_12, WHITE, RED, y + 2, y + 20);
             }
         }
         let mut t = Buf::<16>::new();

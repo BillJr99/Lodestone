@@ -14,6 +14,19 @@ enum class BenchMark(val word: String) {
     Unknown("UNKNOWN"),
 }
 
+/** One check's mark, its recorded seconds, the running manual timer, the free note, the readbacks around it, and the redacted evidence shown with it. */
+data class BenchCaseState(
+    val mark: BenchMark = BenchMark.Unrun,
+    val seconds: Long = 0L,
+    val startedAt: Long? = null,
+    val evidence: String = "",
+    val note: String = "",
+    /** The `bench`/`ui radio` readback captured before the check, or "unknown". */
+    val before: String = "",
+    /** The readback captured after the check, or "unknown". */
+    val after: String = "",
+)
+
 /**
  * One hardware check from the bench list. [needsTx] checks key the transmitter, so they are done by hand into a dummy
  * load with power set low; the app never keys the radio for them.
@@ -75,6 +88,7 @@ val pendingChecks: List<BenchCheck> = listOf(
     BenchCheck("B45", "Crossband never on a slot APRS or KISS holds", true, "Into a dummy load, never an antenna, with APRS mode on C, try to start a repeater with C as a side and confirm it refuses saying what holds C. Then start a repeater with C free, turn APRS mode on, and confirm it stops before C is retuned.", "The start is refused while APRS or KISS holds C, and a running repeater stops before C is retuned."),
     BenchCheck("B46", "A beacon asked with Beacon Off is dropped", true, "Into a dummy load, never an antenna, with Beacon Off and After voice TX on, key a voice transmission and release; then set Beacon to Manual and confirm no beacon goes out. Then trigger Beacon now and confirm it goes.", "No beacon goes out when Beacon is next turned on; a fresh ask goes."),
     BenchCheck("B47", "A time-out ends a transmission on any screen", true, "Into a dummy load, never an antenna, key up on an unused frequency and leave the Transmit screen (a menu time-out or the app). Watch the heat throughout.", "The radio unkeys at the 0 8 1 time-out with the beep after, whatever screen is up, and no key-up is replayed."),
+    BenchCheck("B50", "Phone PTT from Companion on the bench", true, "Into a dummy load, never an antenna, with power low: enable Phone PTT (MENU 0 9 2 6) with Remote keys on, hold the Companion hold-to-talk button and confirm carrier into the load; then walk finger up, app background, page change, disconnect, keepalive silence and the radio's own PTT, confirming no carrier after each. Repeat over Bluetooth with the PIN lock off (the press must be refused with the reason) and on (the press keys).", "Carrier into the dummy load while held and none after every release; the radio's own microphone is the audio source and the screen names the link. With the PIN lock off a Bluetooth press is refused, and with it on the same press keys."),
 )
 
 /**

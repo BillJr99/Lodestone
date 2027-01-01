@@ -24,6 +24,12 @@ pub const STEP_MS: u32 = 70;
 /// A range scan's fast pass: how long each step reads the RSSI before going on (to confirm on the bench; the
 /// target is at least nicFW's 30 steps a second, SCAN-21).
 pub const FAST_STEP_MS: u32 = 15;
+/// SCAN-29: how long after a retune the RSSI and noise tell an empty stop from a carrier. Measured on black (Dec 27,
+/// 2026): a carrier at the squelch's edge reads under the noise threshold from 12 ms, an empty channel never within 10
+/// of it by then, also after a change of chip; the chip's squelch bit needs about 40 ms.
+pub const QUIET_MS: u32 = 13;
+/// SCAN-21.3: a stop tuned this much later than the scan chose it waited for its chip ([`Scan::heard_from`]).
+const WAITED_MS: i32 = 10;
 /// A carrier-drop resume: after the carrier drops on a hit, it waits this long before going on (SCAN-20.2; a timed
 /// resume waits its own time instead, SCAN-5.1).
 pub const RESUME_WAIT_MS: u32 = 2_000;
@@ -31,6 +37,22 @@ pub const RESUME_WAIT_MS: u32 = 2_000;
 pub const PRIO_DWELL_MS: u32 = STEP_MS;
 /// Nuisance skips held for one scan (SCAN-11).
 pub const NUISANCE: usize = 8;
+/// SCAN-20.5: a stop (or priority channel) whose carrier twice had its whole wait and not the right tone is passed
+/// without one for this long, unless the tone is there or the carrier went in between: a repeater that is always up with
+/// another group's tone cost 0.25 s a lap (longer than a call and its resume wait, or every search starts anew), and on
+/// the priority channel that much of the call being heard.
+pub const WRONG_TONE_MS: u32 = 10_000;
+/// A stop that had one such wait: its tone may only have been missed (a mobile's flutter), so it gets another.
+const ONCE: u16 = 0x8000;
+/// How many such stops are remembered. Four at 8 bytes each (a 12-bit position with the once flag, and a
+/// full-ms stamp) keep `Scan` at its 92 bytes; eight truncated stamps were 32 bytes too but wrapped every 69.9 min.
+const WRONG: usize = 4;
+/// SCAN-20.4 (decision 585): how long a carrier on a stop with a receive CTCSS tone holds the step for the tone, from
+/// the moment it counted (SCAN-20.1). The chip's CTCSS response time is 75-125 ms (BK4829 datasheet, CTRES); twice
+/// its worst, to confirm on the bench.
+pub const TONE_WAIT_CTCSS_MS: u32 = 250;
+/// SCAN-20.4: likewise for a receive DCS code: the chip's CDCSS response time is 171 ms typical (CDRES).
+pub const TONE_WAIT_DCS_MS: u32 = 400;
 
 /// What a scan walks: positions 0..len, each a frequency or skipped.
 pub trait List {
@@ -166,6 +188,43 @@ enum St {
     Confirm(u32),
     /// On a hit at `pos`; the carrier dropped at this time, if it has (and not come back since).
     Hit(Option<u32>),
+    /// SCAN-20.4: a carrier at `pos` since, on a stop with a receive tone not heard yet: waiting for it.
+    Tone(u32),
+}
+
+/// SCAN-20.4 (decision 585): the receive tone of the stop tuned now, as the Radio task reads it for
+/// [`Scan::tick_toned`]: none (a range scan, or a channel without one), or a CTCSS tone or DCS code with whether the
+/// chip hears it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tone {
+    #[default]
+    Off,
+    Ctcss(bool),
+    Dcs(bool),
+}
+
+impl Tone {
+    /// From the slot's receive tone as the Radio task keeps it (0 none, bit 15 a DCS code) and whether the chip hears
+    /// it now.
+    pub fn of(rx_tone: u16, heard: bool) -> Tone {
+        match rx_tone {
+            0 => Tone::Off,
+            t if t & 0x8000 == 0 => Tone::Ctcss(heard),
+            _ => Tone::Dcs(heard),
+        }
+    }
+
+    /// The carrier may count as a hit: no tone wanted, or it is heard.
+    fn heard(self) -> bool {
+        !matches!(self, Tone::Ctcss(false) | Tone::Dcs(false))
+    }
+
+    fn wait_ms(self) -> u32 {
+        match self {
+            Tone::Dcs(_) => TONE_WAIT_DCS_MS,
+            _ => TONE_WAIT_CTCSS_MS,
+        }
+    }
 }
 
 /// What [`Scan::tick`]'s `open` should answer for the step tuned now.
@@ -208,6 +267,14 @@ pub struct Scan {
     pub hits: u8,
     /// A range scan: steps take the fast pass (SCAN-21).
     pub fast: bool,
+    /// SCAN-29: the stop tuned now is empty (its RSSI or noise says so, [`QUIET_MS`] or more after its retune): the
+    /// next tick leaves it. Set by the Radio task before the tick, which takes it.
+    pub quiet: bool,
+    /// SCAN-29.2: this step already started again once.
+    again: bool,
+    /// SCAN-20.5: the stops whose carrier hadn't their tone, and when that was (full ms: a truncated clock wraps
+    /// every 69.9 min and makes an expired stop look fresh again).
+    wrong: [(u16, u32); WRONG],
 }
 
 impl Default for Scan {
@@ -228,10 +295,13 @@ impl Scan {
             prio_at: 0,
             look: None,
             nuisance: [0; NUISANCE],
+            wrong: [(u16::MAX, 0); WRONG],
             nn: 0,
             skips: 0,
             hits: 0,
             fast: false,
+            quiet: false,
+            again: false,
         }
     }
 
@@ -253,10 +323,21 @@ impl Scan {
         self.up
     }
 
+    /// SCAN-29.2: the stop's chip comes back to it after a watched slot's turn: a step under way starts
+    /// again, once, so it gets its listen; without it the step's time ran out while the chip was away.
+    pub fn back(&mut self, now: u32) {
+        if let St::Step(since) | St::Confirm(since) = self.st {
+            if !self.again && self.look.is_none() && now.wrapping_sub(since) > QUIET_MS {
+                (self.st, self.again) = (St::Step(now), true);
+            }
+        }
+    }
+
     /// The step at the position starts again now: its frequency arrived late (a channel scan's [`PENDING`]),
     /// so it gets its full listen once tuned.
     pub fn restep(&mut self, now: u32) {
-        if let St::Step(_) | St::Confirm(_) = self.st {
+        self.quiet = false; // SCAN-29.4: read on the stop before
+        if let St::Step(_) | St::Confirm(_) | St::Tone(_) = self.st {
             self.st = St::Step(now);
         }
     }
@@ -293,7 +374,69 @@ impl Scan {
     /// SQL-17: a step or a priority look listens now (the chip's squelch open delay at 0); false off, and on a
     /// hit or in its resume wait (ordinary receive, the open delay stock's).
     pub fn listening(&self) -> bool {
-        self.look.is_some() || matches!(self.st, St::Step(_) | St::Confirm(_))
+        self.look.is_some() || matches!(self.st, St::Step(_) | St::Confirm(_) | St::Tone(_))
+    }
+
+    /// SCAN-29, SCAN-29.4: what the chip reads, for the next tick: `quiet` on `tuned`. It counts only when that is the
+    /// scan's own stop (`stop`): a frequency that came between two ticks is tuned at the end of the next one, which
+    /// still read the stop before.
+    pub fn read(&mut self, tuned: Freq10, stop: Freq10, quiet: bool) {
+        self.quiet = quiet && tuned == stop;
+    }
+
+    /// SCAN-20.4: a retune or a mode change ends a tone wait: the stop's own listen starts again rather than holding
+    /// a stale wait across the move. A plain step or confirm is restarted only once per acquisition (as [`Self::back`]):
+    /// a watched slot's ordinary reacquisition restarts it every turn, and a step that never runs out its dwell again
+    /// leaves an AM scan on one channel for good (the wait itself, a tone, always ends).
+    pub fn break_step(&mut self, now: u32) {
+        match self.st {
+            St::Tone(_) => {
+                self.st = St::Step(now);
+                self.quiet = false;
+            }
+            St::Step(since) | St::Confirm(since) if !self.again && self.look.is_none() && now.wrapping_sub(since) > QUIET_MS => {
+                (self.st, self.again, self.quiet) = (St::Step(now), true, false);
+            }
+            St::Step(_) | St::Confirm(_) => {}
+            _ => {}
+        }
+    }
+
+    /// A mode takes the chip away: a priority look under way is over (a retune for the look's own stop keeps it).
+    pub fn end_look(&mut self) {
+        self.look = None;
+    }
+
+    /// SCAN-21.3: the chip and the receive path have had this stop since `at`: a step or a priority look that waited
+    /// for them (another slot's turn, a chip's wake) counts from there, not from when the scan chose it. A tune's own
+    /// few ms aren't a wait.
+    pub fn heard_from(&mut self, at: u32) {
+        let late = |since: u32| (at.wrapping_sub(since) as i32) > WAITED_MS;
+        match (&mut self.look, &mut self.st) {
+            (Some((_, since)), _) | (None, St::Step(since) | St::Confirm(since)) if late(*since) => *since = at,
+            _ => {}
+        }
+    }
+
+    /// SCAN-20.5: how long the carrier at `pos` may keep the scan waiting for its tone now.
+    fn wait_ms(&self, pos: u16, tone: Tone, now: u32) -> u32 {
+        let known = self.wrong.iter().any(|&(p, at)| p == pos && now.wrapping_sub(at) < WRONG_TONE_MS);
+        if known { 0 } else { tone.wait_ms() }
+    }
+
+    /// The carrier at `pos` had its whole wait and not its tone: known from the second time in a row.
+    fn wrong_tone(&mut self, pos: u16, now: u32) {
+        let old = |w: &(u16, u32)| w.0 == u16::MAX || now.wrapping_sub(w.1) >= 2 * WRONG_TONE_MS;
+        let (i, again) = match self.wrong.iter().position(|w| w.0 & !ONCE == pos) {
+            Some(i) => (i, !old(&self.wrong[i])),
+            None => (self.wrong.iter().position(old).unwrap_or_else(|| (0..WRONG).max_by_key(|&i| now.wrapping_sub(self.wrong[i].1)).unwrap_or(0)), false),
+        };
+        self.wrong[i] = (if again { pos } else { pos | ONCE }, now);
+    }
+
+    /// Nothing at `pos` now: the next carrier there is a new one.
+    fn forget(&mut self, pos: u16) {
+        self.wrong.iter_mut().filter(|w| w.0 & !ONCE == pos).for_each(|w| w.0 = u16::MAX);
     }
 
     fn skipped(&self, i: u16) -> bool {
@@ -331,6 +474,7 @@ impl Scan {
             Some(i) => {
                 self.pos = i;
                 self.st = St::Step(now);
+                self.again = false;
                 out.tune = l.at(i);
             }
             None => {
@@ -394,21 +538,61 @@ impl Scan {
         p
     }
 
-    /// A tick: `open` is the squelch where the last tune put it.
+    /// A hit at `pos`: counted; the scan ends there with resume "Stop" (SCAN-5). The stop is a good one, so its
+    /// wrong-tone history goes.
+    fn hit(&mut self, out: &mut Out) {
+        self.forget(self.pos);
+        self.hits = self.hits.wrapping_add(1);
+        out.hit = Some(self.pos);
+        if self.resume == Resume::Never {
+            self.st = St::Off;
+            out.ended = true;
+        } else {
+            self.st = St::Hit(None);
+        }
+    }
+
+    /// A tick: `open` is the squelch where the last tune put it (a stop without a receive tone).
     pub fn tick(&mut self, l: &impl List, now: u32, open: bool) -> Out {
+        self.tick_toned(l, now, open, Tone::Off)
+    }
+
+    /// A tick with the stop's receive tone (SCAN-20.4): a carrier on a stop with one counts as a hit only once the
+    /// tone is heard, waiting for it up to [`TONE_WAIT_CTCSS_MS`] or [`TONE_WAIT_DCS_MS`]; the scan goes on when it
+    /// doesn't come or the carrier drops. [`Tone::Off`] is [`Scan::tick`].
+    pub fn tick_toned(&mut self, l: &impl List, now: u32, open: bool, tone: Tone) -> Out {
         let mut out = Out::default();
+        let quiet = core::mem::take(&mut self.quiet) && !open;
         // A priority look: open there is a hit there; otherwise back where it was.
         if let Some((k, since)) = self.look {
             let p = l.priority(k).filter(|&q| self.stops_at(l, q));
-            if open && p.is_some() {
+            // SCAN-20.1: the tick that hears it may still read the squelch of the stop before: the settle here too
+            let counts = open && p.is_some() && now.wrapping_sub(since) >= STEP_MS / 2;
+            // SCAN-20.4 here too: another group's signal on the priority channel isn't a hit
+            if counts && !tone.heard() {
+                let q = p.unwrap_or(self.pos);
+                let wait = self.wait_ms(q, tone, now);
+                if now.wrapping_sub(since) < STEP_MS / 2 + wait {
+                    return out;
+                }
+                if wait > 0 {
+                    self.wrong_tone(q, now);
+                }
+            }
+            if counts && tone.heard() {
                 self.look = None;
                 self.pos = p.unwrap_or(self.pos);
-                self.hits = self.hits.saturating_add(1);
+                self.forget(self.pos);
+                self.hits = self.hits.wrapping_add(1);
                 (self.st, out.hit) = (St::Hit(None), Some(self.pos));
                 return out;
             }
-            if now.wrapping_sub(since) < PRIO_DWELL_MS && p.is_some() {
+            if now.wrapping_sub(since) < PRIO_DWELL_MS && p.is_some() && !quiet && !counts {
                 return out;
+            }
+            // the look's end, not its first ticks: the squelch opens a while after the retune
+            if let (false, Some(q)) = (open, p) {
+                self.forget(q);
             }
             match self.prio_from(l, k + 1) {
                 Some((k, q)) => {
@@ -418,7 +602,7 @@ impl Scan {
                 None => {
                     self.look = None;
                     out.tune = l.at(self.pos);
-                    if let St::Step(_) | St::Confirm(_) = self.st {
+                    if let St::Step(_) | St::Confirm(_) | St::Tone(_) = self.st {
                         self.st = St::Step(now);
                     }
                 }
@@ -433,18 +617,28 @@ impl Scan {
                     self.leave(l, now, &mut out);
                 }
             }
-            St::Step(since) | St::Confirm(since) if open && now.wrapping_sub(since) >= STEP_MS / 2 => {
-                self.hits = self.hits.saturating_add(1);
-                out.hit = Some(self.pos);
-                if self.resume == Resume::Never {
-                    self.st = St::Off;
-                    out.ended = true;
-                    return out;
-                }
-                self.st = St::Hit(None);
+            // SCAN-20.4: a carrier on a stop whose receive tone isn't heard yet holds the step for it
+            St::Step(since) | St::Confirm(since) if open && now.wrapping_sub(since) >= STEP_MS / 2 && !tone.heard() => {
+                self.st = St::Tone(now);
             }
+            St::Tone(since) if quiet || !open || !tone.heard() => {
+                let wait = self.wait_ms(self.pos, tone, now);
+                if open && now.wrapping_sub(since) >= wait && wait > 0 {
+                    self.wrong_tone(self.pos, now);
+                }
+                if quiet || !open || now.wrapping_sub(since) >= wait {
+                    // the carrier went away: the next one there is a new call, not the last one's failure
+                    if quiet || !open {
+                        self.forget(self.pos);
+                    }
+                    self.leave(l, now, &mut out);
+                }
+            }
+            St::Tone(_) => self.hit(&mut out),
+            St::Step(since) | St::Confirm(since) if open && now.wrapping_sub(since) >= STEP_MS / 2 => self.hit(&mut out),
             St::Step(since) | St::Confirm(since) => {
-                if now.wrapping_sub(since) >= STEP_MS {
+                if quiet || now.wrapping_sub(since) >= STEP_MS {
+                    self.forget(self.pos);
                     self.leave(l, now, &mut out);
                 }
             }
@@ -492,14 +686,28 @@ pub fn tick_wake(started: u64, ticked: u64, period: u64, due: Option<u64>) -> u6
     }
 }
 
+/// SCAN-29.1: how long after a tick that began at `started` and ended at `ticked` the next one comes: `period`, but
+/// while a scan's stop tuned at `tuned` settles, the moment it can be read. One that settled during the tick, after its
+/// readings, is read at once: with a dual scan's two chips that is every step (taken as read, it waited out the whole
+/// period). Settled before the tick began, it is `period` again, so a tick that doesn't step the scan is never woken on
+/// it twice.
+pub fn step_period(period: u64, started: u32, ticked: u32, tuned: Option<u32>) -> u64 {
+    let Some(at) = tuned.map(|t| t.wrapping_add(QUIET_MS)) else { return period };
+    if at.wrapping_sub(started) as i32 <= 0 {
+        return period;
+    }
+    (at.wrapping_sub(ticked) as i32).max(MIN_GAP_MS as i32) as u64
+}
+
 /// Channel numbers 0-3999 (shown 1-4000; CHAN-1, decision 333).
 pub const MAX_CHANNELS: u16 = 4000;
 /// Priority channels a channel scan looks at (SCAN-12: the zone's priority 1 and 2, then flagged ones).
 pub const PRIO_MAX: usize = 4;
 /// Frequencies held for the channel scans, shared by the slots.
-pub const CACHE: usize = 16;
-/// How many stops ahead the Radio task asks for (a step is [`STEP_MS`], an answer a few ms).
-pub const AHEAD: u16 = 4;
+pub const CACHE: usize = 32;
+/// How many stops ahead the Radio task asks for: 0.3 s of empty ones (SCAN-29, about 18 ms each), so a screen being drawn
+/// doesn't hold the scan up.
+pub const AHEAD: u16 = 16;
 /// What [`ChanList::at`] answers for a stop whose frequency hasn't arrived: don't tune yet.
 pub const PENDING: Freq10 = 0;
 /// No position wanted, no priority channel.
@@ -755,10 +963,15 @@ pub fn chan_at(scan: &Scan, tx: bool) -> u16 {
 /// the stop it is on, then its priority channels, then the next [`AHEAD`] positions in the scan's direction; the
 /// first not yet answered.
 pub fn want(scan: &Scan, slot: u8, span: &ChanSpan, cache: &FreqCache, tx: bool) -> Option<u16> {
+    want_but(scan, slot, span, cache, tx, NO_WANT)
+}
+
+/// [`want`], past position `but`, which is asked for already.
+fn want_but(scan: &Scan, slot: u8, span: &ChanSpan, cache: &FreqCache, tx: bool, but: u16) -> Option<u16> {
     if !scan.running() || span.is_empty() {
         return None;
     }
-    let missing = |p: u16| span.valid(p) && cache.get(slot, p).is_none();
+    let missing = |p: u16| p != but && span.valid(p) && cache.get(slot, p).is_none();
     let here = chan_at(scan, tx);
     if missing(here) {
         return Some(here);
@@ -984,12 +1197,12 @@ impl ChanScans {
     }
 
     /// A tick of `slot`'s channel scan: `open` as [`Scan::tick`]. Nothing while its frequency is awaited.
-    pub fn tick(&mut self, slot: usize, scan: &mut Scan, now: u32, open: bool) -> Out {
+    pub fn tick(&mut self, slot: usize, scan: &mut Scan, now: u32, open: bool, tone: Tone) -> Out {
         let i = slot % 3;
         if self.pending[i] {
             return Out::default();
         }
-        let o = scan.tick(&self.walk(i), now, open);
+        let o = scan.tick_toned(&self.walk(i), now, open, tone);
         self.tune(i, o)
     }
 
@@ -1010,12 +1223,75 @@ impl ChanScans {
         if !self.on[slot % 3] {
             return None;
         }
-        self.cache.get((slot % 3) as u8, self.chan(scan)).and_then(|e| e.look())
+        // SCAN-28: a priority look receives as the priority channel does, not as the stop it left
+        let at = match scan.look {
+            Some((k, _)) => self.spans[slot % 3].prio(k)?,
+            None => self.chan(scan),
+        };
+        self.cache.get((slot % 3) as u8, at).and_then(|e| e.look())
     }
 
-    /// The (slot, position) to ask the UI for next ([`crate::msg::LiveAll::want`]), over the slots' channel scans.
+    /// The (slot, position) to ask the UI for next ([`crate::msg::LiveAll::want`]), over the slots' channel scans:
+    /// every slot's own stop first, then their priority channels, then one slot's lookahead at a time. A long
+    /// prefetch must not keep another slot's stop waiting (SCAN-19, a review of 2027-01-01).
     pub fn want(&self, scans: &[Scan; 3]) -> Option<(u8, u16)> {
-        (0..3).filter(|&i| self.on[i]).find_map(|i| want(&scans[i], i as u8, &self.spans[i], &self.cache, self.tx).map(|p| (i as u8, p)))
+        self.want_from(scans, None)
+    }
+
+    /// The next ask after `but`, already answered. The dual-scan lane builds on this.
+    pub fn want_past(&self, scans: &[Scan; 3], but: (u8, u16)) -> Option<(u8, u16)> {
+        self.want_from(scans, Some(but))
+    }
+
+    /// SCAN-19: an ordinary scan can ask for two channels at a time, so a long list goes as fast as a short one.
+    /// [`Self::want`] publishes one, as the status carries one; the dual scan uses both.
+    pub fn wants(&self, scans: &[Scan; 3]) -> [Option<(u8, u16)>; 2] {
+        let first = self.want(scans);
+        [first, first.and_then(|f| self.want_past(scans, f))]
+    }
+
+    fn want_from(&self, scans: &[Scan; 3], skip: Option<(u8, u16)>) -> Option<(u8, u16)> {
+        for i in 0..3 {
+            if !self.on[i] {
+                continue;
+            }
+            let here = chan_at(&scans[i], self.tx);
+            if self.spans[i].valid(here) && self.cache.get(i as u8, here).is_none() && Some((i as u8, here)) != skip {
+                return Some((i as u8, here));
+            }
+        }
+        for i in 0..3 {
+            if !self.on[i] {
+                continue;
+            }
+            if let Some(p) = (0..PRIO_MAX as u8).filter_map(|k| self.spans[i].prio(k)).find(|&p| self.cache.get(i as u8, p).is_none()) {
+                if Some((i as u8, p)) != skip {
+                    return Some((i as u8, p));
+                }
+            }
+        }
+        for i in 0..3 {
+            if !self.on[i] {
+                continue;
+            }
+            let here = chan_at(&scans[i], self.tx);
+            let n = self.spans[i].len as u32;
+            if n == 0 {
+                continue;
+            }
+            let mut at = here as u32 % n;
+            for _ in 0..AHEAD {
+                at = if scans[i].up() { (at + 1) % n } else { (at + n - 1) % n };
+                if at == here as u32 {
+                    break;
+                }
+                let p = at as u16;
+                if self.spans[i].valid(p) && self.cache.get(i as u8, p).is_none() && Some((i as u8, p)) != skip {
+                    return Some((i as u8, p));
+                }
+            }
+        }
+        None
     }
 }
 
@@ -1063,6 +1339,298 @@ mod tests {
         assert!(!s.listening(), "on a hit: ordinary receive");
         s.tick(&Chans, 1_000, true);
         assert!(s.listening(), "a priority look from the hit");
+    }
+
+    /// SCAN-20.4 (decision 585, ferrite#585): on a stop with a receive tone, a carrier without it is no hit: the step
+    /// waits for the tone a bounded time and goes on; with it, a hit as soon as it is heard.
+    #[test]
+    fn a_toned_stop_hits_only_on_its_tone() {
+        let mut s = Scan { resume: Resume::Drop, ..Scan::new() };
+        s.start(0, 0);
+        let (wrong, right) = (Tone::Ctcss(false), Tone::Ctcss(true));
+        // a carrier without the tone, all along: held past the 70 ms step, never a hit, on after the wait
+        let mut t = 0;
+        while t < 35 + TONE_WAIT_CTCSS_MS {
+            let o = s.tick_toned(&Chans, t, true, wrong);
+            assert_eq!((o.hit, o.tune), (None, None), "{t} ms: waiting for the tone");
+            assert!(s.listening(), "the tone wait listens as a step");
+            t += 10;
+        }
+        let o = s.tick_toned(&Chans, t, true, wrong);
+        assert_eq!((o.hit, o.tune), (None, Some(mhz(146) + 1_250)), "the wait bounded: on to the next stop");
+        assert_eq!(s.hits, 0);
+        // the tone comes during the wait: a hit then
+        let t0 = t;
+        assert_eq!(s.tick_toned(&Chans, t0 + 40, true, wrong).hit, None, "the carrier counts, the tone not yet");
+        assert_eq!(s.tick_toned(&Chans, t0 + 150, true, wrong).hit, None, "past the 70 ms step, still waiting");
+        assert_eq!(s.tick_toned(&Chans, t0 + 160, true, right).hit, Some(1), "its tone heard: a hit");
+        assert!(s.on_hit());
+        // the tone heard when the carrier counts: a hit at once, as without a tone
+        let mut s = Scan { resume: Resume::Drop, ..Scan::new() };
+        s.start(0, 0);
+        assert_eq!(s.tick_toned(&Chans, 35, true, Tone::Dcs(true)).hit, Some(0));
+    }
+
+    /// SCAN-20.4: the carrier drops during the tone wait: on at once; a DCS code waits longer than a CTCSS tone.
+    #[test]
+    fn the_tone_wait_ends_on_a_drop_and_dcs_waits_longer() {
+        let mut s = Scan { resume: Resume::Drop, ..Scan::new() };
+        s.start(0, 0);
+        assert_eq!(s.tick_toned(&Chans, 40, true, Tone::Ctcss(false)).tune, None);
+        assert_eq!(s.tick_toned(&Chans, 50, false, Tone::Ctcss(false)).tune, Some(mhz(146) + 1_250), "dropped: on");
+        let mut s = Scan { resume: Resume::Drop, ..Scan::new() };
+        s.start(0, 0);
+        s.tick_toned(&Chans, 40, true, Tone::Dcs(false));
+        assert_eq!(s.tick_toned(&Chans, 40 + TONE_WAIT_CTCSS_MS, true, Tone::Dcs(false)).tune, None, "DCS still waiting");
+        assert_eq!(s.tick_toned(&Chans, 40 + TONE_WAIT_DCS_MS, true, Tone::Dcs(false)).tune, Some(mhz(146) + 1_250));
+    }
+
+    // SCAN-20.4: the tone waits are bounded, DCS's the longer
+    const _: () = assert!(TONE_WAIT_DCS_MS > TONE_WAIT_CTCSS_MS && TONE_WAIT_DCS_MS <= 500);
+
+    /// SCAN-20.4: a retune (or the tail-mute reset that comes with a mode change) ends a pending tone wait.
+    #[test]
+    fn a_retune_ends_a_tone_wait() {
+        let mut s = Scan::new();
+        s.start(0, 0);
+        s.tick_toned(&Chans, 35, true, Tone::Ctcss(false));
+        assert!(matches!(s.st, St::Tone(_)), "waiting for the tone");
+        s.break_step(1_000);
+        assert_eq!(s.st, St::Step(1_000));
+        assert_eq!(s.tick_toned(&Chans, 1_010, true, Tone::Ctcss(false)).hit, None, "its listen starts again");
+        assert_eq!(s.tick_toned(&Chans, 1_035, true, Tone::Ctcss(true)).hit, Some(0));
+    }
+
+    /// SCAN-20.4: a stop without a receive tone keeps SCAN-20.1's timing exactly; `Tone::of` reads the slot's code.
+    #[test]
+    fn an_untoned_stop_is_unchanged() {
+        let mut s = Scan { resume: Resume::Drop, ..Scan::new() };
+        s.start(0, 0);
+        assert_eq!(s.tick_toned(&Chans, 30, true, Tone::Off).hit, None);
+        assert_eq!(s.tick_toned(&Chans, 35, true, Tone::Off).hit, Some(0), "a hit 35 ms after the retune");
+        let mut s = Scan { resume: Resume::Drop, ..Scan::new() };
+        s.start(0, 0);
+        assert_eq!(s.tick_toned(&Chans, 70, false, Tone::Ctcss(false)).tune, Some(mhz(146) + 1_250), "quiet: 70 ms as ever");
+        assert_eq!((Tone::of(0, false), Tone::of(885, false), Tone::of(0x8000 | 0o23, true)), (Tone::Off, Tone::Ctcss(false), Tone::Dcs(true)));
+    }
+
+    /// SCAN-29: an empty stop is left on the first tick that reads it quiet; a stop that isn't quiet
+    /// keeps SCAN-20.1's timing, so a carrier still counts by the chip's squelch alone, and an open one is never left.
+    #[test]
+    fn an_empty_stop_is_left_at_once() {
+        let next = Some(mhz(146) + 1_250);
+        let mut s = Scan { resume: Resume::Drop, ..Scan::new() };
+        s.start(0, 0);
+        assert_eq!(s.tick(&Chans, 20, false).tune, None, "nothing said: SCAN-20.1's 70 ms");
+        s.quiet = true;
+        assert_eq!(s.tick(&Chans, 24, false).tune, next, "quiet: on at once");
+        assert_eq!(s.tick(&Chans, 34, false).tune, None, "the reading is used once");
+        s.start(0, 0);
+        s.quiet = true;
+        assert_eq!(s.tick(&Chans, 40, true).hit, Some(0), "an open squelch wins over the reading");
+        s.quiet = true;
+        assert_eq!(s.tick(&Chans, 50, false).tune, None, "a hit waits its resume");
+    }
+
+    /// SCAN-29.1: the tick after a retune comes when the stop can be read, then the usual period.
+    #[test]
+    fn the_tick_waits_for_the_stop_to_settle() {
+        assert_eq!(step_period(10, 98, 100, None), 10);
+        assert_eq!(step_period(10, 98, 100, Some(99)), 12);
+        assert_eq!(step_period(10, 98, 100, Some(88)), MIN_GAP_MS);
+        assert_eq!(step_period(10, 98, 100, Some(86)), MIN_GAP_MS, "settled during the tick, after its readings");
+        assert_eq!(step_period(10, 98, 100, Some(85)), 10, "read: the usual period");
+        assert_eq!(step_period(10, u32::MAX, 1, Some(u32::MAX)), 11, "across the clock's wrap");
+    }
+
+    /// SCAN-12, SCAN-20.1: a priority look's first tick, its squelch still the last stop's, is no hit.
+    #[test]
+    fn a_priority_look_waits_for_the_squelch_to_settle() {
+        let mut s = Scan { look: Some((0, 100)), st: St::Step(90), ..Scan::new() };
+        assert_eq!(s.tick(&Chans, 110, true).hit, None);
+        assert_eq!(s.tick(&Chans, 135, true).hit, Some(7));
+    }
+
+    /// SCAN-29.3: a priority channel with a receive tone stops the scan only when that tone is heard: another group's
+    /// signal there is waited on for the tone, then left.
+    #[test]
+    fn a_priority_look_wants_its_tone() {
+        let looking = || Scan { look: Some((0, 100)), st: St::Step(90), ..Scan::new() };
+        for (tone, wait) in [(Tone::Ctcss(false), TONE_WAIT_CTCSS_MS), (Tone::Dcs(false), TONE_WAIT_DCS_MS)] {
+            let mut s = looking();
+            let left = (101..1_000).find(|&t| {
+                assert_eq!(s.tick_toned(&Chans, t, true, tone).hit, None, "not its tone");
+                s.look.is_none()
+            });
+            assert_eq!(left, Some(100 + STEP_MS / 2 + wait), "it had its time for the tone");
+        }
+        let mut s = looking();
+        assert_eq!(s.tick_toned(&Chans, 250, true, Tone::Ctcss(false)).hit, None);
+        assert_eq!(s.tick_toned(&Chans, 260, true, Tone::Ctcss(true)).hit, Some(7), "its tone, 160 ms in");
+    }
+
+    /// SCAN-20.5: a stop whose carrier always has the wrong tone gets its whole wait once in [`WRONG_TONE_MS`], not every
+    /// lap; a carrier that went and came back gets it again, and the right tone stops the scan at any time.
+    #[test]
+    fn a_steady_wrong_tone_costs_one_wait_a_while() {
+        let at = |s: &mut Scan, t: u32, open: bool, tone: Tone| {
+            (s.pos, s.st, s.look) = (3, St::Step(t), None);
+            let hit = (t + 1..t + 1_000).find_map(|n| {
+                let o = s.tick_toned(&Chans, n, open && n - t > 20, tone);
+                (o.hit.is_some() || s.pos != 3).then_some((n - t, o.hit.is_some()))
+            });
+            hit.expect("left or stopped")
+        };
+        let (long, short) = (STEP_MS / 2 + TONE_WAIT_CTCSS_MS, STEP_MS / 2 + 1);
+        let mut s = Scan::new();
+        assert_eq!(at(&mut s, 500, true, Tone::Ctcss(false)), (long, false));
+        assert_eq!(at(&mut s, 1_000, true, Tone::Ctcss(false)), (long, false), "it may have been missed");
+        for t in [2_500, 4_000, 5_500] {
+            assert_eq!(at(&mut s, t, true, Tone::Ctcss(false)), (short, false), "known at {t}");
+        }
+        let t = 1_000 + WRONG_TONE_MS;
+        assert_eq!(at(&mut s, t + 500, true, Tone::Ctcss(false)), (long, false), "asked again");
+        assert!(at(&mut s, t + 1_500, true, Tone::Ctcss(true)).1, "its tone");
+        assert!(!at(&mut s, t + 2_000, false, Tone::Ctcss(false)).1);
+        assert_eq!(at(&mut s, t + 3_000, true, Tone::Ctcss(false)), (long, false), "a new carrier");
+    }
+
+    /// SCAN-20.5: one wait without the tone isn't proof: a mobile's flutter hides its own tone from the chip, and passed
+    /// for 10 s its whole call was missed. The second in a row is.
+    #[test]
+    fn a_call_whose_tone_was_missed_once_is_waited_for_again() {
+        let mut s = Scan::new();
+        let mut at = |t: u32, heard_at: u32| {
+            (s.pos, s.st) = (3, St::Step(t));
+            (t + 1..t + 1_000).find_map(|n| {
+                let o = s.tick_toned(&Chans, n, n - t > 20, Tone::Ctcss(n - t >= heard_at));
+                (o.hit.is_some() || s.pos != 3).then_some(o.hit.is_some())
+            })
+        };
+        assert_eq!(at(1_000, 900), Some(false), "its tone didn't come through");
+        assert_eq!(at(2_500, 160), Some(true), "it does the next lap");
+    }
+
+    /// SCAN-20.4: a plain step is restarted once per acquisition, so a watched slot’s ordinary reacquisition cannot
+    /// hold a step (an AM scan on one channel for good) while a mode change still ends a tone wait at once.
+    #[test]
+    fn a_routine_retune_restarts_a_step_once() {
+        let mut s = Scan::new();
+        s.start(0, 0);
+        assert_eq!(s.tick(&Chans, 20, false).tune, None);
+        s.break_step(20);
+        assert!(matches!(s.st, St::Step(20)));
+        assert!(s.again);
+        s.break_step(30);
+        assert!(matches!(s.st, St::Step(20)), "the dwell keeps running across the reacquisition");
+        assert_eq!(s.tick(&Chans, 20 + STEP_MS + 1, false).tune, Some(mhz(146) + 1_250), "and runs out");
+        // a tone wait always ends
+        let mut s = Scan::new();
+        s.start(0, 0);
+        s.tick_toned(&Chans, 35, true, Tone::Ctcss(false));
+        assert!(matches!(s.st, St::Tone(_)));
+        s.break_step(1_000);
+        assert!(matches!(s.st, St::Step(1_000)));
+    }
+
+    /// SCAN-20.5: a carrier that drops during the tone wait is gone; the next one there gets its whole wait again.
+    #[test]
+    fn a_carrier_drop_forgets_a_wrong_tone() {
+        let long = STEP_MS / 2 + TONE_WAIT_CTCSS_MS;
+        let mut s = Scan::new();
+        let at = |s: &mut Scan, t: u32| {
+            (s.pos, s.st, s.look) = (3, St::Step(t), None);
+            (t + 1..t + 1_000).find_map(|n| {
+                let o = s.tick_toned(&Chans, n, n - t > 20, Tone::Ctcss(false));
+                (o.hit.is_some() || s.pos != 3).then_some(n - t)
+            }).expect("left or stopped")
+        };
+        assert_eq!(at(&mut s, 500), long, "the whole wait once");
+        // the next visit waits, then the carrier drops mid-wait
+        (s.pos, s.st, s.look) = (3, St::Step(2_500), None);
+        let mut t = 2_500;
+        while !matches!(s.st, St::Tone(_)) {
+            s.tick_toned(&Chans, t, true, Tone::Ctcss(false));
+            t += 1;
+        }
+        assert!(t < 2_500 + long, "waiting for the tone");
+        s.tick_toned(&Chans, t + 1, false, Tone::Ctcss(false));
+        assert_ne!(s.pos, 3, "left on the drop");
+        assert_eq!(at(&mut s, 4_000), long, "the drop forgot the last call's failure");
+    }
+
+    /// SCAN-20.5: a wrong-tone record expires by the full clock, not by a 64 ms counter that wraps every 69.9 min.
+    #[test]
+    fn a_wrong_tone_record_expires_without_wrapping_fresh() {
+        let mut s = Scan::new();
+        s.wrong_tone(3, 1_000);
+        s.wrong_tone(3, 2_000);
+        assert_eq!(s.wait_ms(3, Tone::Ctcss(true), 2_000 + WRONG_TONE_MS - 1), 0, "known");
+        assert_eq!(s.wait_ms(3, Tone::Ctcss(true), 2_000 + (1 << 22)), TONE_WAIT_CTCSS_MS, "a wrapped clock must not make it fresh");
+    }
+
+    /// SCAN-11: a hit count wraps rather than sticking at 255, so a late skip for an old call cannot match a new one.
+    #[test]
+    fn hit_counts_wrap_past_255() {
+        let mut s = Scan::new();
+        s.hits = 255;
+        let mut out = Out::default();
+        s.hit(&mut out);
+        assert_eq!(s.hits, 0);
+        assert_eq!(out.hit, Some(0));
+    }
+
+    /// SCAN-12: a mode takes the chip: a priority look under way is over.
+    #[test]
+    fn end_look_cancels_a_priority_look() {
+        let mut s = Scan { look: Some((0, 100)), st: St::Hit(None), ..Scan::new() };
+        assert!(s.look.is_some());
+        s.end_look();
+        assert_eq!(s.look, None);
+    }
+
+    /// SCAN-20.5, SCAN-29.3: and a priority channel's: the next looks take a step's half from the call being heard.
+    #[test]
+    fn a_priority_look_knows_a_wrong_tone_again() {
+        let mut s = Scan::new();
+        let mut look = |t: u32| {
+            (s.look, s.st) = (Some((0, t)), St::Hit(None));
+            (t + 1..t + 1_000).find(|&n| {
+                s.tick_toned(&Chans, n, n - t > 20, Tone::Ctcss(false)); // the squelch opens a while after the retune
+                s.look.is_none()
+            }).map(|n| n - t)
+        };
+        assert_eq!(look(100), Some(STEP_MS / 2 + TONE_WAIT_CTCSS_MS));
+        assert_eq!(look(1_100), Some(STEP_MS / 2 + TONE_WAIT_CTCSS_MS));
+        assert_eq!(look(2_100), Some(STEP_MS / 2));
+        assert_eq!(look(4_100), Some(STEP_MS / 2));
+        assert_eq!(look(1_100 + WRONG_TONE_MS + 300), Some(STEP_MS / 2 + TONE_WAIT_CTCSS_MS), "asked again");
+    }
+
+    /// SCAN-29: a priority look at an empty channel ends as soon as it reads quiet, and the scan goes on where it was.
+    #[test]
+    fn an_empty_priority_look_ends_at_once() {
+        let mut s = Scan { look: Some((0, 100)), st: St::Step(90), ..Scan::new() };
+        s.quiet = true;
+        s.tick(&Chans, 120, false);
+        assert_eq!((s.look, s.st), (None, St::Step(120)));
+    }
+
+    /// SCAN-29.2: a step whose chip was away listens again in full when it comes back, but only once, so a stop that
+    /// never opens and never reads quiet can't hold the scan.
+    #[test]
+    fn a_step_cut_short_listens_again_once() {
+        let mut s = Scan::new();
+        s.start(0, 0);
+        s.back(5);
+        assert_eq!(s.st, St::Step(0), "tuned by its own step: nothing to redo");
+        s.back(140);
+        assert_eq!(s.tick(&Chans, 150, false).tune, None, "its listen, though 70 ms have gone by");
+        s.back(280);
+        assert!(s.tick(&Chans, 290, false).tune.is_some(), "once");
+        s.st = St::Hit(None);
+        s.back(900);
+        assert!(s.on_hit());
     }
 
     #[test]
@@ -1395,7 +1963,10 @@ mod tests {
             s.tick(&Chans, t, true);
             t += 10;
         }
-        s.tick(&Chans, t, true);
+        for _ in 0..4 {
+            s.tick(&Chans, t, true); // SCAN-20.1: once the squelch has settled there
+            t += 10;
+        }
         assert_eq!((s.pos(), s.hits), (7, 2));
     }
 
@@ -1478,6 +2049,51 @@ mod tests {
         assert!(asked >= 6, "fetched as needed");
     }
 
+    /// SCAN-19: an ordinary scan can ask for two channels at a time, the second past the first.
+    #[test]
+    fn an_ordinary_scan_asks_two_at_a_time() {
+        let mut cs = ChanScans::new();
+        cs.on[0] = true;
+        cs.spans[0] = ChanSpan { len: 40, ..ChanSpan::new() };
+        let mut s = Scan::new();
+        s.start(0, 0);
+        let scans = [s, Scan::new(), Scan::new()];
+        let first = cs.want(&scans);
+        let [a, b] = cs.wants(&scans);
+        assert_eq!(a, first);
+        assert!(a.is_some() && b.is_some() && b != a, "{a:?} {b:?}");
+    }
+
+    /// SCAN-19: a slot's own stop is asked for before any lookahead, so one slot's prefetch cannot starve another's
+    /// scan (a review of 2027-01-01). Slots 0 and 1 have their whole window cached and slot 2's current stop is not.
+    #[test]
+    fn every_slots_stop_is_asked_before_the_lookahead() {
+        let mut cs = ChanScans::new();
+        for i in 0..3 {
+            cs.on[i] = true;
+            cs.spans[i] = ChanSpan { len: 17, ..ChanSpan::new() };
+        }
+        let mut scans = [Scan::new(), Scan::new(), Scan::new()];
+        for s in scans.iter_mut() {
+            s.start(0, 0);
+        }
+        // slots 0 and 1 fill the 32-entry cache with their windows; two of slot 0's entries are pushed out
+        for i in 0..2u8 {
+            for p in 0..17u16 {
+                cs.cache.put_rx(i, p, mhz(146) + p as u32 * 1_250, &[]);
+            }
+        }
+        assert!(cs.cache.get(0, 0).is_none(), "the cache overflowed slot 0's window");
+        let mut asked = [0u32; 3];
+        for _ in 0..40 {
+            let Some((s, p)) = cs.want(&scans) else { break };
+            asked[s as usize] += 1;
+            assert!(p < 17, "asked outside the list: {p}");
+            cs.cache.put_rx(s, p, mhz(146) + p as u32 * 1_250, &cs.keeps(&scans));
+        }
+        assert_eq!(asked[2], 1, "slot 2's stop is asked once, not starved: {asked:?}");
+    }
+
     /// The cache keeps what is being listened on and the priority channels when it fills; it is by slot.
     #[test]
     fn cache_keeps_what_is_in_use() {
@@ -1520,7 +2136,7 @@ mod tests {
                     tuned.push(x);
                 }
             }
-            if let Some(fr) = cs.tick(1, &mut scans[1], t, false).tune {
+            if let Some(fr) = cs.tick(1, &mut scans[1], t, false, Tone::Off).tune {
                 tuned.push((1, fr));
             }
             t += 10;
@@ -1721,7 +2337,7 @@ mod tests {
         cs.cmd(&C::ScanSet { slot: 0, len: 0 }, &mut scans, 0);
         cs.cmd(&C::ScanChans { slot: 0, from: 0, prio_s: 0 }, &mut scans, 0);
         assert_eq!(cs.want(&scans), None, "nothing to ask");
-        assert!(cs.tick(0, &mut scans[0], STEP_MS, false).ended);
+        assert!(cs.tick(0, &mut scans[0], STEP_MS, false, Tone::Off).ended);
     }
 
     /// A position already cached is updated in place (its transmit side forgotten until it comes again); a cache
@@ -1775,9 +2391,9 @@ mod tests {
         s.start(0, 0);
         assert_eq!(want(&s, 0, &one, &cache, false), None);
         // More stops than AHEAD, all those ahead cached: no further look.
-        let many = ChanSpan { len: 11, ..ChanSpan::new() };
+        let many = ChanSpan { len: AHEAD + 7, ..ChanSpan::new() };
         let mut cache = FreqCache::new();
-        for p in 0..10u16 {
+        for p in 0..=AHEAD {
             cache.put_rx(0, p, 1, &[]);
         }
         s.start(0, 0);
@@ -1809,7 +2425,7 @@ mod tests {
         let mut tuned = std::vec::Vec::new();
         let mut t = 0;
         while tuned.len() < 3 {
-            if let Some(fr) = cs.tick(0, &mut scans[0], t, false).tune {
+            if let Some(fr) = cs.tick(0, &mut scans[0], t, false, Tone::Off).tune {
                 tuned.push(fr);
             }
             t += 10;
@@ -1834,15 +2450,15 @@ mod tests {
         cs.cmd(&C::ScanResume { slot: 2, code: 11 }, &mut scans, 0);
         cs.cmd(&C::ScanChans { slot: 2, from: 0, prio_s: 0 }, &mut scans, 0);
         let f = |p: u16| mhz(446) + p as u32 * 1_250;
-        assert_eq!(cs.tick(2, &mut scans[2], 0, false), Out::default());
-        assert_eq!(cs.tick(2, &mut scans[2], STEP_MS, false), Out::default(), "PENDING never reaches the chip");
+        assert_eq!(cs.tick(2, &mut scans[2], 0, false, Tone::Off), Out::default());
+        assert_eq!(cs.tick(2, &mut scans[2], STEP_MS, false, Tone::Off), Out::default(), "PENDING never reaches the chip");
         assert_eq!(scans[2].pos(), 1);
-        assert_eq!(cs.tick(2, &mut scans[2], STEP_MS + 50, true), Out::default(), "not ticked while waiting");
+        assert_eq!(cs.tick(2, &mut scans[2], STEP_MS + 50, true, Tone::Off), Out::default(), "not ticked while waiting");
         assert!(!scans[2].on_hit());
         assert_eq!(cs.cmd(&C::ScanEntry { slot: 2, pos: 1, rx: f(1) }, &mut scans, 90), Some((2, f(1))));
         let mut t = 100;
         while !scans[2].on_hit() {
-            cs.tick(2, &mut scans[2], t, true);
+            cs.tick(2, &mut scans[2], t, true, Tone::Off);
             t += 10;
         }
         assert!(t - 90 >= STEP_MS / 2, "a full listen from when it was tuned");
@@ -1854,7 +2470,7 @@ mod tests {
         assert_eq!(cs.cmd(&C::ScanEntry { slot: 2, pos: 3, rx: f(3) }, &mut scans, t), Some((2, f(3))));
         while !scans[2].on_hit() {
             t += 10;
-            cs.tick(2, &mut scans[2], t, true);
+            cs.tick(2, &mut scans[2], t, true, Tone::Off);
         }
         assert_eq!(cs.dir(2, &mut scans[2], false, t), Out::default());
         assert_eq!(scans[2].pos(), 0, "down past 2 (no stop) and 1 (skipped for this scan)");
@@ -1880,5 +2496,27 @@ mod tests {
         assert_eq!(own.at_stop(0, None), Some((false, true, 0)), "and comes back as AM");
         assert_eq!(own.end(0, false), Some((false, true, 0)));
         assert_eq!(own.end(0, false), None, "nothing left to put back");
+    }
+
+    /// SCAN-29.4: "empty" read on the last stop while the next one's frequency was awaited says nothing about the next:
+    /// it was left at once, unheard, so a scan of more than [`CACHE`] channels missed every call on such a stop.
+    #[test]
+    fn a_stop_that_was_awaited_isnt_left_on_the_last_ones_reading() {
+        use crate::msg::RadioCmd as C;
+        let (mut cs, mut scans) = (ChanScans::new(), [Scan::new(); 3]);
+        cs.cmd(&C::ScanSet { slot: 0, len: 40 }, &mut scans, 0);
+        cs.cmd(&C::ScanChans { slot: 0, from: 0, prio_s: 0 }, &mut scans, 0);
+        cs.tick(0, &mut scans[0], STEP_MS, false, Tone::Off);
+        assert_eq!(scans[0].pos(), 1);
+        scans[0].quiet = true; // the chip is still on stop 0, which is empty
+        cs.tick(0, &mut scans[0], STEP_MS + 10, false, Tone::Off);
+        assert!(cs.cmd(&C::ScanEntry { slot: 0, pos: 1, rx: mhz(446) }, &mut scans, 90).is_some());
+        // the next tick: the chip is on stop 0 until its end, and reads that empty again
+        scans[0].read(mhz(145), mhz(446), true);
+        cs.tick(0, &mut scans[0], 100, false, Tone::Off);
+        assert_eq!(scans[0].pos(), 1, "nothing is known of stop 1 yet");
+        scans[0].read(mhz(446), mhz(446), true);
+        cs.tick(0, &mut scans[0], 115, false, Tone::Off);
+        assert_eq!(scans[0].pos(), 2, "its own reading ends it");
     }
 }
