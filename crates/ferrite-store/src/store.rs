@@ -3018,6 +3018,10 @@ impl<N: Nor, D: Data> Data for FlashStore<N, D> {
     fn contact_of(&self, call: &[u8]) -> Option<Contact> {
         self.contacts.get(&self.f, self.contacts.find(&self.f, call).ok()?)
     }
+    fn waypoints_room(&self) -> bool {
+        self.wp_room()
+    }
+
     fn waypoints(&self) -> u16 {
         self.wps.len()
     }

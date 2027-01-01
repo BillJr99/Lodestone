@@ -102,7 +102,7 @@ impl View for Gps {
                 if d.request(Op::MarkHere) {
                     app.waypoint_on_top();
                     app.toast_r(txtr!("Waypoint marked"), txt!("here"));
-                } else if d.waypoints() >= crate::link::lists::WAYPOINTS_MAX {
+                } else if !d.waypoints_room() {
                     app.toast_r(txtr!("2032 waypoints"), txt!("delete one first"));
                 } else {
                     app.toast_r(txtr!("No GPS fix"), txt!("can't mark here"));
