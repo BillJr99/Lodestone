@@ -561,7 +561,7 @@ class LodestoneRT950Radio(chirp_common.FileBackedRadio):
             if tx != rx:
                 raise errors.InvalidValueError(
                     "HF channels must be simplex below 64 MHz")
-        elif not rx_only and any(lo <= tx < hi for lo, hi in cc.CW_ONLY):
+        if not rx_only and any(lo <= tx < hi for lo, hi in cc.CW_ONLY):
             raise errors.InvalidValueError(
                 "transmit frequency in a CW-only sub-band: no FM privilege "
                 "there")

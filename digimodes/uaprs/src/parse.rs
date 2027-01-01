@@ -659,6 +659,8 @@ fn weather_fields<'a>(w: &mut Weather, mut b: &'a [u8]) -> &'a [u8] {
             // A negative temperature can carry three digits after its sign (t-103).
             Some(b't') if b.get(1) == Some(&b'-') && b.get(2..5).is_some_and(|d| d.iter().all(u8::is_ascii_digit)) => 4,
             Some(b'c' | b's' | b'g' | b't' | b'r' | b'p' | b'P' | b'L' | b'l' | b'#') => 3,
+            // A humidity of 100% is sometimes sent as h100 (three digits).
+            Some(b'h') if b.get(1..4) == Some(b"100") => 3,
             Some(b'h') => 2,
             Some(b'b') => 5,
             Some(b'v') => {
@@ -673,7 +675,6 @@ fn weather_fields<'a>(w: &mut Weather, mut b: &'a [u8]) -> &'a [u8] {
             _ => return b,
         };
         let Some(v) = b.get(1..1 + width).and_then(val) else {
-            // A humidity of 100% is sometimes sent as h100.
             return b;
         };
         if v.is_some_and(|v| v < 0) && b[0] != b't' {

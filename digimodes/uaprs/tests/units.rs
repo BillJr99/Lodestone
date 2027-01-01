@@ -516,6 +516,20 @@ fn weather_luminosity_and_unknown_fields() {
     assert_eq!((w.wind_dir, w.wind_speed, w.wind_gust, w.temp), (None, None, Some(5), Some(77)));
 }
 
+/// Humidity 100% sent the way some stations send it (`h100`, three digits): 100 percent, not 10 with a stray
+/// `0` left in the comment.
+#[test]
+fn humidity_100_as_h100() {
+    let Ok(Packet::Weather { weather, comment, .. }) = parse(b"APRS", b"_10090556h100") else { panic!() };
+    assert_eq!(weather.humidity, Some(100));
+    assert_eq!(comment, &b""[..]);
+    // The two-digit form is unchanged: 00 is 100%, 50 is 50%, and a field after it still parses.
+    let Ok(Packet::Weather { weather, comment, .. }) = parse(b"APRS", b"_10090556c220h50b10132") else { panic!() };
+    assert_eq!((weather.humidity, weather.pressure, comment), (Some(50), Some(10132), &b""[..]));
+    let Ok(Packet::Weather { weather, .. }) = parse(b"APRS", b"_10090556h00") else { panic!() };
+    assert_eq!(weather.humidity, Some(100));
+}
+
 #[test]
 fn mic_e_custom_messages_and_bad_fields() {
     use uaprs::parse::{Error, MicEStatus};

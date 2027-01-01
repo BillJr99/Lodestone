@@ -146,6 +146,18 @@ test("kept words must match the terminal's grammar", () => {
   assert.throws(() => toLines({ format: "radio-channels", version: 1, zones: [{ name: "Z", members: ["c1"], extra: { lodestone: { number: 1, words: ["frobnicate=1"] } } }], channels: [ch({})] }), /frobnicate/);
 });
 
+test("zone word numbers match the terminal's ranges", () => {
+  const z = (words) => ({ format: "radio-channels", version: 1, zones: [{ name: "Z", members: [], extra: { lodestone: { number: 1, words } } }], channels: [] });
+  // crates/ferrite-app/src/term/cmd.rs: secs() takes 1..=254 (dwell) or 1..=10 (resume) with
+  // or without the s, and index() takes a channel number 1..=4000.
+  for (const w of ["dwell=254", "dwell=254s", "dwell=1s", "resume=10", "resume=10s", "pri1=4000", "pri2=none"]) {
+    assert.doesNotThrow(() => toLines(z([w])), w);
+  }
+  for (const w of ["dwell=255s", "dwell=300s", "dwell=1000s", "pri1=4001", "pri2=5000"]) {
+    assert.throws(() => toLines(z([w])), new RegExp(w.split("=")[0]), w);
+  }
+});
+
 test("a stale NAM or priority never beats the shared field", () => {
   const ch = (o) => ({ id: "c1", name: "A", rxHz: 146520000, txHz: 146520000, mode: "FM", rxTone: null, txTone: null, power: "low", scan: true, squelch: 4, digital: null, extra: null, ...o });
   const f = (...c) => ({ format: "radio-channels", version: 1, zones: [], channels: c });
@@ -184,6 +196,21 @@ test("the band tables match tools/lodestone/chirp-convert.py", () => {
   const pairs = (nums) => nums.reduce((rows, n, i) => (i % 2 ? rows[rows.length - 1].push(n) : rows.push([n])) && rows, []);
   assert.deepEqual(US_BANDS, pairs(table("US_BANDS")));
   assert.deepEqual(CW_ONLY, pairs(table("CW_ONLY")));
+});
+
+test("transmit in the 50.0 to 50.1 MHz CW-only corner goes receive-only", () => {
+  const mk = (txHz) => ({
+    format: "radio-channels", version: 1, zones: [],
+    channels: [
+      { id: "c1", name: "Six", rxHz: 50050000, txHz, mode: "FM", rxTone: null, txTone: null, power: "low", scan: true, squelch: 4, digital: null, extra: null },
+    ],
+  });
+  const inside = toLines(mk(50050000));
+  assert.match(inside.lines[0], /rxonly/);
+  assert.equal(inside.locked.length, 1);
+  const edge = toLines(mk(50100000));
+  assert.ok(!edge.lines[0].includes("rxonly"));
+  assert.deepEqual(edge.locked, []);
 });
 
 test("transmit in the 144.0 to 144.1 MHz CW-only corner goes receive-only", () => {
