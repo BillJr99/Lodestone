@@ -159,14 +159,26 @@ fun AppContent(ui: AppUiState, nav: Nav, onNav: (Nav) -> Unit, a: AppActions, no
             Route.Status -> StatusScreen(ui)
             Route.Bench -> {
                 val context = LocalContext.current
-                BenchScreen(ui, share = { text ->
-                    val send = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_SUBJECT, "Lodestone bench report")
-                        putExtra(Intent.EXTRA_TEXT, text)
-                    }
-                    context.startActivity(Intent.createChooser(send, "Share bench report"))
-                })
+                BenchScreen(
+                    ui,
+                    share = { text ->
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "Lodestone bench report")
+                            putExtra(Intent.EXTRA_TEXT, text)
+                        }
+                        context.startActivity(Intent.createChooser(send, "Share bench report"))
+                    },
+                    readTelemetry = { a.readBenchTelemetry() },
+                    shareFile = { uri ->
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/json"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(send, "Share bench results"))
+                    },
+                )
             }
             Route.Rtty -> RttyScreen(ui.rtty, a)
             Route.Ft8 -> Ft8Screen(ui.ft8, a)

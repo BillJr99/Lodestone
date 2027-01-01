@@ -14,6 +14,19 @@ enum class BenchMark(val word: String) {
     Unknown("UNKNOWN"),
 }
 
+/** One check's mark, its recorded seconds, the running manual timer, the free note, the readbacks around it, and the redacted evidence shown with it. */
+data class BenchCaseState(
+    val mark: BenchMark = BenchMark.Unrun,
+    val seconds: Long = 0L,
+    val startedAt: Long? = null,
+    val evidence: String = "",
+    val note: String = "",
+    /** The `bench`/`ui radio` readback captured before the check, or "unknown". */
+    val before: String = "",
+    /** The readback captured after the check, or "unknown". */
+    val after: String = "",
+)
+
 /**
  * One hardware check from the bench list. [needsTx] checks key the transmitter, so they are done by hand into a dummy
  * load with power set low; the app never keys the radio for them.

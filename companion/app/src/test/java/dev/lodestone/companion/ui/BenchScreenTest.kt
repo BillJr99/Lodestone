@@ -3,6 +3,7 @@
 package dev.lodestone.companion.ui
 
 import androidx.activity.ComponentActivity
+import android.net.Uri
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -345,5 +346,76 @@ class BenchScreenTest {
         rule.waitForIdle()
         rule.onNodeWithTag("bench-share").performScrollTo().performClick()
         assertTrue(shared, shared.contains("bytes=unknown duration_ms=unknown bps=unknown"))
+    }
+
+    private class FailingBenchIo : dev.lodestone.companion.data.BenchStoreIo {
+        override fun load(key: String): String? = null
+        override fun save(key: String, json: String): Boolean = false
+        override fun clear(key: String) {}
+    }
+
+    @Test fun read_before_and_after_capture_the_radios_readback() {
+        rule.setContent {
+            LodestoneTheme(false) {
+                BenchScreen(
+                    AppUiState(), {}, clock = { 0L },
+                    readTelemetry = { "firmware version=0.9.16 build=tx\npower mv=4012 pct=87" },
+                )
+            }
+        }
+        rule.onNodeWithTag("bench-B01-before-button").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("bench-B01-before").assertTextContains("firmware=0.9.16", substring = true)
+        rule.onNodeWithTag("bench-B01-before").assertTextContains("battery_mv=4012", substring = true)
+        rule.onNodeWithTag("bench-B01-after-button").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("bench-B01-after").assertTextContains("battery_pct=87", substring = true)
+    }
+
+    @Test fun a_failed_write_is_shown() {
+        rule.setContent { LodestoneTheme(false) { BenchScreen(AppUiState(), {}, clock = { 0L }, io = FailingBenchIo()) } }
+        rule.waitForIdle()
+        rule.onNodeWithTag("bench-persist-warning").assertTextContains("could not be written", substring = true)
+    }
+
+    @Test fun clear_asks_first_then_forgets_the_marks_and_notes() {
+        rule.setContent { LodestoneTheme(false) { BenchScreen(AppUiState(), {}, clock = { 0L }) } }
+        rule.onNodeWithTag("bench-B01-PASS").performScrollTo().performClick()
+        rule.onNodeWithTag("bench-B01-note").performScrollTo().performTextInput("remember")
+        rule.onNodeWithTag("bench-clear").performScrollTo().performClick()
+        rule.onNodeWithTag("bench-clear-confirm").assertTextEquals("Clear")
+        rule.onNodeWithTag("bench-clear-confirm").performClick()
+        rule.onNodeWithTag("bench-B01-mark").performScrollTo().assertTextEquals("Mark: UNRUN")
+    }
+
+    @Test fun share_sends_the_saved_file_until_the_marks_change() {
+        var sharedText = ""
+        var files = 0
+        val saver = BenchSaver { _, _, done -> done(Uri.parse("content://test/bench.json")) }
+        rule.setContent {
+            LodestoneTheme(false) {
+                BenchScreen(
+                    AppUiState(), share = { sharedText = it }, clock = { 0L },
+                    shareFile = { files++ }, saver = saver,
+                )
+            }
+        }
+        rule.onNodeWithTag("bench-save").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("bench-share").performScrollTo().performClick()
+        assertEquals(1, files)
+        assertEquals("", sharedText)
+
+        rule.onNodeWithTag("bench-B01-PASS").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("bench-share").performScrollTo().performClick()
+        assertEquals(1, files)
+        assertTrue(sharedText, sharedText.startsWith("LODESTONE BENCH REPORT"))
+        rule.onNodeWithTag("bench-save-message").assertTextContains("Changed since the last save", substring = true)
+
+        rule.onNodeWithTag("bench-save").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("bench-share").performScrollTo().performClick()
+        assertEquals(2, files)
     }
 }
