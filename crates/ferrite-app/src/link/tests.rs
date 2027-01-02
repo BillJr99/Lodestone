@@ -391,7 +391,7 @@ fn settings_record_offsets_the_companion_uses() {
     ];
     let want = [
         (71, 1), (72, 1), (73, 1), (80, 1), (81, 4), (85, 1), (86, 1), (87, 2), (93, 1), (94, 1), (95, 1), (96, 1), (251, 1),
-        (306, 1), (307, 1), (308, 30), (345, 1), (375, 1), (389, 1), (392, 1), (397, 1), (402, 1), (436, 1), (399, 1), (441, 1), (442, 0), // spk_gain, the voice filters, then the ppm correction
+        (306, 1), (307, 1), (308, 30), (345, 1), (375, 1), (389, 1), (392, 1), (397, 1), (402, 1), (436, 1), (399, 1), (441, 1), (443, 0), // spk_gain, the voice filters, the ppm correction, then Dual scan
     ];
     assert_eq!(got, want, "(offset, bytes) in the order above, then the record's length");
     let (mut off, mut on) = (Settings::DEFAULT, Settings::DEFAULT);
@@ -2799,8 +2799,9 @@ fn remote_keys_setting_survives_a_record() {
     assert!(back.remote_keys);
     let mut old = Settings::DEFAULT;
     // remote_keys is saved sixth to last now: 0 7 3 5 peak hold, 0 4 2 SSTV capture profile, 0 8 3 2 speaker mic gain,
-    // SND-15's four voice filters and the M15 ppm correction follow it, so a record from before them is 6 bytes shorter.
-    old.load(&mut Rd { b: &out[..n - 6], n: 0 }); // spk_gain, the filters and the ppm: six trailing bytes
+    // SND-15's four voice filters, the M15 ppm correction and SCAN-30's Dual scan follow it, so a record
+    // from before them is 7 bytes shorter.
+    old.load(&mut Rd { b: &out[..n - 7], n: 0 }); // spk_gain, the filters, the ppm and Dual scan: seven trailing bytes
     assert!(!old.remote_keys, "an older, shorter record loads the default");
 }
 

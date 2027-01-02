@@ -1251,7 +1251,7 @@ mod tests {
         ] {
             let mut r = on.clone();
             let n = r.len();
-            r[n - 2] = byte;
+            r[n - 3] = byte;
             let mut got = Settings::DEFAULT;
             got.load(&mut SliceSource(&r));
             assert_eq!(got.audio_filters(), want, "audio byte {byte:#04X}");
