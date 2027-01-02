@@ -119,8 +119,7 @@ fn a_refused_physical_ptt_keeps_the_sstv_screen_and_the_picture() {
     assert_eq!(t.app.radio.keyed, None, "nothing keys");
     assert!(
         t.app.toast.is_some_and(|x| x.head.as_bytes() == b"SSTV receiving"),
-        "a short toast says why: {:?}",
-        t.app.toast
+        "a short toast says why"
     );
     while let Some(c) = t.app.pop_cmd() {
         assert!(!matches!(c, RadioCmd::Transmit { .. } | RadioCmd::TxPlan { .. }), "{c:?}");
