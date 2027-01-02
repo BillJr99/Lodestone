@@ -82,15 +82,18 @@ impl Held {
 
     /// The chunked search for an item that moved over [`FAR`]: a chunk a tick, so a full list never freezes a
     /// frame. The page stays and OK is refused ([`State::Changed`]) until the item is found or the list is done.
-    fn scan(&mut self, list: u8, n: u16, ver: u32, key: &dyn Fn(u16) -> Option<u32>) -> Now {
+    /// `sel` is the row the search began from and `check` the next row to read; the snapshot is remade at the
+    /// found row, so [`Held`] stays the same size.
+    fn scan(&mut self, list: u8, n: u16, ver: u32, key: &dyn Fn(u16) -> Option<u32>, check: &dyn Fn(u16) -> Option<u32>) -> Now {
         if ver != self.ver {
-            (self.sel, self.ver) = (0, ver);
+            (self.check, self.ver) = (0, ver);
         }
-        let end = self.sel.saturating_add(SCAN).min(n);
-        for i in self.sel..end {
+        let start = self.check as u16;
+        let end = start.saturating_add(SCAN).min(n);
+        for i in start..end {
             if key(i) == Some(self.id) {
-                let (id, check) = (self.id, self.check);
-                *self = Held { list, n: n.min(255) as u8, sel: i, id, check, ver };
+                let c = check(i).unwrap_or(self.id);
+                *self = Held { list, n: n.min(255) as u8, sel: i, id: self.id, check: c, ver };
                 return Now::At(i);
             }
         }
@@ -98,7 +101,7 @@ impl Held {
             *self = Held { list: ENDED, n: list, sel: 0, id: 0, check: 0, ver };
             return Now::Gone;
         }
-        self.sel = end;
+        self.check = end as u32;
         Now::Same
     }
 
@@ -106,7 +109,22 @@ impl Held {
     /// whole list a chunk a tick.
     fn step_hash(&mut self, list: u8, sel: u16, n: u16, ver: u32, id: &dyn Fn(u16) -> Option<u32>) -> Now {
         if self.list == SEARCH {
-            return self.scan(list, n, ver, id);
+            // the user opened another list or turned the knob: hold the new item afresh
+            if list != self.n || sel != self.sel {
+                let here = if sel < n { id(sel) } else { None };
+                return match here {
+                    Some(k) => {
+                        *self = Held { list, n: n.min(255) as u8, sel, id: k, check: k, ver };
+                        Now::Same
+                    }
+                    None => {
+                        *self = Held { list: ENDED, n: list, sel: 0, id: 0, check: 0, ver };
+                        Now::Gone
+                    }
+                };
+            }
+            let target = self.id;
+            return self.scan(list, n, ver, id, &|_| Some(target));
         }
         let same = self.list == list && self.sel == sel;
         if same && self.ver == ver {
@@ -133,7 +151,7 @@ impl Held {
                 Now::At(i)
             }
             None => {
-                *self = Held { list: SEARCH, n: list, sel: 0, id: self.id, check: self.check, ver };
+                *self = Held { list: SEARCH, n: list, sel, id: self.id, check: 0, ver };
                 Now::Same
             }
         }
@@ -144,7 +162,21 @@ impl Held {
     /// whole list a chunk a tick.
     fn step_key(&mut self, list: u8, sel: u16, n: u16, ver: u32, key: &dyn Fn(u16) -> Option<u32>, check: &dyn Fn(u16) -> Option<u32>) -> Now {
         if self.list == SEARCH {
-            return self.scan(list, n, ver, key);
+            // the user opened another list or turned the knob: hold the new item afresh
+            if list != self.n || sel != self.sel {
+                let here = if sel < n { key(sel) } else { None };
+                return match (here, if sel < n { check(sel) } else { None }) {
+                    (Some(k), Some(c)) => {
+                        *self = Held { list, n: 0, sel, id: k, check: c, ver };
+                        Now::Same
+                    }
+                    _ => {
+                        *self = Held { list: ENDED, n: list, sel: 0, id: 0, check: 0, ver };
+                        Now::Gone
+                    }
+                };
+            }
+            return self.scan(list, n, ver, key, check);
         }
         let same = self.list == list && self.sel == sel;
         if same && self.ver == ver {
@@ -174,7 +206,7 @@ impl Held {
                 Now::At(i)
             }
             None => {
-                *self = Held { list: SEARCH, n: list, sel: 0, id: self.id, check: self.check, ver };
+                *self = Held { list: SEARCH, n: list, sel, id: self.id, check: 0, ver };
                 Now::Same
             }
         }
@@ -549,5 +581,25 @@ mod far {
         assert!(near <= 257, "the near search only: {near} reads");
         assert!(matches!(h.step_key(BROWSE, 3990, 4000, 2, &key, &key), Now::At(5)));
         assert!(calls.get() - near <= 64, "{} reads in the tick", calls.get() - near);
+    }
+
+    /// A cursor move during the search holds the new item, not the old one.
+    #[test]
+    fn a_cursor_move_during_the_search_holds_the_new_item() {
+        let mut h = Held { list: SEARCH, n: BROWSE, sel: 150, id: 10, check: 0, ver: 1 };
+        let key = |i: u16| (i < 220).then_some(i as u32);
+        assert!(matches!(h.step_key(BROWSE, 200, 220, 1, &key, &key), Now::Same));
+        assert_eq!(h.id, 200, "the new cursor's item is held");
+        assert_eq!(h.sel, 200);
+    }
+
+    /// Opening another list during the search holds an item there, not the old list's.
+    #[test]
+    fn a_list_change_during_the_search_holds_the_new_list() {
+        let mut h = Held { list: SEARCH, n: BROWSE, sel: 150, id: 10, check: 0, ver: 1 };
+        let key = |i: u16| (i < 220).then_some(i as u32);
+        assert!(matches!(h.step_key(PRESETS, 150, 220, 1, &key, &key), Now::Same));
+        assert_eq!(h.list, PRESETS, "the new list is held");
+        assert_eq!(h.id, 150);
     }
 }
