@@ -29,8 +29,10 @@ pub(crate) fn pa_cal_lock() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// A test that turns PA_CAL_ACTIVE on: the flag is cleared even if the test panics.
+#[cfg(feature = "tx")]
 pub(crate) struct PaCalOn;
 
+#[cfg(feature = "tx")]
 impl Drop for PaCalOn {
     fn drop(&mut self) {
         ferrite_core::msg::PA_CAL_ACTIVE.store(false, core::sync::atomic::Ordering::Relaxed);
