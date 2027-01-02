@@ -146,6 +146,7 @@ fn a_refused_virtual_ptt_keeps_the_picture() {
 #[test]
 fn an_emergency_prompt_opens_without_ending_the_picture() {
     let mut t = receiving(50);
+    t.app.set_region(Some(Region::Us), true); // Extend TX: 406 MHz is a distress frequency outside the ham bands
     let a = t.app.active as usize;
     t.app.slots[a].vfo = ferrite_core::freq::mhz(406); // a distress frequency
     t.app.slots[a].vfo_mode = true;

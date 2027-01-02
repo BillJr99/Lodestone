@@ -104,6 +104,14 @@ pub fn ptt(app: &mut App, slot: u8) {
         app.beep_refused();
         return app.toast_rr(txtr!("Not sent"), txtr!("ARISS listening on C"), false);
     }
+    let emergency = txplan::emergency(tx_freq(app, slot));
+    // SSTV-5.6 (tx-exclusive review): a person's PTT while a picture comes in is refused without leaving the
+    // screen or ending the picture; a real emergency still asks first below (TX-3). VOX and a remote key keep
+    // the refusal screen they have always shown.
+    if !app.virtual_ptt && !emergency && matches!(key_refusal(app, slot), Some(Refusal::SstvRx)) {
+        app.ptt_block |= app.local_ptt << 4; // the held-edge fence: holding it does not key when the picture ends
+        return app.toast_tt(txt!("SSTV receiving"), txt!(""), false);
+    }
     if app.radio.mode != super::activity::Mode::Xb {
         app.go_home();
     } // XB-14: while the repeater runs, PTT transmits on its own slot and the repeater carries on after
@@ -120,7 +128,6 @@ pub fn ptt(app: &mut App, slot: u8) {
         app.out.push(RadioCmd::PaCalKey(slot));
         return;
     }
-    let emergency = txplan::emergency(tx_freq(app, slot));
     if let Some(r) = key_refusal(app, slot) {
         // TX-3: a real emergency still asks first while a picture comes in; the confirmed second
         // press is let through `key_as` below. An APRS voice gate is not an emergency: its second
