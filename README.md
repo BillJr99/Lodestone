@@ -134,7 +134,7 @@ When APRS, the tracker or KISS is on, slot C is taken over for packet: it moves 
 
 ### Slot roles (Lodestone)
 
-`MENU 0 1 6 5` **Slot roles** gives the three slots fixed jobs. It is Off by default, which keeps Ferrite's behaviour (the active slot is large, PTT keys it and its audio comes first). With it On:
+`MENU 0 1 7 5` **Slot roles** gives the three slots fixed jobs. It is Off by default, which keeps Ferrite's behaviour (the active slot is large, PTT keys it and its audio comes first). With it On:
 
 - **A is the operating slot.** PTT A and the side connector's PTT always key slot A, whichever slot is active. A's audio comes first: when A is heard, it plays over B and C. A is always the large card on home.
 - **B is the tracked slot.** A tap of SIDE1 latches the monitor on B (its card says MON) instead of on the active slot, so B stays open while you work on A; A's voice still comes first when it is heard. Holding SIDE1 opens B while held. PTT B still keys B.
@@ -253,9 +253,16 @@ The band scope (`MENU 0 3 1`, or hold 1 on home) sweeps around the active slot, 
 | ![The scope on home](docs/lodestone/screenshots/m1/home-scope.png) |   |   |
 | *The scope on home* |   |   |
 
+### Dual scan (Lodestone)
+
+`MENU 0 1 6` **Dual scan** walks a channel scan's whole list on both chips at once: VHF stops on one, UHF on
+the other, and it stops on a call on either band without retuning the other away. It is Off by default, because
+it keeps both receivers on and costs more battery. While it runs, Watch is paused (the screen says so); PTT or a
+menu stops the pause as usual, and ending the scan brings Watch back. A single-band zone scans as before.
+
 ### Slot B tracking
 
-Open **MENU 0 1 6 6** from any slot. B Tracking keeps the eight most recent distinct B frequencies. It moves a returning hit to the front, updates its peak strength, and counts a continuous carrier only once. The selected row shows the last CTCSS or DCS tone the receiver recognized.
+Open **MENU 0 1 7 6** from any slot. B Tracking keeps the eight most recent distinct B frequencies. It moves a returning hit to the front, updates its peak strength, and counts a continuous carrier only once. The selected row shows the last CTCSS or DCS tone the receiver recognized.
 
 | Key | B Tracking action |
 | --- | --- |
@@ -267,7 +274,7 @@ Open **MENU 0 1 6 6** from any slot. B Tracking keeps the eight most recent dist
 | **Hold 1, 2, or 3** | Copy the selected row to that scratch memory. |
 | **OK** | Tune the selected frequency in receive-only mode. A matching hit can also open a repeater preview. |
 
-SIDE2 on the scan screen stops the scan. The **Return** setting at **MENU 0 1 6 4** selects the start frequency or the last hit. Hits, scratch memories, and B Tracking's receive-only state are held in RAM for the running session.
+SIDE2 on the scan screen stops the scan. The **Return** setting at **MENU 0 1 7 4** selects the start frequency or the last hit. Hits, scratch memories, and B Tracking's receive-only state are held in RAM for the running session.
 
 The repeater preview labels a match **Observed** when it came from a programmed memory, **Imported** when it came from an explicitly marked offline record, and **Inferred** when it came from the regional offset rule. It shows the receive frequency, candidate transmit frequency and tone. Opening or dismissing the preview leaves B receive-only. Press OK on the preview to accept the shown transmit settings. Regular transmit checks still apply.
 
