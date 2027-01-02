@@ -409,11 +409,16 @@ fn keep(to: TextFor, app: &mut App, store: &impl ChannelStore) {
         TextFor::Packet(d) => return super::packet::keep_line(app, store, d, t.as_bytes()),
         TextFor::PacketTarget => return super::packet::keep_target(app, store, t.as_bytes()),
         TextFor::ContactCall | TextFor::ContactName => return super::contacts::typed(app, to, t.as_bytes(), store),
-        TextFor::ChannelName => super::chedit::edit(app, |c| c.set_name(t.as_bytes())),
+        TextFor::ChannelName => super::chedit::edit(app, store, |c| c.set_name(t.as_bytes())),
         TextFor::Channel(n) => {
+            let st = super::held::channel_state(app, store, n);
+            if st != super::held::State::Ok {
+                return super::held::refuse(app, store, b"Channel", st);
+            }
             if let Some(mut c) = store.get(n) {
                 c.set_name(t.as_bytes());
                 app.write(crate::chan::ChanWrite::Put { ch: c, from: None });
+                super::held::channel_written(app, &c);
                 // A slot on that channel shows the new name too.
                 for s in app.slots.iter_mut().filter(|s| s.ch.is_some_and(|c| c.num == n)) {
                     if let Some(sc) = &mut s.ch {
@@ -424,13 +429,23 @@ fn keep(to: TextFor, app: &mut App, store: &impl ChannelStore) {
         }
         TextFor::SaveName => {}
         TextFor::Zone(z) => {
+            let st = super::held::zone_state(app, store, z);
+            if st != super::held::State::Ok {
+                return super::held::refuse_zone(app, store, st);
+            }
             store.data().request(crate::data::Op::RenameZone(z, t));
+            super::held::zone_written(app, z, t.as_bytes());
         }
         TextFor::Preset(i) => {
             let d = store.data();
+            let st = super::held::preset_state(app, d, i);
+            if st != super::held::State::Ok {
+                return super::held::refuse_range(app, store, st);
+            }
             if let Some(mut p) = d.preset(i) {
                 p.name = Buf::from(t.as_bytes());
                 d.request(crate::data::Op::Preset(i, p));
+                super::held::preset_written(app, i, &p);
             }
         }
         TextFor::Callsign => {
@@ -476,7 +491,6 @@ fn keep(to: TextFor, app: &mut App, store: &impl ChannelStore) {
                 return app.show_toast(crate::text::load(txt!("Fixed position")).as_bytes(), &super::lists::grid(p), false);
             }
             if store.data().request(crate::data::Op::AddWaypoint(p, Buf::from(t.as_bytes()))) {
-                app.waypoint_on_top();
                 app.show_toast(crate::text::load(txt!("Waypoint added")).as_bytes(), t.as_bytes(), false);
             } else {
                 app.toast_r(txtr!("Waypoint"), txt!("no room"));

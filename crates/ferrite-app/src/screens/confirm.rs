@@ -150,6 +150,10 @@ impl View for Confirm {
                 Ask::Reset { armed: false } => app.screen = Screen::Confirm(Confirm { ask: Ask::Reset { armed: true }, ..self }),
                 Ask::Reset { armed: true } | Ask::ResetNearbyPending => {}
                 Ask::DeleteChannel(num) => {
+                    let st = crate::screens::held::channel_state(app, store, num);
+                    if st != crate::screens::held::State::Ok {
+                        return crate::screens::held::refuse(app, store, b"Channel", st);
+                    }
                     app.delete_channel(num, store); // slots to VFO, no longer home (CHAN-18)
                     let mut l = Buf::<32>::new();
                     chan_label(num, &mut l);
@@ -160,6 +164,10 @@ impl View for Confirm {
                     }
                 }
                 Ask::DeleteZone(z) => {
+                    let st = crate::screens::held::zone_state(app, store, z);
+                    if st != crate::screens::held::State::Ok {
+                        return crate::screens::held::refuse_zone(app, store, st);
+                    }
                     let name = store.zone_label(z, b"Zone", b"Zone");
                     if !store.data().request(Op::DeleteZone(z)) {
                         app.write(ChanWrite::DeleteZone(z));
@@ -173,6 +181,10 @@ impl View for Confirm {
                 }
                 Ask::DeletePreset(i) => {
                     let d = store.data();
+                    let st = crate::screens::held::preset_state(app, d, i);
+                    if st != crate::screens::held::State::Ok {
+                        return crate::screens::held::refuse_range(app, store, st);
+                    }
                     let name = d.preset(i).map(|p| p.name);
                     if d.request(Op::DeletePreset(i)) {
                         app.show_toast(crate::text::load(txt!("Deleted")).as_bytes(), name.as_ref().map_or(b"".as_slice(), |n| n.as_bytes()), false);

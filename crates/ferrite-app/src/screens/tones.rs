@@ -112,8 +112,8 @@ fn ch_value(app: &App, row: u8) -> (u8, usize) {
     if row == 2 { (c.end_tone(), END_TONES.len()) } else { (c.tail(), TAILS.len()) }
 }
 
-fn set_ch(app: &mut App, row: u8, v: u8) {
-    super::chedit::edit(app, |c| if row == 2 { c.set_end_tone(v) } else { c.set_tail(v) });
+fn set_ch(app: &mut App, store: &impl crate::chan::ChannelStore, row: u8, v: u8) {
+    super::chedit::edit(app, store, |c| if row == 2 { c.set_end_tone(v) } else { c.set_tail(v) });
     app.send_slot_tones(); // the Radio task sends what this channel now says (TONE-7, TONE-10)
 }
 
@@ -199,7 +199,7 @@ impl View for Tones {
         Some(MENU_TIMEOUT_MS)
     }
 
-    fn key(self, app: &mut App, e: KeyEvent, st: &impl ChannelStore) {
+    fn key(self, app: &mut App, e: KeyEvent, store: &impl ChannelStore) {
         use Press::*;
         let mut s = self;
         let rx = self.row == 0;
@@ -210,7 +210,7 @@ impl View for Tones {
                 s.nt = 0;
             }
             (Key::Left | Key::Right, Short | Repeat) if self.row >= 2 => {
-                return self.knob(app, if e.key == Key::Right { 1 } else { -1 }, st);
+                return self.knob(app, if e.key == Key::Right { 1 } else { -1 }, store);
             }
             // TONE-2.1: ◀▶ change the mode, the value starts again in it
             (Key::Left | Key::Right, Short | Repeat) => {
@@ -219,7 +219,7 @@ impl View for Tones {
                 set(app, rx, with_mode(t, m));
                 s.nt = 0;
             }
-            (Key::Hash, Short) if self.row >= 2 => set_ch(app, self.row, 0), // Global
+            (Key::Hash, Short) if self.row >= 2 => set_ch(app, store, self.row, 0), // Global
             (Key::Digit(d), Short) if self.row < 2 => {
                 // nt 0: a new number (▲▼ and ◀▶ start one; the old digits stayed and overflowed: found by fuzzing)
                 if s.nt == 0 || s.nt >= 4 || app.now.wrapping_sub(s.at) > TYPE_MS {
@@ -239,7 +239,7 @@ impl View for Tones {
                 set(app, true, self.old.0);
                 set(app, false, self.old.1);
                 if channel(app).is_some_and(|c| c.tones != self.old_ch) {
-                    super::chedit::edit(app, |c| c.tones = self.old_ch);
+                    super::chedit::edit(app, store, |c| c.tones = self.old_ch);
                 }
                 app.undo = None;
                 return app.back();
@@ -249,10 +249,10 @@ impl View for Tones {
         app.screen = Screen::Tones(s);
     }
 
-    fn knob(self, app: &mut App, d: i32, _: &impl ChannelStore) {
+    fn knob(self, app: &mut App, d: i32, store: &impl ChannelStore) {
         if self.row >= 2 {
             let (v, n) = ch_value(app, self.row);
-            return set_ch(app, self.row, (v as i32 + d).rem_euclid(n as i32) as u8);
+            return set_ch(app, store, self.row, (v as i32 + d).rem_euclid(n as i32) as u8);
         }
         let rx = self.row == 0;
         set(app, rx, step_in_mode(get(app, rx), d)); // TONE-2.1: the value, within the mode

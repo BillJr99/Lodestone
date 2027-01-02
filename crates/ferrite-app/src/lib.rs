@@ -556,6 +556,8 @@ pub struct App {
     /// APRS-3.1: per-entry callsign saved alongside `back` so nested APRS screens keep their own selection
     /// (zero padded bytes, not a [`Buf`], to keep App small: a callsign never holds a NUL).
     back_aprs_call: [[u8; 10]; BACK_DEPTH],
+    /// What a page over a list acts on ([`screens::held`]).
+    pub(crate) held: screens::held::Held,
     pub(crate) drawn: Drawn,
     /// The zones page's Nearby row (CHAN-29): the nearest positioned channel, found again only when the fix moved
     /// about 100 m or the channels changed. 12 bytes.
@@ -713,6 +715,7 @@ impl App {
             packet: None,
             back: [None; BACK_DEPTH],
             back_aprs_call: [[0; 10]; BACK_DEPTH],
+            held: screens::held::Held::NONE,
             near: screens::zones::NearCache::NONE,
             near_list: screens::zones::NearList::NONE,
             view_count: (0, 0),
@@ -1281,6 +1284,9 @@ impl App {
             self.show_toast(head.as_bytes(), ferrite_ui::widgets::fit(event.as_bytes(), &ferrite_ui::assets::UI_12, room), true);
         } else {
             self.alert &= !ALERT_WAIT;
+            // A key held when the alert opens was for the screen under it: its release must not silence the
+            // alert or go home. A PTT is left held, so its release still unkeys.
+            self.keys.kill_keys();
             self.open(Dest::Alert);
         }
     }
@@ -1593,7 +1599,9 @@ impl App {
     }
 
     pub fn key_down_tagged(&mut self, key: Key, now: u32, store: &impl ChannelStore, tag: ferrite_core::cw_input::Tag) {
-        self.tick_keys(now, store);
+        if self.tick_keys(now, store) && !matches!(key, Key::Ptt(_)) {
+            return;
+        }
         if store.nearby_applying() {
             if let Key::Ptt(key) = key {
                 self.ptt_block |= ptt_block_bit(key) << 4;
@@ -1756,7 +1764,13 @@ impl App {
     }
 
     pub fn key_up_tagged(&mut self, key: Key, now: u32, store: &impl ChannelStore, tag: ferrite_core::cw_input::Tag) {
-        self.tick_keys(now, store);
+        let closed = self.tick_keys(now, store);
+        // A page closed under this key: its release was for that page. Drop it (the key is already dead); a PTT
+        // still unkeys.
+        if closed && !matches!(key, Key::Ptt(_)) {
+            self.keys.release(key, now);
+            return;
+        }
         self.lpm_combo_up(key);
         if let Key::Ptt(k) = key {
             let refused = ptt_block_bit(k) << 4;
@@ -1809,7 +1823,9 @@ impl App {
 
     /// Knob: +1 per click clockwise.
     pub fn knob(&mut self, d: i8, now: u32, store: &impl ChannelStore) {
-        self.tick_keys(now, store);
+        if self.tick_keys(now, store) {
+            return;
+        }
         if store.nearby_applying() {
             return;
         }
@@ -1999,9 +2015,11 @@ impl App {
         self.now / 1000 + self.rounds as u32 * (u32::MAX / 1000)
     }
 
-    fn tick_keys(&mut self, now: u32, store: &impl ChannelStore) {
+    /// True: the page the key coming was for has just closed ([`screens::held::follow`]).
+    fn tick_keys(&mut self, now: u32, store: &impl ChannelStore) -> bool {
         self.rounds = self.rounds.wrapping_add((now < self.now && after(now, self.now)) as u8);
         self.now = now;
+        let closed = screens::held::follow(self, store);
         screens::qmenu::expire(self); // HOME-17: closed by time before the input is looked at
         let mut evs = [None; 8];
         let mut n = 0;
@@ -2012,7 +2030,7 @@ impl App {
             }
         });
         if self.swallowing() || store.nearby_applying() {
-            return; // no long press or repeat while a managed channel commits
+            return closed; // no long press or repeat while a managed channel commits
         }
         for e in evs.into_iter().flatten() {
             if self.qmenu.is_some() {
@@ -2034,6 +2052,7 @@ impl App {
                 self.out.push(RadioCmd::Monitor { slot, on: false });
             }
         }
+        closed
     }
 
     // ---- what keys do ----

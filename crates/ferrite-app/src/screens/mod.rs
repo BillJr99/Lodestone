@@ -66,6 +66,8 @@ pub mod fm;
 pub(crate) mod forms;
 pub mod gps;
 pub mod groups;
+/// What a page over a list acts on, kept by what it is and not by its row.
+pub(crate) mod held;
 pub mod help;
 pub mod hf;
 pub mod home;
@@ -489,6 +491,7 @@ impl App {
     }
 
     fn render_all(&mut self, lcd: &mut impl Panel, live: &LiveAll, dev: &Device, store: &impl ChannelStore, rx_route: u32) {
+        held::follow(self, store); // what is drawn and what the next key acts on are the same item
         let theme_changed = ferrite_ui::theme::get() != self.set.theme;
         let hue_changed = self.set.theme == ferrite_ui::theme::CUSTOM && ferrite_ui::theme::hue() != self.set.theme_hue;
         ferrite_ui::theme::set_hue(self.set.theme_hue);

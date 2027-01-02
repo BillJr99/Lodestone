@@ -123,12 +123,11 @@ impl View for ScanLists {
             // SCAN-27 (ferrite#83): SIDE2 scans the selected preset on the active slot
             (Key::Side(2), Short, Page::Presets) if n > 0 => return super::scan::preset(app, self.cur.sel as u8, store),
             (Key::Hash, Short, Page::Presets) => {
-                // The request is queued, so `d.presets()` is still the count before it: the new preset lands at
-                // index `n`, and the cursor goes there with the count after it for the scroll.
+                // The request is queued, so the new preset is written later: the held page opens it then, in the
+                // first place free, not the last of the list.
                 let n = d.presets() as u16;
                 if n < PRESETS_MAX as u16 && d.request(Op::NewPreset) {
-                    s.cur = Cursor { sel: n, top: self.cur.top }.shown(n + 1, ROWS2, &ALL);
-                    s.page = Page::Edit(0);
+                    return super::held::wait_new(app, false, n, store);
                 } else {
                     app.toast_r(txtr!("16 presets"), txt!("delete one first"));
                 }
@@ -160,6 +159,10 @@ impl View for ScanLists {
         match self.page {
             Page::Edit(r) => {
                 let i = self.cur.sel as u8;
+                let st = super::held::preset_state(app, data, i);
+                if st != super::held::State::Ok {
+                    return super::held::refuse_range(app, store, st);
+                }
                 let Some(mut p) = data.preset(i) else { return };
                 let khz100: i32 = 10_000; // 100 kHz in 10 Hz units
                 match r {
@@ -182,6 +185,7 @@ impl View for ScanLists {
                     return app.show_toast(head, crate::text::load(txt!("one side only")).as_bytes(), false);
                 }
                 data.request(Op::Preset(i, p));
+                super::held::preset_written(app, i, &p);
             }
             Page::Presets => {
                 let cur = self.cur.step(d, data.presets() as u16, ROWS2, &ALL);
