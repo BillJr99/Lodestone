@@ -24,6 +24,8 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::once_lock::OnceLock;
 use embassy_sync::signal::Signal;
 use embassy_time::Timer;
+#[cfg(feature = "tx")]
+use ferrite_app::data::Data;
 use ferrite_app::radio_data::RadioData;
 #[cfg(not(feature = "bringup"))]
 use ferrite_core::layout::WRITABLE;
@@ -329,12 +331,16 @@ pub fn work() -> bool {
         return false;
     }
     match store.next_job() {
-        Some(job) => {
-            store.run(job);
-            true
-        }
+        // The job's own result is not dropped: the caller learns a write failed (lode-pa-cal F4).
+        Some(job) => store.run(job),
         None => false,
     }
+}
+
+/// Card lode-pa-cal H5: publish the stored table after a mount, or the default curve with no record.
+#[cfg(feature = "tx")]
+fn publish_pa_table(store: &'static Store) {
+    ferrite_core::pacal::set_pa_table(ferrite_app::pacal::cal_published(store.pacal()));
 }
 
 /// The UI task's requests (boot, and CAL-20's check), out of `work`'s frame: the write path's stack stays short.
@@ -343,6 +349,8 @@ fn asks(store: &'static Store) {
     let ask = ASK.swap(0, Relaxed);
     if ask & ASK_MOUNT != 0 {
         store.mount_now();
+        #[cfg(feature = "tx")]
+        publish_pa_table(store);
         MOUNTED.signal(());
     }
     if ask & ASK_CAL != 0 {

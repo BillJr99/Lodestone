@@ -9,7 +9,7 @@
 //! radio's PIN lock is on, nothing but `HELLO` and `AUTH` is answered until `AUTH` gives the PIN (LINK-30).
 
 use crate::chan::{Channel, ChannelStore, MAX_CHANNELS, NO_ZONE};
-use crate::data::{Op, RangePreset, ZoneCfg};
+use crate::data::{Op, PaCalWrite, RangePreset, ZoneCfg};
 use crate::persist::{Persist, Sink as PSink, Source};
 use crate::screens::link::LinkAnswer;
 use crate::screens::pin::RemotePin;
@@ -24,6 +24,7 @@ use crate::term::cmd::{self, Done, DumpPos, Line, List};
 use ferrite_core::msg::LiveAll;
 use crate::term::debug::{Job, Step};
 use ferrite_core::msg::{DebugAns, DebugReq, Device};
+use crate::pacal::{Action as PaAction, Cmd as PaCmd, PaCalSession, Refusal as PaRefusal, BETWEEN_MS, DEFAULT_GATE, POINTS};
 use ferrite_core::VERSION;
 use ferrite_ui::text::Buf;
 
@@ -100,6 +101,12 @@ pub struct Session {
     audio_seq: u16,
     /// LINK-73: the SSB patch this session began writing (`SSB_WRITE` `BEGIN`): its length and hash, until `FINISH`.
     ssb: Option<ferrite_core::ssb::Patch>,
+    /// Card lode-pa-cal: this link's calibration session. A new connection starts it over; a link loss cancels it.
+    pa_cal: PaCalSession,
+    /// The point whose arm the Radio task holds (`None`: disarmed); tracked here so each point is armed once.
+    pa_cal_armed: Option<(u8, u8)>,
+    /// Whether the ten-second gap was already open on the last poll (re-arms the same point once).
+    pa_cal_gap_open: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -182,6 +189,9 @@ impl Session {
             audio: 0,
             audio_seq: 0,
             ssb: None,
+            pa_cal: PaCalSession::new(DEFAULT_GATE),
+            pa_cal_armed: None,
+            pa_cal_gap_open: false,
         }
     }
 
@@ -215,6 +225,9 @@ impl Session {
         self.lz = false; // LINK-51: the shared block goes back
         self.audio = 0; // LINK-13.5: listening ends with the connection
         self.ssb = None; // LINK-73: a patch half sent is begun again
+        self.pa_cal = PaCalSession::new(DEFAULT_GATE); // a new connection starts the calibration over
+        self.pa_cal_armed = None;
+        self.pa_cal_gap_open = false;
         if let Some(mut pending) = self.nearby_pending() {
             pending.disconnected = true; // if submitted, retain the Radio lease until Storage settles
             self.set_nearby_pending(pending);
@@ -310,9 +323,142 @@ impl Session {
         self.baud.take()
     }
 
+    /// Card lode-pa-cal: the calibration session command. The answer is a status line: `ok`,
+    /// `refused: <reason>`, or the state the screen reads.
+    fn pa_cal<S: ChannelStore>(&mut self, app: &mut App, st: &S, p: &[u8], o: &mut Out) -> Status {
+        let now = self.now;
+        if p.first() == Some(&1) {
+            // A saved table may claim Calibrated only once the store reads it back; a fresh screen shows
+            // the stored record; a running session keeps its own readings.
+            let s = self.pa_cal.state();
+            if s.pending_save {
+                match st.data().pacal() {
+                    Some(c) if c.calibrated() && c.table == s.pending_expected => self.pa_cal.save_verified(),
+                    Some(_) => self.pa_cal.save_failed(),
+                    None => {
+                        // A first save has nothing stored until the job lands: wait a few polls, then fail.
+                        if s.pending_polls >= 6 {
+                            self.pa_cal.save_failed();
+                        } else {
+                            self.pa_cal.bump_pending_poll();
+                        }
+                    }
+                }
+            } else if !s.active {
+                self.pa_cal.record_loaded(st.data().pacal());
+            }
+            let s = self.pa_cal.state();
+            let mut b = [0u8; 10];
+            o.put(b"pa active=");
+            o.put(&[b'0' + s.active as u8]);
+            o.put(b" point=");
+            o.put(&[b'0' + s.point]);
+            o.put(b" keyed=");
+            o.put(&[b'0' + s.keyed as u8]);
+            o.put(b" gate=");
+            let n = num(u32::from(s.gate), &mut b);
+            o.put(&b[..n]);
+            o.put(b" calibrated=");
+            o.put(&[b'0' + s.calibrated as u8]);
+            o.put(b" fail=");
+            o.put(&[b'0' + s.save_failed as u8]);
+            o.put(b" readings=");
+            for (i, r) in s.readings.iter().enumerate() {
+                if i > 0 {
+                    o.put(b",");
+                }
+                match r {
+                    Some(v) => {
+                        let n = num(*v, &mut b);
+                        o.put(&b[..n]);
+                    }
+                    None => {
+                        if s.skipped[i] {
+                            o.put(b"s");
+                        } else {
+                            o.put(b"-");
+                        }
+                    }
+                }
+            }
+            o.put(b" table=");
+            for (i, v) in s.table.iter().enumerate() {
+                if i > 0 {
+                    o.put(b",");
+                }
+                let n = num(u32::from(*v), &mut b);
+                o.put(&b[..n]);
+            }
+            return Status::Ok;
+        }
+        let cmd = match p {
+            [0, confirmed] => PaCmd::Start {
+                confirmed: *confirmed != 0,
+                // K1: a transmission already running (a remote PTT, a data key-up) blocks the session.
+                busy: app.tx_busy() || app.remote_keyed(),
+                // F-L2: a non-US region or a slot outside the US phone segments would arm, then the
+                // first PTT would end the session OutOfBand and lose the readings.
+                region_ok: app.set.tx_region() == ferrite_core::txplan::Region::Us
+                    && ferrite_core::txplan::ssb_in_segment(
+                        crate::screens::transmit::tx_freq(app, app.active()) * 10,
+                        false,
+                    ),
+            },
+            [2, point, c0, c1, c2, c3] => PaCmd::Watts {
+                point: *point,
+                centiwatts: u32::from_le_bytes([*c0, *c1, *c2, *c3]),
+            },
+            [3, point] => PaCmd::Skip { point: *point },
+            [4] => PaCmd::Save,
+            [5] => PaCmd::Reset,
+            [6] => PaCmd::Cancel,
+            _ => return Status::BadArg,
+        };
+        match self.pa_cal.cmd(cmd, now) {
+            PaAction::None => {
+                o.put(b"ok");
+                Status::Ok
+            }
+            PaAction::Refuse(r) => {
+                o.put(refusal_text(r));
+                Status::Invalid
+            }
+            PaAction::Unkey => {
+                self.pa_cal_armed = None;
+                app.out.push(ferrite_core::msg::RadioCmd::PaCalArm(None));
+                o.put(b"ok");
+                Status::Ok
+            }
+            PaAction::Save { gate, table } => {
+                let cal = ferrite_core::pacal::PaCal::new(gate, table);
+                if !st.data().pacal_write(PaCalWrite::Write(cal)) {
+                    return Status::Busy;
+                }
+                // F5: the session changes only after the store took the write; F4 waits for read-back.
+                self.pa_cal.save_pending(table);
+                o.put(b"ok");
+                Status::Ok
+            }
+            PaAction::Reset => {
+                if !st.data().pacal_write(PaCalWrite::Erase) {
+                    return Status::Busy;
+                }
+                self.pa_cal.reset_done();
+                o.put(b"ok");
+                Status::Ok
+            }
+            PaAction::KeyUp { .. } => Status::BadArg,
+        }
+    }
+
     /// `REBOOT` was accepted, once: save, quiet the radio and reset after this answer has gone (LINK-24).
     pub fn take_reboot(&mut self) -> bool {
         core::mem::take(&mut self.reboot)
+    }
+
+    /// Card lode-pa-cal: whether a calibration session is running. The UI gates keys and local PTT on it.
+    pub fn pa_cal_active(&self) -> bool {
+        self.pa_cal.state().active
     }
 
     /// `STOCK_RESTORE`'s `START` accepted, once, with its seq: the caller stops the radio, answers it and serves the
@@ -329,6 +475,51 @@ impl Session {
     /// Handles the owner's answers, ends a quiet session, and answers a waiting frame when there is room.
     pub fn poll<S: ChannelStore>(&mut self, app: &mut App, store: &S, dev: &Device, live: &LiveAll, now: u32, out: &mut dyn Sink) {
         self.now = now;
+        // Card lode-pa-cal: the phone arms a point; the person’s PTT keys it. The session tracks the radio’s
+        // key state, drops the arm between points for the ten-second gap, and ends on a front-panel key or a fault.
+        // A front-panel key or a refused key-up ended the session; drop the arm at once. The first 250 ms
+        // after a Start ignores a STOPPED left over from an earlier key, so a new session is not killed by it.
+        let cur = self.pa_cal.state();
+        let just_started = cur.active && now.wrapping_sub(cur.started_ms) < 250;
+        if live.pa_cal == ferrite_core::msg::PA_CAL_STOPPED && cur.active && !just_started {
+            self.pa_cal.key();
+            self.pa_cal_armed = None;
+            app.out.push(ferrite_core::msg::RadioCmd::PaCalArm(None));
+        }
+        // The tick ends a five-minute session and the three-second limit, and only clears the key once the
+        // radio reports it unkeyed.
+        let _ = self.pa_cal.tick(now, live.tx.keyed);
+        ferrite_core::msg::PA_CAL_ACTIVE.store(self.pa_cal.state().active, core::sync::atomic::Ordering::Relaxed);
+        let s = self.pa_cal.state();
+        let gap_open = s.active && !s.keyed && s.had_key && now.wrapping_sub(s.last_key_ms) >= BETWEEN_MS;
+        // F7: once the gap opens, arm the same point again: the firmware took the arm at its key-up.
+        if gap_open && !self.pa_cal_gap_open && (s.point as usize) < POINTS.len() {
+            self.pa_cal_armed = None;
+        }
+        self.pa_cal_gap_open = gap_open;
+        let want = if !s.active {
+            None
+        } else if s.keyed || (s.had_key && !gap_open) {
+            // Hold the armed point through the key-up and the ten-second gap: the firmware took the arm at
+            // its key-up and refuses another one inside the gap.
+            self.pa_cal_armed
+        } else if (s.point as usize) < POINTS.len() {
+            Some((s.point, POINTS[s.point as usize]))
+        } else {
+            self.pa_cal_armed
+        };
+        if want != self.pa_cal_armed {
+            if want.is_some() {
+                // Every point needs its own queued plan: the shared gate takes one plan per key-up.
+                app.out.push(pa_cal_plan(app));
+            }
+            app.out.push(ferrite_core::msg::RadioCmd::PaCalArm(want));
+            self.pa_cal_armed = want;
+        }
+        // The key-up clock starts when the radio says it keyed the armed point.
+        if s.active && live.tx.keyed && !s.keyed {
+            self.pa_cal.key_down(now);
+        }
         // BACK on the progress screen (LINK-9) is ours only while a write session runs.
         if self.session && app.take_link_answer() == Some(LinkAnswer::Cancelled) {
             self.cancelled = true;
@@ -762,6 +953,7 @@ impl Session {
                 Status::Ok
             }
             msg::NEARBY => nearby_read(app, st, dev, p, &mut o),
+            msg::PA_CAL => self.pa_cal(app, st, p, &mut o),
             msg::REBOOT if app.radio.keyed.is_some() || live.tx.keyed => Status::Busy, // LINK-24.3: a data key-up too
             msg::REBOOT => {
                 self.reboot = true;
@@ -1449,6 +1641,58 @@ fn ft8(app: &mut App, p: &[u8], o: &mut Out) -> Status {
     let gen = ferrite_core::ft8tx::publish(&tones, offset, slope, start_ms, region);
     app.out.push(ferrite_core::msg::RadioCmd::Ft8Tx(gen));
     Status::Ok
+}
+
+/// Card lode-pa-cal: the transmit plan for the armed point, from the active slot. Queued before every arm so
+/// the shared gate has a plan when the person’s PTT keys.
+fn pa_cal_plan(app: &App) -> ferrite_core::msg::RadioCmd {
+    let slot = app.active();
+    let region = ferrite_core::txplan::Region::ALL
+        .iter()
+        .position(|&r| r == app.set.tx_region())
+        .unwrap_or(0) as u8;
+    ferrite_core::msg::RadioCmd::TxPlan {
+        tx: crate::screens::transmit::tx_freq(app, slot),
+        region,
+        extend: false,
+        confirmed: false,
+    }
+}
+
+/// Decimal `n` into `b`, most significant first; the bytes written.
+fn num(mut n: u32, b: &mut [u8]) -> usize {
+    if n == 0 {
+        b[0] = b'0';
+        return 1;
+    }
+    let mut i = 0;
+    while n > 0 {
+        b[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        i += 1;
+    }
+    b[..i].reverse();
+    i
+}
+
+/// The plain words for a calibration refusal.
+fn refusal_text(r: PaRefusal) -> &'static [u8] {
+    match r {
+        PaRefusal::NotActive => b"refused: no session is active",
+        PaRefusal::Active => b"refused: a session is already active",
+        PaRefusal::DummyLoad => b"refused: confirm the dummy load first",
+        PaRefusal::TxBusy => b"refused: a transmission is running",
+        PaRefusal::Region => b"refused: tune a US phone frequency first",
+        PaRefusal::Keyed => b"refused: the radio is keyed",
+        PaRefusal::BadPoint => b"refused: the point is 0 to 5",
+        PaRefusal::NotKeyed => b"refused: key this point first",
+        PaRefusal::TooHigh => b"refused: the reading is over 20.00 W",
+        PaRefusal::TooFewPoints => b"refused: fewer than four readings",
+        PaRefusal::NotRising => b"refused: the readings do not rise",
+        PaRefusal::Between => b"refused: wait ten seconds between key-ups",
+        PaRefusal::SessionEnded => b"refused: the five minute session ended",
+        PaRefusal::AllPointsDone => b"refused: every point is recorded or skipped",
+    }
 }
 
 fn tune<S: ChannelStore>(app: &mut App, st: &S, p: &[u8], o: &mut Out) -> Status {

@@ -110,6 +110,16 @@ pub fn ptt(app: &mut App, slot: u8) {
     if slot < SLOTS as u8 && app.off_refuse(slot) {
         return; // HOME-15.4: an off slot is turned on first (\*)
     }
+    // Card lode-pa-cal H2: a running session keys only on the person’s local PTT. A remote key-up
+    // (the Companion, the terminal) is refused with plain words; the local one goes as a calibration PTT.
+    #[cfg(feature = "tx")]
+    if ferrite_core::msg::PA_CAL_ACTIVE.load(core::sync::atomic::Ordering::Relaxed) {
+        if app.virtual_ptt {
+            return refuse(app, slot, Refusal::CalSession);
+        }
+        app.out.push(RadioCmd::PaCalKey(slot));
+        return;
+    }
     let emergency = txplan::emergency(tx_freq(app, slot));
     if let Some(r) = key_refusal(app, slot) {
         // TX-3: a real emergency still asks first while a picture comes in; the confirmed second
@@ -444,6 +454,7 @@ pub fn short(r: Refusal) -> crate::text::Txt {
         Refusal::Broadcast => txt!("broadcast playing"),
         Refusal::Cable => txt!("cable connected"),
         Refusal::SstvRx => txt!("SSTV receiving"),
+        Refusal::CalSession => txt!("PA calibration running"),
     }
 }
 
@@ -473,6 +484,7 @@ pub fn short_resident(r: Refusal) -> crate::text::Text {
         Refusal::Broadcast => txtr!("broadcast playing").read(),
         Refusal::Cable => txtr!("cable connected").read(),
         Refusal::SstvRx => txtr!("SSTV receiving").read(),
+        Refusal::CalSession => txtr!("PA calibration running").read(),
     }
 }
 
@@ -500,7 +512,8 @@ pub(crate) fn fix(app: &App, r: Refusal) -> Option<(crate::text::Resident, crate
         | Refusal::Hot
         | Refusal::Broadcast
         | Refusal::Cable
-        | Refusal::SstvRx => None,
+        | Refusal::SstvRx
+        | Refusal::CalSession => None,
     }
 }
 
@@ -1044,6 +1057,7 @@ fn refused_text(app: &App, cx: &Cx<impl ChannelStore>, why: Refusal, f: Freq10) 
             return (a, crate::text::Text::EMPTY);
         }
         Refusal::Hot => (txt!("The transmitter is cooling after a long time keyed."), Some(txt!("It transmits again in a few minutes. (TX-31)"))),
+        Refusal::CalSession => (txt!("A PA calibration is running: only the local PTT on its slot keys it."), None),
     };
     let mut a = Buf::<96>::new();
     let t = crate::text::load(reason);

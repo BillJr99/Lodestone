@@ -328,6 +328,13 @@ pub struct RangePreset {
 }
 
 impl RangePreset {
+    /// What `Op::NewPreset` makes, not changed yet ([`crate::screens::held::wait_new`]).
+    pub(crate) fn is_new(&self) -> bool {
+        self.name.as_bytes() == b"New range"
+            && self.skips == 0
+            && (self.start, self.end) == (ferrite_core::freq::mhz(144), ferrite_core::freq::mhz(148))
+    }
+
     /// VFO-20: the mode carries the bandwidth; FM with narrow from before reads as NFM.
     pub fn fold_bw(&mut self) {
         if self.mode == 0 && self.narrow {
@@ -479,8 +486,6 @@ pub enum Op {
     /// the event log, waypoints, trims); never calibration or the SSB patch. A store with records starts over as
     /// on a first boot, so setup seeds it again.
     Wipe,
-    /// The APRS settings changed (written back by the App: [`crate::App::aprs_cfg`]).
-    AprsCfg(AprsCfg),
     /// DTMF memory i (0-15): set, or cleared with None (its name goes with it).
     Dtmf(u8, Option<Dtmf>),
     /// DTMF memory i's name, up to 10 characters (DTMF-12); empty clears it.
@@ -565,6 +570,16 @@ pub enum SsbWrite {
     Finish(ferrite_core::ssb::Patch),
 }
 
+/// The user's PA calibration record (card lode-pa-cal): the measured table written to Lodestone's own
+/// CONFIG_FREE region, or the record erased back to the default curve.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaCalWrite {
+    /// Write this calibrated record (the table and gate).
+    Write(ferrite_core::pacal::PaCal),
+    /// Erase the record: the caller reads the default curve and the screen says "Not calibrated".
+    Erase,
+}
+
 pub trait Data {
     /// Changes whenever anything here changes: lists redraw only when it or their own position moved.
     fn version(&self) -> u32 {
@@ -624,6 +639,14 @@ pub trait Data {
     /// The beacon's state, for the APRS card (APRS-17, APRS-20).
     fn beacon(&self) -> Beacon {
         Beacon::default()
+    }
+    /// [`Data::beacon`] with the settings the caller keeps ([`Data::aprs_cfg`]).
+    fn beacon_of(&self, _cfg: &AprsCfg) -> Beacon {
+        self.beacon()
+    }
+    /// The APRS settings kept (0 5): the store's, saved a moment later.
+    fn set_aprs_cfg(&self, _cfg: &AprsCfg) -> bool {
+        false
     }
     /// APRS-59: the packets heard lately, every kind, in RAM (None: not kept here).
     fn traffic(&self) -> Option<&crate::aprs_traffic::Traffic> {
@@ -838,6 +861,17 @@ pub trait Data {
     /// LINK-73: an `SSB_WRITE` step queued for the store's owner (false: no room, no flash here, or the chip's data
     /// waits for an update, UPD-16).
     fn ssb_write(&self, _w: SsbWrite) -> bool {
+        false
+    }
+
+    /// The stored PA calibration, if the record checks (card lode-pa-cal). None: the default curve.
+    fn pacal(&self) -> Option<ferrite_core::pacal::PaCal> {
+        None
+    }
+
+    /// Queue a PA calibration record write or erase (false: no room, no flash here, or the chip's data waits for
+    /// an update).
+    fn pacal_write(&self, _w: PaCalWrite) -> bool {
         false
     }
 

@@ -17,10 +17,12 @@
 #[cfg(test)]
 extern crate std;
 
+pub mod cal;
 pub mod cost;
 pub mod df;
 pub mod dsp;
 pub mod pa;
 
+pub use cal::{table as cal_table, Refusal as CalRefusal, POINTS as CAL_POINTS};
 pub use dsp::{MicFrontEnd, Modulator};
 pub use pa::PaBias;

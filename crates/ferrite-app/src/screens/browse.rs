@@ -32,7 +32,7 @@ pub const PICKER: u8 = 255;
 const V_BANDS: u8 = 6;
 pub(crate) const V_BROADCAST: u8 = 6;
 const V_RECENT: u8 = 7;
-const V_NEARBY: u8 = 8;
+pub(crate) const V_NEARBY: u8 = 8;
 use super::zones::NearList;
 /// The band views' edges (CHAN-14: "2 m, 70 cm, air, marine"; BCR-31: broadcast FM, 76-108 MHz, the bands of every
 /// region, BCR-21).
@@ -83,6 +83,17 @@ impl Browse {
     pub fn new() -> Self {
         Browse { view: PICKER, zone: 0, cur: Cursor::default(), mode: Mode::List }
     }
+
+    /// Something is being done to the channel picked ([`super::held`]).
+    pub(crate) fn acting(&self) -> bool {
+        self.view != PICKER && self.mode != Mode::List
+    }
+}
+
+/// [`super::held`] on the list `b` shows: each row's channel number and content snapshot.
+pub(crate) fn held<S: ChannelStore, R>(b: Browse, app: &mut App, store: &S, step: impl FnOnce(u16, u16, &dyn Fn(u16) -> Option<u32>, &dyn Fn(u16) -> Option<u32>) -> R) -> R {
+    let v = view_of(store, &b, app);
+    step(b.cur.sel, v.n(), &|i| v.at(i).map(|c| c.num as u32), &|i| v.at(i).map(|c| super::held::channel_id(&c)))
 }
 
 /// A view: how many items, which show, and the channel at an index.
@@ -240,6 +251,10 @@ impl View for Browse {
             (Key::Menu, Short, Mode::List) if ch.is_some_and(|c| c.flags & crate::nearby::FLAG_MANAGED == 0) => s.mode = Mode::Actions(0),
             (Key::Menu, Short, Mode::Actions(a)) => {
                 let Some(c) = ch else { return };
+                let st = crate::screens::held::channel_state(app, store, c.num);
+                if st != crate::screens::held::State::Ok {
+                    return crate::screens::held::refuse(app, store, b"Channel", st);
+                }
                 match a {
                     0 => {
                         copy_to_slot(app, store, &c);
@@ -276,7 +291,13 @@ impl View for Browse {
             (Key::Menu, Short, Mode::Move) => {
                 let z = self.cur.top;
                 let Some(c) = ch else { return };
-                if z != c.zone && !store.zone_room(z, c.num) {
+                let st = crate::screens::held::channel_state(app, store, c.num);
+                if st != crate::screens::held::State::Ok {
+                    return crate::screens::held::refuse(app, store, b"Channel", st);
+                }
+                if z != NO_ZONE && store.zone_name(z).is_none() {
+                    app.show_toast(b"Zone", b"deleted meanwhile", false);
+                } else if z != c.zone && !store.zone_room(z, c.num) {
                     app.toast_r(txtr!("Zone full"), txt!("256 channels at most")); // CHAN-35
                 } else if z != c.zone && store.data().request(Op::Move(c.num, z)) {
                     app.show_toast(c.name(), zone_name(store, z).as_bytes(), false);
@@ -287,6 +308,10 @@ impl View for Browse {
             (Key::Menu, Short, Mode::Renumber) => {
                 let n = self.cur.top;
                 let Some(c) = ch else { return };
+                let st = crate::screens::held::channel_state(app, store, c.num);
+                if st != crate::screens::held::State::Ok {
+                    return crate::screens::held::refuse(app, store, b"Channel", st);
+                }
                 let mut l = Buf::<32>::new();
                 chan_label(n, &mut l);
                 if n != c.num && !store.data().request(Op::Renumber(c.num, n)) {

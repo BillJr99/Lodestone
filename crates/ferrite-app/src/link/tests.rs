@@ -1289,6 +1289,104 @@ fn ft8_from_the_link() {
     assert_eq!(pc.ask(msg::FT8_STOP, &[1]).0, Status::BadArg as u8);
 }
 
+// ---- PA calibration (card lode-pa-cal) ----
+
+/// Card lode-pa-cal: the phone never keys. A confirmed start arms point 0 for the person's PTT; an
+/// unconfirmed start is refused, and a short reading set refuses the save with the plain reason.
+#[test]
+fn pa_cal_from_the_link() {
+    use ferrite_core::msg::RadioCmd;
+    let mut pc = Pc::new(true);
+    pc.app.set.set_region(Some(ferrite_core::txplan::Region::Us));
+    let (s, a) = pc.ask(msg::PA_CAL, &[0, 0]);
+    assert_eq!(s, Status::Invalid as u8, "no dummy-load confirm");
+    assert!(text(&a).contains("dummy load"), "{}", text(&a));
+    assert_eq!(pc.ask(msg::PA_CAL, &[0, 1]).0, Status::Ok as u8);
+    let mut out = Wire(Vec::new());
+    pc.now += 10;
+    pc.link.poll(&mut pc.app, &pc.st, &pc.dev, &LiveAll::default(), pc.now, &mut out);
+    let mut armed = None;
+    while let Some(c) = pc.app.pop_cmd() {
+        if let RadioCmd::PaCalArm(a) = c {
+            armed = Some(a);
+        }
+    }
+    assert_eq!(armed, Some(Some((0, crate::pacal::POINTS[0]))));
+    // A reading before the point was keyed is refused (F9), and a short save is refused.
+    let (s, a) = pc.ask(msg::PA_CAL, &[2, 0, 100, 0, 0, 0]);
+    assert_eq!(s, Status::Invalid as u8);
+    assert!(text(&a).contains("key this point"), "{}", text(&a));
+    let (s, a) = pc.ask(msg::PA_CAL, &[4]);
+    assert_eq!(s, Status::Invalid as u8);
+    assert!(text(&a).contains("fewer than four"), "{}", text(&a));
+    // The sample store takes no calibration record: Reset is Busy and the session is still active (F5).
+    assert_eq!(pc.ask(msg::PA_CAL, &[5]).0, Status::Busy as u8);
+    let (s, state) = pc.ask(msg::PA_CAL, &[1]);
+    assert_eq!(s, Status::Ok as u8, "the state line answers");
+    assert!(text(&state).starts_with("pa active=1"), "{}", text(&state));
+    // End the session so the shared PA_CAL_ACTIVE flag is clear for the other tests.
+    assert_eq!(pc.ask(msg::PA_CAL, &[6]).0, Status::Ok as u8);
+    while pc.app.pop_cmd().is_some() {}
+    ferrite_core::msg::PA_CAL_ACTIVE.store(false, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Card lode-pa-cal M1: a front-key STOPPED left over from before a Start must not kill the new session.
+#[test]
+fn a_stopped_before_start_does_not_kill_the_session() {
+    use ferrite_core::msg::RadioCmd;
+    let mut pc = Pc::new(true);
+    pc.app.set.set_region(Some(ferrite_core::txplan::Region::Us));
+    let stale = LiveAll { pa_cal: ferrite_core::msg::PA_CAL_STOPPED, ..LiveAll::default() };
+    assert_eq!(pc.ask(msg::PA_CAL, &[0, 1]).0, Status::Ok as u8);
+    let mut out = Wire(Vec::new());
+    pc.now += 10;
+    pc.link.poll(&mut pc.app, &pc.st, &pc.dev, &stale, pc.now, &mut out);
+    let (_, state) = pc.ask(msg::PA_CAL, &[1]);
+    assert!(text(&state).starts_with("pa active=1"), "{}", text(&state));
+    let mut armed = false;
+    while let Some(c) = pc.app.pop_cmd() {
+        if let RadioCmd::PaCalArm(Some(_)) = c {
+            armed = true;
+        }
+    }
+    assert!(armed, "the first point is still armed");
+    assert_eq!(pc.ask(msg::PA_CAL, &[6]).0, Status::Ok as u8);
+    while pc.app.pop_cmd().is_some() {}
+    ferrite_core::msg::PA_CAL_ACTIVE.store(false, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Card lode-pa-cal K1: a transmission already running when the phone starts a session blocks it; the
+/// session never arms a point.
+#[cfg(feature = "tx")]
+#[test]
+fn start_refuses_a_running_transmission() {
+    let mut pc = Pc::new(true);
+    pc.app.radio.keyed = Some(0);
+    let (s, a) = pc.ask(msg::PA_CAL, &[0, 1]);
+    assert_eq!(s, Status::Invalid as u8, "a running transmission blocks the start");
+    assert!(text(&a).contains("transmission"), "{}", text(&a));
+    let (_, state) = pc.ask(msg::PA_CAL, &[1]);
+    assert!(text(&state).starts_with("pa active=0"), "{}", text(&state));
+    while pc.app.pop_cmd().is_some() {}
+    ferrite_core::msg::PA_CAL_ACTIVE.store(false, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Card lode-pa-cal F-L2: a non-US region (or an out-of-segment slot) refuses the Start with the
+/// reason, so the session never arms and the readings are not lost.
+#[cfg(feature = "tx")]
+#[test]
+fn start_refuses_a_non_us_region() {
+    let mut pc = Pc::new(true);
+    pc.app.set.set_region(Some(ferrite_core::txplan::Region::Europe));
+    let (s, a) = pc.ask(msg::PA_CAL, &[0, 1]);
+    assert_eq!(s, Status::Invalid as u8, "a non-US region blocks the start");
+    assert!(text(&a).contains("US"), "{}", text(&a));
+    let (_, state) = pc.ask(msg::PA_CAL, &[1]);
+    assert!(text(&state).starts_with("pa active=0"), "{}", text(&state));
+    while pc.app.pop_cmd().is_some() {}
+    ferrite_core::msg::PA_CAL_ACTIVE.store(false, core::sync::atomic::Ordering::Relaxed);
+}
+
 // ---- CMD and MORE (LINK-34) ----
 
 impl Pc {
@@ -3106,6 +3204,24 @@ fn remote_keys_off_refuses_aprs_record_write() {
     assert_eq!(pc.put_aprs(2, 1), 0);
     pc.app.set.remote_keys = false;
     assert_eq!(pc.put_aprs(2, 0), 0, "turning it off is accepted");
+}
+
+/// LINK-43 with MENU 0 5 open: a phone write of the APRS settings is not undone by a later change on the
+/// page; the App's first load must not overwrite a change already waiting.
+#[test]
+fn aprs_page_change_keeps_a_phone_write() {
+    let mut pc = Pc::new(true);
+    pc.keys("MENU 0 5");
+    let mut rec = pc.read(what::APRS, 0).unwrap();
+    rec[2] = if rec[2] == 5 { 4 } else { 5 }; // a beacon mode
+    rec[7] = 9; // SSID
+    rec[3] = 0; // power Low, so the page's change is visible
+    assert_eq!(pc.write(what::APRS, 0, &rec, 100).0, 0);
+    assert!(groups::change(&mut pc.app, &[5, 6, 3], 1), "the page's Power row changes");
+    pc.pass(200, &LiveAll::default());
+    let c = crate::data::Data::aprs_cfg(&pc.st);
+    assert_eq!((c.beacon, c.ssid), (rec[2], rec[7]), "the phone write stays");
+    assert_eq!(c.power, 1, "the page's change applies on top");
 }
 
 #[test]

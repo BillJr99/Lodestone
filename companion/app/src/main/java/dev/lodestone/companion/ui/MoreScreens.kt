@@ -603,6 +603,7 @@ fun MoreScreen(c: ConnectionUi, unread: Int, onOpen: (Route) -> Unit) {
             Route.Status to "Status" to "Battery, GPS, slots and radio-wide flags",
             Route.Bench to "Bench tests" to "Preloaded pending checks, safe one-tap diagnostics, timings and a redacted share report",
             Route.RadioSettings to "Radio settings" to "Read and change the radio's own settings, in its nine menu groups",
+            Route.PaCal to "Amplifier calibration" to "Transmits into a rated dummy load only when you press PTT on the radio, never an antenna",
             Route.CounterTone to "Counter and tone search" to "The radio's frequency counter and tone-search results",
             Route.Pocsag to "POCSAG" to "Decode POCSAG pages from the microphone or a USB-C audio adapter",
             Route.Acars to "ACARS" to "Decode ACARS messages from the microphone or a USB-C audio adapter",
@@ -629,7 +630,7 @@ fun MoreScreen(c: ConnectionUi, unread: Int, onOpen: (Route) -> Unit) {
     }
 }
 
-enum class Route { Repeaters, Import, Connect, LiveView, CwPractice, Terminal, Rad950, Rad950Audio, Kiss, Backups, Firmware, Settings, Update, Compose, SstvSend, Report, Satellites, Outlook, Ft8, Rtty, Airports, NetControl, ContactLog, Ics213, AprsMail, CounterTone, ChannelPacks, Snapshot, LocalZone, Radiosonde, ShortwaveGuide, Eibi, EventLog, Diagnostics, About, KeyTest, Status, Pocsag, Acars, GpsPosition, Waypoints, Bench, HomeStatus, SetupWizard, RadioSettings, MemoryEditor }
+enum class Route { Repeaters, Import, Connect, LiveView, CwPractice, Terminal, Rad950, Rad950Audio, Kiss, Backups, Firmware, Settings, Update, Compose, SstvSend, Report, Satellites, Outlook, Ft8, Rtty, Airports, NetControl, ContactLog, Ics213, AprsMail, CounterTone, ChannelPacks, Snapshot, LocalZone, Radiosonde, ShortwaveGuide, Eibi, EventLog, Diagnostics, About, KeyTest, Status, Pocsag, Acars, GpsPosition, Waypoints, Bench, HomeStatus, SetupWizard, RadioSettings, MemoryEditor, PaCal }
 
 /** Counter and tone readings are only available over Link. */
 internal fun autoRefreshesScreenLines(route: Route?, connection: ConnectionUi, state: Lifecycle.State): Boolean =

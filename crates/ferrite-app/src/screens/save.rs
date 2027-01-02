@@ -310,6 +310,18 @@ fn save(s: Save, app: &mut App, store: &impl ChannelStore) {
         let why = text.as_str();
         return app.show_toast(crate::text::load(txt!("Not saved:")).as_bytes(), why.split(':').next().unwrap_or(why).as_bytes(), false);
     }
+    let mut s = s;
+    if s.zone != NO_ZONE && store.zone_name(s.zone).is_none() {
+        s.zone = NO_ZONE; // deleted meanwhile
+    }
+    if store.get(s.num).is_some() {
+        // Console wrote a channel there meanwhile: never over it; the next free one is offered
+        let mut l = Buf::<32>::new();
+        chan_label(s.num, &mut l);
+        s.num = store.free_num(s.num, 1).unwrap_or(UNSET - 1);
+        app.screen = Screen::Save(s);
+        return app.show_toast(l.as_bytes(), b"is taken", false);
+    }
     if !store.zone_room(s.zone, s.num) {
         return app.toast_r(txtr!("Not saved:"), txt!("zone full (256)")); // CHAN-35
     }

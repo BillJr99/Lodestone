@@ -155,6 +155,7 @@ class ScreenshotTest {
 
         add("home-status-1", connected, Nav(Tab.More, Route.HomeStatus))
         add("radio-settings-1", connected, Nav(Tab.More, Route.RadioSettings))
+        add("pa-cal-1", connected, Nav(Tab.More, Route.PaCal))
         val wizard = SetupWizardUi(loading = false, callsign = "N0CALL", region = 1, regionName = "United States", loadedDeviceId = devices[0].id)
         add("setup-wizard-1", connected.copy(setupWizardUi = wizard), Nav(Tab.More, Route.SetupWizard))
         val snap = SnapshotUi(saved = true, savedChannels = 120, savedCallsign = "N0CALL", radioName = "walkie-talkie, N0CALL-7")
@@ -225,6 +226,7 @@ class ScreenshotTest {
         private val store = MockRadio().settingsStore.mapValues { it.value.copyOf() }
             .also { it.getValue(SettingWhat.SETTINGS)[GeneralSettings.REGION_AT] = 1 }
         override suspend fun readSettingRecord(session: Long, what: Int): ByteArray = store.getValue(what)
+        override suspend fun paCalState(): PaCalState = PaCalState(false, 0, false, 10, false, List(6) { null }, List(6) { false }, emptyList())
     }
 
     private fun explainHttpText() = dev.lodestone.companion.update.explainHttp(404, false)

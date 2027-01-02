@@ -93,7 +93,15 @@ pub(super) struct SsbRun {
     pub slope: NonZeroU16,
     /// When the battery was last sampled (the running SSB backstop reads it at a bounded interval).
     pub batt_us: u32,
+    /// Card lode-pa-cal: the armed calibration point, if this key-up is a calibration one.
+    pub cal_point: Option<u8>,
+    /// The point’s DAC scaled to the factory Low level; never above it (lode-pa-cal H1).
+    pub cal_dac: u8,
+    /// When the calibration key-up started (the three-second limit).
+    pub cal_start_us: u32,
 }
+
+
 
 /// The running SSB battery sample interval: the 6 kHz step must not read the ADC every step.
 const BATT_SAMPLE_US: u32 = 250_000;
@@ -127,7 +135,11 @@ impl Radio {
     pub(super) async fn ssb_key(&mut self, slot: u8) {
         let sl = slot as usize % SLOTS;
         let s4 = slot as usize % 4;
-        let mode = self.tx.ssb_mode[sl];
+        // The stored user table is published by the store as bytes (lode-pa-cal H5).
+        self.tx.pa_table = ferrite_core::pacal::pa_table();
+        // Card lode-pa-cal: an armed point keys USB on the lowest power, whatever the slot’s SsbTx setting.
+        let cal = self.tx.pa_cal_arm;
+        let mode = if cal.is_some() { 1 } else { self.tx.ssb_mode[sl] };
         if mode == 0 {
             return;
         }
@@ -136,7 +148,11 @@ impl Radio {
         // sequencer's own check. The HF slot (3) has no entry in the three-slot array, so its frequency
         // comes from the queued plan.
         let plan_f = self.tx.plan.map_or(0, |p| p.0);
-        let (plan, _req) = match self.tx_gate(slot, true, true, true, plan_f, Region::Us, false, 0, TxKind::Voice, self.tx.power[s4], None) {
+        // Card lode-pa-cal: the radio’s own region must be the US; an unknown or other region refuses.
+        if cal.is_some() && !matches!(self.tx.region, Some((Region::Us, _))) {
+            return self.refuse(slot, Refusal::OutOfBand);
+        }
+        let (plan, _req) = match self.tx_gate(slot, true, true, true, plan_f, Region::Us, false, 0, TxKind::Voice, if cal.is_some() { 0 } else { self.tx.power[s4] }, None) {
             Ok(v) => v,
             Err(why) => return self.refuse(slot, why),
         };
@@ -155,11 +171,20 @@ impl Radio {
         if !self.has(mic_chip) {
             return self.refuse(slot, Refusal::ReceiveOnlyHere);
         }
-        let power = self.tx.power[s4];
+        let power = if cal.is_some() { 0 } else { self.tx.power[s4] };
         let base_pa = match self.tx.cal.map(|c| c.pa(f, power)) {
             Some(Ok(pa)) => pa,
             Some(Err(why)) => return self.refuse(slot, why),
             None => return self.refuse(slot, Refusal::NotCalibrated),
+        };
+        // The calibration point drives DAC2 at its share of the factory Low level, never above it
+        // (lode-pa-cal H1). A zero level refuses: nothing may key.
+        let cal_drive = match cal {
+            Some((_, dac)) => match ferrite_app::pacal::cal_drive(dac, base_pa) {
+                Some(v) => v,
+                None => return self.refuse(slot, Refusal::NotCalibrated),
+            },
+            None => 0,
         };
         // SCAN-30.5, WATCH-2.2: the second receive paths off before the transmit select, as every key-up.
         self.tx_paths_off().await;
@@ -188,6 +213,15 @@ impl Radio {
             return self.refuse(slot, Refusal::Locked);
         }
         log(b"ssb key ", dial_hz);
+        // The arm is taken by this key-up; the session’s own clock starts here (lode-pa-cal H4).
+        if cal.is_some() {
+            if !self.tx.pa_cal_had_key {
+                self.tx.pa_cal_started_us = now_us;
+            }
+            self.tx.pa_cal_last_key_us = now_us;
+            self.tx.pa_cal_had_key = true;
+            self.tx.pa_cal_arm = None;
+        }
         self.live.tx.keyed = true;
         self.tx.chip = Some(chip);
         self.tx.ssb = Some(SsbRun {
@@ -195,11 +229,14 @@ impl Radio {
             base_pa,
             modu: Modulator::new(!lsb),
             mic: MicFrontEnd::new(10),
-            pa: PaBias::new(ussb::pa::DEFAULT_LUT),
+            pa: PaBias::new(self.tx.pa_table),
             df_err: 0,
             m0: 128,
             slope: NonZeroU16::new(SLOPE_1E4).unwrap(),
             batt_us: now_us,
+            cal_point: cal.map(|(p, _)| p),
+            cal_dac: cal_drive,
+            cal_start_us: now_us,
         });
     }
 
@@ -230,13 +267,27 @@ impl Radio {
             return;
         }
         SENT.store(CHANGES.load(Relaxed), Relaxed);
-        let raw = crate::hal::adc::read(crate::hal::adc::CH_PA2);
-        let pcm = run.mic.sample_pcm(raw);
-        let (env, df) = run.modu.step_6k(pcm);
-        let df = ussb::df::limit(df, run.lsb);
-        let m = ussb::df::step(df, run.lsb, run.m0, run.slope, &mut run.df_err);
-        run.m0 = m;
-        let bias = run.pa.pa_dac(run.base_pa, env);
+        let (pcm, m, bias) = if let Some(p) = run.cal_point {
+            // Card lode-pa-cal: DAC2 at the scaled point, no microphone, for at most three seconds and
+            // inside the session’s five minutes. The exit is the sequencer’s own clean key-down.
+            if ferrite_app::pacal::cal_limit_reached(run.cal_start_us, now_us)
+                || !ferrite_app::pacal::cal_session_ok(self.tx.pa_cal_started_us, now_us)
+            {
+                life::finalize(self).await;
+                log(b"pa cal limit", p as u32);
+                return;
+            }
+            (0i16, run.m0, run.cal_dac)
+        } else {
+            let raw = crate::hal::adc::read(crate::hal::adc::CH_PA2);
+            let pcm = run.mic.sample_pcm(raw);
+            let (env, df) = run.modu.step_6k(pcm);
+            let df = ussb::df::limit(df, run.lsb);
+            let m = ussb::df::step(df, run.lsb, run.m0, run.slope, &mut run.df_err);
+            run.m0 = m;
+            let bias = run.pa.pa_dac(run.base_pa, env);
+            (pcm, m, bias)
+        };
         life::edge(self, now_us, pcm, bias, m).await;
         if self.ssb_active() {
             if stopped() {
@@ -289,7 +340,7 @@ pub fn on_timer() -> bool {
 }
 
 /// The microsecond clock (TMR7), the same zero the sequencer's key-up time uses.
-fn now_us() -> u32 {
+pub(crate) fn now_us() -> u32 {
     embassy_time::Instant::now().as_micros() as u32
 }
 

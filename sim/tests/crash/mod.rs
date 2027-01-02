@@ -40,7 +40,7 @@ impl Rng {
 
 /// Every refusal the Radio task (or the UI) can give. The match below fails to build when one is added, so the
 /// list can't fall behind.
-pub const REFUSALS: [Refusal; 22] = [
+pub const REFUSALS: [Refusal; 23] = [
     Refusal::OutOfBand,
     Refusal::NotCalibrated,
     Refusal::RxOnlyChannel,
@@ -63,6 +63,7 @@ pub const REFUSALS: [Refusal; 22] = [
     Refusal::Cable,
     Refusal::CleanupPending,
     Refusal::SstvRx,
+    Refusal::CalSession,
 ];
 
 #[allow(clippy::match_same_arms)]
@@ -89,7 +90,8 @@ const fn _every_refusal_listed(r: Refusal) {
         | Refusal::Broadcast
         | Refusal::CleanupPending
         | Refusal::Cable
-        | Refusal::SstvRx => {}
+        | Refusal::SstvRx
+        | Refusal::CalSession => {}
     }
 }
 
