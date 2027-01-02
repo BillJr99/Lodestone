@@ -198,7 +198,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
     /// Channels under `key` by one pass over the records (a zone's when its count isn't known).
     pub(crate) fn tally(&self, key: ZoneId) -> u16 {
         let mut n = 0;
-        let mut one = |_: u16, b: &[u8; CH_LEN]| n += (ch_valid(b) && (key == ALL || zkey(ch_zone(b)) == key)) as u16;
+        let mut one = |_: u16, b: &[u8; CH_LEN]| n += (ch_held(b) && (key == ALL || zkey(ch_zone(b)) == key)) as u16;
         self.each_ch(0, MAX_CHANNELS, &mut one);
         n
     }

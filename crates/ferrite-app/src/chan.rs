@@ -230,7 +230,10 @@ pub trait ChannelStore {
     /// Which of the 8 numbers from `from` on hold a channel, bit 0 the first (`USED`, LINK-39). The firmware's store
     /// reads several records at once.
     fn held8(&self, from: u16) -> u8 {
-        (0..8).fold(0, |b, k| b | (self.zone_of(from.saturating_add(k)).is_some() as u8) << k)
+        (0..8).fold(0, |b, k| {
+            let n = from.saturating_add(k);
+            b | ((!self.nearby_protects(n) && self.zone_of(n).is_some()) as u8) << k
+        })
     }
 
     /// The channel with this number and its position in its zone (channel entry, the home channel). The
