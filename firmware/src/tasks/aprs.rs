@@ -172,7 +172,7 @@ impl Aprs {
                 DIGI_TX_STATUS.store(0, Release); // A new request starts without a report, even if the ID wrapped.
                 DIGI_TX_ROUTE.store(self.digi.route, Release);
                 DIGI_TX_PERMIT.store(id, Release);
-                if !transmit::full_digi_key(app, id, store.extra.cfg().power, now) {
+                if !transmit::full_digi_key(app, id, store.aprs_cfg().power, now) {
                     DIGI_TX_PERMIT.store(0, Release);
                     DIGI_TX_HOLD.store(false, Release);
                     aprs.full_digi(DigiIn::Refused { id: u32::from(id) }, now, &mut self.frame.b);
@@ -187,9 +187,9 @@ impl Aprs {
                 self.frame.len = len as u16;
                 self.frame.digi_id = id;
                 self.frame.fx25 = 0;
-                self.frame.txdelay_10ms = store.extra.cfg().txdelay_10ms();
+                self.frame.txdelay_10ms = store.aprs_cfg().txdelay_10ms();
                 self.frame.txtail_10ms = 0;
-                self.frame.level = store.extra.cfg().tx_level.min(2);
+                self.frame.level = store.aprs_cfg().tx_level.min(2);
                 AFSK_TX.signal(self.frame);
                 self.digi.playing = true;
             }
@@ -222,7 +222,7 @@ impl Aprs {
         }
         let Some((frame, len)) = app.packet_take() else { return false };
         let len = len.min(FRAME_MAX);
-        self.frame = Frame { digi_id: 0, len: len as u16, txdelay_10ms: store.extra.cfg().txdelay_10ms(), txtail_10ms: 0, fx25: 0, level: 1, b: [0; FRAME_MAX] };
+        self.frame = Frame { digi_id: 0, len: len as u16, txdelay_10ms: store.aprs_cfg().txdelay_10ms(), txtail_10ms: 0, fx25: 0, level: 1, b: [0; FRAME_MAX] };
         self.frame.b[..len].copy_from_slice(&frame[..len]);
         self.clear.start(now_ms);
         self.tx = Tx::Clearing { what: "Packet" };
@@ -374,7 +374,7 @@ impl Aprs {
             if !ariss_rx && digi_epoch != 0 && full_route == Some(digi_epoch) && self.digi.pending_id == 0 && matches!(self.tx, Tx::Idle) {
                 use ferrite_app::aprs::{DIGI_CAP1, DIGI_VISCOUS};
                 use ferrite_app::aprs_digi::{DigiIn, HopCap, Policy};
-                let cfg = extra.cfg();
+                let cfg = store.aprs_cfg();
                 let policy = Policy {
                     own: cfg.digi_mycall(),
                     cap: if cfg.digi & DIGI_CAP1 != 0 { HopCap::One } else { HopCap::Two },
@@ -388,7 +388,7 @@ impl Aprs {
             }
             #[cfg(not(all(feature = "tx", feature = "digi-eval")))]
             let _ = digi_epoch;
-            let rx = extra.aprs.receive(f, now_s, me.as_bytes(), &extra.cfg());
+            let rx = extra.aprs.receive(f, now_s, me.as_bytes(), &store.aprs_cfg());
             if let Some(n) = fx {
                 extra.aprs.note_fx25(f, n);
             }
@@ -437,7 +437,7 @@ impl Aprs {
         // profile holds C: hearing a packet must not queue a terrestrial reply behind it.
         if !ariss_rx {
             if let Some(to) = extra.aprs.reply_now(now_s) {
-                let cfg = extra.cfg();
+                let cfg = store.aprs_cfg();
                 if !me.is_empty() && extra.aprs.room() && store.message_in(false, to.as_bytes(), cfg.reply_text(), 0) {
                     extra.aprs.send(to.as_bytes(), cfg.reply_text());
                 }
@@ -476,7 +476,7 @@ impl Aprs {
                         if what == "ARISS position" && live.slots[SLOT_C as usize].freq != App::ARISS_FREQ {
                             transmit::not_sent(app, b"ARISS", b"slot C not ready");
                             self.tx = Tx::Idle;
-                        } else if transmit::data_key(app, SLOT_C, extra.cfg().power, what.as_bytes()) {
+                        } else if transmit::data_key(app, SLOT_C, store.aprs_cfg().power, what.as_bytes()) {
                             self.tx = Tx::Keying { at_ms: now_ms, what, refusals: live.tx.refusals };
                         } else {
                             if what == "Packet" {
@@ -571,7 +571,7 @@ impl Aprs {
                 if self.access.may_send(&self.kiss.params, now_ms, busy, r) {
                     let q = self.kiss.pop(now_ms).unwrap();
                     self.frame = Frame { digi_id: 0, len: q.len, txdelay_10ms: ferrite_app::aprs_live::kiss_txdelay(q.tx_delay), txtail_10ms: q.tx_tail, fx25: 0, level: 1, b: q.b };
-                    if transmit::data_key(app, SLOT_C, extra.cfg().power, b"KISS") {
+                    if transmit::data_key(app, SLOT_C, store.aprs_cfg().power, b"KISS") {
                         self.tx = Tx::Keying { at_ms: now_ms, what: "KISS", refusals: live.tx.refusals };
                     } else {
                         self.kiss.note_refused(); // the key-up's checks said no (its toast says why)
@@ -586,7 +586,7 @@ impl Aprs {
             Tx::Idle if (!ariss_rx || ariss) && now_s != self.last_s => {
                 self.last_s = now_s;
                 let relay_ok = txplan::relay_ok(app.tuned_freq(app.active()), app.c_freq());
-                let cfg = extra.cfg();
+                let cfg = store.aprs_cfg();
                 let mut out = [0u8; FRAME_MAX];
                 let t = extra.aprs.tick(now_s, send, relay_ok, me.as_bytes(), app.beacon_fix(extra.fix()), &cfg, &mut out);
                 for (peer, text, st) in t.states.into_iter().flatten() {
