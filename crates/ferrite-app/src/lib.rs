@@ -1284,6 +1284,9 @@ impl App {
             self.show_toast(head.as_bytes(), ferrite_ui::widgets::fit(event.as_bytes(), &ferrite_ui::assets::UI_12, room), true);
         } else {
             self.alert &= !ALERT_WAIT;
+            // A key held when the alert opens was for the screen under it: its release must not silence the
+            // alert or go home. A PTT is left held, so its release still unkeys.
+            self.keys.kill_keys();
             self.open(Dest::Alert);
         }
     }
