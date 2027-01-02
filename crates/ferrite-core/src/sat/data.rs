@@ -503,18 +503,22 @@ mod alarm_by_number {
     const L1: &[u8] = b"1 25544U 98067A   26304.75703384  .00006360  00000+0  12291-3 0  9994";
     const L2: &[u8] = b"2 25544  51.6332 344.2755 0007028 332.5119  27.5497 15.49131714592920";
 
-    /// Two satellites whose order can be swapped, with a version that bumps on the swap.
+    /// Two satellites whose order can be swapped or one removed, with a version that bumps on each change.
     struct Swap<'a>(List<'a>, Cell<u8>, Cell<u32>);
 
     impl SatSource for Swap<'_> {
         fn count(&self) -> u8 {
-            self.0.count()
+            if self.1.get() == 2 { 1 } else { self.0.count() }
         }
         fn get(&self, i: u8) -> Option<Sat> {
-            if self.1.get() == 1 && i < 2 {
-                self.0.get(1 - i)
-            } else {
-                self.0.get(i)
+            if i >= self.count() {
+                return None;
+            }
+            match self.1.get() {
+                1 if i < 2 => self.0.get(1 - i),
+                // only the second satellite is left
+                2 => self.0.get(i + 1),
+                _ => self.0.get(i),
             }
         }
         fn version(&self) -> u32 {
@@ -527,17 +531,28 @@ mod alarm_by_number {
     }
 
     /// SAT-12, SAT-21: the alarm follows its satellite's catalogue number when the list order changes,
-    /// and reports nothing while the list does not hold it.
+    /// reports nothing while the list does not hold it, and comes back with its lead when it returns.
     #[test]
     fn the_alarm_follows_its_catalogue_number() {
         let el = tle::parse(L1, L2).unwrap();
-        let sats = [Sat { id: 25_544, el, ..Default::default() }, Sat { id: 25_545, el, ..Default::default() }];
+        let sats = [Sat { id: 25_544, el, ..Default::default() }, Sat { id: 25_455, el, ..Default::default() }];
         let mut d = Live::new(Swap(List(&sats), Cell::new(0), Cell::new(1)));
-        d.set_alarm(Some(Pass { aos: 1_000, dur: 600, sat: 0, ..Default::default() }));
-        assert_eq!(d.alarm().map(|p| p.sat), Some(0));
+        let at = Pass { aos: 1_000, dur: 600, sat: 0, ..Default::default() };
+        d.set_alarm(Some(at));
+        assert_eq!(d.alarm(), Some(at));
         d.src.1.set(1);
         d.src.2.set(2);
         d.tick(Some(10), None, false, 0);
         assert_eq!(d.alarm().map(|p| p.sat), Some(1), "found at its new place");
+        // gone from the list: no alarm while it is absent, and the old pass is not kept as if it were there
+        d.src.1.set(2);
+        d.src.2.set(3);
+        d.tick(Some(11), None, false, 0);
+        assert_eq!(d.alarm(), None, "the list does not hold it");
+        // written again: the alarm comes back on the same satellite, its rise unchanged (the lead is right)
+        d.src.1.set(0);
+        d.src.2.set(4);
+        d.tick(Some(12), None, false, 0);
+        assert_eq!(d.alarm(), Some(at), "back on its catalogue number, same rise");
     }
 }

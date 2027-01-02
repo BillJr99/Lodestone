@@ -13,6 +13,7 @@ use ferrite_core::sat::{Sat, Transponder};
 
 /// The slot number satellite mode transmits as (the Radio task's key-up with the uplink chip, SAT-11).
 pub const SAT_SLOT: u8 = 4;
+
 /// SAT-12: the alarm's lead times in minutes, and Off; 5 minutes to start.
 pub const LEADS: [u8; 5] = [1, 2, 5, 10, 0];
 pub const LEAD_START: u8 = 2;
@@ -284,14 +285,29 @@ impl App {
         if ver == self.sat.cur_ver {
             return;
         }
+        let was_open = self.sat.cur.is_some();
         let at = d.place_of(id, k);
         self.sat.cur_ver = ver;
-        let Some(at) = at.filter(|&at| at != k) else { return };
-        self.sat.cur_at = at;
-        self.sat.cur = Some(Pass { sat: at, ..p });
-        for s in core::iter::once(&mut self.screen).chain(self.back.iter_mut().flatten()) {
-            if let crate::Screen::Sat(s) = s {
-                s.sat = at;
+        match at {
+            // still there at its place: nothing to move
+            Some(at) if at == k => {}
+            Some(at) => {
+                self.sat.cur_at = at;
+                self.sat.cur = Some(Pass { sat: at, ..p });
+                for s in core::iter::once(&mut self.screen).chain(self.back.iter_mut().flatten()) {
+                    if let crate::Screen::Sat(s) = s {
+                        s.sat = at;
+                    }
+                }
+            }
+            // SAT-21: the satellite is gone; the keyed uplink must end, never stay on the old or another
+            // frequency. (The radio task unkeys on the Transmit off.)
+            None => {
+                self.sat.cur = None;
+                if was_open && self.radio.keyed == Some(SAT_SLOT) {
+                    self.out.push(RadioCmd::Transmit { slot: SAT_SLOT, on: false });
+                    self.radio.keyed = None;
+                }
             }
         }
     }
