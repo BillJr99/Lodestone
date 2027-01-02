@@ -228,6 +228,18 @@ fn dual_pause_holds_while_the_scan_runs_and_clears_at_its_end() {
     t.t += 10;
     t.app.tick(t.t, &t.live, &store());
     assert!(t.app.radio.dual_pause.is_none(), "the scan ended, so Watch comes back");
+
+    // A list that never starts scanning gives the watch back after its second.
+    t.app.dual_pause(Some((s, t.t)));
+    for _ in 0..99 {
+        t.t += 10;
+        t.live.slots[s as usize].scanning = false;
+        t.app.tick(t.t, &t.live, &store());
+    }
+    assert!(t.app.radio.dual_pause.is_some(), "inside the fallback second");
+    t.t += 20;
+    t.app.tick(t.t, &t.live, &store());
+    assert!(t.app.radio.dual_pause.is_none(), "a second later, with no scan, Watch comes back");
 }
 
 /// Power-on message (0 7 3 2): mode and text round trip after the flag byte; a record without them keeps the

@@ -434,7 +434,11 @@ impl Radio {
         self.reset_now = now;
         self.rx_setup = 0;
         let listening = self.hop.chip();
-        let sampled_tuning = listening.and_then(|n| self.tuned[n as usize]);
+        // The active slot's tuning as read this tick: with both paths on either chip may carry it, so this looks at
+        // every chip [`watch::chip_read`] names, not just the hop's.
+        let sampled_tuning = (0..2u8)
+            .find(|&n| watch::chip_read(both, listening, n) && self.tuned[n as usize].is_some_and(|(s, _)| s == self.active))
+            .and_then(|n| self.tuned[n as usize]);
         // 1. What each chip heard for the slot it was on: the carrier squelch (watch) and the tone (audio); for a
         // scan's fast step, the RSSI over the floor (SCAN-21).
         let mut sq = [false; 2];
@@ -451,7 +455,7 @@ impl Radio {
         let mut toned_mask = 0u8;
         for n in 0..2u8 {
             let Some((s, _)) = self.tuned[n as usize] else { continue };
-            if (!both && listening != Some(n)) || s >= SLOTS as u8 {
+            if !watch::chip_read(both, listening, n) || s >= SLOTS as u8 {
                 continue;
             }
             // SQL-18.7: the chip's own decision with stock's debounce (the default, 0 9 5 Chip, and always on AM);
@@ -625,7 +629,7 @@ impl Radio {
             let Some((s, _)) = self.tuned[n as usize] else { continue };
             if self.aprs_slots & 1 << s != 0 {
                 // APRS-56.5: the capture from the chip's first open reading, a tick before the slot opens
-                aprs_open |= if both || listening == Some(n) { sq[n as usize] || self.aprs_sq[n as usize].arming() } else { self.kept() & 1 << s != 0 && self.chip(n).status().squelch_open };
+                aprs_open |= if watch::chip_read(both, listening, n) { sq[n as usize] || self.aprs_sq[n as usize].arming() } else { self.kept() & 1 << s != 0 && self.chip(n).status().squelch_open };
             }
         }
         if aprs_open != self.aprs_open_sent && crate::chan::DSP.try_send(ferrite_core::msg::DspCmd::Squelch(aprs_open)).is_ok() {
@@ -653,7 +657,7 @@ impl Radio {
             let open = scan_open[i] && !deferred;
             // SCAN-21.3: its step runs from when it could be heard; without the path, it waits
             if !deferred {
-                match (0..2u8).find(|&n| (both || listening == Some(n)) && self.tuned[n as usize].is_some_and(|(s, _)| s as usize == i)) {
+                match (0..2u8).find(|&n| watch::chip_read(both, listening, n) && self.tuned[n as usize].is_some_and(|(s, _)| s as usize == i)) {
                     Some(n) => self.scans[i].heard_from(self.tuned_at[n as usize]),
                     None => continue,
                 }
@@ -713,7 +717,7 @@ impl Radio {
 
     #[inline(never)]
     fn rx_after(&mut self, now: u32, h: &Heard, out: &watch::Out, path: Option<u8>) -> bool {
-        let Heard { listening, sampled_tuning, sq, toned, rise, read_mask, probe_mask, open_mask, toned_mask, .. } = *h;
+        let Heard { listening, both, sampled_tuning, sq, toned, rise, read_mask, probe_mask, open_mask, toned_mask, .. } = *h;
         // SQL-17: a chip on a scanning slot's step or priority look, or on the APRS slot (decision 181: it must
         // catch a packet's carrier within its turn), opens at once; ordinary receive keeps stock's open delay.
         for n in 0..2u8 {
@@ -824,7 +828,7 @@ impl Radio {
         let slot = self.active;
         let bit = 1 << slot;
         let tuned = (slot, self.slots[slot as usize].rx_freq());
-        let receiver = listening.filter(|&n| self.tuned[n as usize] == Some(tuned));
+        let receiver = (0..2u8).find(|&n| watch::chip_read(both, listening, n) && self.tuned[n as usize] == Some(tuned));
         let fresh = receiver.is_some() && sampled_tuning == Some(tuned) && read_mask & bit != 0
             && rxroute::word_valid(self.route.into_word(), slot);
         let quiet = fresh && receiver == path && self.carrier & bit == 0 && !self.scans[slot as usize].running()

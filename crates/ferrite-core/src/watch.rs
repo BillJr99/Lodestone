@@ -560,6 +560,12 @@ pub fn both_wanted(out: &Out, held: bool, scanning: bool) -> bool {
     out.prio_chips != 0 && (out.chip.iter().all(Option::is_some) || held && scanning)
 }
 
+/// WATCH-2.2: whether chip `n` is read this tick: the hop's chip alone, or both chips while both receive paths are
+/// held ([`Cfg::both`]). The Radio task and the simulator's model call this, so they cannot disagree.
+pub fn chip_read(both: bool, listening: Option<u8>, n: u8) -> bool {
+    both || listening == Some(n)
+}
+
 /// BCR-24: the broadcast comes back this long after the last amateur slot heard goes quiet.
 pub const BCAST_RETURN_MS: u32 = 2_000;
 
