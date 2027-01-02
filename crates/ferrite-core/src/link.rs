@@ -242,6 +242,9 @@ pub mod msg {
     pub const FT8_STOP: u8 = 0x66;
     /// Scoped Nearby ownership and compare-and-replace. The radio owns reservation.
     pub const NEARBY: u8 = 0x68;
+    /// Card lode-pa-cal: the calibration session command (start, state, watts, skip, save, reset, cancel).
+    /// The answer is a status line: `ok`, `refused: <reason>`, or the state.
+    pub const PA_CAL: u8 = 0x69;
 }
 
 pub mod nearby {

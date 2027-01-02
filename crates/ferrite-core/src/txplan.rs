@@ -139,6 +139,9 @@ pub enum Refusal {
     Cable,
     /// A failed transmit exit still needs to restore receive.
     CleanupPending,
+    /// Card lode-pa-cal: a calibration session is running. Only the person's local PTT on the
+    /// planned slot keys it; every remote or automatic key-up waits until it ends.
+    CalSession,
 }
 
 /// TX-37: a pair is allowed only when RX and TX need the band relay in the same state.

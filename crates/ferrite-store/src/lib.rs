@@ -22,6 +22,7 @@ pub mod io;
 pub mod logs;
 pub mod members;
 mod nearby;
+pub mod pacal;
 pub mod records;
 pub mod restore;
 pub mod sats;

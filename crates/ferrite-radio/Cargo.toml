@@ -16,6 +16,7 @@ bench = ["ferrite-core/bench"]
 [dependencies]
 ferrite-core.workspace = true
 bk4829.workspace = true
+ussb.workspace = true
 
 [dev-dependencies]
 # The host tests cover the transmit steps too. Dev-dependencies never reach the firmware's build (`cargo fw`
