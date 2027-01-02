@@ -86,6 +86,8 @@ pub struct Session {
     many: Option<Many>,
     /// A `STREAM` under way (LINK-50).
     stream: Option<Stream>,
+    /// The last streamed frame passed over [`BLANK_MAX`] empty channels, so the poll yields to the keys between passes.
+    blanked: bool,
     /// LINK-51: the shared compression block is free for this session (set by the ports before each poll), and
     /// whether its last `HELLO` asked for it and got it.
     pub lz_free: bool,
@@ -173,6 +175,7 @@ impl Session {
             now: 0,
             many: None,
             stream: None,
+            blanked: false,
             lz_free: false,
             lz: false,
             sub: sub::Sub::new(),
@@ -330,7 +333,9 @@ impl Session {
         if self.session && app.take_link_answer() == Some(LinkAnswer::Cancelled) {
             self.cancelled = true;
         }
-        if self.session && now.wrapping_sub(self.last) >= SESSION_MS {
+        // A record half sent with no write session ends the same way: it kept the other port's writes `busy` (LINK-28)
+        // for good after a client went away in the middle of one.
+        if (self.session || self.asm_len > 0) && now.wrapping_sub(self.last) >= SESSION_MS {
             self.end(app);
         }
         // LINK-20: remote PTT ends with the session that keyed it, and every key it held (LINK-19).
@@ -354,6 +359,9 @@ impl Session {
                     app.link_transfer(now); // DISP-30
                 }
                 self.stream_frame(app, store, dev, live, out);
+                if self.blanked {
+                    return; // it passed over many channels (`BLANK_MAX`): one such a pass, the keys between
+                }
             }
             return;
         }
@@ -598,13 +606,16 @@ impl Session {
     }
 
     /// LINK-50: the stream's next answer, framed `STREAM_MORE` while more follow, `STREAM` for the last.
-    fn stream_frame<S: ChannelStore>(&mut self, app: &mut App, st: &S, dev: &Device, live: &LiveAll, out: &mut dyn Sink) {
-        let Some(mut s) = self.stream.take() else { return };
+    /// Its payload's length.
+    fn stream_frame<S: ChannelStore>(&mut self, app: &mut App, st: &S, dev: &Device, live: &LiveAll, out: &mut dyn Sink) -> usize {
+        let Some(mut s) = self.stream.take() else { return 0 };
+        self.blanked = false;
         let mut ans = [0u8; MAX_PAYLOAD];
         let mut o = Out { a: &mut ans, n: 1 };
         let (status, more) = match s.ty {
             msg::READ_MANY => {
-                let st_ = read_many(st, &s.p, &mut o);
+                let (st_, hit_blank) = read_many(st, &s.p, &mut o);
+                self.blanked = hit_blank;
                 let (first, end) = (le16(&s.p[1..]) as u32, le16(&s.p[1..]) as u32 + le16(&s.p[3..]) as u32);
                 let n = indexes(st, s.p[0]).unwrap_or(0) as u32;
                 let next = if st_ == Status::Ok { le16(&o.a[1..]) as u32 } else { first };
@@ -652,6 +663,7 @@ impl Session {
         Self::frame_out(if more { msg::STREAM_MORE } else { msg::STREAM }, s.seq, &ans[..n], out);
         s.seq = s.seq.wrapping_add(1);
         self.stream = more.then_some(s);
+        n
     }
 
     /// A `WRITE_MANY`'s next record (LINK-41), and its answer once the last is applied or one is refused.
@@ -686,7 +698,7 @@ impl Session {
             msg::INFO => info(app, st, dev, self.by, self.pin_ok, &mut o),
             msg::READ => read(app, st.data().fix(), p, &mut o),
             msg::USED => used(st, p, &mut o),
-            msg::READ_MANY => read_many(st, p, &mut o),
+            msg::READ_MANY => read_many(st, p, &mut o).0,
             msg::LOG_READ => log_read(st, p, &mut o),
             msg::WRITE | msg::DELETE | msg::BEGIN | msg::WRITE_MANY => match self.may_write(app) {
                 Status::Ok => match ty {
@@ -1976,6 +1988,13 @@ fn used<S: ChannelStore>(st: &S, p: &[u8], o: &mut Out) -> Status {
     o.put(&n.to_le_bytes());
     o.put(&first.to_le_bytes());
     let mut byte = 0u8;
+    if w == what::CHANNEL {
+        for i in (first..end).step_by(8) {
+            let left = end - i;
+            o.put(&[st.held8(i) & if left < 8 { (1 << left) - 1 } else { 0xFF }]);
+        }
+        return Status::Ok;
+    }
     for i in first..end {
         let k = i - first;
         if held(st, w, i) {
@@ -1992,21 +2011,36 @@ fn used<S: ChannelStore>(st: &S, p: &[u8], o: &mut Out) -> Status {
 /// LINK-39: the most indexes one `USED` answer maps (its bytes after the status and the two counts).
 pub const USED_MAX: u16 = ((MAX_PAYLOAD - 5) * 8) as u16;
 
+/// The most channels with no position a `READ_MANY` answer passes over; the next answer goes on from there.
+const BLANK_MAX: u16 = 256;
+
 /// `READ_MANY` (LINK-40): from `first`, `count` indexes on, each record held as a whole, as many as fit; the
-/// index to go on from first.
-fn read_many<S: ChannelStore>(st: &S, p: &[u8], o: &mut Out) -> Status {
+/// index to go on from first. An answer passes over [`BLANK_MAX`] channels with no position at most (4,000 of them were
+/// 12,000 flash reads for one answer, seconds with the keys dead); empty numbers cost little and are all passed over.
+/// The second answer is whether this pass hit [`BLANK_MAX`], so a stream yields to the keys between such passes.
+fn read_many<S: ChannelStore>(st: &S, p: &[u8], o: &mut Out) -> (Status, bool) {
     if p.len() < 5 {
-        return Status::BadArg;
+        return (Status::BadArg, false);
     }
     let (w, first, count) = (p[0], le16(&p[1..]), le16(&p[3..]));
-    let Some(n) = indexes(st, w) else { return Status::BadArg };
+    let Some(n) = indexes(st, w) else { return (Status::BadArg, false) };
     let end = (first as u32 + count as u32).min(n as u32) as u16;
     let next = o.n;
     o.put(&[0, 0]);
     let mut i = first;
     let mut buf = [0u8; MAX_PAYLOAD];
-    while i < end {
-        if held(st, w, i) {
+    let mut blank = 0;
+    let (mut from, mut bits) = (first, 0); // the 8 channel numbers looked at together, and which are held
+    while i < end && blank < BLANK_MAX {
+        let here = if matches!(w, what::CHANNEL | what::POSITION) {
+            if i == first || i - from == 8 {
+                (from, bits) = (i, st.held8(i));
+            }
+            bits >> (i - from) & 1 != 0
+        } else {
+            held(st, w, i)
+        };
+        if here {
             let mut win = Window { b: &mut buf, from: 0, n: 0 };
             if record(st, w, i, &mut win) == Status::Ok {
                 let k = win.n;
@@ -2016,12 +2050,14 @@ fn read_many<S: ChannelStore>(st: &S, p: &[u8], o: &mut Out) -> Status {
                 o.put(&i.to_le_bytes());
                 o.put(&[k as u8]);
                 o.put(&buf[..k]);
+            } else {
+                blank += 1;
             }
         }
         i += 1;
     }
     o.a[next..next + 2].copy_from_slice(&i.max(first).to_le_bytes());
-    Status::Ok
+    (Status::Ok, blank >= BLANK_MAX)
 }
 
 /// `LOG_READ` (LINK-42): the event log (INBOX-6) newest first, from below the sequence number `before`.
