@@ -22,6 +22,8 @@ use ferrite_app::data::Data;
 
 /// A key for "every channel" (the All view): not a zone and not "no zone".
 pub const ALL: ZoneId = 0xFFFD;
+/// Channel records to a flash read in a pass over many ([`FlashStore::each_ch`]).
+const CH_RUN: u16 = 6;
 /// A list no zone has, and a record with no channel.
 pub const FREE: ZoneId = 0xFFFC;
 /// Zone counts held in RAM while their records wait to be rewritten.
@@ -195,7 +197,30 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
 
     /// Channels under `key` by one pass over the records (a zone's when its count isn't known).
     pub(crate) fn tally(&self, key: ZoneId) -> u16 {
-        (0..MAX_CHANNELS).filter(|&n| self.member(key, n).is_some()).count() as u16
+        let mut n = 0;
+        let mut one = |_: u16, b: &[u8; CH_LEN]| n += (ch_held(b) && (key == ALL || zkey(ch_zone(b)) == key)) as u16;
+        self.each_ch(0, MAX_CHANNELS, &mut one);
+        n
+    }
+
+    /// The channel records `from..to` (no higher than [`MAX_CHANNELS`]) to `f`, [`CH_RUN`] to a flash read: a read each
+    /// is most of what a pass over a full table costs.
+    #[inline(never)] // its buffer in its own frame
+    pub(crate) fn each_ch(&self, from: u16, to: u16, f: &mut dyn FnMut(u16, &[u8; CH_LEN])) {
+        let mut b = [[0xFFu8; CH_LEN]; CH_RUN as usize];
+        let mut num = from;
+        while num < to {
+            // records are back to back only inside a sector
+            let k = CH_RUN.min(to - num).min(CH_PER_SECTOR as u16 - num % CH_PER_SECTOR as u16);
+            let run = &mut b[..k as usize];
+            if !self.ok() || self.f.read(ch_addr(num), run.as_flattened_mut()).is_err() {
+                run.fill([0xFF; CH_LEN]);
+            }
+            for (i, r) in run.iter().enumerate() {
+                f(num + i as u16, r);
+            }
+            num += k;
+        }
     }
 
     /// The list holding `zone`, if one does.

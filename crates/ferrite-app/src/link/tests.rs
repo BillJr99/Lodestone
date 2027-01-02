@@ -33,6 +33,49 @@ impl Sink for Wire {
     }
 }
 
+/// A store over another that reports a nearby apply, so the link sees what the radio does while one runs.
+struct Protected<S> {
+    st: S,
+    own: crate::nearby::NearbyOwnership,
+}
+
+impl<S: crate::chan::ChannelStore> crate::chan::ChannelStore for Protected<S> {
+    fn nearby_ownership(&self) -> crate::nearby::NearbyOwnership {
+        self.own
+    }
+    fn queue_write(&self, w: crate::chan::ChanWrite) -> bool { self.st.queue_write(w) }
+    fn zones(&self) -> crate::chan::ZoneId { self.st.zones() }
+    fn zone_name(&self, z: crate::chan::ZoneId) -> Option<crate::chan::Name> { self.st.zone_name(z) }
+    fn zone_len(&self, z: crate::chan::ZoneId) -> u16 { self.st.zone_len(z) }
+    fn zone_at(&self, z: crate::chan::ZoneId, i: u16) -> Option<Channel> { self.st.zone_at(z, i) }
+    fn count(&self) -> u16 { self.st.count() }
+    fn data(&self) -> &dyn crate::data::Data { self.st.data() }
+}
+
+/// Every number from 0 to `n` holds a channel and none has a position, so a `READ_MANY` of positions spends a blank
+/// on each: with [`crate::link::BLANK_MAX`] of them, a scan stops early unless the channels are protected.
+struct Many {
+    st: Sample,
+    n: u16,
+}
+
+impl crate::chan::ChannelStore for Many {
+    fn zones(&self) -> crate::chan::ZoneId { 1 }
+    fn zone_name(&self, z: crate::chan::ZoneId) -> Option<crate::chan::Name> {
+        (z == 0).then(|| crate::chan::Name::from(b"Z"))
+    }
+    fn zone_len(&self, z: crate::chan::ZoneId) -> u16 { if z == 0 { self.n } else { 0 } }
+    fn zone_at(&self, z: crate::chan::ZoneId, i: u16) -> Option<Channel> {
+        (z == 0 && i < self.n).then(|| crate::chan::channel(i, 0, 146_520_000 + i as u32 * 125, "M", crate::slot::DEFAULT_CFG))
+    }
+    fn count(&self) -> u16 { self.n }
+    fn get(&self, num: u16) -> Option<Channel> {
+        (num < self.n).then(|| crate::chan::channel(num, 0, 146_520_000 + num as u32 * 125, "M", crate::slot::DEFAULT_CFG))
+    }
+    fn zone_of(&self, n: u16) -> Option<crate::chan::ZoneId> { (n < self.n).then_some(0) }
+    fn data(&self) -> &dyn crate::data::Data { self.st.data() }
+}
+
 impl Pc {
     fn new(trusted: bool) -> Self {
         let mut app = App::new(crate::tests::set(), crate::tests::alert());
@@ -391,7 +434,7 @@ fn settings_record_offsets_the_companion_uses() {
     ];
     let want = [
         (71, 1), (72, 1), (73, 1), (80, 1), (81, 4), (85, 1), (86, 1), (87, 2), (93, 1), (94, 1), (95, 1), (96, 1), (251, 1),
-        (306, 1), (307, 1), (308, 30), (345, 1), (375, 1), (389, 1), (392, 1), (397, 1), (402, 1), (436, 1), (399, 1), (441, 1), (442, 0), // spk_gain, the voice filters, then the ppm correction
+        (306, 1), (307, 1), (308, 30), (345, 1), (375, 1), (389, 1), (392, 1), (397, 1), (402, 1), (436, 1), (399, 1), (441, 1), (443, 0), // spk_gain, the voice filters, the ppm correction, then Dual scan
     ];
     assert_eq!(got, want, "(offset, bytes) in the order above, then the record's length");
     let (mut off, mut on) = (Settings::DEFAULT, Settings::DEFAULT);
@@ -1999,6 +2042,84 @@ pub(crate) fn chan_rec(n: u16, rx: u32, name: &[u8]) -> Vec<u8> {
     out
 }
 
+/// LINK-39/LINK-40: while a nearby apply owns channels, `USED` leaves their bits clear and `READ_MANY` never asks
+/// for them, as `record` refuses them. An `Owned` set clears exactly its bits; an `Indeterminate` one protects every
+/// index, so `USED` is all clear and a `POSITION` scan spends no blank on them and reaches the end instead of
+/// stopping after [`crate::link::BLANK_MAX`] protected channels.
+#[test]
+fn used_and_read_many_leave_out_nearby_protected_channels() {
+    fn ask(app: &mut App, link: &mut Session, st: &Protected<Many>, seq: u8, ty: u8, p: &[u8]) -> (u8, Vec<u8>) {
+        let mut w = [0u8; MAX_WIRE];
+        let n = wire::build(ty, seq, p, &mut w).unwrap();
+        for &c in &w[..n] {
+            link.feed(c, 1000);
+        }
+        let mut out = Wire(Vec::new());
+        for k in 0..8u32 {
+            link.poll(app, st, &Device::default(), &LiveAll::default(), 1000 + k, &mut out);
+            if !out.0.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(out.0.last(), Some(&0), "one delimited answer");
+        let k = out.0.len() - 1;
+        let f = wire::parse(&mut out.0[..k]).unwrap();
+        assert_eq!((f.ty, f.seq), (ty | wire::ANSWER, seq));
+        (f.payload[0], f.payload[1..].to_vec())
+    }
+
+    fn used_bits(app: &mut App, link: &mut Session, st: &Protected<Many>, seq: &mut u8) -> Vec<bool> {
+        let mut bits = Vec::new();
+        let mut first = 0u16;
+        while first < MAX_CHANNELS {
+            let mut p = std::vec![what::CHANNEL];
+            p.extend_from_slice(&first.to_le_bytes());
+            *seq = seq.wrapping_add(1);
+            let (s, a) = ask(app, link, st, *seq, msg::USED, &p);
+            assert_eq!(s, 0);
+            let k = (MAX_CHANNELS - first).min(crate::link::USED_MAX);
+            assert_eq!(
+                (u16::from_le_bytes([a[0], a[1]]), u16::from_le_bytes([a[2], a[3]])),
+                (MAX_CHANNELS, first)
+            );
+            bits.extend((0..k).map(|i| a[4 + i as usize / 8] >> (i % 8) & 1 != 0));
+            first += k;
+        }
+        bits
+    }
+
+    let mut app = App::new(crate::tests::set(), crate::tests::alert());
+    while app.pop_cmd().is_some() {}
+    let free = Protected { st: Many { st: Sample::new(), n: MAX_CHANNELS }, own: crate::nearby::NearbyOwnership::Free };
+    let owned = Protected {
+        st: Many { st: Sample::new(), n: MAX_CHANNELS },
+        own: crate::nearby::NearbyOwnership::Owned { indices: [0, 1, 2, 9, 11], generation: 1 },
+    };
+    let indet = Protected { st: Many { st: Sample::new(), n: MAX_CHANNELS }, own: crate::nearby::NearbyOwnership::Indeterminate };
+    let mut link = Session::new(true);
+    let mut seq = 0u8;
+
+    let want = used_bits(&mut app, &mut link, &free, &mut seq);
+    assert!(want.iter().filter(|&&b| b).count() > 100, "the many-channel store holds channels");
+    let got = used_bits(&mut app, &mut link, &owned, &mut seq);
+    for i in 0..MAX_CHANNELS as usize {
+        let protect = matches!(i, 0 | 1 | 2 | 9 | 11);
+        assert_eq!(got[i], want[i] && !protect, "USED bit {i}");
+    }
+    let none = used_bits(&mut app, &mut link, &indet, &mut seq);
+    assert!(none.iter().all(|&b| !b), "every index protected: USED is all clear");
+
+    // READ_MANY of POSITION: a protected index is not asked, so it spends none of the scan's blanks
+    let mut p = std::vec![what::POSITION];
+    p.extend_from_slice(&0u16.to_le_bytes());
+    p.extend_from_slice(&MAX_CHANNELS.to_le_bytes());
+    seq = seq.wrapping_add(1);
+    let (s, a) = ask(&mut app, &mut link, &indet, seq, msg::READ_MANY, &p);
+    assert_eq!(s, 0);
+    assert_eq!(u16::from_le_bytes([a[0], a[1]]), MAX_CHANNELS, "the scan reaches the end, not a blank limit in");
+    assert!(a[2..].is_empty(), "no protected channel was listed");
+}
+
 /// LINK-39: `USED` gives a bit for every channel number, set where a channel is, in parts of 1,880 from a first index
 /// (4,000 channels: three asks); zones and presets all set.
 #[test]
@@ -2799,8 +2920,9 @@ fn remote_keys_setting_survives_a_record() {
     assert!(back.remote_keys);
     let mut old = Settings::DEFAULT;
     // remote_keys is saved sixth to last now: 0 7 3 5 peak hold, 0 4 2 SSTV capture profile, 0 8 3 2 speaker mic gain,
-    // SND-15's four voice filters and the M15 ppm correction follow it, so a record from before them is 6 bytes shorter.
-    old.load(&mut Rd { b: &out[..n - 6], n: 0 }); // spk_gain, the filters and the ppm: six trailing bytes
+    // SND-15's four voice filters, the M15 ppm correction and SCAN-30's Dual scan follow it, so a record
+    // from before them is 7 bytes shorter.
+    old.load(&mut Rd { b: &out[..n - 7], n: 0 }); // spk_gain, the filters, the ppm and Dual scan: seven trailing bytes
     assert!(!old.remote_keys, "an older, shorter record loads the default");
 }
 
@@ -2949,7 +3071,7 @@ fn remote_keys_off_refuses_xb_start() {
 #[test]
 fn remote_keys_off_refuses_set_of_arm_rows() {
     let mut pc = Pc::off();
-    for line in ["set 0 5 7 1 On", "set 0 5 7 2 On", "set 0 5 6 1 Auto", "set 0 8 2 1 On", "set 0 1 6 3 On"] {
+    for line in ["set 0 5 7 1 On", "set 0 5 7 2 On", "set 0 5 6 1 Auto", "set 0 8 2 1 On", "set 0 1 7 3 On"] {
         let (_, why) = pc.cmd(line).unwrap_err();
         assert!(why.contains("remote keys are off"), "{line}: {why}");
     }
@@ -2974,6 +3096,24 @@ fn remote_keys_off_refuses_aprs_record_write() {
     assert_eq!(pc.put_aprs(2, 1), 0);
     pc.app.set.remote_keys = false;
     assert_eq!(pc.put_aprs(2, 0), 0, "turning it off is accepted");
+}
+
+/// LINK-43 with MENU 0 5 open: a phone write of the APRS settings is not undone by a later change on the
+/// page; the App's first load must not overwrite a change already waiting.
+#[test]
+fn aprs_page_change_keeps_a_phone_write() {
+    let mut pc = Pc::new(true);
+    pc.keys("MENU 0 5");
+    let mut rec = pc.read(what::APRS, 0).unwrap();
+    rec[2] = if rec[2] == 5 { 4 } else { 5 }; // a beacon mode
+    rec[7] = 9; // SSID
+    rec[3] = 0; // power Low, so the page's change is visible
+    assert_eq!(pc.write(what::APRS, 0, &rec, 100).0, 0);
+    assert!(groups::change(&mut pc.app, &[5, 6, 3], 1), "the page's Power row changes");
+    pc.pass(200, &LiveAll::default());
+    let c = crate::data::Data::aprs_cfg(&pc.st);
+    assert_eq!((c.beacon, c.ssid), (rec[2], rec[7]), "the phone write stays");
+    assert_eq!(c.power, 1, "the page's change applies on top");
 }
 
 #[test]
@@ -3056,7 +3196,7 @@ fn remote_keys_do_not_enable_automatic_transmit() {
     let mut pc = Pc::tx();
     pc.app.remote_in = true;
     let (vox, scan_tx, kiss) = (pc.app.set.vox, pc.app.set.scan_tx, pc.app.set.kiss_port);
-    for p in [&[8u8, 2, 1][..], &[1, 6, 3], &[9, 4]] {
+    for p in [&[8u8, 2, 1][..], &[1, 7, 3], &[9, 4]] {
         assert!(!groups::change(&mut pc.app, p, 1), "{p:?}");
     }
     assert_eq!((pc.app.set.vox, pc.app.set.scan_tx, pc.app.set.kiss_port), (vox, scan_tx, kiss));
@@ -3093,7 +3233,7 @@ fn remote_keys_cannot_confirm_extend_warning() {
 fn remote_keys_reset_paths_never_arm() {
     let mut pc = Pc::tx();
     pc.app.remote_in = true;
-    for p in [[5u8, 6, 1], [5, 6, 2], [5, 7, 1], [5, 7, 2], [8, 2, 1], [1, 6, 3], [8, 8, 4]] {
+    for p in [[5u8, 6, 1], [5, 6, 2], [5, 7, 1], [5, 7, 2], [8, 2, 1], [1, 7, 3], [8, 8, 4]] {
         let was = (*pc.app.aprs_cfg(), pc.app.set.vox, pc.app.set.scan_tx);
         groups::reset(&mut pc.app, &p);
         assert_eq!((*pc.app.aprs_cfg(), pc.app.set.vox, pc.app.set.scan_tx), was, "{p:?}");

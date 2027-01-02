@@ -141,6 +141,7 @@ const G1: Items = Items(concat!(
     "Priority check|Every 2 s|", txtc!("Look at the priority channels."), "\0",
     "Range presets|4 presets|", txtc!("Named ranges to scan."), "\0",
     "Skip list|", common!("Empty"), "|", txtc!("Frequencies * skipped in this scan."), "\0",
+    "Dual scan|Off|", txtc!("VHF and UHF at once. Pauses Watch; more battery."), "\0",
     "Advanced||", txtc!("Pause time, direction, scan inputs, return to."), "\0",
 ));
 const G2: Items = Items(concat!(
@@ -230,7 +231,7 @@ const SHORT: [&str; 9] = ["Scan", "Channels", "Tools", "Decoders", "APRS", "GPS"
 
 /// The third-level lists, by group and item.
 pub(crate) const SUBS: [((u8, u8), Items); 23] = [
-    ((1, 6), Items(concat!(
+    ((1, 7), Items(concat!(
         "Pause time|", common!("1 min"), "|", txtc!("# on home pauses watch this long."), "\0",
         "Direction|Up|", txtc!("Scan up or down."), "\0",
         "Scan inputs|", common!("Off"), "|", txtc!("Also a channel's TX frequency."), "\0",
@@ -481,6 +482,7 @@ pub(crate) fn kiss_note(app: &App, p: &[u8]) -> Option<crate::text::Txt> {
 enum Tell {
     Nothing,
     ScanTx,
+    DualScan,
     BeepVol,
     Vox,
     MicGain,
@@ -622,15 +624,16 @@ pub(crate) fn all_values() -> std::vec::Vec<([u8; 3], std::vec::Vec<std::string:
 /// that change only on the radio: PIN, region, Extend TX), and for most of them all the menu needs. A new
 /// setting is one row here (and its field, default and place in `persist.rs`).
 #[cfg_attr(target_os = "none", link_section = ".slow_rodata")]
-static SETTINGS: [Setting; 107 + cfg!(feature = "bench") as usize - BRINGUP as usize] = [
+static SETTINGS: [Setting; 108 + cfg!(feature = "bench") as usize - BRINGUP as usize] = [
     field!([1, 1, 0], special),
     field!([1, 2, 0], special),
     field!([1, 3, 0], scan_prio: u8, Kind::Round(SCAN_PRIOS, prio_text), Nothing),
-    field!([1, 6, 1], pause_time: u8, pick!(crate::settings::PAUSE_TIME_NAMES), Nothing),
-    field!([1, 6, 2], scan_down: bool, Kind::Flip(&["Up", "Down"]), Nothing),
-    field!([1, 6, 3], scan_tx: bool, Kind::Flip(&ON_OFF), ScanTx),
-    field!([1, 6, 4], scan_return_hit: bool, Kind::Flip(&["Start", "Last hit"]), Nothing),
-    field!([1, 6, 5], roles: bool, Kind::Flip(&ON_OFF), Nothing), // Lodestone M1: slot roles
+    field!([1, 6, 0], dual_scan: bool, Kind::Flip(&ON_OFF), DualScan), // SCAN-30
+    field!([1, 7, 1], pause_time: u8, pick!(crate::settings::PAUSE_TIME_NAMES), Nothing),
+    field!([1, 7, 2], scan_down: bool, Kind::Flip(&["Up", "Down"]), Nothing),
+    field!([1, 7, 3], scan_tx: bool, Kind::Flip(&ON_OFF), ScanTx),
+    field!([1, 7, 4], scan_return_hit: bool, Kind::Flip(&["Start", "Last hit"]), Nothing),
+    field!([1, 7, 5], roles: bool, Kind::Flip(&ON_OFF), Nothing), // Lodestone M1: slot roles
     field!([2, 4, 0], ch_display: u8, pick!(crate::settings::CHANNEL_DISPLAY), Nothing),
     field!([2, 5, 1], fm_step: u8, Kind::Round(FM_STEPS.len() as u8, fm_step_text), SiOpts),
     field!([2, 5, 2], fm_agc: u8, Kind::Round(crate::settings::AGC_MAX + 1, agc_text), SiOpts),
@@ -769,6 +772,7 @@ fn tell(app: &mut App, t: Tell) {
     match t {
         Tell::Nothing => {}
         Tell::ScanTx => app.out.push(RadioCmd::ScanTx(app.set.scan_tx)),
+        Tell::DualScan => app.out.push(RadioCmd::DualScan(app.set.dual_scan)),
         Tell::BeepVol => app.out.push(RadioCmd::BeepVol(app.set.beep_vol)),
         Tell::Vox => app.send_vox(),
         Tell::MicGain => app.out.push(app.set.mic_gains()),
@@ -1250,7 +1254,7 @@ pub(crate) fn wired(app: &App, dev: &Device, p: &[u8], b: &mut Buf<24>) -> Optio
 /// the region and Extend TX. A remote key never changes them ([`App::remote_tx_refused`]), and the terminal and the
 /// link's `set` take them only to Off while Remote keys is off.
 pub(crate) fn arms_tx(p: &[u8]) -> bool {
-    matches!(p, [5, 6, 1] | [5, 6, 2] | [5, 3] | [5, 7, 1] | [5, 7, 2] | [5, 8] | [8, 2, 1] | [1, 6, 3] | [9, 4] | [8, 8, 4])
+    matches!(p, [5, 6, 1] | [5, 6, 2] | [5, 3] | [5, 7, 1] | [5, 7, 2] | [5, 8] | [8, 2, 1] | [1, 7, 3] | [9, 4] | [8, 8, 4])
 }
 
 /// The knob or ◀▶ on a wired setting (MENU-16); false if it isn't changeable here. The special cases by name,
@@ -1879,7 +1883,7 @@ mod shape_tests {
     fn setting_rows_read_and_write_their_own_field() {
         let d = Settings::DEFAULT;
         assert_eq!(row(&[7, 1]).unwrap().get(&d), d.theme);
-        assert_eq!(row(&[1, 6, 3]).unwrap().get(&d), d.scan_tx as u8);
+        assert_eq!(row(&[1, 7, 3]).unwrap().get(&d), d.scan_tx as u8);
         for r in SETTINGS.iter().filter(|r| !matches!(r.kind, Kind::Special)) {
             for v in [1u8, 0, 2] {
                 let mut s = Settings::DEFAULT;
@@ -1894,7 +1898,7 @@ mod shape_tests {
             }
         }
         let mut s = Settings::DEFAULT;
-        row(&[1, 6, 3]).unwrap().set(&mut s, 7);
+        row(&[1, 7, 3]).unwrap().set(&mut s, 7);
         assert!(s.scan_tx);
         row(&[7, 1]).unwrap().set(&mut s, 2);
         assert_eq!(s.theme, 2);
@@ -1974,6 +1978,7 @@ mod golden_tests {
          Priority check|Every 2 s\n\
          Range presets|4 presets\n\
          Skip list|Empty\n\
+         Dual scan|Off\n\
          Advanced|",
         "Browse|\n\
          Add repeater|\n\

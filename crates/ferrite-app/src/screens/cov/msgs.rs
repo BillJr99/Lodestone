@@ -27,6 +27,18 @@ fn draft(t: &T) -> String {
     String::from_utf8_lossy(t.s.draft().text.as_bytes()).into_owned()
 }
 
+/// APRS-13: a compose draft is still there when the screen is left and opened again.
+#[test]
+fn compose_draft_comes_back_after_leaving() {
+    let mut t = T::new();
+    compose(&mut t, b"N0CALL-11", b"hello there");
+    t.app.back();
+    assert!(!matches!(t.screen(), Screen::Compose(_)));
+    t.open(Dest::Compose);
+    assert_eq!(draft(&t), "hello there", "the draft comes back");
+    assert_eq!(t.s.draft().to.as_bytes(), b"N0CALL-11");
+}
+
 /// APRS-13: the message list grouped by thread keeps each message's state reachable
 /// (new, acked, "try n/5", failed) inside its callsign-SSID thread; its hints; BACK leaves.
 #[test]

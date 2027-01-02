@@ -67,6 +67,10 @@ pub trait SatData {
     /// More of the prediction under way, after the tick (the radio predicts in time slices between keys and
     /// redraws, SAT-6): up to `budget` propagations.
     fn work(&mut self, _budget: u32) {}
+    /// Where the satellite with catalogue number `id` is now, looked for first at `near`.
+    fn place_of(&self, id: u32, near: u8) -> Option<u8> {
+        core::iter::once(near).chain(0..self.sats()).find(|&k| self.sat(k).is_some_and(|s| s.id == id))
+    }
     /// SAT-6: the last prediction's propagations (the speed line in the cable log).
     fn propagations(&self) -> u32 {
         0
@@ -141,6 +145,12 @@ pub struct Live<S: SatSource> {
     no_clock: bool,
     open: bool,
     alarm: Option<Pass>,
+    /// The alarm's satellite by catalogue number (a list written again moves its place), the source's version its
+    /// place was found in, and whether that list has it (without it the alarm waits: Console clears the list before
+    /// it writes the satellites again).
+    alarm_id: u32,
+    alarm_ver: u32,
+    alarm_held: bool,
     /// The plan is finding the alarm's pass again, not the list.
     refining: bool,
     /// SAT-6: the minimum elevation the list was asked for (the plan's while it predicts the list).
@@ -170,7 +180,7 @@ const JUMP_S: u32 = 60;
 #[cfg(feature = "sat-predict")]
 impl<S: SatSource> Live<S> {
     pub fn new(src: S) -> Self {
-        Live { src, plan: Plan::new(), track: Cell::new(None), obs: None, expect: None, version: 1, no_clock: true, open: false, alarm: None, refining: false, min_el: 0 }
+        Live { src, plan: Plan::new(), track: Cell::new(None), obs: None, expect: None, version: 1, no_clock: true, open: false, alarm: None, alarm_id: 0, alarm_ver: 0, alarm_held: true, refining: false, min_el: 0 }
     }
 
     /// The prediction's own counters (propagations, satellites done): for the speed check.
@@ -189,7 +199,7 @@ impl<S: SatSource> Live<S> {
 
     /// The alarm's pass from the passes found: the same satellite's nearest rise within half an hour.
     fn follow_alarm(&mut self) {
-        if let Some(a) = self.alarm {
+        if let Some(a) = self.alarm() {
             if let Some(p) = self.plan.list().iter().filter(|p| p.sat == a.sat && p.aos.abs_diff(a.aos) < 1_800).min_by_key(|p| p.aos.abs_diff(a.aos)) {
                 self.alarm = Some(*p);
             }
@@ -253,6 +263,14 @@ impl<S: SatSource> SatData for Live<S> {
         if self.alarm.is_some_and(|a| now >= a.los()) {
             self.alarm = None; // SAT-20: gone when the pass ends
         }
+        if self.src.version() != self.alarm_ver {
+            self.alarm_ver = self.src.version();
+            if let Some(a) = self.alarm.filter(|_| self.alarm_id != 0) {
+                let at = self.place_of(self.alarm_id, a.sat);
+                self.alarm_held = at.is_some();
+                self.alarm = Some(Pass { sat: at.unwrap_or(a.sat), ..a });
+            }
+        }
         let opened = open && !self.open;
         if !open && self.open {
             self.plan.n = 0; // closed: the list goes (SAT-6)
@@ -266,7 +284,7 @@ impl<S: SatSource> SatData for Live<S> {
             self.plan.min_el = self.min_el;
             self.version = self.version.wrapping_add(1);
         } else if !open && (moved || jumped || changed) {
-            if let Some(a) = self.alarm {
+            if let Some(a) = self.alarm() {
                 self.plan.restart(a.aos.saturating_sub(1_800).max(now), self.src.version(), self.obs);
                 (self.plan.span, self.plan.only, self.refining) = (3_600, Some(a.sat), true);
             }
@@ -291,10 +309,12 @@ impl<S: SatSource> SatData for Live<S> {
         }
     }
     fn alarm(&self) -> Option<Pass> {
-        self.alarm
+        self.alarm.filter(|_| self.alarm_held)
     }
     fn set_alarm(&mut self, p: Option<Pass>) {
         self.alarm = p;
+        self.alarm_id = p.and_then(|p| self.src.get(p.sat)).map_or(0, |s| s.id);
+        (self.alarm_ver, self.alarm_held) = (self.src.version(), true);
     }
     fn progress(&self) -> Option<(u8, u8)> {
         (self.state() == State::Busy && !self.refining).then(|| self.plan.progress())
@@ -471,5 +491,68 @@ mod tests {
             assert_eq!(d.state(), State::Ready);
             assert_eq!(d.declination(), None);
         }
+    }
+}
+
+#[cfg(all(test, feature = "sat-predict"))]
+mod alarm_by_number {
+    use super::{Live, Pass, Prefs, SatData, SatSource};
+    use crate::sat::{List, Sat, tle};
+    use core::cell::Cell;
+
+    const L1: &[u8] = b"1 25544U 98067A   26304.75703384  .00006360  00000+0  12291-3 0  9994";
+    const L2: &[u8] = b"2 25544  51.6332 344.2755 0007028 332.5119  27.5497 15.49131714592920";
+
+    /// Two satellites whose order can be swapped or one removed, with a version that bumps on each change.
+    struct Swap<'a>(List<'a>, Cell<u8>, Cell<u32>);
+
+    impl SatSource for Swap<'_> {
+        fn count(&self) -> u8 {
+            if self.1.get() == 2 { 1 } else { self.0.count() }
+        }
+        fn get(&self, i: u8) -> Option<Sat> {
+            if i >= self.count() {
+                return None;
+            }
+            match self.1.get() {
+                1 if i < 2 => self.0.get(1 - i),
+                // only the second satellite is left
+                2 => self.0.get(i + 1),
+                _ => self.0.get(i),
+            }
+        }
+        fn version(&self) -> u32 {
+            self.2.get()
+        }
+        fn prefs(&self, _i: u8) -> Option<Prefs> {
+            None
+        }
+        fn set_prefs(&self, _i: u8, _p: Prefs) {}
+    }
+
+    /// SAT-12, SAT-21: the alarm follows its satellite's catalogue number when the list order changes,
+    /// reports nothing while the list does not hold it, and comes back with its lead when it returns.
+    #[test]
+    fn the_alarm_follows_its_catalogue_number() {
+        let el = tle::parse(L1, L2).unwrap();
+        let sats = [Sat { id: 25_544, el, ..Default::default() }, Sat { id: 25_455, el, ..Default::default() }];
+        let mut d = Live::new(Swap(List(&sats), Cell::new(0), Cell::new(1)));
+        let at = Pass { aos: 1_000, dur: 600, sat: 0, ..Default::default() };
+        d.set_alarm(Some(at));
+        assert_eq!(d.alarm(), Some(at));
+        d.src.1.set(1);
+        d.src.2.set(2);
+        d.tick(Some(10), None, false, 0);
+        assert_eq!(d.alarm().map(|p| p.sat), Some(1), "found at its new place");
+        // gone from the list: no alarm while it is absent, and the old pass is not kept as if it were there
+        d.src.1.set(2);
+        d.src.2.set(3);
+        d.tick(Some(11), None, false, 0);
+        assert_eq!(d.alarm(), None, "the list does not hold it");
+        // written again: the alarm comes back on the same satellite, its rise unchanged (the lead is right)
+        d.src.1.set(0);
+        d.src.2.set(4);
+        d.tick(Some(12), None, false, 0);
+        assert_eq!(d.alarm(), Some(at), "back on its catalogue number, same rise");
     }
 }
