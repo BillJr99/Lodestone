@@ -451,7 +451,7 @@ impl Radio {
         let mut toned_mask = 0u8;
         for n in 0..2u8 {
             let Some((s, _)) = self.tuned[n as usize] else { continue };
-            if listening != Some(n) || s >= SLOTS as u8 {
+            if (!both && listening != Some(n)) || s >= SLOTS as u8 {
                 continue;
             }
             // SQL-18.7: the chip's own decision with stock's debounce (the default, 0 9 5 Chip, and always on AM);

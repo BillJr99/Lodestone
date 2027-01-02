@@ -1927,7 +1927,7 @@ impl App {
         (self.rx_mask, self.scan_mask, self.relay_mask) = (rx, scan, relay);
         // SCAN-30.5: the watch comes back with the dual scan's end (or its setting off).
         if let Some((s, t0)) = self.radio.dual_pause {
-            let over = scan & 1 << s == 0 || now.wrapping_sub(t0) > 1_000;
+            let over = scan & 1 << s == 0 && now.wrapping_sub(t0) > 1_000;
             if over || !self.set.dual_scan || self.aprs_c() {
                 self.dual_pause(None);
             }

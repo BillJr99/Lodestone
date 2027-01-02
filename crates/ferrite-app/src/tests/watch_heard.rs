@@ -208,6 +208,28 @@ fn dual_scan_is_off_until_turned_on() {
     assert_eq!(sent(&mut t), [true]);
 }
 
+/// SCAN-30.5: the watch pause holds while the dual scan runs, and clears only once it ends.
+#[test]
+fn dual_pause_holds_while_the_scan_runs_and_clears_at_its_end() {
+    let mut t = T::new();
+    t.app.set.dual_scan = true;
+    let s = t.app.active();
+    t.app.dual_pause(Some((s, t.t)));
+    assert_eq!(t.app.watch_mask(), 1 << s, "the active slot alone while the mate walks the other band");
+    for _ in 0..200 {
+        // 2 s of a running scan: the 1 s fallback must not drop the pause
+        t.t += 10;
+        t.live.slots[s as usize].scanning = true;
+        t.app.tick(t.t, &t.live, &store());
+    }
+    assert!(t.app.radio.dual_pause.is_some(), "the scan still runs, so Watch stays paused");
+    assert_eq!(t.app.watch_mask(), 1 << s);
+    t.live.slots[s as usize].scanning = false;
+    t.t += 10;
+    t.app.tick(t.t, &t.live, &store());
+    assert!(t.app.radio.dual_pause.is_none(), "the scan ended, so Watch comes back");
+}
+
 /// Power-on message (0 7 3 2): mode and text round trip after the flag byte; a record without them keeps the
 /// default (callsign); the boot line follows the mode (BOOT-9).
 #[test]
