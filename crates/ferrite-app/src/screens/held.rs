@@ -11,17 +11,21 @@
 //! action checks the identity again at the moment of its OK key ([`channel_state`], [`preset_state`], [`zone_state`]).
 
 use super::browse::{self, Browse};
+use super::aprs::Aprs;
 use super::confirm::{Ask, Confirm};
+use super::contacts::{Book, Contacts};
 use super::entry::{Entry, EntryFor, FreqSet};
 use super::gps::{Gps, Page as GpsPage};
 use super::lists::Cursor;
+use super::msgs::Msgs;
+use super::opts::{Of, Options};
 use super::scanlists::{Page as ScanPage, ScanLists};
 use super::shared::*;
 use super::text::{Text, TextFor};
 use super::zones::Zones;
 use super::Screen;
 use crate::chan::{Channel, ChannelStore};
-use crate::data::Data;
+use crate::data::{Contact, Data, Message, Station};
 use crate::App;
 
 /// The item acted on: its list, the row there, the key that finds it, the content snapshot OK is checked against
@@ -42,6 +46,13 @@ impl Held {
 const WAYPOINTS: u8 = 3;
 const PRESETS: u8 = 4;
 const ZONES: u8 = 5;
+const CONTACTS: u8 = 2;
+/// Compose's address book (APRS-38): rows made from contacts, recent, heard and the services.
+const BOOK: u8 = 10;
+/// The station page: the picked station in the heard list.
+const STATION: u8 = 11;
+/// A message the messages page (or its options) acts on.
+const MESSAGES: u8 = 12;
 /// A range preset or zone just asked for, not written yet (the radio's store writes later): opened when it is there.
 const NEW_PRESET: u8 = 6;
 const NEW_ZONE: u8 = 7;
@@ -161,6 +172,24 @@ fn zone_id(store: &impl ChannelStore, z: u16) -> Option<u32> {
     store.zone_name(z).map(|n| Mix::new().h(&z).b(n.as_bytes()).get())
 }
 
+/// A callsign as an item key (contacts, heard stations, the address book): the call alone.
+pub(crate) fn call_id(c: &[u8]) -> u32 {
+    Mix::new().b(c).get()
+}
+
+fn contact_check(c: &Contact) -> u32 {
+    Mix::new().b(c.call.as_bytes()).h(&c.name).get()
+}
+
+fn station_check(s: &Station) -> u32 {
+    Mix::new().b(s.call.as_bytes()).h(&s.sym).h(&s.pos).get()
+}
+
+/// A message as an item key: who it is with, what it says and its addressee, so two equal ones are nearest-first.
+pub(crate) fn message_id(m: &Message) -> u32 {
+    Mix::new().b(m.peer.as_bytes()).b(m.text.as_bytes()).h(&m.inbound).b(m.to.as_bytes()).get()
+}
+
 /// The page that acts on a list's item: the list, its screen's place on the back stack (None: the screen up), and
 /// whether the screen up is only there for the item (a question about it, its options, its name being typed, or
 /// the channel editor opened from the browser's actions).
@@ -175,6 +204,11 @@ fn acting(app: &App) -> Option<(Screen, Option<usize>, bool)> {
         | Screen::Entry(Entry { to: EntryFor::Setting(FreqSet::RangeStart(_) | FreqSet::RangeEnd(_)), .. }) => matches!(list(under), Some(Screen::ScanLists(_))),
         Screen::Confirm(Confirm { ask: Ask::DeleteZone(_), .. })
         | Screen::Text(Text { to: TextFor::Zone(_), .. }) => matches!(list(under), Some(Screen::Zones(_))),
+        // APRS-40/41: the options, the contact's name and the message actions over their list
+        Screen::Options(Options { of: Of::Contacts, .. }) => matches!(list(under), Some(Screen::Contacts(_))),
+        Screen::Options(Options { of: Of::MsgSending | Of::MsgEnded | Of::Msg, .. }) => matches!(list(under), Some(Screen::Msgs(_))),
+        Screen::Options(Options { of: Of::Station, .. }) => matches!(list(under), Some(Screen::Aprs(a)) if a.station),
+        Screen::Text(Text { to: TextFor::ContactName, .. }) => matches!(list(under), Some(Screen::Contacts(_))),
         _ => false,
     };
     if over {
@@ -208,7 +242,10 @@ pub(crate) fn follow(app: &mut App, store: &impl ChannelStore) -> bool {
         return false;
     }
     let Some((list, at, over)) = acting(app) else {
-        app.held = Held::NONE;
+        // Compose's address book follows by its own held row (book_row); keep it while compose is up.
+        if app.held.list != BOOK || !matches!(app.screen, Screen::Compose(_)) {
+            app.held = Held::NONE;
+        }
         return false;
     };
     let d = store.data();
@@ -221,6 +258,20 @@ pub(crate) fn follow(app: &mut App, store: &impl ChannelStore) -> bool {
             h.step_hash(PRESETS, s.cur.sel, n, ver, &|i| d.preset(i as u8).map(|p| preset_id(&p)))
         }
         Screen::Zones(z) => h.step_key(ZONES, z.cur.sel, store.zones(), ver, &|i| (store.zone_name(i).is_some()).then_some(i as u32), &|i| zone_id(store, i)),
+        Screen::Contacts(c) => h.step_key(CONTACTS, c.cur.sel, d.contacts(), ver, &|i| d.contact(i).map(|x| call_id(x.call.as_bytes())), &|i| d.contact(i).map(|x| contact_check(&x))),
+        Screen::Aprs(a) if a.station => h.step_key(STATION, a.cur.sel, d.stations(), ver, &|i| d.station_ram(i).map(|s| call_id(s.call.as_bytes())), &|i| d.station_ram(i).map(|s| station_check(&s))),
+        Screen::Msgs(s) => {
+            let cur = super::msgs::selected_message_id(d, s.thread_idx, s.cur.sel);
+            if h.list == MESSAGES && cur != Some(h.id) {
+                // the list may have moved it, or it is gone: search the whole list before saying Gone
+                if (0..d.messages()).any(|i| d.message(i).is_some_and(|m| message_id(&m) == h.id)) { Now::Same } else { h = Held::NONE; Now::Gone }
+            } else if h.list != MESSAGES {
+                match cur {
+                    Some(id) => { h = Held { list: MESSAGES, n: 0, sel: s.cur.sel, id, check: id, ver }; Now::Same }
+                    None => { h = Held::NONE; Now::Gone }
+                }
+            } else { Now::Same }
+        }
         Screen::Browse(b) => {
             let near = Mix::new().n(store.chan_version());
             // Nearby's rows move with the fix too ([`super::zones::near_key`]), which `chan_version` does not count.
@@ -269,6 +320,9 @@ pub(crate) fn follow(app: &mut App, store: &impl ChannelStore) -> bool {
         (Now::Gone, Screen::Gps(g)) => (b"Waypoint", Screen::Gps(Gps { page: GpsPage::Waypoints, cur: within(g.cur, d.waypoints()) })),
         (Now::Gone, Screen::ScanLists(s)) => (b"Range", Screen::ScanLists(ScanLists { page: ScanPage::Presets, cur: within(s.cur, d.presets() as u16) })),
         (Now::Gone, Screen::Zones(z)) => (b"Zone", Screen::Zones(Zones { mode: 0, cur: zone_cur(z.cur, store) })),
+        (Now::Gone, Screen::Contacts(c)) => (b"Contact", Screen::Contacts(super::contacts::Contacts { cur: within(c.cur, d.contacts()) })),
+        (Now::Gone, Screen::Aprs(a)) => (b"Station", Screen::Aprs(Aprs { station: false, cur: within(a.cur, d.stations()), ..a })),
+        (Now::Gone, Screen::Msgs(s)) => (b"Message", Screen::Msgs(Msgs { cur: within(s.cur, super::msgs::rows_count(d, s.thread_idx)), ..s })),
         (Now::Gone, Screen::Browse(b)) => (b"Channel", Screen::Browse(browse::after_delete(b, store, app))),
         _ => return false,
     };
@@ -314,6 +368,8 @@ fn zone_cur(c: Cursor, store: &impl ChannelStore) -> Cursor {
 fn moved(mut s: Screen, i: u16) -> Screen {
     match &mut s {
         Screen::Gps(Gps { cur, .. }) | Screen::ScanLists(ScanLists { cur, .. }) => *cur = cur.follow_to(i),
+        Screen::Contacts(Contacts { cur }) => *cur = cur.follow_to(i),
+        Screen::Aprs(Aprs { cur, .. }) => { cur.sel = i; cur.top = cur.top.min(i); }
         // the browser keeps the Move target (a zone) and Renumber target (a number) in cur.top
         Screen::Browse(Browse { cur, mode, .. }) => {
             if matches!(mode, browse::Mode::Move | browse::Mode::Renumber) {
@@ -411,7 +467,7 @@ pub(crate) fn zone_state(app: &App, store: &impl ChannelStore, z: u16) -> State 
     }
 }
 
-fn body(s: State) -> &'static [u8] {
+pub(crate) fn body(s: State) -> &'static [u8] {
     if s == State::Changed { b"changed" } else { b"left the list" }
 }
 
@@ -451,6 +507,75 @@ pub(crate) fn refuse_zone(app: &mut App, store: &impl ChannelStore, s: State) {
     }
 }
 
+/// APRS-40: the contact `call` the options or the name being typed acts on: still saved with the name it showed.
+pub(crate) fn contact_state(app: &App, store: &impl ChannelStore, call: &[u8]) -> State {
+    if app.held.list != CONTACTS {
+        return State::Ok;
+    }
+    match store.data().contact_of(call) {
+        None => State::Gone,
+        Some(c) => if contact_check(&c) == app.held.check { State::Ok } else { State::Changed },
+    }
+}
+
+/// A contact action refused at its OK key: toast and close the contacts' options.
+pub(crate) fn refuse_contact(app: &mut App, store: &impl ChannelStore, s: State) {
+    app.show_toast(b"Contact", body(s), false);
+    if !matches!(app.screen, Screen::Contacts(_)) {
+        app.back();
+    }
+    if let Screen::Contacts(c) = app.screen {
+        app.screen = Screen::Contacts(Contacts { cur: within(c.cur, store.data().contacts()) });
+    }
+}
+
+/// APRS-41: the station `call` the station page's options act on: still in the heard list with what it showed.
+pub(crate) fn station_state(app: &App, d: &dyn Data, call: &[u8]) -> State {
+    if app.held.list != STATION {
+        return State::Ok;
+    }
+    for i in 0..d.stations() {
+        if let Some(s) = d.station_ram(i) {
+            if s.call.as_bytes() == call {
+                return if station_check(&s) == app.held.check { State::Ok } else { State::Changed };
+            }
+        }
+    }
+    State::Gone
+}
+
+/// The row of the message [`message_id`] picks, wherever the messages list has moved it. None: gone.
+pub(crate) fn message_row(app: &App, d: &dyn Data) -> Option<u16> {
+    if app.held.list != MESSAGES {
+        return None;
+    }
+    (0..d.messages()).find(|&i| d.message(i).is_some_and(|m| message_id(&m) == app.held.id))
+}
+
+/// The message a page over the messages acts on: the held one wherever it moved, or the row's when none is held.
+pub(crate) fn message_choice(app: &App, d: &dyn Data, fallback: Option<u16>) -> Option<u16> {
+    if app.held.list == MESSAGES {
+        message_row(app, d)
+    } else {
+        fallback
+    }
+}
+
+/// Compose's address book (APRS-38): the row of the station picked at `sel`, wherever a packet or a contact has moved
+/// it. By the counts and the newest station, which are in RAM: the book is some hundred reads to make.
+pub(crate) fn book_row(app: &mut App, d: &dyn Data, sel: u16) -> u16 {
+    let first = d.station_ram(0).map_or(0, |s| call_id(s.call.as_bytes()));
+    let ver = Mix::new().h(&d.contacts()).h(&d.messages()).h(&d.stations()).h(&first).get();
+    if (app.held.list, app.held.sel, app.held.ver) == (BOOK, sel, ver) {
+        return sel;
+    }
+    let b = Book::new(d);
+    match app.held.step_hash(BOOK, sel, b.len(), ver, &|i| b.row(d, i).map(|r| call_id(r.1.as_bytes()))) {
+        Now::At(i) => i,
+        _ => sel,
+    }
+}
+
 /// One of our own channel writes: the content snapshot follows it.
 pub(crate) fn channel_written(app: &mut App, c: &Channel) {
     if app.held.is_browse() && app.held.id == c.num as u32 {
@@ -469,5 +594,12 @@ pub(crate) fn preset_written(app: &mut App, i: u8, p: &crate::data::RangePreset)
 pub(crate) fn zone_written(app: &mut App, z: u16, name: &[u8]) {
     if app.held.list == ZONES && app.held.id == z as u32 {
         app.held.check = Mix::new().h(&z).b(name).get();
+    }
+}
+
+/// One of our own contact saves (a new one or a renamed one): the content snapshot follows it.
+pub(crate) fn contact_written(app: &mut App, c: &Contact) {
+    if app.held.list == CONTACTS && app.held.id == call_id(c.call.as_bytes()) {
+        app.held.check = contact_check(c);
     }
 }

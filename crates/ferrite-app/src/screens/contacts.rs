@@ -280,6 +280,21 @@ pub(crate) fn sel(app: &mut App, s: Sel, store: &impl ChannelStore) {
         Screen::Contacts(c) => d.contact(c.cur.sel).map(|c| c.call),
         _ => None,
     };
+    // APRS-40/41: the options act on the item picked, checked again at this OK key
+    if let Some(c) = &call {
+        let st = if matches!(app.screen, Screen::Aprs(a) if a.station) {
+            super::held::station_state(app, d, c.as_bytes())
+        } else {
+            super::held::contact_state(app, store, c.as_bytes())
+        };
+        if st != super::held::State::Ok {
+            if matches!(app.screen, Screen::Aprs(_)) {
+                app.show_toast(b"Station", super::held::body(st), false);
+            } else {
+                return super::held::refuse_contact(app, store, st);
+            }
+        }
+    }
     match (s, app.screen) {
         (Sel::Fixed, Screen::Gps(g)) => match d.waypoint(g.cur.sel) {
             Some(w) => {
@@ -331,8 +346,15 @@ pub(crate) fn typed(app: &mut App, to: TextFor, t: &[u8], store: &impl ChannelSt
         return super::text::open(app, TextFor::ContactName, store);
     }
     let c = Contact { call: app.contact_call, name: Buf::from(t) };
+    // APRS-40: the name is saved to the contact the options were opened on, checked again here
+    let st = super::held::contact_state(app, store, c.call.as_bytes());
+    if st != super::held::State::Ok {
+        app.back();
+        return super::held::refuse_contact(app, store, st);
+    }
     app.back();
     if store.data().request(Op::SaveContact(c)) {
+        super::held::contact_written(app, &c);
         app.show_toast(crate::text::load(txt!("Contact saved")).as_bytes(), c.call.as_bytes(), false);
     } else {
         app.toast_r(txtr!("1016 contacts"), txt!("delete one first"));

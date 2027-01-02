@@ -4,10 +4,12 @@
 
 use super::*;
 use crate::chan::{ChanWrite, Channel, ChannelStore, Name, ZoneId};
-use crate::data::{Data, Fix, Op, Pos};
+use crate::data::{Data, Fix, MsgState, Op, Pos};
 use crate::screens::browse::{Browse, Mode, PICKER};
 use crate::screens::gps::Page as GpsPage;
 use crate::screens::lists::Cursor;
+use crate::screens::msgs::Msgs;
+use crate::screens::opts::Of;
 use crate::screens::scanlists::Page as PresetPage;
 
 /// Browser actions: the picked channel is deleted even after a channel before it goes and the list shifts.
@@ -416,4 +418,90 @@ fn zone_rename_then_another_edit_works() {
     assert!(matches!(t.screen(), Screen::Zones(z) if z.edit().is_some()), "another edit works");
     t.tap(Key::Menu); // its Name row: no false "changed"
     assert!(matches!(t.screen(), Screen::Text(_)), "the rename stuck");
+}
+
+/// APRS-40: the contact's options act on the picked contact, not the one that takes its row when Console deletes
+/// a contact before it.
+#[test]
+fn contact_options_follow_the_picked_contact() {
+    let mut t = T::new();
+    t.open(Dest::Contacts);
+    t.knob(2); // N0CALL-11
+    let picked = t.s.contact(2).unwrap().call;
+    assert_eq!(picked.as_bytes(), b"N0CALL-11");
+    t.hold(Key::Menu);
+    assert!(matches!(t.screen(), Screen::Options(o) if o.of == Of::Contacts));
+    assert!(t.s.request(Op::DeleteContact(t.s.contact(0).unwrap().call)));
+    t.wait(100);
+    t.tap(Key::Digit(2)); // Delete
+    t.tap(Key::Menu); // asks first
+    t.tap(Key::Menu); // OK
+    assert!(t.s.contact_of(picked.as_bytes()).is_none(), "the picked contact is gone");
+    assert!(t.s.contact_of(b"N0CALL-4").is_some());
+    assert!(t.s.contact_of(b"N0CALL-17").is_some());
+}
+
+/// APRS-38: compose's address book keeps the station picked when a contact before it goes.
+#[test]
+fn compose_book_keeps_the_station_picked() {
+    let mut t = T::new();
+    assert!(t.s.request(Op::Draft(Default::default())));
+    t.open(Dest::Compose);
+    t.knob(1); // the book's second row
+    let d = t.s.data();
+    let b = crate::screens::contacts::Book::new(d);
+    let picked = b.row(d, 1).map(|r| r.1).expect("a book row");
+    assert!(t.s.request(Op::DeleteContact(t.s.contact(0).unwrap().call)));
+    t.wait(100);
+    t.tap(Key::Menu); // OK writes to the picked station
+    assert_eq!(t.s.draft().to.as_bytes(), picked.as_bytes());
+}
+
+/// APRS-41: the station page's options close with a toast when the station leaves the heard list; no message goes
+/// out to another station.
+#[test]
+fn station_options_close_when_the_station_is_gone() {
+    let mut t = T::new();
+    t.open(Dest::AprsHeard);
+    t.knob(1);
+    t.tap(Key::Menu); // its page
+    assert!(matches!(t.screen(), Screen::Aprs(a) if a.station));
+    t.hold(Key::Menu);
+    assert!(matches!(t.screen(), Screen::Options(o) if o.of == Of::Station));
+    assert!(t.s.request(Op::ClearHeard));
+    t.wait(100);
+    assert!(!matches!(t.screen(), Screen::Options(_)), "the options closed");
+    assert!(t.toast().contains("left the list"), "{}", t.toast());
+    assert_eq!(t.s.draft().to.as_bytes(), b"");
+}
+
+/// APRS-46.1: the message's options act on the message picked, not one that takes its row when an earlier message
+/// is deleted while the options are open.
+#[test]
+fn message_delete_follows_the_picked_message() {
+    let mut t = T::new();
+    t.open(Dest::AprsMessages);
+    t.taps(&[Key::Down; 4]); // the N0CALL-1 thread
+    t.tap(Key::Menu); // open it
+    let ti = match t.screen() { Screen::Msgs(s) => s.thread_idx.expect("a thread"), _ => panic!("{}", t.name()) };
+    let target = (0..t.s.messages())
+        .find(|&i| t.s.message(i).is_some_and(|m| m.text.as_bytes() == b"Net at 8 tonight?"))
+        .expect("the message");
+    let tid = crate::screens::held::message_id(&t.s.message(target).unwrap());
+    let n = crate::screens::msgs::rows_count(t.s.data(), Some(ti));
+    let sel = (0..n)
+        .find(|&r| crate::screens::msgs::selected_message_id(t.s.data(), Some(ti), r) == Some(tid))
+        .expect("its row in the thread");
+    t.app.screen = Screen::Msgs(Msgs { cur: Cursor { sel, top: 0 }, open: false, thread_idx: Some(ti) });
+    t.wait(100);
+    t.hold(Key::Menu); // the message's options, held on this message
+    assert!(matches!(t.screen(), Screen::Options(o) if o.of == Of::Msg || o.of == Of::MsgEnded), "{:?}", t.screen());
+    // Console deletes an earlier message; every row after it moves up.
+    assert!(t.s.request(Op::DeleteMessage(0)));
+    t.wait(100);
+    t.tap(Key::Digit(1)); // Delete message
+    t.tap(Key::Menu); // asks first
+    t.tap(Key::Menu); // OK
+    assert!((0..t.s.messages()).all(|i| crate::screens::held::message_id(&t.s.message(i).unwrap()) != tid),
+        "the picked message is gone");
 }
