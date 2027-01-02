@@ -12,7 +12,7 @@ use crate::chan::DSP;
 use crate::store::Store;
 use core::sync::atomic::Ordering::Relaxed;
 use ferrite_app::data::Data;
-use ferrite_app::screens::{transmit, Screen};
+use ferrite_app::screens::transmit;
 use ferrite_core::msg::{DspCmd, LiveAll};
 use ferrite_app::{App, sstv::{Hunt, Ownership, Phase}};
 use ferrite_core::sstv::{Event, Owner, WatchSample, WIDTH};
