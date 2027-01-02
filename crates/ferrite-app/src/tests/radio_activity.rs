@@ -1366,6 +1366,99 @@ fn rx_only_channel_refuses() {
     ptt(&mut t, false);
 }
 
+/// SSTV-5.6, TX-3: a picture coming in is the last refusal, so a real block names itself first
+/// (receive-only, out of band, battery), a confirmed emergency still goes when the picture is all
+/// that is in the way, and `power_name` keeps its level while a picture runs.
+#[test]
+fn a_picture_is_the_last_refusal_and_a_confirmed_emergency_still_goes() {
+    // A receive-only channel: even the emergency's second press says RX only, and nothing keys.
+    let mut t = ready();
+    t.app.set_region(Some(Region::Us), true);
+    t.app.slots[0].vfo_mode = false;
+    let mut ch = crate::chan::channel(0, 0, mhz(406) + 2_500, "E", DEFAULT_CFG);
+    ch.flags |= crate::chan::FLAG_RX_ONLY;
+    t.app.slots[0].ch = Some(ch);
+    t.cmds();
+    t.app.sstv.rx = Some(crate::sstv::Rx::default());
+    ptt(&mut t, true);
+    assert_eq!(refused(&t), Some(Refusal::RxOnlyChannel));
+    assert!(!t.cmds().iter().any(|c| matches!(c, RadioCmd::Transmit { .. })));
+    ptt(&mut t, false);
+    t.app.sstv.rx = None;
+
+    // Out of band: the band plan is named, not the picture.
+    let mut t = ready();
+    tune(&mut t, mhz(100));
+    t.app.sstv.rx = Some(crate::sstv::Rx::default());
+    ptt(&mut t, true);
+    assert_eq!(refused(&t), Some(Refusal::OutOfBand));
+    assert!(!t.cmds().iter().any(|c| matches!(c, RadioCmd::Transmit { .. })));
+    ptt(&mut t, false);
+    t.app.sstv.rx = None;
+
+    // Battery cut: the battery is named.
+    let mut t = ready();
+    tune(&mut t, mhz(146) + 52_000);
+    t.app.radio.batt_cut = true;
+    t.app.sstv.rx = Some(crate::sstv::Rx::default());
+    ptt(&mut t, true);
+    assert_eq!(refused(&t), Some(Refusal::Battery));
+    assert!(!t.cmds().iter().any(|c| matches!(c, RadioCmd::Transmit { .. })));
+    ptt(&mut t, false);
+    t.app.sstv.rx = None;
+
+    // A clean emergency: the prompt asks, and the confirmed second press keys through the picture.
+    let mut t = ready();
+    t.app.set_region(Some(Region::Us), true);
+    tune(&mut t, mhz(406) + 2_500);
+    t.app.sstv.rx = Some(crate::sstv::Rx::default());
+    ptt(&mut t, true);
+    assert!(matches!(t.app.screen(), Screen::Emergency(_)), "{:?}", t.app.screen());
+    ptt(&mut t, false);
+    t.wait(2000);
+    ptt(&mut t, true);
+    assert!(matches!(t.app.screen(), Screen::Transmit(_)), "{:?}", t.app.screen());
+    assert!(t.cmds().iter().any(|c| matches!(c, RadioCmd::Transmit { on: true, .. })));
+    ptt(&mut t, false);
+    t.app.sstv.rx = None;
+
+    // While a picture runs the slot's level is unchanged (the picture is not a slot block).
+    let mut p = ready();
+    tune(&mut p, mhz(146) + 52_000);
+    p.app.sstv.rx = Some(crate::sstv::Rx::default());
+    assert_eq!(crate::screens::transmit::tx_block(&p.app, 0), None, "the picture is not a slot block");
+    assert_ne!(crate::screens::transmit::power_name(&p.app, 0), "No TX");
+}
+
+/// TX audit (review): every shared transmit check runs before a calibration session's own key, so a local
+/// PTT with battery cut, the cable connected, a data key-up under way or a picture coming in never arms a
+/// point; with everything clear it arms one.
+#[cfg(feature = "tx")]
+#[test]
+fn pa_cal_checks_run_before_the_point_key() {
+    let _lock = crate::tests::pa_cal_lock();
+    let _on = crate::tests::PaCalOn;
+    ferrite_core::msg::PA_CAL_ACTIVE.store(true, core::sync::atomic::Ordering::Relaxed);
+    for first in [Refusal::Battery, Refusal::Cable, Refusal::InProgress, Refusal::SstvRx] {
+        let mut t = ready();
+        match first {
+            Refusal::Battery => t.app.radio.batt_cut = true,
+            Refusal::Cable => t.app.set_cable_link(true),
+            Refusal::InProgress => t.app.radio.data_keyed = true,
+            Refusal::SstvRx => t.app.sstv.rx = Some(crate::sstv::Rx::default()),
+            _ => unreachable!(),
+        }
+        ptt(&mut t, true);
+        assert_eq!(refused(&t), Some(first), "the named block wins: {first:?}");
+        assert!(!t.cmds().iter().any(|c| matches!(c, RadioCmd::PaCalKey(_))), "{first:?}: no point armed");
+        ptt(&mut t, false);
+    }
+    let mut t = ready();
+    ptt(&mut t, true);
+    assert_eq!(t.cmds().iter().filter(|c| matches!(c, RadioCmd::PaCalKey(_))).count(), 1, "all clear: one point armed");
+    ptt(&mut t, false);
+}
+
 /// TX-21: busy lockout is on or off, as nicFW: on refuses while the squelch is open, whatever tone it carries;
 /// off never refuses.
 #[test]

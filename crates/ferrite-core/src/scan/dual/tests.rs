@@ -726,6 +726,25 @@ fn key_up_clears_both_paths() {
     }
 }
 
+/// SCAN-30.5, WATCH-2.2: the key-up's shared clean-up lets go of the dual scan's and a kept slot's
+/// second receive paths before any transmit select.
+#[test]
+fn a_key_up_lets_go_of_the_second_paths_first() {
+    let (mut p, mut s) = (Path::new(), Steps::default());
+    p.rx(PathRx::Bk(Sel::VhfRx), Cause::ActiveSlot, 0, &mut s).unwrap();
+    assert!(hold(&mut p, true, &mut s));
+    assert!(p.hold_both(Hold::Kept, true, &mut s).is_ok());
+    assert!(p.holds(Hold::Dual) && p.holds(Hold::Kept));
+    p.tx_paths_off(&mut s);
+    assert!(!p.holds(Hold::Dual) && !p.holds(Hold::Kept), "both second paths let go");
+    assert!(!p.both());
+    assert!(
+        s.as_slice().iter().any(|a| matches!(a, Act::Sel(sel, false) if *sel == Sel::VhfRx || *sel == Sel::UhfRx)),
+        "a band select comes off: {:?}",
+        s.as_slice()
+    );
+}
+
 /// SAFE-24: the dual scan lets go only of a hold it took: the bench's or the broadcast's stays; the relay refuses it.
 #[test]
 fn only_its_own_hold_is_let_go() {

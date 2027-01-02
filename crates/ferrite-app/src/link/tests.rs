@@ -1274,6 +1274,16 @@ fn ft8_from_the_link() {
     pc.app.set.remote_keys = false;
     assert_eq!(pc.ask(msg::FT8, &p).0, Status::Refused as u8, "remote keys off");
     pc.app.set.remote_keys = true;
+    // TX-51: a receive mode owns the chips: the FT8 request is refused with the reason, nothing queued.
+    pc.app.open(crate::screens::nav::Dest::BandScope);
+    let (s, a) = pc.ask(msg::FT8, &p);
+    assert_eq!(s, Status::Invalid as u8, "the scope owns the chips");
+    assert!(text(&a).contains("band scope"), "{}", text(&a));
+    assert!(!pc.cmds().iter().any(|c| matches!(c, RadioCmd::Ft8Tx(_))));
+    pc.app.go_home();
+    pc.cmds();
+    assert_eq!(pc.ask(msg::FT8, &p).0, Status::Ok as u8, "home leaves the chips free");
+    assert!(matches!(pc.app.pop_cmd(), Some(RadioCmd::Ft8Tx(_))));
     assert_eq!(pc.ask(msg::FT8_STOP, &[]).0, Status::Ok as u8);
     assert!(matches!(pc.app.pop_cmd(), Some(RadioCmd::Ft8Stop)));
     assert_eq!(pc.ask(msg::FT8_STOP, &[1]).0, Status::BadArg as u8);
@@ -1286,6 +1296,7 @@ fn ft8_from_the_link() {
 #[test]
 fn pa_cal_from_the_link() {
     use ferrite_core::msg::RadioCmd;
+    let _pa_cal = crate::tests::pa_cal_lock();
     let mut pc = Pc::new(true);
     pc.app.set.set_region(Some(ferrite_core::txplan::Region::Us));
     let (s, a) = pc.ask(msg::PA_CAL, &[0, 0]);
@@ -1324,6 +1335,7 @@ fn pa_cal_from_the_link() {
 #[test]
 fn a_stopped_before_start_does_not_kill_the_session() {
     use ferrite_core::msg::RadioCmd;
+    let _pa_cal = crate::tests::pa_cal_lock();
     let mut pc = Pc::new(true);
     pc.app.set.set_region(Some(ferrite_core::txplan::Region::Us));
     let stale = LiveAll { pa_cal: ferrite_core::msg::PA_CAL_STOPPED, ..LiveAll::default() };

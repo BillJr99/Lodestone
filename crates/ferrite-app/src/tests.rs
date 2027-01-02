@@ -21,6 +21,24 @@ pub(crate) fn store() -> Table<'static> {
     Table { zones: &ZONES, channels: &CHANNELS }
 }
 
+/// PA_CAL_ACTIVE is one process-wide flag, so the tests that turn it on take this lock and do not overlap.
+pub(crate) static PA_CAL_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn pa_cal_lock() -> std::sync::MutexGuard<'static, ()> {
+    PA_CAL_TEST.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A test that turns PA_CAL_ACTIVE on: the flag is cleared even if the test panics.
+#[cfg(feature = "tx")]
+pub(crate) struct PaCalOn;
+
+#[cfg(feature = "tx")]
+impl Drop for PaCalOn {
+    fn drop(&mut self) {
+        ferrite_core::msg::PA_CAL_ACTIVE.store(false, core::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// Fresh settings for one test's App (the firmware keeps them in a static; a test leaks a few hundred bytes).
 /// Remote keys (0 9 2 5) start On here, so the link and terminal tests drive keys; the gate's own tests turn it off.
 pub(crate) fn set() -> &'static mut crate::settings::Settings {

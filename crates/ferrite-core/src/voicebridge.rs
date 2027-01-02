@@ -296,9 +296,10 @@ mod tests {
             Refusal::Broadcast,
             Refusal::Cable,
             Refusal::CleanupPending,
+            Refusal::SstvRx,
             Refusal::CalSession,
         ];
-        assert_eq!(reasons.len(), 22);
+        assert_eq!(reasons.len(), 23);
         for why in reasons {
             // Each arm is named so a new Refusal fails to compile. The values differ so clippy
             // does not fold the arms together.
@@ -324,7 +325,8 @@ mod tests {
                 Refusal::Broadcast => 19,
                 Refusal::Cable => 20,
                 Refusal::CleanupPending => 21,
-                Refusal::CalSession => 22,
+                Refusal::SstvRx => 22,
+                Refusal::CalSession => 23,
             };
             assert_ne!(covered, 0);
             let mut b = VoiceBridge::new(10, 1_000);

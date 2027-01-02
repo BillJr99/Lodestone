@@ -7,7 +7,7 @@ use ferrite_core::freq::mhz;
 use ferrite_core::msg::{RadioCmd, TxLive};
 use ferrite_core::txplan::Refusal;
 
-const ALL: [Refusal; 21] = [
+const ALL: [Refusal; 23] = [
     Refusal::OutOfBand,
     Refusal::NotCalibrated,
     Refusal::RxOnlyChannel,
@@ -21,6 +21,7 @@ const ALL: [Refusal; 21] = [
     Refusal::Crossband,
     Refusal::RelayMismatch,
     Refusal::AmRxOnly,
+    Refusal::WfmRxOnly,
     Refusal::Emergency,
     Refusal::ReleasePtt,
     Refusal::PttAtBoot,
@@ -28,6 +29,7 @@ const ALL: [Refusal; 21] = [
     Refusal::Broadcast,
     Refusal::Cable,
     Refusal::CleanupPending,
+    Refusal::SstvRx,
     Refusal::CalSession,
 ];
 

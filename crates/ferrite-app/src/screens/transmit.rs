@@ -69,6 +69,12 @@ pub fn ptt_refusal(app: &App, slot: u8) -> Option<Refusal> {
     if slot < SLOTS as u8 && app.rx_mask & 1 << slot != 0 && app.tuned_cfg(slot).busy != 0 {
         return Some(Refusal::Busy);
     }
+    // SSTV-5.6, last: a picture coming in is the reason only when nothing else blocks. Every route
+    // (PTT, VOX, a remote key, the dialer, the automatic frames) meets it here; a person's confirmed
+    // emergency key is let through in `key_as`.
+    if app.sstv.watch_claimed() || app.sstv.rx.is_some() {
+        return Some(Refusal::SstvRx);
+    }
     None
 }
 
@@ -76,7 +82,7 @@ pub fn ptt_refusal(app: &App, slot: u8) -> Option<Refusal> {
 /// picture, an APRS frame) refuses it too, here, before anything is sent (TX-24.2, SSTV-5.6): the Radio task's own
 /// refusal was answered with an unkey, which cut the picture and left the SSTV screen stuck on "Sending". The
 /// automatic transmissions wait for it instead (`App::tx_busy`).
-fn key_refusal(app: &App, slot: u8) -> Option<Refusal> {
+pub(crate) fn key_refusal(app: &App, slot: u8) -> Option<Refusal> {
     if app.radio.data_keyed {
         return Some(Refusal::InProgress);
     }
@@ -98,14 +104,30 @@ pub fn ptt(app: &mut App, slot: u8) {
         app.beep_refused();
         return app.toast_rr(txtr!("Not sent"), txtr!("ARISS listening on C"), false);
     }
+    let emergency = txplan::emergency(tx_freq(app, slot));
+    // SSTV-5.6 (tx-exclusive review): a PTT while a picture comes in is refused without leaving the screen or
+    // ending the picture: the firmware's poll closes the receive as soon as the SSTV screen is gone, so going
+    // home here would lose a half-received picture. A real emergency outranks it below (TX-3); with the screen
+    // already closed (a background watch) the refusal screen stays as it was.
+    if !emergency && app.sstv.open && matches!(key_refusal(app, slot), Some(Refusal::SstvRx)) {
+        if !app.virtual_ptt {
+            app.ptt_block |= app.local_ptt << 4; // the held-edge fence: holding it does not key when the picture ends
+        }
+        return app.toast_tt(txt!("SSTV receiving"), txt!(""), false);
+    }
     if app.radio.mode != super::activity::Mode::Xb {
         app.go_home();
     } // XB-14: while the repeater runs, PTT transmits on its own slot and the repeater carries on after
     if slot < SLOTS as u8 && app.off_refuse(slot) {
         return; // HOME-15.4: an off slot is turned on first (\*)
     }
+    // Every transmit check runs before a calibration session's own key (the master order): battery cut, cable,
+    // data keyed or already keyed refuse here rather than arming a point. TX-3's emergency exception below is
+    // unchanged; in a session a picture refuses too.
     if let Some(r) = key_refusal(app, slot) {
-        return refuse(app, slot, r);
+        if !emergency || r != Refusal::SstvRx {
+            return refuse(app, slot, r);
+        }
     }
     // Card lode-pa-cal H2: a running session keys only on the person’s local PTT. A remote key-up
     // (the Companion, the terminal) is refused with plain words; the local one goes as a calibration PTT.
@@ -117,7 +139,6 @@ pub fn ptt(app: &mut App, slot: u8) {
         app.out.push(RadioCmd::PaCalKey(slot));
         return;
     }
-    let emergency = txplan::emergency(tx_freq(app, slot));
     if emergency || app.aprs_voice_gate(slot) {
         // TX-3, APRS-21.3: the second PTT within 5 s transmits.
         app.radio.t0 = app.now.wrapping_add(EMERGENCY_MS);
@@ -195,7 +216,13 @@ fn key_as(app: &mut App, slot: u8, confirmed: bool) {
         return; // HOME-15.4: VOX, the dialer and a remote key-up too
     }
     if let Some(r) = key_refusal(app, slot) {
-        return refuse(app, slot, r);
+        // TX-3: the emergency prompt's second press is a person's confirmed key, and it still goes
+        // when the picture is the only thing in the way. `ptt_refusal` puts SstvRx last, so every
+        // other check has already passed. An APRS voice gate is not an emergency.
+        let emergency = confirmed && txplan::emergency(tx_freq(app, slot));
+        if !(emergency && r == Refusal::SstvRx) {
+            return refuse(app, slot, r);
+        }
     }
     if app.managed_tuned(slot) && (app.virtual_ptt || !app.managed_tx_ready(slot)) {
         return refuse(app, slot, Refusal::Locked);
@@ -219,8 +246,9 @@ fn key_as(app: &mut App, slot: u8, confirmed: bool) {
 /// a remote key-up's alike (LINK-20.3).
 pub fn refuse(app: &mut App, slot: u8, why: Refusal) {
     // SSTV-5.6: a PTT refused while a data transmission (an SSTV picture, an APRS frame) is under way doesn't beep:
-    // DAC1 is playing it. The screen still says why.
-    if !(why == Refusal::InProgress && app.radio.data_keyed) {
+    // DAC1 is playing it. Neither does a key refused because a picture is coming in: the old physical-key guard
+    // was silent. The screen still says why.
+    if !((why == Refusal::InProgress && app.radio.data_keyed) || why == Refusal::SstvRx) {
         app.beep_refused();
     }
     app.open(Dest::TxRefused);
@@ -435,6 +463,7 @@ pub fn short(r: Refusal) -> crate::text::Txt {
         Refusal::Hot => txt!("transmitter cooling"),
         Refusal::Broadcast => txt!("broadcast playing"),
         Refusal::Cable => txt!("cable connected"),
+        Refusal::SstvRx => txt!("SSTV receiving"),
         Refusal::CalSession => txt!("PA calibration running"),
     }
 }
@@ -464,6 +493,7 @@ pub fn short_resident(r: Refusal) -> crate::text::Text {
         Refusal::Hot => txtr!("transmitter cooling").read(),
         Refusal::Broadcast => txtr!("broadcast playing").read(),
         Refusal::Cable => txtr!("cable connected").read(),
+        Refusal::SstvRx => txtr!("SSTV receiving").read(),
         Refusal::CalSession => txtr!("PA calibration running").read(),
     }
 }
@@ -492,6 +522,7 @@ pub(crate) fn fix(app: &App, r: Refusal) -> Option<(crate::text::Resident, crate
         | Refusal::Hot
         | Refusal::Broadcast
         | Refusal::Cable
+        | Refusal::SstvRx
         | Refusal::CalSession => None,
     }
 }
@@ -1014,6 +1045,7 @@ fn refused_text(app: &App, cx: &Cx<impl ChannelStore>, why: Refusal, f: Freq10) 
             return (buf, line.read());
         }
         Refusal::InProgress => (txt!("Another transmission is in progress."), None),
+        Refusal::SstvRx => (txt!("An SSTV picture is coming in. Wait for it to finish."), None),
         Refusal::CleanupPending => (txt!("Receive failed to restart. Wait for recovery and try again."), None),
         Refusal::NoCallsign => (txt!("Automatic transmit needs a callsign."), Some(txt!("OK sets it, on its own page:"))),
         Refusal::RxOnlyBuild => (txt!("This build of Lodestone has no transmit code."), Some(txt!("Flash a transmit build. The version:"))),

@@ -139,6 +139,9 @@ pub enum Refusal {
     Cable,
     /// A failed transmit exit still needs to restore receive.
     CleanupPending,
+    /// An SSTV picture is coming in: the receiver owns the slot (SSTV-5.6). A person's confirmed
+    /// emergency key-up still goes (TX-3).
+    SstvRx,
     /// Card lode-pa-cal: a calibration session is running. Only the person's local PTT on the
     /// planned slot keys it; every remote or automatic key-up waits until it ends.
     CalSession,
