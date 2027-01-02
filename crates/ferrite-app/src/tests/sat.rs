@@ -797,14 +797,13 @@ impl ferrite_core::sat::SatSource for SwapSrc {
 /// satellite is gone from the list.
 #[test]
 fn keyed_uplink_follows_its_catalogue_number_and_ends_when_it_is_gone() {
-    use ferrite_core::sat::SatSource as _;
     SWAP_MODE.store(0, core::sync::atomic::Ordering::Relaxed);
     SWAP_VER.store(1, core::sync::atomic::Ordering::Relaxed);
     let mut probe = Live::new(SwapSrc);
     probe.tick(Some(crate::sat::SIM_T0), Some(Observer::new(HERE.0, HERE.1, HERE.2)), true, u32::MAX);
     let p = (0..probe.passes()).filter_map(|i| probe.pass(i)).find(|p| p.sat == 0 && p.max_el > 30).expect("a high pass");
     let id0 = probe.sat(0).unwrap().id;
-    assert_eq!(probe.sat(1).unwrap().id != id0, true, "two distinct satellites");
+    assert!(probe.sat(1).unwrap().id != id0, "two distinct satellites");
     let mut t = sat_app(p.aos + 120);
     t.app.sat_attach(std::boxed::Box::leak(std::boxed::Box::new(Live::new(SwapSrc))));
     t.open(crate::screens::nav::Dest::Satellites);
