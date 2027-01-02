@@ -9,7 +9,7 @@
 use crate::io::Flash;
 use crate::{Nor, Result, SECTOR};
 use ferrite_core::layout::CONFIG_FREE;
-use ferrite_core::pacal::{PaCal, LEN};
+use ferrite_core::pacal::{set_pa_table, PaCal, DEFAULT_TABLE, LEN};
 
 /// The record's sector: the first 4 KB of [`CONFIG_FREE`].
 const AT: u32 = CONFIG_FREE.start;
@@ -41,6 +41,8 @@ pub fn write<N: Nor>(f: &Flash<N>, cal: PaCal) -> Result<bool> {
     if back != b {
         return Err(crate::NorError);
     }
+    // Card lode-pa-cal H5: publish the stored table as soon as it is read back.
+    set_pa_table(cal.table);
     Ok(true)
 }
 
@@ -49,6 +51,7 @@ pub fn erase<N: Nor>(f: &Flash<N>) -> Result {
     if !f.blank(AT, SECTOR)? {
         f.erase(AT)?;
     }
+    set_pa_table(DEFAULT_TABLE);
     Ok(())
 }
 

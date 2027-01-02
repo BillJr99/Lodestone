@@ -135,12 +135,8 @@ impl Radio {
     pub(super) async fn ssb_key(&mut self, slot: u8) {
         let sl = slot as usize % SLOTS;
         let s4 = slot as usize % 4;
-        // The stored user table is read whenever it changed (lode-pa-cal H5).
-        let mut t = [0u8; 17];
-        for (i, b) in t.iter_mut().enumerate() {
-            *b = crate::chan::PA_TABLE[i].load(Relaxed);
-        }
-        self.tx.pa_table = t;
+        // The stored user table is published by the store as bytes (lode-pa-cal H5).
+        self.tx.pa_table = ferrite_core::pacal::pa_table();
         // Card lode-pa-cal: an armed point keys USB on the lowest power, whatever the slot’s SsbTx setting.
         let cal = self.tx.pa_cal_arm;
         let mode = if cal.is_some() { 1 } else { self.tx.ssb_mode[sl] };

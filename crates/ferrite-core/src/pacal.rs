@@ -6,6 +6,40 @@
 //! shows "Not calibrated".
 
 use crate::part::crc32;
+use core::sync::atomic::{AtomicU8, Ordering};
+
+/// The default envelope-to-DAC curve (`ussb::pa::DEFAULT_LUT`). Kept here so the table is published to the
+/// Radio task even in a receive-only build.
+pub const DEFAULT_TABLE: [u8; 17] = [0, 56, 115, 170, 183, 191, 197, 203, 209, 216, 222, 227, 232, 237, 242, 248, 255];
+
+/// The stored user table as byte atomics (lode-pa-cal H5). Byte-wise on purpose: one signal-style wake here
+/// would be an indirect call the TX stack analyzer cannot resolve.
+pub static PA_TABLE: [AtomicU8; 17] = {
+    const D: [u8; 17] = DEFAULT_TABLE;
+    let mut t = [const { AtomicU8::new(0) }; 17];
+    let mut i = 0;
+    while i < 17 {
+        t[i] = AtomicU8::new(D[i]);
+        i += 1;
+    }
+    t
+};
+
+/// Publish `table` to the Radio task.
+pub fn set_pa_table(table: [u8; 17]) {
+    for (i, b) in table.iter().enumerate() {
+        PA_TABLE[i].store(*b, Ordering::Relaxed);
+    }
+}
+
+/// Read the published table.
+pub fn pa_table() -> [u8; 17] {
+    let mut t = [0u8; 17];
+    for (i, b) in t.iter_mut().enumerate() {
+        *b = PA_TABLE[i].load(Ordering::Relaxed);
+    }
+    t
+}
 
 /// The record magic ("PA").
 pub const MAGIC: u16 = 0x4150;

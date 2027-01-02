@@ -287,8 +287,6 @@ pub fn part_read(addr: u32, buf: &mut [u8]) -> bool {
 /// calibration check, the SSB patch's install. The UI task awaits the answer's signal.
 const ASK_MOUNT: u8 = 1;
 const ASK_CAL: u8 = 2;
-/// Card lode-pa-cal H5: publish the stored table again.
-const ASK_PA: u8 = 4;
 static ASK: AtomicU8 = AtomicU8::new(0);
 static MOUNTED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 static CAL: Signal<CriticalSectionRawMutex, ferrite_core::txcal::CalCrc> = Signal::new();
@@ -335,24 +333,17 @@ pub fn work() -> bool {
     match store.next_job() {
         Some(job) => {
             store.run(job);
-            // Card lode-pa-cal H5: the next ask publishes the stored table. Kept off this frame so the
-            // job dispatch below keeps the shape the stack analyzer reads.
-            #[cfg(feature = "tx")]
-            ASK.fetch_or(ASK_PA, Relaxed);
             true
         }
         None => false,
     }
 }
 
-/// Card lode-pa-cal H5: hand the Radio task the stored table, or the default curve with no record.
+/// Card lode-pa-cal H5: publish the stored table after a mount, or the default curve with no record.
 #[cfg(feature = "tx")]
-#[inline(never)]
 fn publish_pa_table(store: &'static Store) {
     let table = store.pacal().map(|c| c.table).unwrap_or(crate::tasks::radio::default_pa_table());
-    for (i, b) in table.iter().enumerate() {
-        crate::chan::PA_TABLE[i].store(*b, core::sync::atomic::Ordering::Relaxed);
-    }
+    ferrite_core::pacal::set_pa_table(table);
 }
 
 /// The UI task's requests (boot, and CAL-20's check), out of `work`'s frame: the write path's stack stays short.
@@ -367,10 +358,6 @@ fn asks(store: &'static Store) {
     }
     if ask & ASK_CAL != 0 {
         CAL.signal(store.check_cal());
-    }
-    #[cfg(feature = "tx")]
-    if ask & ASK_PA != 0 {
-        publish_pa_table(store);
     }
     if let Some((p, patch)) = SSB_ARGS.lock(|c| c.take()) {
         SSB.signal(store.ssb_install(p, patch, ferrite_core::ssb::SOURCE_FLASHER).ok());

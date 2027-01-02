@@ -94,19 +94,6 @@ pub static DIGI_TX_STATUS: AtomicU32 = AtomicU32::new(0);
 /// and the battery gauge (PWR-20).
 #[cfg(feature = "tx")]
 pub static TX_CAL: Signal<M, (Option<ferrite_core::txcal::TxCal>, ferrite_core::txcal::Gauge)> = Signal::new();
-/// Card lode-pa-cal H5: the stored user table (byte by byte, so no waiter can leave an indirect call),
-/// or the default curve when no record checks out.
-#[cfg(feature = "tx")]
-pub static PA_TABLE: [AtomicU8; 17] = {
-    const D: [u8; 17] = crate::tasks::radio::default_pa_table();
-    let mut t = [const { AtomicU8::new(0) }; 17];
-    let mut i = 0;
-    while i < 17 {
-        t[i] = AtomicU8::new(D[i]);
-        i += 1;
-    }
-    t
-};
 /// SQL-1: the calibration's squelch tables, read at boot in every build (the UI task), for the Radio task.
 pub static SQ_CAL: Signal<M, ferrite_core::sqcal::SqCal> = Signal::new();
 /// GPS (manual chapter 28): the latest fix for the UI and the APRS task (and one spare reader), and the
