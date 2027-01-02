@@ -347,3 +347,27 @@ fn phone_pass_rejects_invalid_times_and_angles() {
     rec[60..64].copy_from_slice(&u32::MAX.to_le_bytes());
     assert!(decode(&rec).is_err());
 }
+
+/// SAT-21, LINK-28: a flash that cannot be read now is an error, not "no choices kept": nothing is remembered as
+/// none, a write reports the failure, and choices still waiting for their satellite survive a look at another.
+#[test]
+fn a_flash_read_error_is_not_remembered_as_none_kept() {
+    let s = mount(SimFlash::new());
+    let list: Vec<Sat> = (0..2).map(|i| sat(40_000 + i, 846_000_000)).collect();
+    sync(&s, &list, Info::default());
+    let keep = Prefs { trim: 50, ..Default::default() };
+    assert!(s.request(Op::SatPrefs(list[0].id, keep)));
+    let s = mount(s.into_parts().0);
+    assert_eq!(StoreSats(&s).prefs(0), Some(keep), "written");
+
+    { s.nor().dead = true; }
+    { s.nor().dead = false; }
+    assert_eq!(s.sat_prefs(list[0].id), Some(keep), "not remembered as none");
+
+    { s.nor().dead = true; }
+    assert!(!s.request(Op::SatPrefs(list[1].id, Prefs { trim: 60, ..Default::default() })), "the write reports the error");
+    let pending = Prefs { trim: 70, ..Default::default() };
+    s.sat_prefs_set(list[0].id, pending);
+    assert_eq!(s.sat_prefs(list[1].id), None, "B still unread while the flash is away");
+    assert_eq!(s.sat_prefs(list[0].id), Some(pending), "A's waiting choices are kept");
+}

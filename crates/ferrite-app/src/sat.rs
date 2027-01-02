@@ -13,6 +13,7 @@ use ferrite_core::sat::{Sat, Transponder};
 
 /// The slot number satellite mode transmits as (the Radio task's key-up with the uplink chip, SAT-11).
 pub const SAT_SLOT: u8 = 4;
+
 /// SAT-12: the alarm's lead times in minutes, and Off; 5 minutes to start.
 pub const LEADS: [u8; 5] = [1, 2, 5, 10, 0];
 pub const LEAD_START: u8 = 2;
@@ -66,6 +67,11 @@ pub struct SatUi {
     pub toast_at: u32,
     /// The pass the pass page shows.
     pub cur: Option<Pass>,
+    /// The pass page's satellite: its catalogue number (0: not taken yet), its index, and the list's version (its
+    /// low byte) it was looked up at. The index moves when the list is written again (SAT-21); the page stays with the number.
+    pub cur_id: u32,
+    pub cur_at: u8,
+    pub cur_ver: u8,
     /// SAT-10: the rise time of the pass whose arming tone went out (0 none), and when the arming tone ends.
     pub armed: u32,
     pub arm_until: u32,
@@ -81,7 +87,7 @@ pub struct SatUi {
 
 impl SatUi {
     pub const fn new() -> SatUi {
-        SatUi { utc: None, by_gps: false, here: None, lead: LEAD_START, alarm_lead: 0, fired: false, flags: 0, toast_at: 0, cur: None, armed: 0, arm_until: 0, sent: (0, 0, 0, false, 0), sent_s: 0, awake_until: 0 }
+        SatUi { utc: None, by_gps: false, here: None, lead: LEAD_START, alarm_lead: 0, fired: false, flags: 0, toast_at: 0, cur: None, cur_id: 0, cur_at: 0, cur_ver: 0, armed: 0, arm_until: 0, sent: (0, 0, 0, false, 0), sent_s: 0, awake_until: 0 }
     }
 }
 
@@ -205,6 +211,7 @@ impl App {
         let Some(now) = now else { return };
         self.sat.flags = (self.sat.flags & !(RX_OPEN | RX_KEYED))
             | if rx_open { RX_OPEN } else { 0 } | if hw_keyed { RX_KEYED } else { 0 };
+        self.sat_keep(open);
         self.alarm_tick(now);
         self.sat_auto_tick(now, open, hw_keyed);
         if open && !matches!(self.screen, crate::Screen::Home) && self.radio.mode == crate::screens::activity::Mode::Sat {
@@ -258,12 +265,62 @@ impl App {
         self.toast_tt(txt!("Auto-track"), txt!("Satellite pass"), false);
     }
 
-    /// SAT-12: the alarm's toast at its lead time, with the alert tone when Alert tones (0 7 5 3) is on.
-    fn alarm_tick(&mut self, now: u32) {
-        let Some(p) = self.sat_data().alarm() else {
-            self.sat.alarm_lead = 0;
+    /// The pass page's satellite kept by its catalogue number when the list changes under it: Console writes the
+    /// satellites again at a connect (SAT-21), and the one at its old place would take over the page and the uplink,
+    /// keyed too. One no longer held leaves no pass ([`App::sat_cur`]).
+    #[inline(never)]
+    fn sat_keep(&mut self, open: bool) {
+        let Some(p) = self.sat.cur.filter(|_| open && self.sat_on_pass()) else {
+            self.sat.cur_id = 0; // the list: whichever is picked next
             return;
         };
+        let d = self.sat_data();
+        let (ver, k, id) = (d.version() as u8, self.sat.cur_at, self.sat.cur_id);
+        if id == 0 || k != p.sat {
+            if let Some(s) = d.sat(p.sat) {
+                (self.sat.cur_id, self.sat.cur_at, self.sat.cur_ver) = (s.id, p.sat, ver);
+            }
+            return;
+        }
+        if ver == self.sat.cur_ver {
+            return;
+        }
+        let was_open = self.sat.cur.is_some();
+        let at = d.place_of(id, k);
+        self.sat.cur_ver = ver;
+        match at {
+            // still there at its place: nothing to move
+            Some(at) if at == k => {}
+            Some(at) => {
+                self.sat.cur_at = at;
+                self.sat.cur = Some(Pass { sat: at, ..p });
+                for s in core::iter::once(&mut self.screen).chain(self.back.iter_mut().flatten()) {
+                    if let crate::Screen::Sat(s) = s {
+                        s.sat = at;
+                    }
+                }
+            }
+            // SAT-21: the satellite is gone; the keyed uplink must end, never stay on the old or another
+            // frequency. (The radio task unkeys on the Transmit off.)
+            None => {
+                self.sat.cur = None;
+                if was_open && self.radio.keyed == Some(SAT_SLOT) {
+                    self.out.push(RadioCmd::Transmit { slot: SAT_SLOT, on: false });
+                    self.radio.keyed = None;
+                }
+            }
+        }
+    }
+
+    /// A pass page is open on the screen stack: the downlink tuned (SAT-8), keyed or its options.
+    fn sat_on_pass(&self) -> bool {
+        core::iter::once(&self.screen).chain(self.back.iter().flatten()).any(|s| matches!(s, crate::Screen::Sat(x) if x.on_pass()))
+    }
+
+    /// SAT-12: the alarm's toast at its lead time, with the alert tone when Alert tones (0 7 5 3) is on.
+    fn alarm_tick(&mut self, now: u32) {
+        // (its lead is kept: an alarm whose satellite is being written again comes back)
+        let Some(p) = self.sat_data().alarm() else { return };
         if self.sat.fired || now + self.sat.alarm_lead as u32 * 60 < p.aos {
             return;
         }
@@ -291,14 +348,15 @@ impl App {
 
     /// OK while the alarm's toast is up: the pass page (SAT-12). True when it took the key.
     pub(crate) fn sat_toast_ok(&mut self) -> bool {
-        if self.sat.toast_at == 0 || self.toast.is_none() {
+        // Not while transmitting: the keyed uplink would move to the alarm's satellite.
+        if self.sat.toast_at == 0 || self.toast.is_none() || self.radio.keyed.is_some() {
             return false;
         }
         self.sat.toast_at = 0;
         self.drawn.popup_gone |= self.toast.is_some_and(|t| t.center); // a centred one's box is drawn over again
         self.toast = None;
         if let Some(p) = self.sat_data().alarm() {
-            self.sat.cur = Some(p);
+            (self.sat.cur, self.sat.cur_id) = (Some(p), 0);
             self.open(crate::screens::nav::Dest::Satellites);
             if let crate::Screen::Sat(s) = &mut self.screen {
                 *s = crate::screens::sat::SatScr::pass_of(&p);
@@ -333,7 +391,8 @@ impl App {
     pub(crate) fn sat_cur(&self) -> Option<(Pass, Sat, Transponder, Prefs)> {
         let p = self.sat.cur?;
         let d = self.sat_data();
-        let s = d.sat(p.sat)?;
+        let (k, id) = (self.sat.cur_at, self.sat.cur_id);
+        let s = d.sat(p.sat).filter(|s| id == 0 || k != p.sat || s.id == id)?;
         let pr = d.prefs(p.sat);
         let t = *s.tp(pr.tp).or(s.tp(0))?;
         Some((p, s, t, pr))

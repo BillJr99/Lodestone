@@ -115,6 +115,10 @@ fn alarm_toast_and_mark() {
     assert!(t.app.toast.is_some_and(|x| x.head.as_bytes().starts_with(b"ISS 5 min")), "the toast");
     assert!(t.cmds().iter().any(|c| matches!(c, RadioCmd::Beep { .. })), "the alert tone (0 7 5 3 on)");
     assert_eq!(t.app.screen(), Screen::Home, "it never takes the screen");
+    // T2/SAT-21: OK on the toast is refused while keyed: the uplink would move to the alarm's satellite.
+    t.app.radio.keyed = Some(crate::sat::SAT_SLOT);
+    assert!(!t.app.sat_toast_ok(), "refused while keyed");
+    t.app.radio.keyed = None;
     t.tap(Key::Menu);
     assert!(matches!(t.app.screen(), Screen::Sat(s) if s.page == 1 && s.aos == p.aos), "OK on it: the pass page");
     t.app.sat_clock(Some(p.aos + 30), true, Some(HERE));
@@ -757,4 +761,78 @@ fn ptt_without_a_pass_neither_keys_nor_opens_compose() {
     assert!(t.app.radio.keyed.is_none());
     t.app.key_up(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
     assert_no_tx(&sat_cmds(&mut t));
+}
+
+/// A two-satellite source whose order can be swapped or one removed (SAT-21's list rewritten under an open page).
+static SWAP_MODE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+static SWAP_VER: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(1);
+#[inline] fn mode() -> u8 { SWAP_MODE.load(core::sync::atomic::Ordering::Relaxed) }
+#[inline] fn version() -> u32 { SWAP_VER.load(core::sync::atomic::Ordering::Relaxed) }
+
+struct SwapSrc;
+
+impl ferrite_core::sat::SatSource for SwapSrc {
+    fn count(&self) -> u8 {
+        if mode() == 2 { 1 } else { 2 }
+    }
+    fn get(&self, i: u8) -> Option<ferrite_core::sat::Sat> {
+        if i >= self.count() {
+            return None;
+        }
+        let all = crate::sat::sample();
+        let k = match mode() {
+            1 if i < 2 => 1 - i,
+            // only the second satellite is left
+            2 => i + 1,
+            _ => i,
+        } as usize;
+        Some(all[k])
+    }
+    fn version(&self) -> u32 {
+        version()
+    }
+}
+
+/// SAT-21: the keyed uplink follows its catalogue number when the list order is written again, and ends when the
+/// satellite is gone from the list.
+#[test]
+fn keyed_uplink_follows_its_catalogue_number_and_ends_when_it_is_gone() {
+    SWAP_MODE.store(0, core::sync::atomic::Ordering::Relaxed);
+    SWAP_VER.store(1, core::sync::atomic::Ordering::Relaxed);
+    let mut probe = Live::new(SwapSrc);
+    probe.tick(Some(crate::sat::SIM_T0), Some(Observer::new(HERE.0, HERE.1, HERE.2)), true, u32::MAX);
+    let p = (0..probe.passes()).filter_map(|i| probe.pass(i)).find(|p| p.sat == 0 && p.max_el > 30).expect("a high pass");
+    let id0 = probe.sat(0).unwrap().id;
+    assert!(probe.sat(1).unwrap().id != id0, "two distinct satellites");
+    let mut t = sat_app(p.aos + 120);
+    t.app.sat_attach(std::boxed::Box::leak(std::boxed::Box::new(Live::new(SwapSrc))));
+    t.open(crate::screens::nav::Dest::Satellites);
+    t.wait(3000);
+    t.app.sat.cur = Some(p);
+    t.app.screen = Screen::Sat(SatScr::pass_of(&p));
+    t.wait(1100);
+    let s = store();
+    t.app.key_down(Key::Ptt(ferrite_core::keys::PTT_A), t.t, &s);
+    assert_eq!(t.app.radio.keyed, Some(crate::sat::SAT_SLOT));
+    let up0 = t.app.sat.sent.1;
+    assert!(up0 != 0, "an uplink planned");
+
+    // the list is written again with the two places swapped: the page and the uplink stay with the catalogue number
+    SWAP_MODE.store(1, core::sync::atomic::Ordering::Relaxed);
+    SWAP_VER.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    t.wait(600);
+    assert_eq!(t.app.sat.cur.and_then(|q| t.app.sat_data().sat(q.sat)).map(|x| x.id), Some(id0), "still the same satellite");
+    assert_eq!(t.app.sat.sent.1, up0, "the transmit frequency does not move");
+    assert_eq!(t.app.radio.keyed, Some(crate::sat::SAT_SLOT));
+
+    // that satellite is gone while keyed: no pass, and the transmitter ends
+    SWAP_MODE.store(2, core::sync::atomic::Ordering::Relaxed);
+    SWAP_VER.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    assert_eq!(mode(), 2);
+    assert_eq!(t.app.sat_data().sats(), 1, "only the second satellite is left");
+    assert!(t.app.sat_data().sat(1).is_none(), "the open satellite's place is empty");
+    t.wait(600);
+    assert!(t.app.sat_cur().is_none(), "no satellite, no pass");
+    assert!(sat_cmds(&mut t).iter().any(|c| matches!(c, RadioCmd::Transmit { slot, on: false } if *slot == crate::sat::SAT_SLOT)), "unkeyed");
+    assert_eq!(t.app.radio.keyed, None, "never left keyed on the old frequency");
 }
