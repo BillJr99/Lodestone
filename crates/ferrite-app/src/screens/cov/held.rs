@@ -3,10 +3,11 @@
 //! that the action still lands on the picked item; on master each fails on the wrong row.
 
 use super::*;
-use crate::chan::{ChanWrite, ChannelStore};
-use crate::data::{Data, Op, Pos};
-use crate::screens::browse::Mode;
+use crate::chan::{ChanWrite, Channel, ChannelStore, Name, ZoneId};
+use crate::data::{Data, Fix, Op, Pos};
+use crate::screens::browse::{Browse, Mode, PICKER};
 use crate::screens::gps::Page as GpsPage;
+use crate::screens::lists::Cursor;
 use crate::screens::scanlists::Page as PresetPage;
 
 /// Browser actions: the picked channel is deleted even after a channel before it goes and the list shifts.
@@ -231,4 +232,188 @@ fn go_to_closes_when_its_waypoint_goes() {
     t.wait(100);
     assert!(matches!(t.screen(), Screen::Gps(g) if g.page == GpsPage::Waypoints), "the Go page closed");
     assert!(t.toast().contains("Waypoint / left the list"), "{}", t.toast());
+}
+
+/// Range presets: a foreign write under the delete confirm is refused, nothing written.
+#[test]
+fn preset_delete_refuses_a_foreign_change() {
+    let mut t = T::new();
+    t.open(Dest::RangePresets);
+    t.knob(1); // "70 cm"
+    t.tap(Key::Star); // the confirm asks for preset 1
+    assert!(matches!(t.screen(), Screen::Confirm(_)));
+    let mut other = t.s.preset(1).unwrap();
+    other.start += 10_000; // Console writes another preset at that place
+    assert!(t.s.request(Op::Preset(1, other)));
+    t.wait(100);
+    t.tap(Key::Menu); // OK
+    assert!(t.s.preset(1).is_some(), "the foreign preset was not deleted");
+    assert_eq!(t.s.preset(1).unwrap().start, other.start);
+    assert!(t.toast().contains("Range / changed"), "{}", t.toast());
+}
+
+/// Range presets: our own editor steps keep working, the store's write landing between them.
+#[test]
+fn preset_editor_own_steps_keep_working() {
+    let mut t = T::new();
+    t.open(Dest::RangePresets);
+    t.knob(1); // "70 cm"
+    t.tap(Key::Menu); // its editor
+    t.tap(Key::Down);
+    t.tap(Key::Down); // the End row
+    let before = t.s.preset(1).unwrap().end;
+    t.knob(1);
+    t.knob(1);
+    assert_eq!(t.s.preset(1).unwrap().end, before + 20_000, "both own steps landed");
+}
+
+/// Nearby: a fix that re-sorts the list moves the actions' held channel with it.
+#[test]
+fn nearby_actions_follow_the_channel_when_the_fix_moves_the_list() {
+    let mut t = T::new();
+    t.open(Dest::Browse);
+    let z = t.s.zones();
+    t.app.screen = Screen::Browse(Browse { view: PICKER, cur: Cursor { sel: z + 7, top: z + 7 - 8.min(z + 7) }, ..Browse::new() });
+    t.draw();
+    t.tap(Key::Menu); // the Nearby view
+    let b = match t.screen() {
+        Screen::Browse(b) => b,
+        s => panic!("not the browser: {}", s.name()),
+    };
+    let here = t.s.data().fix().unwrap().pos;
+    let mut rows = [None; crate::screens::zones::NEAR_MAX];
+    crate::screens::zones::nearest(&t.s, here, false, &mut rows);
+    let picked = rows[b.cur.sel as usize].unwrap().num;
+    let other = rows[1].unwrap().num;
+    t.tap(Key::Menu); // its actions
+    assert!(matches!(t.screen(), Screen::Browse(b) if b.mode == Mode::Actions(0)));
+    // the fix moves to the second row's channel: the order swaps
+    let at = t.s.position(other).unwrap();
+    t.s.fix.set(Some(Fix { pos: at, ..t.s.data().fix().unwrap() }));
+    t.wait(100);
+    t.knob(5); // Skip
+    t.tap(Key::Menu);
+    assert!(t.s.get(picked).unwrap().skip(), "the picked channel was skipped");
+    assert!(!t.s.get(other).unwrap().skip(), "the channel that took its row was not");
+}
+
+/// A new zone with 300 zones opens the new one, not zone 255.
+#[test]
+fn new_zone_with_300_zones_opens_the_new_one() {
+    struct ManyZones {
+        n: core::cell::Cell<ZoneId>,
+    }
+    impl Data for ManyZones {
+        fn version(&self) -> u32 {
+            1
+        }
+    }
+    impl ChannelStore for ManyZones {
+        fn zones(&self) -> ZoneId {
+            self.n.get()
+        }
+        fn zone_name(&self, z: ZoneId) -> Option<Name> {
+            (z < self.n.get()).then(|| Name::from(&b"Z"[..]))
+        }
+        fn zone_len(&self, _: ZoneId) -> u16 {
+            0
+        }
+        fn zone_at(&self, _: ZoneId, _: u16) -> Option<Channel> {
+            None
+        }
+        fn count(&self) -> u16 {
+            0
+        }
+        fn data(&self) -> &dyn Data {
+            self
+        }
+    }
+    let mut t = T::new();
+    t.open(Dest::Zones);
+    let many = ManyZones { n: core::cell::Cell::new(300) };
+    crate::screens::held::wait_new(&mut t.app, true, 300, &many);
+    many.n.set(301); // the radio's store writes the new zone
+    t.app.tick_keys(t.t, &many);
+    match t.screen() {
+        Screen::Zones(z) => assert_eq!(z.cur.sel, 300, "the new zone is opened"),
+        s => panic!("not the zones: {}", s.name()),
+    }
+}
+
+/// A key held when its page closes is dropped: its Short does not act on the list below.
+#[test]
+fn held_key_is_dropped_when_its_page_closes() {
+    let mut t = T::new();
+    t.open(Dest::RangePresets);
+    t.knob(1); // "70 cm"
+    t.tap(Key::Menu); // its editor
+    assert!(matches!(t.screen(), Screen::ScanLists(s) if matches!(s.page, PresetPage::Edit(0))));
+    t.down(Key::Star, true); // a key held on the editor
+    assert!(t.s.request(Op::DeletePreset(1))); // Console deletes the picked preset
+    t.wait(100); // the editor closes
+    assert!(matches!(t.screen(), Screen::ScanLists(s) if matches!(s.page, PresetPage::Presets)), "the editor closed");
+    assert!(t.toast().contains("Range / left the list"), "{}", t.toast());
+    t.down(Key::Star, false); // the release must not ask on the list below
+    assert!(matches!(t.screen(), Screen::ScanLists(s) if matches!(s.page, PresetPage::Presets)), "no confirm from the dropped key");
+}
+
+/// A PTT held when a page closes still unkeys at its release.
+#[test]
+fn ptt_release_unkeys_after_a_page_closes() {
+    let mut t = T::ready();
+    t.app.key_down(Key::PTT, t.t, &t.s);
+    assert!(t.app.radio.keyed.is_some(), "PTT keys");
+    t.app.open(Dest::RangePresets);
+    t.tap(Key::Menu); // the editor on preset 0
+    assert!(matches!(t.screen(), Screen::ScanLists(s) if matches!(s.page, PresetPage::Edit(0))));
+    assert!(t.s.request(Op::DeletePreset(0))); // the picked preset goes
+    t.app.key_up(Key::PTT, t.t + 100, &t.s);
+    assert!(t.app.radio.keyed.is_none(), "PTT release still unkeys");
+}
+
+/// The channel editor's own name change follows the hold: BACK, then Delete + OK deletes that channel.
+#[test]
+fn channel_editor_name_change_then_delete() {
+    let mut t = T::new();
+    t.open(Dest::Browse);
+    t.tap(Key::Menu); // first zone
+    t.knob(1); // channel 1
+    t.tap(Key::Menu); // actions
+    t.tap(Key::Menu); // Edit -> the channel editor
+    assert!(matches!(t.screen(), Screen::ChEdit(_)));
+    t.app.screen = Screen::ChEdit(crate::screens::chedit::ChEdit { cell: 1 });
+    t.tap(Key::Menu); // the name's text
+    assert!(matches!(t.screen(), Screen::Text(_)));
+    t.app.text = ferrite_ui::text::Buf::from(b"Renamed");
+    t.tap(Key::Menu); // OK keeps it
+    assert!(matches!(t.screen(), Screen::ChEdit(_)), "back to the editor");
+    t.tap(Key::Exit); // BACK to the browser's actions
+    assert!(matches!(t.screen(), Screen::Browse(b) if matches!(b.mode, Mode::Actions(_))));
+    for _ in 0..7 {
+        t.knob(1); // Delete
+    }
+    t.tap(Key::Menu); // the confirm
+    t.tap(Key::Menu); // OK
+    assert!(t.s.get(1).is_none(), "the renamed channel was deleted");
+}
+
+/// A zone rename, then at once another edit of the same zone: no false "changed".
+#[test]
+fn zone_rename_then_another_edit_works() {
+    let mut t = T::new();
+    t.open(Dest::Zones);
+    t.knob(1); // zone 1
+    t.tap(Key::Slot); // its editor
+    assert!(matches!(t.screen(), Screen::Zones(z) if z.edit().is_some()));
+    t.tap(Key::Menu); // the Name row
+    assert!(matches!(t.screen(), Screen::Text(_)));
+    t.app.text = ferrite_ui::text::Buf::from(b"New name");
+    t.tap(Key::Menu); // OK keeps it
+    assert!(matches!(t.screen(), Screen::Zones(_)));
+    t.tap(Key::Exit); // back to the list
+    assert!(matches!(t.screen(), Screen::Zones(z) if z.edit().is_none()));
+    t.tap(Key::Slot); // the same zone's editor again
+    assert!(matches!(t.screen(), Screen::Zones(z) if z.edit().is_some()), "another edit works");
+    t.tap(Key::Menu); // its Name row: no false "changed"
+    assert!(matches!(t.screen(), Screen::Text(_)), "the rename stuck");
 }

@@ -185,6 +185,7 @@ impl View for ScanLists {
                     return app.show_toast(head, crate::text::load(txt!("one side only")).as_bytes(), false);
                 }
                 data.request(Op::Preset(i, p));
+                super::held::preset_written(app, i, &p);
             }
             Page::Presets => {
                 let cur = self.cur.step(d, data.presets() as u16, ROWS2, &ALL);

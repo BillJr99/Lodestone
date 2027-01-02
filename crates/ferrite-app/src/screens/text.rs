@@ -445,6 +445,7 @@ fn keep(to: TextFor, app: &mut App, store: &impl ChannelStore) {
             if let Some(mut p) = d.preset(i) {
                 p.name = Buf::from(t.as_bytes());
                 d.request(crate::data::Op::Preset(i, p));
+                super::held::preset_written(app, i, &p);
             }
         }
         TextFor::Callsign => {

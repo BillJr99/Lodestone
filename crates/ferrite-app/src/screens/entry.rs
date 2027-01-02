@@ -134,6 +134,7 @@ impl FreqSet {
                 let Some(p) = data.preset(i) else { return Err(txtr!("No preset: deleted meanwhile")) };
                 let p = range_edge(p, matches!(self, FreqSet::RangeStart(_)), f)?;
                 data.request(crate::data::Op::Preset(i, p));
+                super::held::preset_written(app, i, &p);
                 Ok(())
             }
         }

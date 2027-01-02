@@ -145,7 +145,7 @@ impl NearList {
 }
 
 /// What the Nearby answer depends on: the fix to about 100 m (0.001 degree), the records, show hidden.
-fn near_key(here: Pos, store: &impl ChannelStore, hidden: bool) -> u32 {
+pub(crate) fn near_key(here: Pos, store: &impl ChannelStore, hidden: bool) -> u32 {
     Mix::new().h(&(here.lat / 10_000)).h(&(here.lon / 10_000)).h(&(store.data().version())).h(&hidden).get()
 }
 

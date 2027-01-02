@@ -32,7 +32,7 @@ pub const PICKER: u8 = 255;
 const V_BANDS: u8 = 6;
 pub(crate) const V_BROADCAST: u8 = 6;
 const V_RECENT: u8 = 7;
-const V_NEARBY: u8 = 8;
+pub(crate) const V_NEARBY: u8 = 8;
 use super::zones::NearList;
 /// The band views' edges (CHAN-14: "2 m, 70 cm, air, marine"; BCR-31: broadcast FM, 76-108 MHz, the bands of every
 /// region, BCR-21).

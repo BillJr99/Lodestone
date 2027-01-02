@@ -1761,7 +1761,13 @@ impl App {
     }
 
     pub fn key_up_tagged(&mut self, key: Key, now: u32, store: &impl ChannelStore, tag: ferrite_core::cw_input::Tag) {
-        self.tick_keys(now, store);
+        let closed = self.tick_keys(now, store);
+        // A page closed under this key: its release was for that page. Drop it (the key is already dead); a PTT
+        // still unkeys.
+        if closed && !matches!(key, Key::Ptt(_)) {
+            self.keys.release(key, now);
+            return;
+        }
         self.lpm_combo_up(key);
         if let Key::Ptt(k) = key {
             let refused = ptt_block_bit(k) << 4;

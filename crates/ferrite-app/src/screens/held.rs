@@ -80,10 +80,15 @@ impl Held {
             return Now::Same;
         }
         let here = if sel < n { id(sel) } else { None };
-        // A range preset is changed in its place: as many as before, so none moved.
-        if !same || here == Some(self.id) || list == PRESETS && self.list == list && self.n as u16 == n && here.is_some() {
+        // A range preset changed in its place: as many as before, so none moved. A foreign change keeps the
+        // snapshot OK checks against; only our own write ([`preset_written`]) moves it.
+        let inplace = list == PRESETS && self.list == list && self.sel == sel && self.n as u16 == n && here.is_some();
+        if !same || here == Some(self.id) || inplace {
             match here {
-                Some(id) => *self = Held { list, n: n.min(255) as u8, sel, id, check: id, ver },
+                Some(id) => {
+                    let check = if inplace { self.check } else { id };
+                    *self = Held { list, n: n.min(255) as u8, sel, id, check, ver };
+                }
                 None => *self = Held::NONE,
             }
             return Now::Same;
@@ -148,8 +153,8 @@ fn waypoint_id(d: &dyn Data, i: u16) -> Option<u32> {
     d.waypoint(i).map(|w| Mix::new().b(w.name.as_bytes()).h(&w.pos).get())
 }
 
-fn preset_id(d: &dyn Data, i: u16) -> Option<u32> {
-    d.preset(i as u8).map(|p| Mix::new().b(p.name.as_bytes()).h(&p.start).h(&p.end).h(&p.step).h(&p.mode).h(&p.resume).get())
+fn preset_id(p: &crate::data::RangePreset) -> u32 {
+    Mix::new().b(p.name.as_bytes()).h(&p.start).h(&p.end).h(&p.step).h(&p.mode).h(&p.resume).get()
 }
 
 fn zone_id(store: &impl ChannelStore, z: u16) -> Option<u32> {
@@ -213,11 +218,16 @@ pub(crate) fn follow(app: &mut App, store: &impl ChannelStore) -> bool {
         Screen::Gps(g) => h.step_hash(WAYPOINTS, g.cur.sel, d.waypoints(), ver, &|i| waypoint_id(d, i)),
         Screen::ScanLists(s) => {
             let n = if h.list == PRESETS && h.ver == ver { h.n as u16 } else { d.presets() as u16 };
-            h.step_hash(PRESETS, s.cur.sel, n, ver, &|i| preset_id(d, i))
+            h.step_hash(PRESETS, s.cur.sel, n, ver, &|i| d.preset(i as u8).map(|p| preset_id(&p)))
         }
         Screen::Zones(z) => h.step_key(ZONES, z.cur.sel, store.zones(), ver, &|i| (store.zone_name(i).is_some()).then_some(i as u32), &|i| zone_id(store, i)),
         Screen::Browse(b) => {
-            let cver = Mix::new().n(store.chan_version()).get();
+            let near = Mix::new().n(store.chan_version());
+            // Nearby's rows move with the fix too ([`super::zones::near_key`]), which `chan_version` does not count.
+            let cver = match (b.view == browse::V_NEARBY, d.fix()) {
+                (true, Some(f)) => near.h(&super::zones::near_key(f.pos, store, app.set.show_hidden)).get(),
+                _ => near.get(),
+            };
             if matches!(app.screen, Screen::ChEdit(_)) {
                 // the editor acts on the active slot's channel: follow its number and content
                 let a = app.active as usize;
@@ -273,8 +283,10 @@ pub(crate) fn follow(app: &mut App, store: &impl ChannelStore) -> bool {
     false
 }
 
-/// A page closed on its own: a key still held was for that page, not for what shows now.
+/// A page closed on its own: a key still held was for that page, not for what shows now. Every held key but a
+/// PTT is dropped (its release, long press and repeats go nowhere); a PTT still unkeys at its release.
 fn closed(app: &mut App, what: &[u8], why: &[u8]) {
+    app.keys.kill_keys();
     app.show_toast(what, why, false);
 }
 
@@ -318,7 +330,8 @@ fn moved(mut s: Screen, i: u16) -> Screen {
 
 /// A range preset (or a zone) was asked for with `n` there before it: opened when it is written.
 pub(crate) fn wait_new(app: &mut App, zone: bool, n: u16, store: &impl ChannelStore) {
-    app.held = Held { list: if zone { NEW_ZONE } else { NEW_PRESET }, n: n.min(255) as u8, sel: 0, id: 0, check: 0, ver: store.data().version().wrapping_sub(1) };
+    // the count is kept in `sel` (a u16): a zone list can pass 255.
+    app.held = Held { list: if zone { NEW_ZONE } else { NEW_PRESET }, n: 0, sel: n, id: 0, check: 0, ver: store.data().version().wrapping_sub(1) };
     made(app, store);
 }
 
@@ -328,7 +341,7 @@ fn made(app: &mut App, store: &impl ChannelStore) {
     match app.screen {
         Screen::ScanLists(s) if h.list == NEW_PRESET && s.page == ScanPage::Presets => {
             app.held.ver = ver;
-            if h.ver == ver || d.presets() as u16 <= h.n as u16 {
+            if h.ver == ver || d.presets() as u16 <= h.sel {
                 return;
             }
             // it takes the first place free, not the last
@@ -338,10 +351,10 @@ fn made(app: &mut App, store: &impl ChannelStore) {
             app.screen = Screen::ScanLists(ScanLists { page: ScanPage::Edit(0), cur });
         }
         Screen::Zones(z) if h.list == NEW_ZONE && z.mode == 0 => {
-            if store.zones() <= h.n as u16 {
+            if store.zones() <= h.sel {
                 return;
             }
-            app.screen = Screen::Zones(Zones::on(h.n as u16, z, app, store));
+            app.screen = Screen::Zones(Zones::on(h.sel, z, app, store));
         }
         _ => {}
     }
@@ -373,7 +386,7 @@ pub(crate) fn preset_state(app: &App, d: &dyn Data, i: u8) -> State {
     match d.preset(i) {
         None => State::Gone,
         Some(p) => {
-            let id = Mix::new().b(p.name.as_bytes()).h(&p.start).h(&p.end).h(&p.step).h(&p.mode).h(&p.resume).get();
+            let id = preset_id(&p);
             if id == app.held.check {
                 State::Ok
             } else {
@@ -442,6 +455,13 @@ pub(crate) fn refuse_zone(app: &mut App, store: &impl ChannelStore, s: State) {
 pub(crate) fn channel_written(app: &mut App, c: &Channel) {
     if app.held.is_browse() && app.held.id == c.num as u32 {
         app.held.check = channel_id(c);
+    }
+}
+
+/// One of our own range-preset writes: the content snapshot follows it.
+pub(crate) fn preset_written(app: &mut App, i: u8, p: &crate::data::RangePreset) {
+    if app.held.list == PRESETS && app.held.sel == i as u16 {
+        app.held.check = preset_id(p);
     }
 }
 
