@@ -279,13 +279,13 @@ pub enum RadioCmd {
     /// seconds through the SSB unkey path.
     PaCalArm(Option<(u8, u8)>),
     /// Card lode-pa-cal: a front-panel key (not PTT) pressed, or the person's local PTT on a running
-    /// session (`true`). A running calibration arm stops on a key; the local PTT is the only thing that
-    /// may key an armed point.
-    PaCalKey(bool),
+    /// session (`0..4` is that PTT's slot; `0xFF` is any other front-panel key). A running calibration
+    /// arm stops on a key; the local PTT is the only thing that may key an armed point.
+    PaCalKey(u8),
 }
 
 /// Card lode-pa-cal: a calibration session is running. The UI keeps every non-local key-up off it and
-/// turns a person's local PTT into [`RadioCmd::PaCalKey`] with `true`.
+/// turns a person's local PTT into [`RadioCmd::PaCalKey`] with that slot.
 pub static PA_CAL_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// One calibration key-up's most, in milliseconds.

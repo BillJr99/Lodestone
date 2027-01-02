@@ -180,7 +180,7 @@ impl Radio {
         // The calibration point drives DAC2 at its share of the factory Low level, never above it
         // (lode-pa-cal H1). A zero level refuses: nothing may key.
         let cal_drive = match cal {
-            Some((_, dac)) => match ussb::cal::drive_dac(dac, base_pa) {
+            Some((_, dac)) => match ferrite_app::pacal::cal_drive(dac, base_pa) {
                 Some(v) => v,
                 None => return self.refuse(slot, Refusal::NotCalibrated),
             },
@@ -268,9 +268,8 @@ impl Radio {
         let (pcm, m, bias) = if let Some(p) = run.cal_point {
             // Card lode-pa-cal: DAC2 at the scaled point, no microphone, for at most three seconds and
             // inside the session’s five minutes. The exit is the sequencer’s own clean key-down.
-            if now_us.wrapping_sub(run.cal_start_us) >= 3_000_000
-                || now_us.wrapping_sub(self.tx.pa_cal_started_us)
-                    >= ferrite_core::msg::PA_CAL_SESSION_MAX_MS * 1_000
+            if ferrite_app::pacal::cal_limit_reached(run.cal_start_us, now_us)
+                || !ferrite_app::pacal::cal_session_ok(self.tx.pa_cal_started_us, now_us)
             {
                 life::finalize(self).await;
                 log(b"pa cal limit", p as u32);

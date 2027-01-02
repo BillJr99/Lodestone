@@ -70,8 +70,9 @@ fn invert(d: &[u8], p: &[u32], want: u32) -> u8 {
         if want <= p[i] {
             let dp = p[i] - p[i - 1];
             let dd = d[i] - d[i - 1];
-            let num = (want - p[i - 1]) * dd as u32;
-            return d[i - 1] + ((num + dp / 2) / dp) as u8;
+            // u64: a full-scale centiwatt reading times a DAC step cannot wrap (lode-pa-cal F3).
+            let num = (want - p[i - 1]) as u64 * dd as u64;
+            return d[i - 1] + ((num + dp as u64 / 2) / dp as u64) as u8;
         }
     }
     d[d.len() - 1]
@@ -206,6 +207,16 @@ mod tests {
         let lut = table(&r).unwrap();
         assert!(lut[2] < POINTS[2], "the low end is scaled, not the full first DAC: {lut:?}");
         assert_eq!(lut[2], 148, "DEFAULT_LUT[2] scaled to e0 = 42: {lut:?}");
+    }
+
+    /// A full-scale range of centiwatt readings does not overflow the inverse interpolation (lode-pa-cal F3).
+    #[test]
+    fn full_scale_centiwatts_do_not_overflow() {
+        let r = [Some(1_000_000_000), Some(1_500_000_000), Some(2_000_000_000), Some(2_147_483_647), None, None];
+        let lut = table(&r).unwrap();
+        assert!(lut.windows(2).all(|w| w[0] <= w[1]), "rising: {lut:?}");
+        assert!(lut.iter().any(|&v| v > 1), "the curve is not flat: {lut:?}");
+        assert_eq!(lut[16], POINTS[3], "the top reaches the top measured point");
     }
 
     /// Hundredths of a watt resolve at Low power: a 0.99 W reading is not rounded away, and

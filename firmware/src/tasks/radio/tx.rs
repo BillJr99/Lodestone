@@ -291,6 +291,10 @@ impl Radio {
         power: u8,
         rx: Option<Freq10>,
     ) -> Result<Gated, Refusal> {
+        // Card lode-pa-cal F1/F2: while a session runs only the person's local calibration PTT may key.
+        if !ferrite_app::pacal::cal_key_allowed(self.tx.pa_cal_local) && self.tx.pa_cal_active {
+            return Err(Refusal::CalSession);
+        }
         if let Some(c) = crate::chan::TX_CAL.try_take() {
             (self.tx.cal, self.tx.gauge) = c;
         }
@@ -710,8 +714,9 @@ impl Radio {
     }
 
     pub(super) fn refuse(&mut self, slot: u8, why: Refusal) {
-        // Card lode-pa-cal: a refused calibration key-up ends the arm; the screen cancels its session.
-        if self.tx.pa_cal_arm.take().is_some() {
+        // Card lode-pa-cal F2: a key-up held because a session runs does not end the session (no STOPPED,
+        // the arm stays). Any other refusal ends it and the screen cancels its session.
+        if why != Refusal::CalSession && self.tx.pa_cal_arm.take().is_some() {
             self.live.pa_cal = ferrite_core::msg::PA_CAL_STOPPED;
         }
         self.tx.plan = None;

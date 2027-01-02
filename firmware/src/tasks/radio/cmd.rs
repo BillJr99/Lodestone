@@ -201,6 +201,11 @@ impl Radio {
                 // starts the session clock; a disarm ends the session and drops any running carrier.
                 match arm {
                     Some(_) => {
+                        // Card lode-pa-cal F1: an already-keyed crossband repeater blocks the arm.
+                        let repeater_keyed = self.xb.is_some() && self.path.keyed().is_some();
+                        if !ferrite_app::pacal::cal_arm_ok(repeater_keyed) {
+                            return self.refuse(self.active, Refusal::CalSession);
+                        }
                         if !self.tx.pa_cal_active {
                             self.tx.pa_cal_started_us = super::ssb::now_us();
                             self.tx.pa_cal_had_key = false;
@@ -221,11 +226,10 @@ impl Radio {
                 }
             }
             #[cfg(feature = "tx")]
-            RadioCmd::PaCalKey(ptt) => {
-                // `false`: any front-panel key except PTT stops the calibration: disarm, drop the carrier
-                // and tell the UI. `true`: the person's local PTT on the planned slot keys the armed point.
-                // Both arrive only while a session runs (the UI gates them).
-                if !ptt {
+            RadioCmd::PaCalKey(which) => {
+                // 0xFF: any front-panel key except PTT stops the calibration: disarm, drop the carrier and
+                // tell the UI. A slot number: the person's local PTT on that slot keys the armed point.
+                if which == ferrite_app::pacal::FRONT_KEY {
                     self.tx.pa_cal_arm.take();
                     if self.tx.pa_cal_active {
                         self.tx.pa_cal_active = false;
@@ -238,18 +242,24 @@ impl Radio {
                 if !self.tx.pa_cal_active || self.tx.pa_cal_arm.is_none() {
                     return self.refuse(slot, Refusal::CalSession);
                 }
+                // F8: a PTT on another slot is refused with the plain reason.
+                if which != slot {
+                    return self.refuse(which, Refusal::CalSession);
+                }
                 let now = super::ssb::now_us();
-                if now.wrapping_sub(self.tx.pa_cal_started_us) >= PA_CAL_SESSION_MAX_US {
+                if !ferrite_app::pacal::cal_session_ok(self.tx.pa_cal_started_us, now) {
                     self.tx.pa_cal_active = false;
                     self.tx.pa_cal_arm = None;
                     self.pa_cal_exit().await;
                     self.live.pa_cal = ferrite_core::msg::PA_CAL_STOPPED;
                     return self.refuse(slot, Refusal::CalSession);
                 }
-                if self.tx.pa_cal_had_key && now.wrapping_sub(self.tx.pa_cal_last_key_us) < PA_CAL_BETWEEN_US {
+                if !ferrite_app::pacal::cal_gap_ok(self.tx.pa_cal_had_key, self.tx.pa_cal_last_key_us, now) {
                     return self.refuse(slot, Refusal::CalSession);
                 }
+                self.tx.pa_cal_local = true;
                 self.ssb_key(slot).await;
+                self.tx.pa_cal_local = false;
             }
             #[cfg(feature = "tx")]
             RadioCmd::Ft8Stop => {}
@@ -572,9 +582,3 @@ fn cal_blocks(c: &RadioCmd) -> bool {
     )
 }
 
-/// The whole calibration session's most, in microseconds (the firmware's own limit).
-#[cfg(feature = "tx")]
-const PA_CAL_SESSION_MAX_US: u32 = ferrite_core::msg::PA_CAL_SESSION_MAX_MS * 1_000;
-/// The least time between two calibration key-ups, in microseconds.
-#[cfg(feature = "tx")]
-const PA_CAL_BETWEEN_US: u32 = ferrite_core::msg::PA_CAL_BETWEEN_MS * 1_000;

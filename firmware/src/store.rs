@@ -331,10 +331,8 @@ pub fn work() -> bool {
         return false;
     }
     match store.next_job() {
-        Some(job) => {
-            store.run(job);
-            true
-        }
+        // The job's own result is not dropped: the caller learns a write failed (lode-pa-cal F4).
+        Some(job) => store.run(job),
         None => false,
     }
 }
@@ -342,8 +340,7 @@ pub fn work() -> bool {
 /// Card lode-pa-cal H5: publish the stored table after a mount, or the default curve with no record.
 #[cfg(feature = "tx")]
 fn publish_pa_table(store: &'static Store) {
-    let table = store.pacal().map(|c| c.table).unwrap_or(crate::tasks::radio::default_pa_table());
-    ferrite_core::pacal::set_pa_table(table);
+    ferrite_core::pacal::set_pa_table(ferrite_app::pacal::cal_published(store.pacal()));
 }
 
 /// The UI task's requests (boot, and CAL-20's check), out of `work`'s frame: the write path's stack stays short.

@@ -130,9 +130,17 @@ fun PaCalScreen(c: ConnectionUi, a: AppActions) {
             modifier = Modifier.padding(top = 4.dp),
         )
 
-        if (s.active) {
+        if (!s.active) {
+            Text("Not started.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp))
+        } else if (s.point >= 6) {
             Text(
-                "Point ${s.point + 1} of 6, DAC ${POINTS.getOrElse(s.point) { "-" }}" +
+                "All points done. Save the table or cancel the session.",
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.padding(top = 12.dp).testTag("pa-cal-point"),
+            )
+        } else {
+            Text(
+                "Point ${s.point + 1} of 6, DAC ${POINTS[s.point]}" +
                     (if (s.keyed) ", KEYED: release PTT and wait." else ", press PTT on the radio."),
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.padding(top = 12.dp).testTag("pa-cal-point"),
@@ -150,6 +158,9 @@ fun PaCalScreen(c: ConnectionUi, a: AppActions) {
             Text("Point ${i + 1} (DAC ${POINTS[i]}): $value", style = MaterialTheme.typography.bodyMedium)
         }
 
+        val typed = watts.replace(',', '.').toDoubleOrNull()
+        val wattsOk = typed != null && typed > 0.0 && typed <= 20.0
+        if (s.active && s.point < 6) {
         OutlinedTextField(
             value = watts,
             onValueChange = { watts = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
@@ -160,7 +171,7 @@ fun PaCalScreen(c: ConnectionUi, a: AppActions) {
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
             Button(
-                enabled = s.active && !s.keyed && watts.isNotEmpty() && watts.replace(',', '.').toDoubleOrNull() != null && !busy,
+                enabled = s.active && !s.keyed && wattsOk && !busy,
                 onClick = {
                     val w = watts.replace(',', '.').toDoubleOrNull() ?: return@Button
                     val centiwatts = (w * 100).toInt()
@@ -186,6 +197,7 @@ fun PaCalScreen(c: ConnectionUi, a: AppActions) {
                 },
                 modifier = Modifier.testTag("pa-cal-skip"),
             ) { Text("Skip point") }
+        }
         }
 
         // The curve preview: the stored table, 17 entries from silence to full scale.
@@ -274,6 +286,14 @@ fun PaCalScreen(c: ConnectionUi, a: AppActions) {
             }
         }
 
+        if (s.saveFailed) {
+            Text(
+                "Save failed: the stored curve did not match. Nothing was erased; press Save again.",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 12.dp).testTag("pa-cal-save-failed"),
+            )
+        }
         message?.let {
             Text(
                 it,

@@ -618,6 +618,9 @@ struct Tx {
     /// remote or automatic key-up is allowed (lode-pa-cal H2).
     #[cfg(feature = "tx")]
     pa_cal_active: bool,
+    /// The person's local PTT for the armed point is being keyed now (F1/F2: the shared gate allows it).
+    #[cfg(feature = "tx")]
+    pa_cal_local: bool,
     /// The slot the plan was made for, and the session's own clock.
     #[cfg(feature = "tx")]
     pa_cal_slot: u8,
@@ -937,13 +940,6 @@ fn start_chips(r: &mut Radio) {
 }
 
 #[inline(never)]
-/// Card lode-pa-cal H5: the default PA curve, published with no stored record. Kept in the Radio
-/// task's module so only that module names the PA table (`ferrite-checks` one-owner rule).
-#[cfg(feature = "tx")]
-pub(crate) const fn default_pa_table() -> [u8; 17] {
-    ussb::pa::DEFAULT_LUT
-}
-
 fn init_radio(bus: I2c) -> &'static mut Radio {
     cortex_m::singleton!(: Radio = Radio {
         si: Si4732::new(SiBus(bus), SI4732_ADDR),
@@ -1119,6 +1115,8 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
             pa_cal_arm: None,
             #[cfg(feature = "tx")]
             pa_cal_active: false,
+            #[cfg(feature = "tx")]
+            pa_cal_local: false,
             #[cfg(feature = "tx")]
             pa_cal_slot: 0,
             #[cfg(feature = "tx")]

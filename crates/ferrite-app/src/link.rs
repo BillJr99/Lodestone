@@ -103,6 +103,8 @@ pub struct Session {
     pa_cal: PaCalSession,
     /// The point whose arm the Radio task holds (`None`: disarmed); tracked here so each point is armed once.
     pa_cal_armed: Option<(u8, u8)>,
+    /// Whether the ten-second gap was already open on the last poll (re-arms the same point once).
+    pa_cal_gap_open: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -186,6 +188,7 @@ impl Session {
             ssb: None,
             pa_cal: PaCalSession::new(DEFAULT_GATE),
             pa_cal_armed: None,
+            pa_cal_gap_open: false,
         }
     }
 
@@ -221,6 +224,7 @@ impl Session {
         self.ssb = None; // LINK-73: a patch half sent is begun again
         self.pa_cal = PaCalSession::new(DEFAULT_GATE); // a new connection starts the calibration over
         self.pa_cal_armed = None;
+        self.pa_cal_gap_open = false;
         if let Some(mut pending) = self.nearby_pending() {
             pending.disconnected = true; // if submitted, retain the Radio lease until Storage settles
             self.set_nearby_pending(pending);
@@ -325,7 +329,18 @@ impl Session {
             // the stored record; a running session keeps its own readings.
             let s = self.pa_cal.state();
             if s.pending_save {
-                self.pa_cal.record_read_back(st.data().pacal());
+                match st.data().pacal() {
+                    Some(c) if c.calibrated() && c.table == s.pending_expected => self.pa_cal.save_verified(),
+                    Some(_) => self.pa_cal.save_failed(),
+                    None => {
+                        // A first save has nothing stored until the job lands: wait a few polls, then fail.
+                        if s.pending_polls >= 6 {
+                            self.pa_cal.save_failed();
+                        } else {
+                            self.pa_cal.bump_pending_poll();
+                        }
+                    }
+                }
             } else if !s.active {
                 self.pa_cal.record_loaded(st.data().pacal());
             }
@@ -342,6 +357,8 @@ impl Session {
             o.put(&b[..n]);
             o.put(b" calibrated=");
             o.put(&[b'0' + s.calibrated as u8]);
+            o.put(b" fail=");
+            o.put(&[b'0' + s.save_failed as u8]);
             o.put(b" readings=");
             for (i, r) in s.readings.iter().enumerate() {
                 if i > 0 {
@@ -403,6 +420,8 @@ impl Session {
                 if !st.data().pacal_write(PaCalWrite::Write(cal)) {
                     return Status::Busy;
                 }
+                // F5: the session changes only after the store took the write; F4 waits for read-back.
+                self.pa_cal.save_pending(table);
                 o.put(b"ok");
                 Status::Ok
             }
@@ -410,6 +429,7 @@ impl Session {
                 if !st.data().pacal_write(PaCalWrite::Erase) {
                     return Status::Busy;
                 }
+                self.pa_cal.reset_done();
                 o.put(b"ok");
                 Status::Ok
             }
@@ -457,16 +477,22 @@ impl Session {
         let _ = self.pa_cal.tick(now, live.tx.keyed);
         ferrite_core::msg::PA_CAL_ACTIVE.store(self.pa_cal.state().active, core::sync::atomic::Ordering::Relaxed);
         let s = self.pa_cal.state();
+        let gap_open = s.active && !s.keyed && s.had_key && now.wrapping_sub(s.last_key_ms) >= BETWEEN_MS;
+        // F7: once the gap opens, arm the same point again: the firmware took the arm at its key-up.
+        if gap_open && !self.pa_cal_gap_open && (s.point as usize) < POINTS.len() {
+            self.pa_cal_armed = None;
+        }
+        self.pa_cal_gap_open = gap_open;
         let want = if !s.active {
             None
-        } else if s.keyed || s.last_key_ms != 0 && now.wrapping_sub(s.last_key_ms) < BETWEEN_MS {
+        } else if s.keyed || (s.had_key && !gap_open) {
             // Hold the armed point through the key-up and the ten-second gap: the firmware took the arm at
             // its key-up and refuses another one inside the gap.
             self.pa_cal_armed
         } else if (s.point as usize) < POINTS.len() {
             Some((s.point, POINTS[s.point as usize]))
         } else {
-            None
+            self.pa_cal_armed
         };
         if want != self.pa_cal_armed {
             if want.is_some() {
@@ -1627,6 +1653,8 @@ fn refusal_text(r: PaRefusal) -> &'static [u8] {
         PaRefusal::DummyLoad => b"refused: confirm the dummy load first",
         PaRefusal::Keyed => b"refused: the radio is keyed",
         PaRefusal::BadPoint => b"refused: the point is 0 to 5",
+        PaRefusal::NotKeyed => b"refused: key this point first",
+        PaRefusal::TooHigh => b"refused: the reading is over 20.00 W",
         PaRefusal::TooFewPoints => b"refused: fewer than four readings",
         PaRefusal::NotRising => b"refused: the readings do not rise",
         PaRefusal::Between => b"refused: wait ten seconds between key-ups",

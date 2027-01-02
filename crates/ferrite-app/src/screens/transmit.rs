@@ -114,7 +114,7 @@ pub fn ptt(app: &mut App, slot: u8) {
         if app.virtual_ptt {
             return refuse(app, slot, Refusal::CalSession);
         }
-        app.out.push(RadioCmd::PaCalKey(true));
+        app.out.push(RadioCmd::PaCalKey(slot));
         return;
     }
     let emergency = txplan::emergency(tx_freq(app, slot));

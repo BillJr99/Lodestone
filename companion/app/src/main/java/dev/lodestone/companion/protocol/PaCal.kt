@@ -12,6 +12,7 @@ data class PaCalState(
     val readings: List<Int?>,
     val skipped: List<Boolean>,
     val table: List<Int>,
+    val saveFailed: Boolean = false,
 ) {
     companion object {
         /** Parse the `pa ...` line the radio answers; null when it is not one. */
@@ -25,6 +26,7 @@ data class PaCalState(
             var readings: List<Int?> = List(6) { null }
             var skipped: List<Boolean> = List(6) { false }
             var table: List<Int> = emptyList()
+            var fail = false
             for (part in line.removePrefix("pa ").split(' ')) {
                 val i = part.indexOf('=')
                 if (i <= 0) continue
@@ -48,9 +50,10 @@ data class PaCalState(
                         skipped = (0 until 6).map { j -> parts.getOrNull(j) == "s" }
                     }
                     "table" -> table = v.split(',').mapNotNull { it.toIntOrNull() }
+                    "fail" -> fail = v == "1"
                 }
             }
-            return PaCalState(active, point, keyed, gate, calibrated, readings, skipped, table)
+            return PaCalState(active, point, keyed, gate, calibrated, readings, skipped, table, fail)
         }
     }
 }

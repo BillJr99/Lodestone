@@ -1258,14 +1258,18 @@ fn pa_cal_from_the_link() {
         }
     }
     assert_eq!(armed, Some(Some((0, crate::pacal::POINTS[0]))));
-    // One reading, then a save: fewer than four points is refused with the reason.
-    assert_eq!(pc.ask(msg::PA_CAL, &[2, 0, 100, 0, 0, 0]).0, Status::Ok as u8);
+    // A reading before the point was keyed is refused (F9), and a short save is refused.
+    let (s, a) = pc.ask(msg::PA_CAL, &[2, 0, 100, 0, 0, 0]);
+    assert_eq!(s, Status::Invalid as u8);
+    assert!(text(&a).contains("key this point"), "{}", text(&a));
     let (s, a) = pc.ask(msg::PA_CAL, &[4]);
     assert_eq!(s, Status::Invalid as u8);
     assert!(text(&a).contains("fewer than four"), "{}", text(&a));
-    // The state line answers; the sample store takes no calibration record, so a save or reset is busy here.
-    let (s, _) = pc.ask(msg::PA_CAL, &[1]);
+    // The sample store takes no calibration record: Reset is Busy and the session is still active (F5).
+    assert_eq!(pc.ask(msg::PA_CAL, &[5]).0, Status::Busy as u8);
+    let (s, state) = pc.ask(msg::PA_CAL, &[1]);
     assert_eq!(s, Status::Ok as u8, "the state line answers");
+    assert!(text(&state).starts_with("pa active=1"), "{}", text(&state));
     // End the session so the shared PA_CAL_ACTIVE flag is clear for the other tests.
     assert_eq!(pc.ask(msg::PA_CAL, &[6]).0, Status::Ok as u8);
     while pc.app.pop_cmd().is_some() {}
