@@ -13,12 +13,10 @@
 use super::browse::{self, Browse};
 use super::aprs::Aprs;
 use super::confirm::{Ask, Confirm};
-use super::contacts::{Book, Contacts};
+use super::contacts::Book;
 use super::entry::{Entry, EntryFor, FreqSet};
 use super::gps::{Gps, Page as GpsPage};
 use super::lists::Cursor;
-use super::msgs::Msgs;
-use super::opts::{Of, Options};
 use super::scanlists::{Page as ScanPage, ScanLists};
 use super::shared::*;
 use super::text::{Text, TextFor};
@@ -241,10 +239,6 @@ fn acting(app: &App) -> Option<(Screen, Option<usize>, bool)> {
         | Screen::Entry(Entry { to: EntryFor::Setting(FreqSet::RangeStart(_) | FreqSet::RangeEnd(_)), .. }) => matches!(list(under), Some(Screen::ScanLists(_))),
         Screen::Confirm(Confirm { ask: Ask::DeleteZone(_), .. })
         | Screen::Text(Text { to: TextFor::Zone(_), .. }) => matches!(list(under), Some(Screen::Zones(_))),
-        // APRS-40/41: the options, the contact's name and the message actions over their list
-        Screen::Options(Options { of: Of::Contacts, .. }) => matches!(list(under), Some(Screen::Contacts(_))),
-        Screen::Options(Options { of: Of::MsgSending | Of::MsgEnded | Of::Msg, .. }) => matches!(list(under), Some(Screen::Msgs(_))),
-        Screen::Options(Options { of: Of::Station, .. }) => matches!(list(under), Some(Screen::Aprs(a)) if a.station),
         _ => false,
     };
     if over {
@@ -280,8 +274,16 @@ pub(crate) fn follow(app: &mut App, store: &impl ChannelStore) -> bool {
     let Some((list, at, over)) = acting(app) else {
         // Compose's address book follows by its own held row (book_row); keep it while compose is up.
         // A hold that just ended stays ended: a surviving non-over screen (the editor's name) must refuse a
-        // second OK. A screen that never held clears.
-        let keep = matches!((app.held.list, &app.screen), (BOOK, Screen::Compose(_)) | (ENDED, _));
+        // second OK. The contacts/station/message holds wait for their options' OK key; keeping them changes
+        // nothing on screen.
+        let keep = match app.held.list {
+            BOOK => matches!(app.screen, Screen::Compose(_)),
+            ENDED => true,
+            CONTACTS => matches!(app.screen, Screen::Contacts(_) | Screen::Options(_)),
+            STATION => matches!(app.screen, Screen::Aprs(a) if a.station) || matches!(app.screen, Screen::Options(_)),
+            MESSAGES => matches!(app.screen, Screen::Msgs(_)) || matches!(app.screen, Screen::Options(_)),
+            _ => false,
+        };
         if !keep {
             app.held = Held::NONE;
         }
@@ -297,20 +299,6 @@ pub(crate) fn follow(app: &mut App, store: &impl ChannelStore) -> bool {
             h.step_hash(PRESETS, s.cur.sel, n, ver, &|i| d.preset(i as u8).map(|p| preset_id(&p)))
         }
         Screen::Zones(z) => h.step_key(ZONES, z.cur.sel, store.zones(), ver, &|i| (store.zone_name(i).is_some()).then_some(i as u32), &|i| zone_id(store, i)),
-        Screen::Contacts(c) => h.step_key(CONTACTS, c.cur.sel, d.contacts(), ver, &|i| d.contact(i).map(|x| call_id(x.call.as_bytes())), &|i| d.contact(i).map(|x| contact_check(&x))),
-        Screen::Aprs(a) if a.station => h.step_key(STATION, a.cur.sel, d.stations(), ver, &|i| d.station_ram(i).map(|s| call_id(s.call.as_bytes())), &|i| d.station_ram(i).map(|s| station_check(&s))),
-        Screen::Msgs(s) => {
-            let cur = super::msgs::selected_message_id(d, s.thread_idx, s.cur.sel);
-            if h.list == MESSAGES && cur != Some(h.id) {
-                // the list may have moved it, or it is gone: search the whole list before saying Gone
-                if (0..d.messages()).any(|i| d.message(i).is_some_and(|m| message_id(&m) == h.id)) { Now::Same } else { h = Held::NONE; Now::Gone }
-            } else if h.list != MESSAGES {
-                match cur {
-                    Some(id) => { h = Held { list: MESSAGES, n: 0, sel: s.cur.sel, id, check: id, ver }; Now::Same }
-                    None => { h = Held::NONE; Now::Gone }
-                }
-            } else { Now::Same }
-        }
         Screen::Browse(b) => {
             let near = Mix::new().n(store.chan_version());
             // Nearby's rows move with the fix too ([`super::zones::near_key`]), which `chan_version` does not count.
@@ -359,9 +347,6 @@ pub(crate) fn follow(app: &mut App, store: &impl ChannelStore) -> bool {
         (Now::Gone, Screen::Gps(g)) => (b"Waypoint", Screen::Gps(Gps { page: GpsPage::Waypoints, cur: within(g.cur, d.waypoints()) })),
         (Now::Gone, Screen::ScanLists(s)) => (b"Range", Screen::ScanLists(ScanLists { page: ScanPage::Presets, cur: within(s.cur, d.presets() as u16) })),
         (Now::Gone, Screen::Zones(z)) => (b"Zone", Screen::Zones(Zones { mode: 0, cur: zone_cur(z.cur, store) })),
-        (Now::Gone, Screen::Contacts(c)) => (b"Contact", Screen::Contacts(super::contacts::Contacts { cur: within(c.cur, d.contacts()) })),
-        (Now::Gone, Screen::Aprs(a)) => (b"Station", Screen::Aprs(Aprs { station: false, cur: within(a.cur, d.stations()) })),
-        (Now::Gone, Screen::Msgs(s)) => (b"Message", Screen::Msgs(Msgs { cur: within(s.cur, super::msgs::rows_count(d, s.thread_idx)), ..s })),
         (Now::Gone, Screen::Browse(b)) => (b"Channel", Screen::Browse(browse::after_delete(b, store, app))),
         _ => return false,
     };
@@ -407,8 +392,6 @@ fn zone_cur(c: Cursor, store: &impl ChannelStore) -> Cursor {
 fn moved(mut s: Screen, i: u16) -> Screen {
     match &mut s {
         Screen::Gps(Gps { cur, .. }) | Screen::ScanLists(ScanLists { cur, .. }) => *cur = cur.follow_to(i),
-        Screen::Contacts(Contacts { cur }) => *cur = cur.follow_to(i),
-        Screen::Aprs(Aprs { cur, .. }) => { cur.sel = i; cur.top = cur.top.min(i); }
         // the browser keeps the Move target (a zone) and Renumber target (a number) in cur.top
         Screen::Browse(Browse { cur, mode, .. }) => {
             if matches!(mode, browse::Mode::Move | browse::Mode::Renumber) {
@@ -566,6 +549,26 @@ pub(crate) fn contact_state(app: &App, store: &impl ChannelStore, call: &[u8]) -
     }
 }
 
+/// The contact the held page acts on (by its callsign key), wherever it is now. None: gone.
+pub(crate) fn held_contact(app: &App, store: &impl ChannelStore) -> Option<Contact> {
+    if app.held.list != CONTACTS {
+        return None;
+    }
+    let d = store.data();
+    (0..d.contacts()).find_map(|i| {
+        let c = d.contact(i)?;
+        (call_id(c.call.as_bytes()) == app.held.id).then_some(c)
+    })
+}
+
+/// Remember contact `i` as what the open options act on.
+pub(crate) fn hold_contact(app: &mut App, store: &impl ChannelStore, i: u16) {
+    let d = store.data();
+    if let Some(c) = d.contact(i) {
+        app.held = Held { list: CONTACTS, n: 0, sel: i, id: call_id(c.call.as_bytes()), check: contact_check(&c), ver: d.version() };
+    }
+}
+
 /// A contact action refused at its OK key: toast and close the contacts' options.
 pub(crate) fn refuse_contact(app: &mut App, store: &impl ChannelStore, s: State) {
     app.show_toast(b"Contact", body(s), false);
@@ -592,6 +595,24 @@ pub(crate) fn station_state(app: &App, d: &dyn Data, call: &[u8]) -> State {
     State::Gone
 }
 
+/// The heard station the held page acts on (by its callsign key). None: gone.
+pub(crate) fn held_station(app: &App, d: &dyn Data) -> Option<Station> {
+    if app.held.list != STATION {
+        return None;
+    }
+    (0..d.stations()).find_map(|i| {
+        let s = d.station_ram(i)?;
+        (call_id(s.call.as_bytes()) == app.held.id).then_some(s)
+    })
+}
+
+/// Remember heard station `i` as what the station page's options act on.
+pub(crate) fn hold_station(app: &mut App, d: &dyn Data, i: u16) {
+    if let Some(s) = d.station_ram(i) {
+        app.held = Held { list: STATION, n: 0, sel: i, id: call_id(s.call.as_bytes()), check: station_check(&s), ver: d.version() };
+    }
+}
+
 /// The row of the message [`message_id`] picks, wherever the messages list has moved it. None: gone.
 pub(crate) fn message_row(app: &App, d: &dyn Data) -> Option<u16> {
     if app.held.list != MESSAGES {
@@ -606,6 +627,13 @@ pub(crate) fn message_choice(app: &App, d: &dyn Data, fallback: Option<u16>) -> 
         message_row(app, d)
     } else {
         fallback
+    }
+}
+
+/// Remember the message under the cursor as what the messages' options act on.
+pub(crate) fn hold_message(app: &mut App, d: &dyn Data, thread_idx: Option<u16>, sel: u16) {
+    if let Some(id) = super::msgs::selected_message_id(d, thread_idx, sel) {
+        app.held = Held { list: MESSAGES, n: 0, sel, id, check: id, ver: d.version() };
     }
 }
 

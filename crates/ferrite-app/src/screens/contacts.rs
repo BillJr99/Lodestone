@@ -275,10 +275,16 @@ pub(crate) enum Sel {
 /// Runs `s` on the screen the options page came from (already back on it).
 pub(crate) fn sel(app: &mut App, s: Sel, store: &impl ChannelStore) {
     let d = store.data();
-    let call = match app.screen {
-        Screen::Aprs(a) if a.station => d.station(a.cur.sel).map(|st| st.call),
-        Screen::Contacts(c) => d.contact(c.cur.sel).map(|c| c.call),
-        _ => None,
+    let call = if let Some(c) = super::held::held_contact(app, store) {
+        Some(c.call)
+    } else if let Some(s) = super::held::held_station(app, d) {
+        Some(s.call)
+    } else {
+        match app.screen {
+            Screen::Aprs(a) if a.station => d.station(a.cur.sel).map(|st| st.call),
+            Screen::Contacts(c) => d.contact(c.cur.sel).map(|c| c.call),
+            _ => None,
+        }
     };
     // APRS-40/41: the options act on the item picked, checked again at this OK key
     if let Some(c) = &call {

@@ -466,6 +466,7 @@ impl View for Msgs {
         match (e.key, e.press) {
             (Key::Up | Key::Down, Short | Repeat) => self.knob(app, if e.key == Key::Up { -1 } else { 1 }, store),
             (Key::Menu, Long) => {
+                super::held::hold_message(app, d, self.thread_idx, self.cur.sel);
                 let of = match m.map(|m| (m.inbound, m.state)) {
                     Some((false, MsgState::Pending | MsgState::Retrying(_))) => Of::MsgSending,
                     Some((false, MsgState::Failed | MsgState::Cancelled)) => Of::MsgEnded,

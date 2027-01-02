@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::chan::{ChanWrite, Channel, ChannelStore, Name, ZoneId};
-use crate::data::{Data, Fix, MsgState, Op, Pos};
+use crate::data::{Data, Fix, Op, Pos};
 use crate::screens::browse::{Browse, Mode, PICKER};
 use crate::screens::gps::Page as GpsPage;
 use crate::screens::lists::Cursor;
