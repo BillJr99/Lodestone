@@ -205,6 +205,9 @@ impl App {
         // M16 slice 3: a link loss ends an FT8 transmission at once, as it ends a remote PTT.
         #[cfg(feature = "tx")]
         self.out.push(ferrite_core::msg::RadioCmd::Ft8Stop);
+        // Card lode-pa-cal: a link loss stops the calibration session and disarms the point.
+        #[cfg(feature = "tx")]
+        self.out.push(ferrite_core::msg::RadioCmd::PaCalArm(None));
     }
 
     /// Every tick: no keepalive for 2 s ends it; so does the transmission ending on the radio.

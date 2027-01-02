@@ -570,6 +570,16 @@ pub enum SsbWrite {
     Finish(ferrite_core::ssb::Patch),
 }
 
+/// The user's PA calibration record (card lode-pa-cal): the measured table written to Lodestone's own
+/// CONFIG_FREE region, or the record erased back to the default curve.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaCalWrite {
+    /// Write this calibrated record (the table and gate).
+    Write(ferrite_core::pacal::PaCal),
+    /// Erase the record: the caller reads the default curve and the screen says "Not calibrated".
+    Erase,
+}
+
 pub trait Data {
     /// Changes whenever anything here changes: lists redraw only when it or their own position moved.
     fn version(&self) -> u32 {
@@ -851,6 +861,17 @@ pub trait Data {
     /// LINK-73: an `SSB_WRITE` step queued for the store's owner (false: no room, no flash here, or the chip's data
     /// waits for an update, UPD-16).
     fn ssb_write(&self, _w: SsbWrite) -> bool {
+        false
+    }
+
+    /// The stored PA calibration, if the record checks (card lode-pa-cal). None: the default curve.
+    fn pacal(&self) -> Option<ferrite_core::pacal::PaCal> {
+        None
+    }
+
+    /// Queue a PA calibration record write or erase (false: no room, no flash here, or the chip's data waits for
+    /// an update).
+    fn pacal_write(&self, _w: PaCalWrite) -> bool {
         false
     }
 

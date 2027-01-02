@@ -103,6 +103,17 @@ impl Radio {
         // clears to `ROUTE` across async chip settle awaits; `mod.rs` publishes on `send_if_modified`,
         // while `route_begin()` clears `ROUTE` up front on the command path.
         self.route.begin();
+        // Card lode-pa-cal F-L1: a session whose five minutes ran out (a dead phone, a pulled cable)
+        // must not hold the radio. Clear the arm and tell the UI, so normal transmit recovers. Never
+        // keep or start a key here.
+        #[cfg(feature = "tx")]
+        if self.tx.pa_cal_active
+            && ferrite_app::pacal::cal_expired(self.tx.pa_cal_started_us, super::ssb::now_us())
+        {
+            self.tx.pa_cal_active = false;
+            self.tx.pa_cal_arm = None;
+            self.live.pa_cal = ferrite_core::msg::PA_CAL_STOPPED;
+        }
         // DEC-7.2: put back below, where the decoders have their turn; a tick that returns first leaves None.
         let decoders_at = self.decoders_at.take();
         // SAFE-14: the PTT inputs looked at every tick, so the guard learns they were let go after boot. Looked at

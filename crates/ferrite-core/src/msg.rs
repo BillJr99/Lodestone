@@ -6,6 +6,7 @@
 //! use them without an executor.
 
 use crate::freq::Freq10;
+use core::sync::atomic::AtomicBool;
 
 /// One of the two BK4829s: 0 = VHF and 200-300 MHz, 1 = 300 MHz up and HF.
 pub type Chip = u8;
@@ -276,7 +277,26 @@ pub enum RadioCmd {
     /// Stop the FT8 transmission at once (M16 slice 3): a link loss, the Companion's Stop, a PTT release or the
     /// slot clock's own end.
     Ft8Stop,
+    /// Card lode-pa-cal: arm the PA calibration point to key when the person presses PTT. `Some((point, dac))`
+    /// arms; `None` disarms. The phone never keys: the person’s PTT does, and the firmware keys at most three
+    /// seconds through the SSB unkey path.
+    PaCalArm(Option<(u8, u8)>),
+    /// Card lode-pa-cal: a front-panel key (not PTT) pressed, or the person's local PTT on a running
+    /// session (`0..4` is that PTT's slot; `0xFF` is any other front-panel key). A running calibration
+    /// arm stops on a key; the local PTT is the only thing that may key an armed point.
+    PaCalKey(u8),
 }
+
+/// Card lode-pa-cal: a calibration session is running. The UI keeps every non-local key-up off it and
+/// turns a person's local PTT into [`RadioCmd::PaCalKey`] with that slot.
+pub static PA_CAL_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// One calibration key-up's most, in milliseconds.
+pub const PA_CAL_KEY_MAX_MS: u32 = 3_000;
+/// The least time between two calibration key-ups, in milliseconds.
+pub const PA_CAL_BETWEEN_MS: u32 = 10_000;
+/// The whole calibration session's most, in milliseconds.
+pub const PA_CAL_SESSION_MAX_MS: u32 = 5 * 60_000;
 
 /// [`RadioCmd::SatRx`]: satellite mode on with nothing tuned (no pass open yet).
 pub const SAT_IDLE: Freq10 = 1;
@@ -511,7 +531,17 @@ pub struct LiveAll {
     /// [`LiveAll::wanted`]. SCAN-30: a dual scan's second ask rides in the high half ([`LiveAll::wanted_too`]),
     /// two u16 asks in one u32 (upstream carries the same two fields).
     pub wants: u32,
+    /// Card lode-pa-cal: the calibration arm the Radio task holds. [`PA_CAL_NONE`], [`PA_CAL_ARMED`] or
+    /// [`PA_CAL_STOPPED`] (a front-panel key disarmed it; the UI cancels its session).
+    pub pa_cal: u8,
 }
+
+/// [`LiveAll::pa_cal`]: no calibration arm.
+pub const PA_CAL_NONE: u8 = 0;
+/// [`LiveAll::pa_cal`]: a point is armed; the person’s PTT keys it.
+pub const PA_CAL_ARMED: u8 = 1;
+/// [`LiveAll::pa_cal`]: a front-panel key stopped the calibration; the session is over.
+pub const PA_CAL_STOPPED: u8 = 2;
 
 /// Transmit now (TX-22).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1095,7 +1125,7 @@ impl LiveAll {
     /// `old`, with no squelch open, no scan, nothing keyed and no exclusive mode: nothing the UI acts on at once (the
     /// levels are drawn on its next pass).
     pub fn levels_only(&self, old: &LiveAll) -> bool {
-        let Self { slots, rx_asleep: _, chips, tx, watch_flags, aprs_sq, mode, lease_drops, relay_held, wants } = self;
+        let Self { slots, rx_asleep: _, chips, tx, watch_flags, aprs_sq, mode, lease_drops, relay_held, wants, pa_cal: _ } = self;
         if tx.keyed || !matches!((mode, &old.mode), (ModeLive::Off, ModeLive::Off)) {
             return false;
         }
@@ -1430,8 +1460,9 @@ mod tests {
         // PTT bits (SAFE-14.1, one byte, 4 with alignment) to 328; a scan's held flag and its step's and last hit's
         // channel numbers (SCAN-19.1, HOME-4.1: 5 bytes a slot, 4 more with the padding, 22 in 24) to 340; the
         // DTMF heard (DEC-6.1: 7 bytes a slot, 12 digits a nibble each) to 364; the slots the watch leaves out
-        // (WATCH-16.2) and the APRS squelch's counts (SQL-19.4) to 372. SCAN-30's second ask (a dual scan's two
-        // chips use two answers a snapshot) takes it to 376; upstream's ceiling is 400.
+        // (WATCH-16.2) and the APRS squelch’s counts (SQL-19.4) to 372; SCAN-30's second ask (a dual scan's two
+        // chips use two answers a snapshot) and the PA calibration arm (lode-pa-cal, one byte, 4 with alignment)
+        // take it to 376; upstream's ceiling is 400.
         assert!(core::mem::size_of::<LiveAll>() <= 376, "{}", core::mem::size_of::<LiveAll>());
         // Each reader of the GPS watch keeps a copy of the fix; the sky list only the UI.
         assert!(core::mem::size_of::<GpsFix>() <= 32);
