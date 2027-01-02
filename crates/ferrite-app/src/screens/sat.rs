@@ -48,6 +48,11 @@ impl SatScr {
     /// The pass page with no pass chosen yet (it shows "No pass open").
     pub const OPEN: SatScr = SatScr { page: PASS, picker: 0, opt: 0, sat: 0, aos: 0 };
 
+    /// A pass open (the pass page, keyed, or its options): the downlink tuned (SAT-8). Other pages tune none.
+    pub(crate) fn on_pass(self) -> bool {
+        self.page & !TX == PASS
+    }
+
     /// The pass page on a pass.
     pub fn pass_of(p: &Pass) -> SatScr {
         SatScr { page: PASS, sat: p.sat, aos: p.aos, ..Self::OPEN }
