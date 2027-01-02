@@ -2832,7 +2832,9 @@ impl<N: Nor, D: Data> ChannelStore for FlashStore<N, D> {
 
     fn held8(&self, from: u16) -> u8 {
         let mut bits = 0;
-        self.each_ch(from.min(MAX_CHANNELS), from.saturating_add(8).min(MAX_CHANNELS), &mut |n, b| bits |= (ch_valid(b) as u8) << (n - from));
+        self.each_ch(from.min(MAX_CHANNELS), from.saturating_add(8).min(MAX_CHANNELS), &mut |n, b| {
+            bits |= ((!self.nearby_protects(n) && ch_held(b)) as u8) << (n - from)
+        });
         bits
     }
 
