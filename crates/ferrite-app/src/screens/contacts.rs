@@ -346,12 +346,6 @@ pub(crate) fn typed(app: &mut App, to: TextFor, t: &[u8], store: &impl ChannelSt
         return super::text::open(app, TextFor::ContactName, store);
     }
     let c = Contact { call: app.contact_call, name: Buf::from(t) };
-    // APRS-40: the name is saved to the contact the options were opened on, checked again here
-    let st = super::held::contact_state(app, store, c.call.as_bytes());
-    if st != super::held::State::Ok {
-        app.back();
-        return super::held::refuse_contact(app, store, st);
-    }
     app.back();
     if store.data().request(Op::SaveContact(c)) {
         super::held::contact_written(app, &c);

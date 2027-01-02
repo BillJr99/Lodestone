@@ -208,7 +208,6 @@ fn acting(app: &App) -> Option<(Screen, Option<usize>, bool)> {
         Screen::Options(Options { of: Of::Contacts, .. }) => matches!(list(under), Some(Screen::Contacts(_))),
         Screen::Options(Options { of: Of::MsgSending | Of::MsgEnded | Of::Msg, .. }) => matches!(list(under), Some(Screen::Msgs(_))),
         Screen::Options(Options { of: Of::Station, .. }) => matches!(list(under), Some(Screen::Aprs(a)) if a.station),
-        Screen::Text(Text { to: TextFor::ContactName, .. }) => matches!(list(under), Some(Screen::Contacts(_))),
         _ => false,
     };
     if over {
@@ -321,7 +320,7 @@ pub(crate) fn follow(app: &mut App, store: &impl ChannelStore) -> bool {
         (Now::Gone, Screen::ScanLists(s)) => (b"Range", Screen::ScanLists(ScanLists { page: ScanPage::Presets, cur: within(s.cur, d.presets() as u16) })),
         (Now::Gone, Screen::Zones(z)) => (b"Zone", Screen::Zones(Zones { mode: 0, cur: zone_cur(z.cur, store) })),
         (Now::Gone, Screen::Contacts(c)) => (b"Contact", Screen::Contacts(super::contacts::Contacts { cur: within(c.cur, d.contacts()) })),
-        (Now::Gone, Screen::Aprs(a)) => (b"Station", Screen::Aprs(Aprs { station: false, cur: within(a.cur, d.stations()), ..a })),
+        (Now::Gone, Screen::Aprs(a)) => (b"Station", Screen::Aprs(Aprs { station: false, cur: within(a.cur, d.stations()) })),
         (Now::Gone, Screen::Msgs(s)) => (b"Message", Screen::Msgs(Msgs { cur: within(s.cur, super::msgs::rows_count(d, s.thread_idx)), ..s })),
         (Now::Gone, Screen::Browse(b)) => (b"Channel", Screen::Browse(browse::after_delete(b, store, app))),
         _ => return false,

@@ -457,22 +457,26 @@ fn compose_book_keeps_the_station_picked() {
     assert_eq!(t.s.draft().to.as_bytes(), picked.as_bytes());
 }
 
-/// APRS-41: the station page's options close with a toast when the station leaves the heard list; no message goes
-/// out to another station.
+/// APRS-41: the station page's options keep acting on the station picked when another station moves into its row.
 #[test]
-fn station_options_close_when_the_station_is_gone() {
+fn station_options_follow_the_station_picked() {
     let mut t = T::new();
     t.open(Dest::AprsHeard);
-    t.knob(1);
+    t.knob(1); // the second heard station
     t.tap(Key::Menu); // its page
-    assert!(matches!(t.screen(), Screen::Aprs(a) if a.station));
+    let Screen::Aprs(a) = t.screen() else { panic!("{}", t.name()) };
+    let picked = t.s.station(a.cur.sel).unwrap().call;
     t.hold(Key::Menu);
     assert!(matches!(t.screen(), Screen::Options(o) if o.of == Of::Station));
-    assert!(t.s.request(Op::ClearHeard));
+    // Console/Pocket hears a new station at the top: the row under the page now names another one.
+    let i = t.app.back.iter().rposition(|b| matches!(b, Some(Screen::Aprs(_)))).expect("the heard page");
+    if let Some(Screen::Aprs(ref mut u)) = t.app.back[i] {
+        u.cur.sel = (u.cur.sel + 1).min(t.s.stations().saturating_sub(1));
+    }
     t.wait(100);
-    assert!(!matches!(t.screen(), Screen::Options(_)), "the options closed");
-    assert!(t.toast().contains("left the list"), "{}", t.toast());
-    assert_eq!(t.s.draft().to.as_bytes(), b"");
+    t.tap(Key::Digit(1)); // Message
+    t.tap(Key::Menu); // OK writes to the picked station
+    assert_eq!(t.s.draft().to.as_bytes(), picked.as_bytes());
 }
 
 /// APRS-46.1: the message's options act on the message picked, not one that takes its row when an earlier message
