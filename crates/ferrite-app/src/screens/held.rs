@@ -10,8 +10,10 @@
 //! range presets and waypoints by a hash of what they hold (nearest row wins for two equal ones). A destructive
 //! action checks the identity again at the moment of its OK key ([`channel_state`], [`preset_state`], [`zone_state`]).
 
+use super::aprs::Aprs;
 use super::browse::{self, Browse};
 use super::confirm::{Ask, Confirm};
+use super::contacts::{Book, Contacts};
 use super::entry::{Entry, EntryFor, FreqSet};
 use super::gps::{Gps, Page as GpsPage};
 use super::lists::Cursor;
@@ -21,7 +23,7 @@ use super::text::{Text, TextFor};
 use super::zones::Zones;
 use super::Screen;
 use crate::chan::{Channel, ChannelStore};
-use crate::data::Data;
+use crate::data::{Contact, Data, Message, Station};
 use crate::App;
 
 /// The item acted on: its list, the row there, the key that finds it, the content snapshot OK is checked against
@@ -42,6 +44,13 @@ impl Held {
 const WAYPOINTS: u8 = 3;
 const PRESETS: u8 = 4;
 const ZONES: u8 = 5;
+const CONTACTS: u8 = 2;
+/// Compose's address book (APRS-38): rows made from contacts, recent, heard and the services.
+const BOOK: u8 = 10;
+/// The station page: the picked station in the heard list.
+const STATION: u8 = 11;
+/// A message the messages page (or its options) acts on.
+const MESSAGES: u8 = 12;
 /// A range preset or zone just asked for, not written yet (the radio's store writes later): opened when it is there.
 const NEW_PRESET: u8 = 6;
 const NEW_ZONE: u8 = 7;
@@ -82,15 +91,18 @@ impl Held {
 
     /// The chunked search for an item that moved over [`FAR`]: a chunk a tick, so a full list never freezes a
     /// frame. The page stays and OK is refused ([`State::Changed`]) until the item is found or the list is done.
-    fn scan(&mut self, list: u8, n: u16, ver: u32, key: &dyn Fn(u16) -> Option<u32>) -> Now {
+    /// `sel` is the row the search began from and `check` the next row to read; the snapshot is remade at the
+    /// found row, so [`Held`] stays the same size.
+    fn scan(&mut self, list: u8, n: u16, ver: u32, key: &dyn Fn(u16) -> Option<u32>, check: &dyn Fn(u16) -> Option<u32>) -> Now {
         if ver != self.ver {
-            (self.sel, self.ver) = (0, ver);
+            (self.check, self.ver) = (0, ver);
         }
-        let end = self.sel.saturating_add(SCAN).min(n);
-        for i in self.sel..end {
+        let start = self.check as u16;
+        let end = start.saturating_add(SCAN).min(n);
+        for i in start..end {
             if key(i) == Some(self.id) {
-                let (id, check) = (self.id, self.check);
-                *self = Held { list, n: n.min(255) as u8, sel: i, id, check, ver };
+                let c = check(i).unwrap_or(self.id);
+                *self = Held { list, n: n.min(255) as u8, sel: i, id: self.id, check: c, ver };
                 return Now::At(i);
             }
         }
@@ -98,7 +110,7 @@ impl Held {
             *self = Held { list: ENDED, n: list, sel: 0, id: 0, check: 0, ver };
             return Now::Gone;
         }
-        self.sel = end;
+        self.check = end as u32;
         Now::Same
     }
 
@@ -106,7 +118,22 @@ impl Held {
     /// whole list a chunk a tick.
     fn step_hash(&mut self, list: u8, sel: u16, n: u16, ver: u32, id: &dyn Fn(u16) -> Option<u32>) -> Now {
         if self.list == SEARCH {
-            return self.scan(list, n, ver, id);
+            // the user opened another list or turned the knob: hold the new item afresh
+            if list != self.n || sel != self.sel {
+                let here = if sel < n { id(sel) } else { None };
+                return match here {
+                    Some(k) => {
+                        *self = Held { list, n: n.min(255) as u8, sel, id: k, check: k, ver };
+                        Now::Same
+                    }
+                    None => {
+                        *self = Held { list: ENDED, n: list, sel: 0, id: 0, check: 0, ver };
+                        Now::Gone
+                    }
+                };
+            }
+            let target = self.id;
+            return self.scan(list, n, ver, id, &|_| Some(target));
         }
         let same = self.list == list && self.sel == sel;
         if same && self.ver == ver {
@@ -133,7 +160,7 @@ impl Held {
                 Now::At(i)
             }
             None => {
-                *self = Held { list: SEARCH, n: list, sel: 0, id: self.id, check: self.check, ver };
+                *self = Held { list: SEARCH, n: list, sel, id: self.id, check: 0, ver };
                 Now::Same
             }
         }
@@ -144,7 +171,21 @@ impl Held {
     /// whole list a chunk a tick.
     fn step_key(&mut self, list: u8, sel: u16, n: u16, ver: u32, key: &dyn Fn(u16) -> Option<u32>, check: &dyn Fn(u16) -> Option<u32>) -> Now {
         if self.list == SEARCH {
-            return self.scan(list, n, ver, key);
+            // the user opened another list or turned the knob: hold the new item afresh
+            if list != self.n || sel != self.sel {
+                let here = if sel < n { key(sel) } else { None };
+                return match (here, if sel < n { check(sel) } else { None }) {
+                    (Some(k), Some(c)) => {
+                        *self = Held { list, n: 0, sel, id: k, check: c, ver };
+                        Now::Same
+                    }
+                    _ => {
+                        *self = Held { list: ENDED, n: list, sel: 0, id: 0, check: 0, ver };
+                        Now::Gone
+                    }
+                };
+            }
+            return self.scan(list, n, ver, key, check);
         }
         let same = self.list == list && self.sel == sel;
         if same && self.ver == ver {
@@ -174,7 +215,7 @@ impl Held {
                 Now::At(i)
             }
             None => {
-                *self = Held { list: SEARCH, n: list, sel: 0, id: self.id, check: self.check, ver };
+                *self = Held { list: SEARCH, n: list, sel, id: self.id, check: 0, ver };
                 Now::Same
             }
         }
@@ -196,6 +237,24 @@ fn preset_id(p: &crate::data::RangePreset) -> u32 {
 
 fn zone_id(store: &impl ChannelStore, z: u16) -> Option<u32> {
     store.zone_name(z).map(|n| Mix::new().h(&z).b(n.as_bytes()).get())
+}
+
+/// A callsign as an item key (contacts, heard stations, the address book): the call alone.
+pub(crate) fn call_id(c: &[u8]) -> u32 {
+    Mix::new().b(c).get()
+}
+
+fn contact_check(c: &Contact) -> u32 {
+    Mix::new().b(c.call.as_bytes()).h(&c.name).get()
+}
+
+fn station_check(s: &Station) -> u32 {
+    Mix::new().b(s.call.as_bytes()).h(&s.sym).h(&s.pos).get()
+}
+
+/// A message as an item key: who it is with, what it says and its addressee, so two equal ones are nearest-first.
+pub(crate) fn message_id(m: &Message) -> u32 {
+    Mix::new().b(m.peer.as_bytes()).b(m.text.as_bytes()).h(&m.inbound).b(m.to.as_bytes()).get()
 }
 
 /// The page that acts on a list's item: the list, its screen's place on the back stack (None: the screen up), and
@@ -245,9 +304,21 @@ pub(crate) fn follow(app: &mut App, store: &impl ChannelStore) -> bool {
         return false;
     }
     let Some((list, at, over)) = acting(app) else {
+        // Compose's address book follows by its own held row (book_row); keep it while compose is up.
         // A hold that just ended stays ended: a surviving non-over screen (the editor's name) must refuse a
-        // second OK. A screen that never held clears.
-        if app.held.list != ENDED {
+        // second OK. The contacts/station/message holds wait for their options' OK key; keeping them changes
+        // nothing on screen.
+        let keep = match app.held.list {
+            BOOK => matches!(app.screen, Screen::Compose(_)),
+            // Compose's book searches a chunk a tick too: keep the search while compose is up.
+            SEARCH => matches!(app.screen, Screen::Compose(_)),
+            ENDED => true,
+            CONTACTS => matches!(app.screen, Screen::Contacts(_) | Screen::Options(_)),
+            STATION => matches!(app.screen, Screen::Aprs(a) if a.station) || matches!(app.screen, Screen::Options(_)),
+            MESSAGES => matches!(app.screen, Screen::Msgs(_)) || matches!(app.screen, Screen::Options(_)),
+            _ => false,
+        };
+        if !keep {
             app.held = Held::NONE;
         }
         return false;
@@ -461,7 +532,7 @@ pub(crate) fn zone_state(app: &App, store: &impl ChannelStore, z: u16) -> State 
     }
 }
 
-fn body(s: State) -> &'static [u8] {
+pub(crate) fn body(s: State) -> &'static [u8] {
     if s == State::Changed { b"changed" } else { b"left the list" }
 }
 
@@ -501,6 +572,154 @@ pub(crate) fn refuse_zone(app: &mut App, store: &impl ChannelStore, s: State) {
     }
 }
 
+/// APRS-40: the contact `call` the options or the name being typed acts on: still saved with the name it showed.
+pub(crate) fn contact_state(app: &App, store: &impl ChannelStore, call: &[u8]) -> State {
+    if app.held.list != CONTACTS {
+        return State::Ok;
+    }
+    match store.data().contact_of(call) {
+        None => State::Gone,
+        Some(c) => if contact_check(&c) == app.held.check { State::Ok } else { State::Changed },
+    }
+}
+
+/// The contact the held page acts on (by its callsign key), wherever it is now. None: gone.
+pub(crate) fn held_contact(app: &App, store: &impl ChannelStore) -> Option<Contact> {
+    if app.held.list != CONTACTS {
+        return None;
+    }
+    let d = store.data();
+    (0..d.contacts()).find_map(|i| {
+        let c = d.contact(i)?;
+        (call_id(c.call.as_bytes()) == app.held.id).then_some(c)
+    })
+}
+
+/// Remember contact `i` as what the open options act on.
+pub(crate) fn hold_contact(app: &mut App, store: &impl ChannelStore, i: u16) {
+    let d = store.data();
+    if let Some(c) = d.contact(i) {
+        app.held = Held { list: CONTACTS, n: 0, sel: i, id: call_id(c.call.as_bytes()), check: contact_check(&c), ver: d.version() };
+    }
+}
+
+/// A contact action refused at its OK key: toast and close the contacts' options.
+pub(crate) fn refuse_contact(app: &mut App, store: &impl ChannelStore, s: State) {
+    app.show_toast(b"Contact", body(s), false);
+    if !matches!(app.screen, Screen::Contacts(_)) {
+        app.back();
+    }
+    if let Screen::Contacts(c) = app.screen {
+        app.screen = Screen::Contacts(Contacts { cur: within(c.cur, store.data().contacts()) });
+    }
+}
+
+/// APRS-41: the station `call` the station page's options act on: still in the heard list with what it showed.
+pub(crate) fn station_state(app: &App, d: &dyn Data, call: &[u8]) -> State {
+    if app.held.list != STATION {
+        return State::Ok;
+    }
+    for i in 0..d.stations() {
+        if let Some(s) = d.station_ram(i) {
+            if s.call.as_bytes() == call {
+                return if station_check(&s) == app.held.check { State::Ok } else { State::Changed };
+            }
+        }
+    }
+    State::Gone
+}
+
+/// The heard station the held page acts on (by its callsign key). None: gone.
+pub(crate) fn held_station(app: &App, d: &dyn Data) -> Option<Station> {
+    if app.held.list != STATION {
+        return None;
+    }
+    (0..d.stations()).find_map(|i| {
+        let s = d.station_ram(i)?;
+        (call_id(s.call.as_bytes()) == app.held.id).then_some(s)
+    })
+}
+
+/// Remember heard station `i` as what the station page's options act on.
+pub(crate) fn hold_station(app: &mut App, d: &dyn Data, i: u16) {
+    if let Some(s) = d.station_ram(i) {
+        app.held = Held { list: STATION, n: 0, sel: i, id: call_id(s.call.as_bytes()), check: station_check(&s), ver: d.version() };
+    }
+}
+
+/// The stored message [`message_id`] picks, wherever the messages list has moved it. None: gone. Two equal
+/// messages share one id, so the nearest row to the held one wins (as the preset and waypoint paths do).
+pub(crate) fn message_row(app: &App, d: &dyn Data, thread_idx: Option<u16>) -> Option<u16> {
+    if app.held.list != MESSAGES {
+        return None;
+    }
+    let sel = app.held.sel;
+    let n = super::msgs::rows_count(d, thread_idx);
+    let find = |k: u16| {
+        [sel.checked_sub(k), sel.checked_add(k)].into_iter().flatten().find(|&r| {
+            r < n && super::msgs::msg_at(d, thread_idx, r).is_some_and(|i| d.message(i).is_some_and(|m| message_id(&m) == app.held.id))
+        })
+    };
+    (0..=sel.max(n)).find_map(find).and_then(|r| super::msgs::msg_at(d, thread_idx, r))
+}
+
+/// The message a page over the messages acts on: the held one wherever it moved, or the row's when none is held.
+pub(crate) fn message_choice(app: &App, d: &dyn Data, thread_idx: Option<u16>, fallback: Option<u16>) -> Option<u16> {
+    if app.held.list == MESSAGES {
+        message_row(app, d, thread_idx)
+    } else {
+        fallback
+    }
+}
+
+/// Remember the message under the cursor as what the messages' options act on.
+pub(crate) fn hold_message(app: &mut App, d: &dyn Data, thread_idx: Option<u16>, sel: u16) {
+    if let Some(id) = super::msgs::selected_message_id(d, thread_idx, sel) {
+        app.held = Held { list: MESSAGES, n: 0, sel, id, check: id, ver: d.version() };
+    }
+}
+
+/// Compose's address book (APRS-38): the row of the station picked at `sel`, wherever a packet or a contact has moved
+/// it. By the counts and the newest station, which are in RAM: the book is some hundred reads to make. None: the
+/// picked station is gone (or still being searched), so no row may stand in for it.
+pub(crate) fn book_row(app: &mut App, d: &dyn Data, sel: u16) -> Option<u16> {
+    if app.held.list == ENDED && app.held.n == BOOK {
+        return None;
+    }
+    let first = d.station_ram(0).map_or(0, |s| call_id(s.call.as_bytes()));
+    let ver = Mix::new().h(&d.contacts()).h(&d.messages()).h(&d.stations()).h(&first).get();
+    if (app.held.list, app.held.sel, app.held.ver) == (BOOK, sel, ver) {
+        return Some(sel);
+    }
+    let b = Book::new(d);
+    match app.held.step_hash(BOOK, sel, b.len(), ver, &|i| b.row(d, i).map(|r| call_id(r.1.as_bytes()))) {
+        Now::At(i) => Some(i),
+        _ if app.held.list == BOOK => Some(app.held.sel),
+        _ => None,
+    }
+}
+
+/// Compose's address book: the picked station is gone; toast and clear the hold, no recipient written.
+pub(crate) fn refuse_book(app: &mut App) {
+    app.show_toast(b"Station", body(State::Gone), false);
+    app.held = Held::NONE;
+}
+
+/// A message action refused at its OK key: the held message is gone; toast and clear the hold.
+pub(crate) fn refuse_message(app: &mut App) {
+    app.show_toast(b"Message", body(State::Gone), false);
+    app.held = Held::NONE;
+}
+
+/// A station action refused at its OK key: toast and leave the station page for the heard list, keeping its row.
+pub(crate) fn refuse_station(app: &mut App, store: &impl ChannelStore, s: State) {
+    app.show_toast(b"Station", body(s), false);
+    if let Screen::Aprs(a) = app.screen {
+        app.screen = Screen::Aprs(Aprs { cur: within(a.cur, store.data().stations()), station: false });
+    }
+    app.held = Held::NONE;
+}
+
 /// One of our own channel writes: the content snapshot follows it.
 pub(crate) fn channel_written(app: &mut App, c: &Channel) {
     if app.held.is_browse() && app.held.id == c.num as u32 {
@@ -519,6 +738,13 @@ pub(crate) fn preset_written(app: &mut App, i: u8, p: &crate::data::RangePreset)
 pub(crate) fn zone_written(app: &mut App, z: u16, name: &[u8]) {
     if app.held.list == ZONES && app.held.id == z as u32 {
         app.held.check = Mix::new().h(&z).b(name).get();
+    }
+}
+
+/// One of our own contact saves (a new one or a renamed one): the content snapshot follows it.
+pub(crate) fn contact_written(app: &mut App, c: &Contact) {
+    if app.held.list == CONTACTS && app.held.id == call_id(c.call.as_bytes()) {
+        app.held.check = contact_check(c);
     }
 }
 
@@ -549,5 +775,25 @@ mod far {
         assert!(near <= 257, "the near search only: {near} reads");
         assert!(matches!(h.step_key(BROWSE, 3990, 4000, 2, &key, &key), Now::At(5)));
         assert!(calls.get() - near <= 64, "{} reads in the tick", calls.get() - near);
+    }
+
+    /// A cursor move during the search holds the new item, not the old one.
+    #[test]
+    fn a_cursor_move_during_the_search_holds_the_new_item() {
+        let mut h = Held { list: SEARCH, n: BROWSE, sel: 150, id: 10, check: 0, ver: 1 };
+        let key = |i: u16| (i < 220).then_some(i as u32);
+        assert!(matches!(h.step_key(BROWSE, 200, 220, 1, &key, &key), Now::Same));
+        assert_eq!(h.id, 200, "the new cursor's item is held");
+        assert_eq!(h.sel, 200);
+    }
+
+    /// Opening another list during the search holds an item there, not the old list's.
+    #[test]
+    fn a_list_change_during_the_search_holds_the_new_list() {
+        let mut h = Held { list: SEARCH, n: BROWSE, sel: 150, id: 10, check: 0, ver: 1 };
+        let key = |i: u16| (i < 220).then_some(i as u32);
+        assert!(matches!(h.step_key(PRESETS, 150, 220, 1, &key, &key), Now::Same));
+        assert_eq!(h.list, PRESETS, "the new list is held");
+        assert_eq!(h.id, 150);
     }
 }
