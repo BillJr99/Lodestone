@@ -159,7 +159,7 @@ fn a_remote_ptt_is_refused_with_its_reason_and_the_picture_carries_on() {
     t.app.set.remote_keys = true;
     let s = store();
     let err = t.app.remote_key(0, crate::remote::BY_CABLE, t.t, &s).unwrap_err();
-    assert_eq!(crate::text::load(err), "SSTV receiving", "the caller hears why");
+    assert_eq!(crate::text::load(err).as_str(), "SSTV receiving", "the caller hears why");
     assert!(!t.app.remote_keyed(), "nothing keyed");
     poll_sstv(&mut t);
     assert!(matches!(t.app.screen(), Screen::Sstv(_)), "the screen stays: {:?}", t.app.screen());
