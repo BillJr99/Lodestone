@@ -396,6 +396,13 @@ impl Session {
                 confirmed: *confirmed != 0,
                 // K1: a transmission already running (a remote PTT, a data key-up) blocks the session.
                 busy: app.tx_busy() || app.remote_keyed(),
+                // F-L2: a non-US region or a slot outside the US phone segments would arm, then the
+                // first PTT would end the session OutOfBand and lose the readings.
+                region_ok: app.set.tx_region() == ferrite_core::txplan::Region::Us
+                    && ferrite_core::txplan::ssb_in_segment(
+                        crate::screens::transmit::tx_freq(app, app.active()) * 10,
+                        false,
+                    ),
             },
             [2, point, c0, c1, c2, c3] => PaCmd::Watts {
                 point: *point,
@@ -1668,6 +1675,7 @@ fn refusal_text(r: PaRefusal) -> &'static [u8] {
         PaRefusal::Active => b"refused: a session is already active",
         PaRefusal::DummyLoad => b"refused: confirm the dummy load first",
         PaRefusal::TxBusy => b"refused: a transmission is running",
+        PaRefusal::Region => b"refused: tune a US phone frequency first",
         PaRefusal::Keyed => b"refused: the radio is keyed",
         PaRefusal::BadPoint => b"refused: the point is 0 to 5",
         PaRefusal::NotKeyed => b"refused: key this point first",

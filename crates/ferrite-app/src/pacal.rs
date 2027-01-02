@@ -52,6 +52,12 @@ pub fn cal_plan_kept(why: ferrite_core::txplan::Refusal) -> bool {
     why == ferrite_core::txplan::Refusal::CalSession
 }
 
+/// Card lode-pa-cal F-L1: a session whose five minutes ran out is over, even if the phone is gone. The
+/// radio tick uses this to clear a stale session and give normal transmit back.
+pub fn cal_expired(started_us: u32, now_us: u32) -> bool {
+    !cal_session_ok(started_us, now_us)
+}
+
 /// Card lode-pa-cal H4: the firmware's own ten-second gap, in microseconds.
 pub fn cal_gap_ok(had_key: bool, last_key_us: u32, now_us: u32) -> bool {
     !had_key || now_us.wrapping_sub(last_key_us) >= BETWEEN_MS * 1_000
@@ -97,8 +103,9 @@ pub fn cal_published(cal: Option<PaCal>) -> [u8; 17] {
 /// A phone command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cmd {
-    /// Start a session. The dummy load must be confirmed first, and no transmission may be running.
-    Start { confirmed: bool, busy: bool },
+    /// Start a session. The dummy load must be confirmed, no transmission may be running, and the active
+    /// slot must sit in a US phone segment.
+    Start { confirmed: bool, busy: bool, region_ok: bool },
     /// Record the hundredths of a watt read on the wattmeter for `point`.
     Watts { point: u8, centiwatts: u32 },
     /// Skip `point`: no reading, the default shape keeps its place.
@@ -122,6 +129,8 @@ pub enum Refusal {
     DummyLoad,
     /// A transmission is already running: no session starts.
     TxBusy,
+    /// The region is not US or the active slot is outside the US phone segments.
+    Region,
     /// The radio is keyed: no command changes a keyed session.
     Keyed,
     /// The point is not 0..6.
@@ -290,7 +299,7 @@ impl PaCalSession {
     /// A phone command.
     pub fn cmd(&mut self, c: Cmd, now_ms: u32) -> Action {
         match c {
-            Cmd::Start { confirmed, busy } => {
+            Cmd::Start { confirmed, busy, region_ok } => {
                 if self.st.active {
                     return Action::Refuse(Refusal::Active);
                 }
@@ -301,6 +310,11 @@ impl PaCalSession {
                 // session, so no point of it can be marked keyed by that other run.
                 if busy {
                     return Action::Refuse(Refusal::TxBusy);
+                }
+                // F-L2: an out-of-region or out-of-segment slot would arm, then the first PTT would end
+                // the session OutOfBand and lose the readings.
+                if !region_ok {
+                    return Action::Refuse(Refusal::Region);
                 }
                 self.st.active = true;
                 self.st.confirmed = true;
@@ -491,7 +505,7 @@ mod tests {
 
     fn started() -> PaCalSession {
         let mut s = PaCalSession::new(10);
-        assert_eq!(s.cmd(Cmd::Start { confirmed: true, busy: false }, 0), Action::None);
+        assert_eq!(s.cmd(Cmd::Start { confirmed: true, busy: false, region_ok: true }, 0), Action::None);
         s
     }
 
@@ -515,11 +529,11 @@ mod tests {
     fn no_key_without_the_dummy_load_and_no_phone_key() {
         let mut s = PaCalSession::new(10);
         assert_eq!(
-            s.cmd(Cmd::Start { confirmed: false, busy: false }, 0),
+            s.cmd(Cmd::Start { confirmed: false, busy: false, region_ok: true }, 0),
             Action::Refuse(Refusal::DummyLoad)
         );
         assert_eq!(s.ptt(0), Action::None, "no session, no key");
-        assert_eq!(s.cmd(Cmd::Start { confirmed: true, busy: false }, 0), Action::None);
+        assert_eq!(s.cmd(Cmd::Start { confirmed: true, busy: false, region_ok: true }, 0), Action::None);
         assert_eq!(s.ptt(0), Action::KeyUp { point: 0, dac: POINTS[0] });
         // The phone recording a reading without a PTT keys nothing.
         s.key_down(0);
@@ -696,7 +710,7 @@ mod tests {
     fn start_refuses_a_running_transmission() {
         let mut s = PaCalSession::new(10);
         assert_eq!(
-            s.cmd(Cmd::Start { confirmed: true, busy: true }, 0),
+            s.cmd(Cmd::Start { confirmed: true, busy: true, region_ok: true }, 0),
             Action::Refuse(Refusal::TxBusy)
         );
         assert!(!s.state().active);
@@ -710,6 +724,24 @@ mod tests {
         assert!(cal_plan_kept(TxRefusal::CalSession));
         assert!(!cal_plan_kept(TxRefusal::InProgress));
         assert!(!cal_plan_kept(TxRefusal::Locked));
+    }
+
+    /// F-L1: the radio's own five-minute end, used to clear a stale session (a dead phone).
+    #[test]
+    fn a_session_past_five_minutes_is_expired() {
+        assert!(cal_expired(0, SESSION_MAX_MS * 1_000));
+        assert!(!cal_expired(0, SESSION_MAX_MS * 1_000 - 1));
+    }
+
+    /// F-L2: an out-of-region or out-of-segment slot refuses the Start, so the readings are not lost.
+    #[test]
+    fn start_refuses_a_non_us_slot() {
+        let mut s = PaCalSession::new(10);
+        assert_eq!(
+            s.cmd(Cmd::Start { confirmed: true, busy: false, region_ok: false }, 0),
+            Action::Refuse(Refusal::Region)
+        );
+        assert!(!s.state().active);
     }
 
     /// H1: the firmware's drive function never exceeds the factory Low level.

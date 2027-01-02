@@ -1287,6 +1287,7 @@ fn ft8_from_the_link() {
 fn pa_cal_from_the_link() {
     use ferrite_core::msg::RadioCmd;
     let mut pc = Pc::new(true);
+    pc.app.set.set_region(Some(ferrite_core::txplan::Region::Us));
     let (s, a) = pc.ask(msg::PA_CAL, &[0, 0]);
     assert_eq!(s, Status::Invalid as u8, "no dummy-load confirm");
     assert!(text(&a).contains("dummy load"), "{}", text(&a));
@@ -1324,6 +1325,7 @@ fn pa_cal_from_the_link() {
 fn a_stopped_before_start_does_not_kill_the_session() {
     use ferrite_core::msg::RadioCmd;
     let mut pc = Pc::new(true);
+    pc.app.set.set_region(Some(ferrite_core::txplan::Region::Us));
     let stale = LiveAll { pa_cal: ferrite_core::msg::PA_CAL_STOPPED, ..LiveAll::default() };
     assert_eq!(pc.ask(msg::PA_CAL, &[0, 1]).0, Status::Ok as u8);
     let mut out = Wire(Vec::new());
@@ -1353,6 +1355,22 @@ fn start_refuses_a_running_transmission() {
     let (s, a) = pc.ask(msg::PA_CAL, &[0, 1]);
     assert_eq!(s, Status::Invalid as u8, "a running transmission blocks the start");
     assert!(text(&a).contains("transmission"), "{}", text(&a));
+    let (_, state) = pc.ask(msg::PA_CAL, &[1]);
+    assert!(text(&state).starts_with("pa active=0"), "{}", text(&state));
+    while pc.app.pop_cmd().is_some() {}
+    ferrite_core::msg::PA_CAL_ACTIVE.store(false, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Card lode-pa-cal F-L2: a non-US region (or an out-of-segment slot) refuses the Start with the
+/// reason, so the session never arms and the readings are not lost.
+#[cfg(feature = "tx")]
+#[test]
+fn start_refuses_a_non_us_region() {
+    let mut pc = Pc::new(true);
+    pc.app.set.set_region(Some(ferrite_core::txplan::Region::Europe));
+    let (s, a) = pc.ask(msg::PA_CAL, &[0, 1]);
+    assert_eq!(s, Status::Invalid as u8, "a non-US region blocks the start");
+    assert!(text(&a).contains("US"), "{}", text(&a));
     let (_, state) = pc.ask(msg::PA_CAL, &[1]);
     assert!(text(&state).starts_with("pa active=0"), "{}", text(&state));
     while pc.app.pop_cmd().is_some() {}
