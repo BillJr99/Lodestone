@@ -399,6 +399,70 @@ fn channel_editor_name_change_then_delete() {
     assert!(t.s.get(1).is_none(), "the renamed channel was deleted");
 }
 
+/// The channel editor's name cell refuses a foreign write at its OK, nothing written.
+#[test]
+fn channel_editor_refuses_a_foreign_write() {
+    let mut t = T::new();
+    t.open(Dest::Browse);
+    t.tap(Key::Menu); // first zone
+    t.knob(1); // channel 1
+    t.tap(Key::Menu); // actions
+    t.tap(Key::Menu); // Edit -> the channel editor
+    assert!(matches!(t.screen(), Screen::ChEdit(_)));
+    t.app.screen = Screen::ChEdit(crate::screens::chedit::ChEdit { cell: 1 });
+    t.tap(Key::Menu); // the name's text
+    assert!(matches!(t.screen(), Screen::Text(_)));
+    let mut c = t.s.get(1).unwrap();
+    c.set_name(b"Console"); // Console writes a different channel at number 1
+    t.s.apply(ChanWrite::Put { ch: c, from: None });
+    t.wait(100);
+    t.app.text = ferrite_ui::text::Buf::from(b"New");
+    t.tap(Key::Menu); // OK
+    assert_eq!(t.s.get(1).unwrap().name(), b"Console", "the foreign write survived");
+    assert!(t.toast().contains("Channel / changed"), "{}", t.toast());
+}
+
+/// A hold that ended refuses a second OK: the deleted channel is not recreated.
+#[test]
+fn a_ended_hold_refuses_a_second_ok() {
+    let mut t = T::new();
+    t.open(Dest::Browse);
+    t.tap(Key::Menu);
+    t.knob(1);
+    t.tap(Key::Menu); // actions
+    t.tap(Key::Menu); // Edit -> the editor
+    t.app.screen = Screen::ChEdit(crate::screens::chedit::ChEdit { cell: 1 });
+    t.tap(Key::Menu); // the name's text
+    assert!(matches!(t.screen(), Screen::Text(_)));
+    assert!(t.s.request(Op::DeleteChannel(1))); // Console deletes the channel
+    t.wait(300); // the hold searches, then ends
+    t.app.text = ferrite_ui::text::Buf::from(b"New");
+    t.tap(Key::Menu); // OK
+    assert!(t.s.get(1).is_none(), "the deleted channel was not recreated");
+    assert!(t.toast().contains("Channel / left the list"), "{}", t.toast());
+}
+
+/// A key held when the alert opens is dropped: its release does not silence the alert.
+#[test]
+fn held_key_is_dropped_when_the_alert_opens() {
+    let mut t = T::new();
+    t.open(Dest::Browse);
+    t.tap(Key::Menu);
+    t.knob(1);
+    t.tap(Key::Menu); // actions
+    assert!(matches!(t.screen(), Screen::Browse(b) if b.mode == Mode::Actions(0)));
+    t.down(Key::Menu, true); // hold MENU on the actions page
+    let mut a = crate::screens::alert::AlertInfo::NONE;
+    a.event.set(b"Severe thunderstorm warning");
+    t.app.raise_alert(&a);
+    assert!(matches!(t.screen(), Screen::Alert(_)));
+    t.down(Key::Menu, false);
+    match t.screen() {
+        Screen::Alert(al) => assert!(!al.silenced, "the dropped key silenced the alert"),
+        s => panic!("not the alert: {}", s.name()),
+    }
+}
+
 /// A zone rename, then at once another edit of the same zone: no false "changed".
 #[test]
 fn zone_rename_then_another_edit_works() {

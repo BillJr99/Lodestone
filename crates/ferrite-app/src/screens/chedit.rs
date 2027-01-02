@@ -75,10 +75,15 @@ impl Cell {
     }
 }
 
-/// Changes the active slot's channel (keeping undo), moves the slot with it and saves it (EDIT-4, EDIT-5).
-pub(crate) fn edit(app: &mut App, f: impl FnOnce(&mut Channel)) {
+/// Changes the active slot's channel (keeping undo), moves the slot with it and saves it (EDIT-4, EDIT-5). A
+/// channel the browser holds is checked first: a write from outside refuses with "changed", nothing written.
+pub(crate) fn edit(app: &mut App, store: &impl ChannelStore, f: impl FnOnce(&mut Channel)) {
     let a = app.active;
     let Some(old) = app.slots[a as usize].ch.filter(|_| app.slots[a as usize].on_channel()) else { return };
+    let st = super::held::channel_state(app, store, old.num);
+    if st != super::held::State::Ok {
+        return super::held::refuse(app, store, b"Channel", st);
+    }
     app.keep_undo();
     let mut c = old;
     f(&mut c);
@@ -94,6 +99,7 @@ pub(crate) fn edit(app: &mut App, f: impl FnOnce(&mut Channel)) {
         app.send_slot(a);
     }
     app.save_channel(a, (c.num != old.num).then_some(old.num));
+    super::held::channel_written(app, &c);
 }
 
 /// A field's change through its rules ([`crate::chfield`]): kept and saved (EDIT-4), Home set (CHAN-18), or the
@@ -109,7 +115,7 @@ fn apply(app: &mut App, store: &impl ChannelStore, f: ChField, op: Op) {
         set_home(app, home.is_some());
     }
     let moved = app.slots[app.active as usize].ch.is_some_and(|o| o.zone != c.zone);
-    edit(app, |x| *x = c);
+    edit(app, store, |x| *x = c);
     if moved {
         place(app, store);
     }
@@ -215,7 +221,7 @@ impl View for ChEdit {
                     .map(|k| (ch.num as i32 + d.signum() * k).rem_euclid(MAX_CHANNELS as i32) as u16)
                     .find(|&n| store.get(n).is_none());
                 if let Some(n) = free {
-                    edit(app, |c| c.num = n);
+                    edit(app, store, |c| c.num = n);
                     place(app, store);
                 }
             }

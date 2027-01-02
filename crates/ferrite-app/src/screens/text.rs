@@ -409,7 +409,7 @@ fn keep(to: TextFor, app: &mut App, store: &impl ChannelStore) {
         TextFor::Packet(d) => return super::packet::keep_line(app, store, d, t.as_bytes()),
         TextFor::PacketTarget => return super::packet::keep_target(app, store, t.as_bytes()),
         TextFor::ContactCall | TextFor::ContactName => return super::contacts::typed(app, to, t.as_bytes(), store),
-        TextFor::ChannelName => super::chedit::edit(app, |c| c.set_name(t.as_bytes())),
+        TextFor::ChannelName => super::chedit::edit(app, store, |c| c.set_name(t.as_bytes())),
         TextFor::Channel(n) => {
             let st = super::held::channel_state(app, store, n);
             if st != super::held::State::Ok {

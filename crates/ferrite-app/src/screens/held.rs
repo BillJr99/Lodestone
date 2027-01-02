@@ -56,10 +56,17 @@ const MESSAGES: u8 = 12;
 /// A range preset or zone just asked for, not written yet (the radio's store writes later): opened when it is there.
 const NEW_PRESET: u8 = 6;
 const NEW_ZONE: u8 = 7;
+/// A hold that was refused: the item is no longer in the list. The state checks tell this from one that never held.
+const ENDED: u8 = 1;
+/// A hold searching a list a chunk a tick: the item moved further than [`FAR`].
+const SEARCH: u8 = 8;
+/// Rows searched a tick while [`SEARCH`]: 64 record reads, about 4.6 ms on the radio, so a full list of 4,000
+/// channels never freezes a frame.
+const SCAN: u16 = 64;
 /// The channel browser's lists: this plus the view.
 const BROWSE: u8 = 16;
 
-/// How far from its old row an item is looked for.
+/// How far from its old row an item is looked for before the whole list is searched.
 const FAR: u16 = 128;
 
 /// Where the item is now.
@@ -84,8 +91,34 @@ impl Held {
         self.list >= BROWSE
     }
 
-    /// A content-hash list (presets, waypoints): the item is what it holds; nearest row within FAR.
+    /// The chunked search for an item that moved over [`FAR`]: a chunk a tick, so a full list never freezes a
+    /// frame. The page stays and OK is refused ([`State::Changed`]) until the item is found or the list is done.
+    fn scan(&mut self, list: u8, n: u16, ver: u32, key: &dyn Fn(u16) -> Option<u32>) -> Now {
+        if ver != self.ver {
+            (self.sel, self.ver) = (0, ver);
+        }
+        let end = self.sel.saturating_add(SCAN).min(n);
+        for i in self.sel..end {
+            if key(i) == Some(self.id) {
+                let (id, check) = (self.id, self.check);
+                *self = Held { list, n: n.min(255) as u8, sel: i, id, check, ver };
+                return Now::At(i);
+            }
+        }
+        if end >= n {
+            *self = Held { list: ENDED, n: list, sel: 0, id: 0, check: 0, ver };
+            return Now::Gone;
+        }
+        self.sel = end;
+        Now::Same
+    }
+
+    /// A content-hash list (presets, waypoints): the item is what it holds; nearest row within FAR, then the
+    /// whole list a chunk a tick.
     fn step_hash(&mut self, list: u8, sel: u16, n: u16, ver: u32, id: &dyn Fn(u16) -> Option<u32>) -> Now {
+        if self.list == SEARCH {
+            return self.scan(list, n, ver, id);
+        }
         let same = self.list == list && self.sel == sel;
         if same && self.ver == ver {
             return Now::Same;
@@ -111,15 +144,19 @@ impl Held {
                 Now::At(i)
             }
             None => {
-                *self = Held::NONE;
-                Now::Gone
+                *self = Held { list: SEARCH, n: list, sel: 0, id: self.id, check: self.check, ver };
+                Now::Same
             }
         }
     }
 
     /// A stable-key list (channels by number, zones by id): the key finds the row, `check` is the content
-    /// snapshot kept for the OK check and not updated by another writer's change.
+    /// snapshot kept for the OK check and not updated by another writer's change. A move over FAR searches the
+    /// whole list a chunk a tick.
     fn step_key(&mut self, list: u8, sel: u16, n: u16, ver: u32, key: &dyn Fn(u16) -> Option<u32>, check: &dyn Fn(u16) -> Option<u32>) -> Now {
+        if self.list == SEARCH {
+            return self.scan(list, n, ver, key);
+        }
         let same = self.list == list && self.sel == sel;
         if same && self.ver == ver {
             return Now::Same;
@@ -132,7 +169,7 @@ impl Held {
                     Now::Same
                 }
                 _ => {
-                    *self = Held::NONE;
+                    *self = Held { list: ENDED, n: list, sel: 0, id: 0, check: 0, ver };
                     Now::Gone
                 }
             };
@@ -148,8 +185,8 @@ impl Held {
                 Now::At(i)
             }
             None => {
-                *self = Held::NONE;
-                Now::Gone
+                *self = Held { list: SEARCH, n: list, sel: 0, id: self.id, check: self.check, ver };
+                Now::Same
             }
         }
     }
@@ -242,7 +279,10 @@ pub(crate) fn follow(app: &mut App, store: &impl ChannelStore) -> bool {
     }
     let Some((list, at, over)) = acting(app) else {
         // Compose's address book follows by its own held row (book_row); keep it while compose is up.
-        if app.held.list != BOOK || !matches!(app.screen, Screen::Compose(_)) {
+        // A hold that just ended stays ended: a surviving non-over screen (the editor's name) must refuse a
+        // second OK. A screen that never held clears.
+        let keep = matches!((app.held.list, &app.screen), (BOOK, Screen::Compose(_)) | (ENDED, _));
+        if !keep {
             app.held = Held::NONE;
         }
         return false;
@@ -420,8 +460,11 @@ fn made(app: &mut App, store: &impl ChannelStore) {
 
 /// The channel `num`: whether the store still has it with the content the page showed.
 pub(crate) fn channel_state(app: &App, store: &impl ChannelStore, num: u16) -> State {
+    if app.held.list == SEARCH {
+        return State::Changed; // still looking: refuse until the item is found
+    }
     if !app.held.is_browse() {
-        return State::Ok; // not a held page: nothing to check against
+        return if app.held.list == ENDED && app.held.n >= BROWSE { State::Gone } else { State::Ok }; // not a held page
     }
     if app.held.id != num as u32 {
         return State::Gone;
@@ -435,8 +478,11 @@ pub(crate) fn channel_state(app: &App, store: &impl ChannelStore, num: u16) -> S
 
 /// The range preset at `i`: still there with the content the page showed.
 pub(crate) fn preset_state(app: &App, d: &dyn Data, i: u8) -> State {
+    if app.held.list == SEARCH {
+        return State::Changed;
+    }
     if app.held.list != PRESETS {
-        return State::Ok; // not a held page: nothing to check against
+        return if app.held.list == ENDED && app.held.n == PRESETS { State::Gone } else { State::Ok }; // not a held page
     }
     match d.preset(i) {
         None => State::Gone,
@@ -453,8 +499,11 @@ pub(crate) fn preset_state(app: &App, d: &dyn Data, i: u8) -> State {
 
 /// The zone `z`: still there with the name the page showed.
 pub(crate) fn zone_state(app: &App, store: &impl ChannelStore, z: u16) -> State {
+    if app.held.list == SEARCH {
+        return State::Changed;
+    }
     if app.held.list != ZONES {
-        return State::Ok; // not a held page: nothing to check against
+        return if app.held.list == ENDED && app.held.n == ZONES { State::Gone } else { State::Ok }; // not a held page
     }
     if app.held.id != z as u32 {
         return State::Gone;
@@ -600,5 +649,35 @@ pub(crate) fn zone_written(app: &mut App, z: u16, name: &[u8]) {
 pub(crate) fn contact_written(app: &mut App, c: &Contact) {
     if app.held.list == CONTACTS && app.held.id == call_id(c.call.as_bytes()) {
         app.held.check = contact_check(c);
+    }
+}
+
+#[cfg(test)]
+mod far {
+    use super::*;
+
+    /// A move over FAR searches the whole list instead of saying Gone (a Rename draft is kept).
+    #[test]
+    fn a_shift_over_far_is_found() {
+        let mut h = Held { list: BROWSE, n: 200, sel: 150, id: 10, check: 0, ver: 1 };
+        let key = |i: u16| (i < 220).then_some(i as u32);
+        assert!(matches!(h.step_key(BROWSE, 150, 220, 2, &key, &key), Now::Same), "the near miss starts a scan");
+        assert!(matches!(h.step_key(BROWSE, 150, 220, 2, &key, &key), Now::At(10)));
+    }
+
+    /// The whole list is searched a chunk a tick: a full radio's 4,000 rows never freeze a frame.
+    #[test]
+    fn the_whole_list_is_searched_a_chunk_a_tick() {
+        let mut h = Held { list: BROWSE, n: 0, sel: 3990, id: 5, check: 0, ver: 1 };
+        let calls = core::cell::Cell::new(0u16);
+        let key = |i: u16| {
+            calls.set(calls.get() + 1);
+            (i < 4000).then_some(i as u32)
+        };
+        assert!(matches!(h.step_key(BROWSE, 3990, 4000, 2, &key, &key), Now::Same));
+        let near = calls.get();
+        assert!(near <= 257, "the near search only: {near} reads");
+        assert!(matches!(h.step_key(BROWSE, 3990, 4000, 2, &key, &key), Now::At(5)));
+        assert!(calls.get() - near <= 64, "{} reads in the tick", calls.get() - near);
     }
 }
