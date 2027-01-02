@@ -122,7 +122,7 @@ impl Radio {
         let mut step = None;
         for n in 0..2usize {
             let Some((s, f)) = self.tuned[n] else { continue };
-            if !watch::chip_read(both, listening, n as u8) {
+            if !chip_read(both, listening, n as u8) {
                 continue;
             }
             assert!(self.sel[n], "chip {n} read without its receive path at {now}");
@@ -511,10 +511,10 @@ fn refused_it_takes_turns() {
 /// WATCH-2.2: the one decision the Radio task and this model share: which chips a tick reads.
 #[test]
 fn both_paths_read_both_chips_alone_reads_the_hop() {
-    assert!(watch::chip_read(false, Some(0), 0));
-    assert!(!watch::chip_read(false, Some(0), 1), "the other chip is not read while one path is up");
-    assert!(watch::chip_read(false, Some(1), 1));
-    assert!(watch::chip_read(true, Some(0), 0));
-    assert!(watch::chip_read(true, Some(0), 1), "a held path is read too");
-    assert!(!watch::chip_read(false, None, 0));
+    assert!(chip_read(false, Some(0), 0));
+    assert!(!chip_read(false, Some(0), 1), "the other chip is not read while one path is up");
+    assert!(chip_read(false, Some(1), 1));
+    assert!(chip_read(true, Some(0), 0));
+    assert!(chip_read(true, Some(0), 1), "a held path is read too");
+    assert!(!chip_read(false, None, 0));
 }
