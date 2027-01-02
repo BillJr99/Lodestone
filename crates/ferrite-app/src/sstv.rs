@@ -234,9 +234,7 @@ impl App {
 
     /// SSTV-1: the screen that showed the picture is gone (BACK, or something took its place), so the
     /// firmware's poll ends the receive. A screen opened over the SSTV screen (the emergency prompt) counts.
-    /// The radio's poll calls it; a host library has no poll, so it is allowed there.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn sstv_screen_gone(&self) -> bool {
+    pub fn sstv_screen_gone(&self) -> bool {
         self.sstv.open && !matches!(self.screen, Screen::Sstv(_))
     }
 
