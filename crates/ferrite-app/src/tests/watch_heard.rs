@@ -188,7 +188,7 @@ fn dual_scan_is_off_until_turned_on() {
         s
     };
     assert!(load(&v.0).dual_scan);
-    // A record from before the setting has the flag byte's new bit clear: save a default beside it and take that
+    // A record from before the setting has its trailing byte clear: save a default beside it and take that
     // byte, which is the only one the two saves differ in.
     let mut base = V(Vec::new());
     d.save(&mut base);
