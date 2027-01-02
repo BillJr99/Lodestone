@@ -332,14 +332,11 @@ pub fn work() -> bool {
     }
     match store.next_job() {
         Some(job) => {
-            #[cfg(feature = "tx")]
-            let pa_cal = matches!(&job, ferrite_store::store::Job::PaCal(_));
             store.run(job);
-            // Card lode-pa-cal H5: publish the stored table after a save or erase.
+            // Card lode-pa-cal H5: publish the stored table after a write (a job match here would compile
+            // to a jump table the stack analyzer cannot read).
             #[cfg(feature = "tx")]
-            if pa_cal {
-                publish_pa_table(store);
-            }
+            publish_pa_table(store);
             true
         }
         None => false,
