@@ -345,6 +345,7 @@ pub fn work() -> bool {
 
 /// Card lode-pa-cal H5: hand the Radio task the stored table, or the default curve with no record.
 #[cfg(feature = "tx")]
+#[inline(never)]
 fn publish_pa_table(store: &'static Store) {
     let table = store.pacal().map(|c| c.table).unwrap_or(crate::tasks::radio::default_pa_table());
     for (i, b) in table.iter().enumerate() {
