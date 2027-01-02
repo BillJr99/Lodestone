@@ -1296,6 +1296,7 @@ fn ft8_from_the_link() {
 #[test]
 fn pa_cal_from_the_link() {
     use ferrite_core::msg::RadioCmd;
+    let _pa_cal = crate::tests::pa_cal_lock();
     let mut pc = Pc::new(true);
     pc.app.set.set_region(Some(ferrite_core::txplan::Region::Us));
     let (s, a) = pc.ask(msg::PA_CAL, &[0, 0]);
@@ -1334,6 +1335,7 @@ fn pa_cal_from_the_link() {
 #[test]
 fn a_stopped_before_start_does_not_kill_the_session() {
     use ferrite_core::msg::RadioCmd;
+    let _pa_cal = crate::tests::pa_cal_lock();
     let mut pc = Pc::new(true);
     pc.app.set.set_region(Some(ferrite_core::txplan::Region::Us));
     let stale = LiveAll { pa_cal: ferrite_core::msg::PA_CAL_STOPPED, ..LiveAll::default() };

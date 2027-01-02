@@ -121,6 +121,14 @@ pub fn ptt(app: &mut App, slot: u8) {
     if slot < SLOTS as u8 && app.off_refuse(slot) {
         return; // HOME-15.4: an off slot is turned on first (\*)
     }
+    // Every transmit check runs before a calibration session's own key (the master order): battery cut, cable,
+    // data keyed or already keyed refuse here rather than arming a point. TX-3's emergency exception below is
+    // unchanged; in a session a picture refuses too.
+    if let Some(r) = key_refusal(app, slot) {
+        if !emergency || r != Refusal::SstvRx {
+            return refuse(app, slot, r);
+        }
+    }
     // Card lode-pa-cal H2: a running session keys only on the person’s local PTT. A remote key-up
     // (the Companion, the terminal) is refused with plain words; the local one goes as a calibration PTT.
     #[cfg(feature = "tx")]
@@ -130,14 +138,6 @@ pub fn ptt(app: &mut App, slot: u8) {
         }
         app.out.push(RadioCmd::PaCalKey(slot));
         return;
-    }
-    if let Some(r) = key_refusal(app, slot) {
-        // TX-3: a real emergency still asks first while a picture comes in; the confirmed second
-        // press is let through `key_as` below. An APRS voice gate is not an emergency: its second
-        // press waits like any other key.
-        if !emergency || r != Refusal::SstvRx {
-            return refuse(app, slot, r);
-        }
     }
     if emergency || app.aprs_voice_gate(slot) {
         // TX-3, APRS-21.3: the second PTT within 5 s transmits.

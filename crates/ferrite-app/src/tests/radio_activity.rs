@@ -1430,6 +1430,35 @@ fn a_picture_is_the_last_refusal_and_a_confirmed_emergency_still_goes() {
     assert_ne!(crate::screens::transmit::power_name(&p.app, 0), "No TX");
 }
 
+/// TX audit (review): every shared transmit check runs before a calibration session's own key, so a local
+/// PTT with battery cut, the cable connected, a data key-up under way or a picture coming in never arms a
+/// point; with everything clear it arms one.
+#[cfg(feature = "tx")]
+#[test]
+fn pa_cal_checks_run_before_the_point_key() {
+    let _lock = crate::tests::pa_cal_lock();
+    let _on = crate::tests::PaCalOn;
+    ferrite_core::msg::PA_CAL_ACTIVE.store(true, core::sync::atomic::Ordering::Relaxed);
+    for first in [Refusal::Battery, Refusal::Cable, Refusal::InProgress, Refusal::SstvRx] {
+        let mut t = ready();
+        match first {
+            Refusal::Battery => t.app.radio.batt_cut = true,
+            Refusal::Cable => t.app.set_cable_link(true),
+            Refusal::InProgress => t.app.radio.data_keyed = true,
+            Refusal::SstvRx => t.app.sstv.rx = Some(crate::sstv::Rx::default()),
+            _ => unreachable!(),
+        }
+        ptt(&mut t, true);
+        assert_eq!(refused(&t), Some(first), "the named block wins: {first:?}");
+        assert!(!t.cmds().iter().any(|c| matches!(c, RadioCmd::PaCalKey(_))), "{first:?}: no point armed");
+        ptt(&mut t, false);
+    }
+    let mut t = ready();
+    ptt(&mut t, true);
+    assert_eq!(t.cmds().iter().filter(|c| matches!(c, RadioCmd::PaCalKey(_))).count(), 1, "all clear: one point armed");
+    ptt(&mut t, false);
+}
+
 /// TX-21: busy lockout is on or off, as nicFW: on refuses while the squelch is open, whatever tone it carries;
 /// off never refuses.
 #[test]
