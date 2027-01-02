@@ -605,7 +605,7 @@ fn station_options_refuse_when_the_station_goes() {
         match digit {
             1 => assert!(t.s.draft().to.as_bytes().is_empty(), "{what}: no message to the replacement"),
             2 => assert!(t.s.contact_of(replacement.as_bytes()).is_none(), "{what}: no contact for the replacement"),
-            _ => assert!((0..t.s.waypoints()).all(|i| t.s.waypoint(i).map_or(true, |w| w.name.as_bytes() != replacement.as_bytes())), "{what}: no waypoint for the replacement"),
+            _ => assert!((0..t.s.waypoints()).all(|i| t.s.waypoint(i).is_none_or(|w| w.name.as_bytes() != replacement.as_bytes())), "{what}: no waypoint for the replacement"),
         }
     }
 }
