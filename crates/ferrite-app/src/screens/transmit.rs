@@ -69,6 +69,12 @@ pub fn ptt_refusal(app: &App, slot: u8) -> Option<Refusal> {
     if slot < SLOTS as u8 && app.rx_mask & 1 << slot != 0 && app.tuned_cfg(slot).busy != 0 {
         return Some(Refusal::Busy);
     }
+    // SSTV-5.6, last: a picture coming in is the reason only when nothing else blocks. Every route
+    // (PTT, VOX, a remote key, the dialer, the automatic frames) meets it here; a person's confirmed
+    // emergency key is let through in `key_as`.
+    if app.sstv.watch_claimed() || app.sstv.rx.is_some() {
+        return Some(Refusal::SstvRx);
+    }
     None
 }
 
@@ -106,9 +112,10 @@ pub fn ptt(app: &mut App, slot: u8) {
     }
     let emergency = txplan::emergency(tx_freq(app, slot));
     if let Some(r) = key_refusal(app, slot) {
-        // TX-3: an emergency (or APRS-gated) frequency still asks first; the confirmed second
-        // press is let through `key_as` below, even while a picture comes in.
-        if !(emergency || app.aprs_voice_gate(slot)) || r != Refusal::SstvRx {
+        // TX-3: a real emergency still asks first while a picture comes in; the confirmed second
+        // press is let through `key_as` below. An APRS voice gate is not an emergency: its second
+        // press waits like any other key.
+        if !emergency || r != Refusal::SstvRx {
             return refuse(app, slot, r);
         }
     }
@@ -189,8 +196,11 @@ fn key_as(app: &mut App, slot: u8, confirmed: bool) {
         return; // HOME-15.4: VOX, the dialer and a remote key-up too
     }
     if let Some(r) = key_refusal(app, slot) {
-        // TX-3: the emergency prompt's second press is a person's confirmed key; it still goes.
-        if !(confirmed && r == Refusal::SstvRx) {
+        // TX-3: the emergency prompt's second press is a person's confirmed key, and it still goes
+        // when the picture is the only thing in the way. `ptt_refusal` puts SstvRx last, so every
+        // other check has already passed. An APRS voice gate is not an emergency.
+        let emergency = confirmed && txplan::emergency(tx_freq(app, slot));
+        if !(emergency && r == Refusal::SstvRx) {
             return refuse(app, slot, r);
         }
     }
@@ -513,11 +523,6 @@ pub struct Transmit {
 pub fn tx_block(app: &App, slot: u8) -> Option<Refusal> {
     if !app.radio.tx_built {
         return Some(Refusal::RxOnlyBuild);
-    }
-    // SSTV-5.6: a picture coming in owns the receiver. Every route takes this (PTT, VOX, the dialer,
-    // a remote key, the automatic frames); a person's confirmed emergency key is let through in `key_as`.
-    if app.sstv.watch_claimed() || app.sstv.rx.is_some() {
-        return Some(Refusal::SstvRx);
     }
     // CHAN-4 (safety): a receive-only channel never transmits.
     if app.rx_only(slot) {

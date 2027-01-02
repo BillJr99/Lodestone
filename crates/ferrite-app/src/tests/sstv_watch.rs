@@ -139,6 +139,10 @@ fn refused_ptt_during_picture_does_not_unkey_or_beep() {
     for (closed, data) in [(true,false),(true,true),(false,true)] {
         let mut t = T::new();
         t.app.radio.tx_built = true; // past the build check, to the SSTV receive refusal
+        t.app.set_region(Some(Region::Us), false);
+        let a = t.app.active as usize;
+        t.app.slots[a].vfo = ferrite_core::freq::mhz(146) + 52_000; // an in-band simplex VFO
+        t.app.slots[a].vfo_mode = true;
         t.app.sstv.set_watch_claimed(closed);
         t.app.sstv.open = !closed;
         t.app.sstv.rx = Some(crate::sstv::Rx::default());
