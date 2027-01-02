@@ -353,6 +353,14 @@ impl Path {
         Ok(())
     }
 
+    /// SCAN-30.5, WATCH-2.2: the second receive paths a key-up gives up before any transmit select:
+    /// the dual scan's hold and a kept slot's, so the other chip sleeps too. Every key path calls this
+    /// first; another owner's hold (the broadcast's, the bench's) stays.
+    pub fn tx_paths_off(&mut self, out: &mut Steps) {
+        let _ = self.hold_both(Hold::Dual, false, out);
+        let _ = self.hold_both(Hold::Kept, false, out);
+    }
+
     /// Whether `n` more relay switches fit in the guard's minute; trips the alarm if not.
     fn room(&mut self, n: usize, now: u32) -> bool {
         let used = self.times[..self.nt as usize].iter().filter(|&&t| now.wrapping_sub(t) < GUARD_WINDOW_MS).count();

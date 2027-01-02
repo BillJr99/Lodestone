@@ -139,6 +139,9 @@ pub enum Refusal {
     Cable,
     /// A failed transmit exit still needs to restore receive.
     CleanupPending,
+    /// An SSTV picture is coming in: the receiver owns the slot (SSTV-5.6). A person's confirmed
+    /// emergency key-up still goes (TX-3).
+    SstvRx,
 }
 
 /// TX-37: a pair is allowed only when RX and TX need the band relay in the same state.

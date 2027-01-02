@@ -1,6 +1,8 @@
 use super::*;
+use crate::screens::transmit::TxRefused;
 use crate::sstv::{Hunt, Ownership, Phase};
 use ferrite_core::sstv::{Lease, Owner, WatchSample};
+use ferrite_core::txplan::{Refusal, Region};
 
 fn sample(id: u8, carrier: bool) -> WatchSample {
     WatchSample((u32::from(id) << 12) | ((1 + u32::from(carrier)) << 20))
@@ -136,6 +138,7 @@ fn hunt_refuses_while_keyed_data_keyed_scanning_or_a_mode_owns_the_radio() {
 fn refused_ptt_during_picture_does_not_unkey_or_beep() {
     for (closed, data) in [(true,false),(true,true),(false,true)] {
         let mut t = T::new();
+        t.app.radio.tx_built = true; // past the build check, to the SSTV receive refusal
         t.app.sstv.set_watch_claimed(closed);
         t.app.sstv.open = !closed;
         t.app.sstv.rx = Some(crate::sstv::Rx::default());
@@ -147,6 +150,30 @@ fn refused_ptt_during_picture_does_not_unkey_or_beep() {
         while let Some(c) = t.app.pop_cmd() {
             assert!(!matches!(c, RadioCmd::Transmit { .. } | RadioCmd::TransmitData { .. } | RadioCmd::TxPlan { .. } | RadioCmd::Beep { .. }));
         }
+    }
+}
+
+/// SSTV-5.6: the receive refusal lives in the shared gates, so a synthesized PTT (VOX, a remote key)
+/// meets it too, and the automatic frames wait. A physical PTT's own test is above.
+#[test]
+fn a_synthesized_ptt_is_refused_while_a_picture_comes_in() {
+    let mut t = T::new();
+    t.app.radio.tx_built = true;
+    t.app.set_region(Some(Region::Us), false);
+    t.app.sstv.rx = Some(crate::sstv::Rx::default());
+    assert!(t.app.auto_tx_paused(), "an automatic frame waits too");
+    let s = store();
+    t.app.virtual_ptt = true; // VOX and a remote key-up go through this flag
+    t.app.key_down(Key::PTT, t.t, &s);
+    t.app.virtual_ptt = false;
+    t.app.key_up(Key::PTT, t.t + 100, &s);
+    assert!(
+        matches!(t.app.screen(), Screen::TxRefused(TxRefused { why: Refusal::SstvRx, .. })),
+        "the virtual key is refused, not keyed: {:?}",
+        t.app.screen()
+    );
+    while let Some(c) = t.app.pop_cmd() {
+        assert!(!matches!(c, RadioCmd::Transmit { .. } | RadioCmd::TransmitData { .. } | RadioCmd::TxPlan { .. }));
     }
 }
 

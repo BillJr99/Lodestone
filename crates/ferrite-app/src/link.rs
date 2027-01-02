@@ -1429,6 +1429,13 @@ fn ft8(app: &mut App, p: &[u8], o: &mut Out) -> Status {
         o.put(b"PIN locked");
         return Status::Invalid;
     }
+    // TX-51: like every local key-up, an FT8 request waits while a receive mode owns the chips
+    // (HF, scope, counter, tone search, satellite) or an SSTV picture is coming in. The Companion
+    // reads the reason; nothing is published or queued.
+    if let Some(why) = app.auto_tx_pause() {
+        o.put(why.as_bytes());
+        return Status::Invalid;
+    }
     let offset = u32::from_le_bytes(p[0..4].try_into().unwrap());
     let slope = u32::from_le_bytes(p[4..8].try_into().unwrap());
     let start_ms = u32::from_le_bytes(p[8..12].try_into().unwrap());

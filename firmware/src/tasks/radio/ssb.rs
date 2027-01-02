@@ -161,6 +161,8 @@ impl Radio {
             Some(Err(why)) => return self.refuse(slot, why),
             None => return self.refuse(slot, Refusal::NotCalibrated),
         };
+        // SCAN-30.5, WATCH-2.2: the second receive paths off before the transmit select, as every key-up.
+        self.tx_paths_off().await;
         // The chip setup the ordinary transmit path does before it keys: tuned there, powered, quieted
         // and set up, so the key read-back checks the approved carrier rather than the last tuned one.
         self.tx.data = None;

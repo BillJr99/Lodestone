@@ -104,10 +104,14 @@ pub fn ptt(app: &mut App, slot: u8) {
     if slot < SLOTS as u8 && app.off_refuse(slot) {
         return; // HOME-15.4: an off slot is turned on first (\*)
     }
-    if let Some(r) = key_refusal(app, slot) {
-        return refuse(app, slot, r);
-    }
     let emergency = txplan::emergency(tx_freq(app, slot));
+    if let Some(r) = key_refusal(app, slot) {
+        // TX-3: an emergency (or APRS-gated) frequency still asks first; the confirmed second
+        // press is let through `key_as` below, even while a picture comes in.
+        if !(emergency || app.aprs_voice_gate(slot)) || r != Refusal::SstvRx {
+            return refuse(app, slot, r);
+        }
+    }
     if emergency || app.aprs_voice_gate(slot) {
         // TX-3, APRS-21.3: the second PTT within 5 s transmits.
         app.radio.t0 = app.now.wrapping_add(EMERGENCY_MS);
@@ -185,7 +189,10 @@ fn key_as(app: &mut App, slot: u8, confirmed: bool) {
         return; // HOME-15.4: VOX, the dialer and a remote key-up too
     }
     if let Some(r) = key_refusal(app, slot) {
-        return refuse(app, slot, r);
+        // TX-3: the emergency prompt's second press is a person's confirmed key; it still goes.
+        if !(confirmed && r == Refusal::SstvRx) {
+            return refuse(app, slot, r);
+        }
     }
     if app.managed_tuned(slot) && (app.virtual_ptt || !app.managed_tx_ready(slot)) {
         return refuse(app, slot, Refusal::Locked);
@@ -209,8 +216,9 @@ fn key_as(app: &mut App, slot: u8, confirmed: bool) {
 /// a remote key-up's alike (LINK-20.3).
 pub fn refuse(app: &mut App, slot: u8, why: Refusal) {
     // SSTV-5.6: a PTT refused while a data transmission (an SSTV picture, an APRS frame) is under way doesn't beep:
-    // DAC1 is playing it. The screen still says why.
-    if !(why == Refusal::InProgress && app.radio.data_keyed) {
+    // DAC1 is playing it. Neither does a key refused because a picture is coming in: the old physical-key guard
+    // was silent. The screen still says why.
+    if !((why == Refusal::InProgress && app.radio.data_keyed) || why == Refusal::SstvRx) {
         app.beep_refused();
     }
     app.open(Dest::TxRefused);
@@ -425,6 +433,7 @@ pub fn short(r: Refusal) -> crate::text::Txt {
         Refusal::Hot => txt!("transmitter cooling"),
         Refusal::Broadcast => txt!("broadcast playing"),
         Refusal::Cable => txt!("cable connected"),
+        Refusal::SstvRx => txt!("SSTV receiving"),
     }
 }
 
@@ -453,6 +462,7 @@ pub fn short_resident(r: Refusal) -> crate::text::Text {
         Refusal::Hot => txtr!("transmitter cooling").read(),
         Refusal::Broadcast => txtr!("broadcast playing").read(),
         Refusal::Cable => txtr!("cable connected").read(),
+        Refusal::SstvRx => txtr!("SSTV receiving").read(),
     }
 }
 
@@ -479,7 +489,8 @@ pub(crate) fn fix(app: &App, r: Refusal) -> Option<(crate::text::Resident, crate
         | Refusal::PttAtBoot
         | Refusal::Hot
         | Refusal::Broadcast
-        | Refusal::Cable => None,
+        | Refusal::Cable
+        | Refusal::SstvRx => None,
     }
 }
 
@@ -502,6 +513,11 @@ pub struct Transmit {
 pub fn tx_block(app: &App, slot: u8) -> Option<Refusal> {
     if !app.radio.tx_built {
         return Some(Refusal::RxOnlyBuild);
+    }
+    // SSTV-5.6: a picture coming in owns the receiver. Every route takes this (PTT, VOX, the dialer,
+    // a remote key, the automatic frames); a person's confirmed emergency key is let through in `key_as`.
+    if app.sstv.watch_claimed() || app.sstv.rx.is_some() {
+        return Some(Refusal::SstvRx);
     }
     // CHAN-4 (safety): a receive-only channel never transmits.
     if app.rx_only(slot) {
@@ -1001,6 +1017,7 @@ fn refused_text(app: &App, cx: &Cx<impl ChannelStore>, why: Refusal, f: Freq10) 
             return (buf, line.read());
         }
         Refusal::InProgress => (txt!("Another transmission is in progress."), None),
+        Refusal::SstvRx => (txt!("An SSTV picture is coming in. Wait for it to finish."), None),
         Refusal::CleanupPending => (txt!("Receive failed to restart. Wait for recovery and try again."), None),
         Refusal::NoCallsign => (txt!("Automatic transmit needs a callsign."), Some(txt!("OK sets it, on its own page:"))),
         Refusal::RxOnlyBuild => (txt!("This build of Lodestone has no transmit code."), Some(txt!("Flash a transmit build. The version:"))),

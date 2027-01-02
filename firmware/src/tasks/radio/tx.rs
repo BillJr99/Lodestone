@@ -323,6 +323,15 @@ impl Radio {
         Ok((plan, req))
     }
 
+    /// SCAN-30.5, WATCH-2.2: drop the dual scan's mate and a kept slot's second receive path before any
+    /// transmit select, so the other chip sleeps too. Every key-up path calls this first.
+    pub(super) async fn tx_paths_off(&mut self) {
+        let mut s = Steps::default();
+        self.mate_drop(&mut s);
+        self.path.tx_paths_off(&mut s);
+        self.run(&s).await;
+    }
+
     /// Key up or unkey a slot (3 = HF mode's frequency); `data`: a data key-up at that power level (APRS).
     pub(super) async fn transmit(&mut self, slot: u8, on: bool, data: Option<u8>) {
         let now = now_ms() as u32;
@@ -398,14 +407,9 @@ impl Radio {
         // sets RF_STATE as it turned out. GPS-22 (F15): PB10 low now, as stock's PTT press (0x0801C6D4).
         crate::tasks::gps::pb10_low_now();
         self.speaker(false, Why::Off);
-        // SCAN-30.5, WATCH-2.2: a dual scan's or a kept slot's second receive path off before anything transmits (so the
-        // other chip sleeps too); the first tick after the unkey has both back
-        {
-            let mut s = Steps::default();
-            self.mate_drop(&mut s);
-            let _ = self.path.hold_both(Hold::Kept, false, &mut s);
-            self.run(&s).await;
-        }
+        // SCAN-30.5, WATCH-2.2: the second receive paths off before anything transmits (so the other chip
+        // sleeps too); the first tick after the unkey has them back
+        self.tx_paths_off().await;
         // PWR-4: no Battery Save sleep from here on; decision 111: the other chip sleeps while keyed, unless a kept
         // slot (APRS mode's C) has it. The receive tick wakes what it needs after the unkey.
         let a = self.save.activity(now_ms());
@@ -809,6 +813,8 @@ pub(super) async fn ft8_key(&mut self, gen: u32) {
             return self.refuse(slot as u8, Refusal::NotCalibrated);
         }
     };
+    // SCAN-30.5, WATCH-2.2: the second receive paths off before the transmit select, as every key-up.
+    self.tx_paths_off().await;
     // The slot clock's zero is the time of key-up: the firmware ticks with its uptime, not the slot-relative start.
     let up = match self.tx.life.ft8_start(slot as u8, &req, self.path.keyed().is_some(), chip, base_pa, now_ms() as u32) {
         Ok(up) => up,

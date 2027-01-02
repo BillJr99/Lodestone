@@ -1629,7 +1629,9 @@ impl App {
         if let Key::Ptt(k) = key {
             if !self.virtual_ptt {
                 let blocked = ptt_block_bit(k) << 4;
-                if self.ptt_block & blocked != 0 || self.sstv.watch_claimed() || self.sstv.rx.is_some() {
+                // SSTV-5.6's receive refusal lives in `tx_block` now, so every route (a physical PTT,
+                // VOX, a remote key, the dialer) meets it; this branch is the held-edge fence alone.
+                if self.ptt_block & blocked != 0 {
                     self.ptt_block |= blocked;
                     return;
                 }

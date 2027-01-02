@@ -310,6 +310,10 @@ impl App {
 
     /// [`App::auto_tx_paused`]'s mode, named for a toast (TX-51.3: "KISS not sent: HF mode").
     pub fn auto_tx_pause(&self) -> Option<&'static str> {
+        // SSTV-5.6: a picture coming in holds every automatic frame (a beacon, KISS, a digipeat).
+        if self.sstv.watch_claimed() || self.sstv.rx.is_some() {
+            return Some("SSTV picture");
+        }
         let name = |m| match m {
             Mode::Hf => Some("HF mode"),
             Mode::Scope => Some("band scope"),
