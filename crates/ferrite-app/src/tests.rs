@@ -285,13 +285,14 @@ fn ram_is_small() {
     // peak hold's 8.
     // SSTV's queued send freezes its slot and TX frequency at confirmation (lodestone-ariss-sstv-pd120 M2: a u8 and
     // a u32 in SstvState, not in the Send record the tasks copy), 8 more, to 2296
+    // The dual scan's paused slot and its start (SCAN-30.5: an Option<(u8, u32)>), 8 more, to 2304
     // The APRS station page's callsign (APRS-3.1): a Buf<10> on App so Screen::Aprs stays 8 bytes, plus one 10-byte
     // zero padded copy per BACK entry. The ceiling is the 2296 above plus those fields' own sizes, so the figure is
     // derived here, not typed: 24 + 4 x 10 = 64, to 2360 (no padding is added beyond the 8-byte steps the sizes
     // above already use).
     let aprs_call = core::mem::size_of::<Buf<10>>() + 4 * 10;
     assert_eq!(aprs_call, 64, "the APRS call fields");
-    assert!(n <= 2296 + aprs_call, "App is {n} bytes");
+    assert!(n <= 2304 + aprs_call, "App is {n} bytes");
     let s = core::mem::size_of::<crate::settings::Settings>();
     std::println!("Settings: {s} bytes");
     assert!(s <= 512, "Settings is {s} bytes");

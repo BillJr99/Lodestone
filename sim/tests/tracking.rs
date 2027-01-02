@@ -31,7 +31,7 @@ fn open_preview(r: &mut Radio) {
     r.wait(300);
     r.sim.app_mut().set_vfo(B, ORIGINAL);
     r.wait(300);
-    r.menu("0 1 6 6").expect_screen("B Tracking");
+    r.menu("0 1 7 6").expect_screen("B Tracking");
     r.press(Key::Menu).expect_text("Candidate TX");
     assert_eq!(r.sim.app().slot(B).freq(), HIT);
     assert!(r.take_cmds().contains(&RadioCmd::SlotParam { slot: B, param: Param::RxOnly, value: 1 }));
