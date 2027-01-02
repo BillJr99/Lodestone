@@ -294,7 +294,7 @@ pub async fn command(d: &mut impl Driver, c: RadioCmd, active: u8) -> Option<Rad
         AprsSlot(_) | ScanRangeSet { .. } | ScanTx(_) | ToneLevel(_) | TxTimeout(_) |
         MicGain(..) | AudioFilters(_) | BeepVol(_) | Vox { .. } | VoxScreen(_) |
         PauseWatch(_) | TransmitData { on: true, .. } | DigiKey { .. } | DigiUnkey(_) | TxPlan { .. } |
-        ScanSkip { .. } | ScanSet { .. } | ScanPrio { .. } | ScanChans { .. } |
+        ScanSkip { .. } | ScanSet { .. } | ScanPrio { .. } | ScanChans { .. } | DualScan(_) |
         ScanResume { .. } | ScanEntry { .. } | ScanEntryLook { .. } | ScanEntryTx { .. } |
         ToneBurst { .. } | Dtmf { .. } | Monitor { .. } | Mute(_) | ScanDir { .. } |
         ScopeCfg { .. } | SweepHold | Lease | Same(_) | DtmfRx(_) | SiOpts(_) |

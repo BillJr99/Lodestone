@@ -625,7 +625,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
                 cfg.position_format = ferrite_app::aprs::POS_FMT_UNCOMPRESSED;
             }
             self.aprs.set(cfg);
-            self.extra.request(Op::AprsCfg(cfg)); // the APRS task's copy
+            self.extra.set_aprs_cfg(&cfg); // the simulator's own APRS engine; the radio's asks for these
         }
         Ok(if settings::latest(&self.f)?.is_none() { Mounted::FirstBoot } else { Mounted::Ok })
     }
@@ -1970,6 +1970,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
         self.sats.prefs.set(None);
         self.sats.pending.set(None);
         self.aprs.set(AprsCfg::DEFAULT);
+        self.extra.set_aprs_cfg(&AprsCfg::DEFAULT);	// the simulator's own APRS engine, as at the mount
         self.aprs_changed.set(None);
         self.draft.set(Draft::default());
         self.channels_gone();
@@ -2479,22 +2480,13 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
                 // (checked before it is saved, so none is left pending for ever).
                 let ok = self.extra.callsign().is_some_and(|c| ferrite_app::data::ax25_call_ok(c.as_bytes())) && !d.to.is_empty() && !d.text.is_empty() && self.extra.send_room(); // SETUP-13
                 if ok && self.message_in(false, d.to.as_bytes(), d.text.as_bytes(), 0) {
-                    // The APRS task tries it (the simulator's sends it from its own copy of the draft).
-                    self.extra.request(Op::Draft(d));
-                    self.extra.request(Op::Send);
+                    // The APRS task tries it.
+                    self.extra.request(Op::Queue(Buf::from(d.to.as_bytes()), d.text));
                     self.draft.set(Draft::default());
                     true
                 } else {
                     false
                 }
-            }
-            Op::AprsCfg(c) => {
-                if c != self.aprs.get() {
-                    self.aprs.set(c);
-                    self.aprs_changed.set(Some(self.now_ms.get()));
-                }
-                self.extra.request(op);
-                true
             }
             // GPS-10: at a fix, never at the fixed position standing in for one (GPS-3).
             Op::MarkHere => match self.extra.fix().filter(|f| f.age_s != ferrite_app::gpsdata::FIXED_AGE) {
@@ -2842,6 +2834,14 @@ impl<N: Nor, D: Data> ChannelStore for FlashStore<N, D> {
         Some(self.key_of(n)).filter(|&z| z != FREE)
     }
 
+    fn held8(&self, from: u16) -> u8 {
+        let mut bits = 0;
+        self.each_ch(from.min(MAX_CHANNELS), from.saturating_add(8).min(MAX_CHANNELS), &mut |n, b| {
+            bits |= ((!self.nearby_protects(n) && ch_held(b)) as u8) << (n - from)
+        });
+        bits
+    }
+
     fn get(&self, num: u16) -> Option<Channel> {
         if num >= MAX_CHANNELS || self.peek_empty(num) {
             return None;
@@ -2996,7 +2996,18 @@ impl<N: Nor, D: Data> Data for FlashStore<N, D> {
         self.aprs.get()
     }
     fn beacon(&self) -> Beacon {
-        self.extra.beacon()
+        self.extra.beacon_of(&self.aprs.get())
+    }
+    fn set_aprs_cfg(&self, c: &AprsCfg) -> bool {
+        if *c != self.aprs.get() {
+            self.aprs.set(*c);
+            if self.ok() {
+                self.aprs_changed.set(Some(self.now_ms.get()));
+            }
+            self.bump();
+        }
+        self.extra.set_aprs_cfg(c); // as at the mount
+        true
     }
     fn traffic(&self) -> Option<&ferrite_app::aprs_traffic::Traffic> {
         self.extra.traffic()
@@ -3460,10 +3471,11 @@ mod tests {
         payload(&app, &mut sink);
         let len = sink.len;
         // Slot B was on channel 11, which this flash doesn't hold: it comes back on its VFO, as any missing channel.
-        // The old record: 2 + 439 settings bytes + state. The new save writes 442 settings bytes
-        // with speaker gain, the audio filter byte and the ppm correction appended before the slot state.
+        // The old record: 2 + 439 settings bytes + state. The new save writes 443 settings bytes
+        // with speaker gain, the audio filter byte, the ppm correction and Dual scan appended before
+        // the slot state.
         let mut want = old[..608].to_vec();
-        want[..2].copy_from_slice(&442u16.to_le_bytes());
+        want[..2].copy_from_slice(&443u16.to_le_bytes());
         // spk_gain at the settings' end: read the mic_gain the real loader put in the app
         // (after mic_upgrade and the migration), then compute min(mic_gain+1, MIC_MAX).
         // Never index the raw record: the byte at 2+439 is the state's first byte, not mic_gain.
@@ -3472,10 +3484,11 @@ mod tests {
         want.insert(2 + 439, mic.saturating_add(1).min(ferrite_core::vox::MIC_MAX));
         want.insert(2 + 440, 0x0F); // all four filters on, noise gate off
         want.insert(2 + 441, 0); // the ppm correction, absent from the old record
-        let b = 2 + 442 + 5 + 54; // length, settings, state header and slot A
+        want.insert(2 + 442, 0); // Dual scan off, absent from the old record too
+        let b = 2 + 443 + 5 + 54; // length, settings, state header and slot A
         assert_eq!((want[b], &want[b + 52..b + 54]), (0, &11u16.to_le_bytes()[..]));
         want[b] = 1;
-        want[2 + 442 + 11] = 0; // slot A's narrow, which means nothing in its mode, folds to off (VFO-20, on master too)
+        want[2 + 443 + 11] = 0; // slot A's narrow, which means nothing in its mode, folds to off (VFO-20, on master too)
         want[b + 52..b + 54].copy_from_slice(&[0xFF; 2]);
         assert_eq!(got[..len], want[..], "every other byte where it was");
         assert_eq!(len + crate::nearby::LEN, SAVE_LEN);
@@ -3498,8 +3511,8 @@ mod tests {
             s.mic_gain = mic;
             let mut v = V(Vec::new());
             s.save(&mut v);
-            // an old record: neither the speaker gain, the audio filter byte nor the ppm correction
-            let old = v.0[..v.0.len() - 3].to_vec();
+            // an old record: no speaker gain, audio filter byte, ppm correction or Dual scan
+            let old = v.0[..v.0.len() - 4].to_vec();
             let mut got = ferrite_app::settings::Settings::DEFAULT;
             got.mic_v2 = false;
             got.spk_gain = 0;
@@ -3602,7 +3615,7 @@ mod tests {
     /// The APRS record's payload as it is stored for `cfg`.
     fn aprs_payload(cfg: AprsCfg) -> Vec<u8> {
         let s = Store::mount(SimFlash::new(), NoData);
-        assert!(s.request(Op::AprsCfg(cfg)));
+        assert!(s.set_aprs_cfg(&cfg));
         assert!(block(s.run(Job::AprsSave)));
         let c = settings::latest_of(&s.f, APRS_COPIES, APRS_PACKET).unwrap().unwrap();
         let mut p = vec![0u8; c.len as usize];

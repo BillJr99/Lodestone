@@ -102,7 +102,7 @@ pub enum Dest {
     BandScope,
     /// M13: the band activity heatmap (per-band hit counts from the slot B tracking history).
     Heatmap,
-    /// B29: slot B receive tracking (MENU 0 1 6 6).
+    /// B29: slot B receive tracking (MENU 0 1 7 6).
     TrackB,
     /// B12, B13: HF mode (MENU 0 3 3 only).
     HfMode,
@@ -353,10 +353,10 @@ pub const ALL: [Dest; 73] = {
 /// MENU 0 paths that open a screen or a third-level list (manual Appendix A). Every other path
 /// is a plain value, edited in its group's list.
 pub const MENU0: [(&[u8], Dest); 54] = [
-    (&[1, 6], Dest::Sub(1, 6)),
+    (&[1, 7], Dest::Sub(1, 7)),
     (&[1, 4], Dest::RangePresets),
     (&[1, 5], Dest::SkipList),
-    (&[1, 6, 6], Dest::TrackB),
+    (&[1, 7, 6], Dest::TrackB),
     (&[2, 1], Dest::Browse),
     (&[2, 2], Dest::AddRepeater),
     (&[2, 3], Dest::Zones),

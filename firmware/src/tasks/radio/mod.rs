@@ -55,7 +55,7 @@ use ferrite_core::msg::{BroadcastCmd, Event, Kind, LiveAll, ModeLive, Param, Rad
 use ferrite_core::same_rx::{Assembler, Repeats, Step};
 #[cfg(feature = "bench-core")]
 use ferrite_core::path::Blocked;
-use ferrite_core::path::{Cause, Path, Rx, Sel, Steps};
+use ferrite_core::path::{Cause, Hold, Path, Rx, Sel, Steps};
 use ferrite_radio::chip::{self as radio_chip, RxSetup};
 use ferrite_radio::Pin;
 use ferrite_core::rxroute::{self, Publish as RoutePublish, Why};
@@ -95,6 +95,7 @@ mod sat;
 mod beep;
 pub use beep::DECODER_GAP_MS;
 mod counter;
+mod mate;
 mod scope;
 mod hw;
 #[cfg(feature = "tx")]
@@ -216,9 +217,8 @@ struct Radio {
     rx_set: [Option<radio_chip::RxSetup>; 2],
     light: [Option<bool>; 2],
     /// BCR-23.1: the chips the watch let go of beside a broadcast, kept receiving (muted) instead of sleeping, so
-    /// the hop back is a light retune with no power step; and whether the broadcast holds both band selects on.
+    /// the hop back is a light retune with no power step.
     rx_kept: u8,
-    bcast_both: bool,
     /// SQL-18: each chip's software squelch, and the (slot, frequency) it is for (a retune starts it closed).
     soft_sq: [ferrite_core::softsq::SoftSq; 2],
     /// SQL-19: the APRS slot's squelch over the chip's, per chip.
@@ -317,6 +317,9 @@ struct Radio {
     /// SCAN-28: each slot's own mode, bandwidth and receive tone (narrow, AM, tone) while a channel scan tunes its
     /// stops with theirs; put back when the scan ends, unless it ended on a hit.
     scan_own: scan::ScanOwn,
+    /// SCAN-30: dual scan's other chip, and how its stop receives (narrow, AM, tone).
+    mate: mate::Mate,
+    mate_look: scan::Rx,
     /// What each chip is tuned to now: the slot and its receive frequency; None asleep, or to tune again.
     tuned: [Option<(u8, Freq10)>; 2],
     /// Chips that may be awake, a bit per chip: set when one is tuned or keyed, cleared when it sleeps. A reset of
@@ -496,8 +499,6 @@ const HOLD_CLOSED: u8 = 10;
 struct Counter {
     /// Both chips at once (TSRCH-10.3).
     both: bool,
-    /// The counter set the both-selects hold, so it clears it when it closes (not when the bench test had it on).
-    held: bool,
     chip: u8,
     since: u32,
     last: Option<Freq10>,
@@ -957,7 +958,6 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
         rx_set: [None; 2],
         light: [None; 2],
         rx_kept: 0,
-        bcast_both: false,
         soft_sq: [ferrite_core::softsq::SoftSq::DEFAULT; 2],
         aprs_sq: [ferrite_core::aprssq::AprsSq::NEW; 2],
         aprs_open_sent: false,
@@ -1007,6 +1007,8 @@ fn init_radio(bus: I2c) -> &'static mut Radio {
         preset_skips: [0; ferrite_core::msg::RANGE_SKIPS],
         chans: scan::ChanScans::new(),
         scan_own: scan::ScanOwn::new(),
+        mate: mate::Mate::new(),
+        mate_look: (false, false, 0),
         tuned: [None; 2],
         maybe_awake: 0,
         settle: Settle::DEFAULT,
@@ -1161,8 +1163,13 @@ impl Radio {
             crate::tasks::dsp::TICK_PERIOD_MS.store(period as u32, core::sync::atomic::Ordering::Relaxed); // APRS-56.4
             // SCAN-29.1, WATCH-17.7: a scan's stop or a watch's slot just tuned is read the moment it has settled
             let look = |s: u8| self.scans.get(s as usize).is_some_and(|sc| sc.listening()) || self.watch_set & !(1 << s) != 0 && self.aprs_slots & 1 << s == 0;
-            let stop = (0..2).find(|&n| self.tuned[n].is_some_and(|(s, _)| (s as usize) < SLOTS && look(s)));
-            let period = scan::step_period(period, started as u32, ticked as u32, stop.map(|n| self.tuned_at[n]));
+            let both = self.kept_both(); // WATCH-2.2: either chip's
+            let period = (0..2u8).fold(period, |p, n| {
+                let stop = (both || self.hop.chip() == Some(n)) && self.tuned[n as usize].is_some_and(|(s, _)| (s as usize) < SLOTS && look(s));
+                p.min(scan::step_period(p, started as u32, ticked as u32, stop.then_some(self.tuned_at[n as usize])))
+            });
+            // SCAN-30: whichever of a dual scan's chips settles first
+            let period = self.mate_settles().map_or(period, |t| period.min(scan::step_period(period, started as u32, ticked as u32, Some(t))));
             ferrite_core::scan::tick_wake(started, ticked, period, self.scan_due(now_ms()))
         });
         if let Some(t) = tick_at {
@@ -1208,7 +1215,9 @@ impl Radio {
         crate::hal::uart::tx_hold(crate::report::UART_CPS, crate::hal::uart::HOLD_KEYED, r.live.tx.keyed && !dry);
         // LINK-13.4, decision 290: what the receive audio carries, for the DSP task: the first slot heard, else the
         // broadcast while it plays (its audio reaches PA2 too), else HF mode's.
-        let open = core::array::from_fn(|i| r.live.slots[i].squelch_open);
+        // (WATCH-2.2: with both chips heard, not the slot on the chip that isn't playing)
+        let quiet = r.hop.chip().filter(|_| r.kept_both()).and_then(|n| r.tuned[n as usize ^ 1]).map_or(SLOTS, |t| t.0 as usize);
+        let open = core::array::from_fn(|i| r.live.slots[i].squelch_open && i != quiet);
         crate::chan::heard_now(open, r.bcast_slot.filter(|_| r.si_heard), r.hf.is_some());
         let live = LIVE.sender();
         live.send_if_modified(|v| {

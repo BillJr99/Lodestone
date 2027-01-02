@@ -260,7 +260,7 @@ mod tests {
     fn liveall_size() {
         let sz = core::mem::size_of::<LiveAll>();
         std::println!("LiveAll size: {sz}");
-        // 372 before the PA calibration arm (lode-pa-cal): one byte, 4 with alignment.
+        // 372 before SCAN-30's second ask and the PA calibration arm (lode-pa-cal): 4 bytes with alignment.
         assert_eq!(sz, 376);
     }
 

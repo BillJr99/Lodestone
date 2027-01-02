@@ -131,6 +131,16 @@ impl KeyTracker {
         }
     }
 
+    /// Every held key but a PTT: a page closed under them, so their release, long press and repeats go nowhere.
+    /// A PTT is left held, so its release still unkeys.
+    pub fn kill_keys(&mut self) {
+        for h in self.held.iter_mut().flatten() {
+            if !matches!(h.key, Key::Ptt(_)) {
+                h.dead = true;
+            }
+        }
+    }
+
     /// The screen's note on the held key's hold (0 when it has none, or the key isn't held).
     pub fn mark(&self, key: Key) -> u8 {
         self.held.iter().flatten().find(|h| h.key == key).map_or(0, |h| h.mark)

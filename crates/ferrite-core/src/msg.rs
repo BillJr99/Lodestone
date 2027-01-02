@@ -108,8 +108,11 @@ pub enum RadioCmd {
     /// [`RANGE_SKIP`]. The next `Scan { on: true }` scans it instead of the band; a band scan after that is a band's.
     ScanRangeSet { slot: u8, what: u8, f: Freq10 },
     /// Channel scans also listen on each channel's transmit frequency when it has a shift or split (SCAN-22,
-    /// 0 1 6 3; sent at start-up and when it changes).
+    /// 0 1 7 3; sent at start-up and when it changes).
     ScanTx(bool),
+    /// A channel scan spanning both bands walks them on both chips at once (SCAN-30, 0 1 6; sent at start-up and when
+    /// it changes).
+    DualScan(bool),
     /// The CTCSS/DCS level sent: 0 low, 1 the calibration's, 2 high (TONE-16, 0 8 8 1; sent at start-up and when
     /// it changes).
     ToneLevel(u8),
@@ -169,7 +172,7 @@ pub enum RadioCmd {
     /// The resume rule for the slot's next scan (SCAN-5, SCAN-24), as [`crate::scan::Resume::from_code`]:
     /// already the zone's or the preset's own, or the radio's (0 1 2).
     ScanResume { slot: u8, code: u8 },
-    /// The answer to [`LiveAll::want`]: the receive frequency of the channel at the slot's position `pos` (0: not a
+    /// The answer to [`LiveAll::wants`]: the receive frequency of the channel at the slot's position `pos` (0: not a
     /// stop: a Skip-flagged or HF channel, or none there now).
     ScanEntry { slot: u8, pos: u16, rx: Freq10 },
     /// SCAN-28: how the channel at `pos` receives, just before its [`RadioCmd::ScanEntry`] (a stop only): `mode`
@@ -177,7 +180,7 @@ pub enum RadioCmd {
     /// stop with them and puts the slot's own back when it ends. Alex Harvey's upstream SCAN-28.
     ScanEntryLook { slot: u8, pos: u16, mode: u8, rx_tone: u16 },
     /// Its transmit frequency when it has a shift or split, after its [`RadioCmd::ScanEntry`] (SCAN-22, only while
-    /// 0 1 6 3 is on).
+    /// 0 1 7 3 is on).
     ScanEntryTx { slot: u8, pos: u16, tx: Freq10 },
     /// While keyed: the tone burst (PTT + SIDE2) at 1750 Hz for as long as SIDE2 is held (TONE-13, TONE-13.1).
     ToneBurst { on: bool },
@@ -525,8 +528,9 @@ pub struct LiveAll {
     pub relay_held: u8,
     /// A channel scan needs what is at a position of a slot's list ([`crate::scan::want`]): 1 + slot × 4096 +
     /// position, 0 for none (so the default is none); the UI answers with [`RadioCmd::ScanEntry`]. Read it with
-    /// [`LiveAll::wanted`].
-    pub want: u16,
+    /// [`LiveAll::wanted`]. SCAN-30: a dual scan's second ask rides in the high half ([`LiveAll::wanted_too`]),
+    /// two u16 asks in one u32 (upstream carries the same two fields).
+    pub wants: u32,
     /// Card lode-pa-cal: the calibration arm the Radio task holds. [`PA_CAL_NONE`], [`PA_CAL_ARMED`] or
     /// [`PA_CAL_STOPPED`] (a front-panel key disarmed it; the UI cancels its session).
     pub pa_cal: u8,
@@ -1121,7 +1125,7 @@ impl LiveAll {
     /// `old`, with no squelch open, no scan, nothing keyed and no exclusive mode: nothing the UI acts on at once (the
     /// levels are drawn on its next pass).
     pub fn levels_only(&self, old: &LiveAll) -> bool {
-        let Self { slots, rx_asleep: _, chips, tx, watch_flags, aprs_sq, mode, lease_drops, relay_held, want, pa_cal: _ } = self;
+        let Self { slots, rx_asleep: _, chips, tx, watch_flags, aprs_sq, mode, lease_drops, relay_held, wants, pa_cal: _ } = self;
         if tx.keyed || !matches!((mode, &old.mode), (ModeLive::Off, ModeLive::Off)) {
             return false;
         }
@@ -1131,7 +1135,7 @@ impl LiveAll {
             && *aprs_sq == old.aprs_sq
             && *lease_drops == old.lease_drops
             && *relay_held == old.relay_held
-            && *want == old.want
+            && *wants == old.wants
             && slots.iter().zip(&old.slots).all(|(s, o)| {
                 !s.squelch_open && !s.scanning && SlotLive { rssi: o.rssi, ..*s } == *o
             })
@@ -1149,13 +1153,27 @@ impl LiveAll {
         }
     }
 
-    /// The (slot, position) a channel scan asks for, if any ([`LiveAll::want`]).
+    /// The (slot, position) a channel scan asks for, if any ([`LiveAll::wants`]).
     pub fn wanted(&self) -> Option<(u8, u16)> {
-        self.want.checked_sub(1).map(|w| ((w >> 12) as u8, w & crate::scan::POS_MAX))
+        Self::ask(self.wants as u16)
+    }
+
+    /// The one after it, for a dual scan ([`LiveAll::wants`]'s high half).
+    pub fn wanted_too(&self) -> Option<(u8, u16)> {
+        Self::ask((self.wants >> 16) as u16)
+    }
+
+    fn ask(w: u16) -> Option<(u8, u16)> {
+        w.checked_sub(1).map(|w| ((w >> 12) as u8, w & crate::scan::POS_MAX))
     }
 
     pub fn set_want(&mut self, w: Option<(u8, u16)>) {
-        self.want = w.map_or(0, |(slot, pos)| 1 + ((slot as u16 % 3) << 12 | pos & crate::scan::POS_MAX));
+        self.set_wants([w, None]);
+    }
+
+    pub fn set_wants(&mut self, w: [Option<(u8, u16)>; 2]) {
+        let pack = |w: Option<(u8, u16)>| w.map_or(0u16, |(slot, pos)| 1 + ((slot as u16 % 3) << 12 | pos & crate::scan::POS_MAX)) as u32;
+        self.wants = pack(w[0]) | pack(w[1]) << 16;
     }
 
     /// One slot as the single-receiver [`Live`].
@@ -1442,8 +1460,9 @@ mod tests {
         // PTT bits (SAFE-14.1, one byte, 4 with alignment) to 328; a scan's held flag and its step's and last hit's
         // channel numbers (SCAN-19.1, HOME-4.1: 5 bytes a slot, 4 more with the padding, 22 in 24) to 340; the
         // DTMF heard (DEC-6.1: 7 bytes a slot, 12 digits a nibble each) to 364; the slots the watch leaves out
-        // (WATCH-16.2) and the APRS squelch’s counts (SQL-19.4) to 372; the PA calibration arm (lode-pa-cal, one
-        // byte, 4 with alignment) to 376.
+        // (WATCH-16.2) and the APRS squelch’s counts (SQL-19.4) to 372; SCAN-30's second ask (a dual scan's two
+        // chips use two answers a snapshot) and the PA calibration arm (lode-pa-cal, one byte, 4 with alignment)
+        // take it to 376; upstream's ceiling is 400.
         assert!(core::mem::size_of::<LiveAll>() <= 376, "{}", core::mem::size_of::<LiveAll>());
         // Each reader of the GPS watch keeps a copy of the fix; the sky list only the UI.
         assert!(core::mem::size_of::<GpsFix>() <= 32);
@@ -1524,13 +1543,15 @@ mod tests {
         let mut l = LiveAll::default();
         assert_eq!(l.wanted(), None);
         l.set_want(Some((0, 0)));
-        assert_eq!((l.want, l.wanted()), (1, Some((0, 0))));
+        assert_eq!((l.wants, l.wanted()), (1, Some((0, 0))));
         l.set_want(Some((2, 4095)));
         assert_eq!(l.wanted(), Some((2, 4095)));
         l.set_want(Some((1, 41)));
-        assert_eq!((l.want, l.wanted()), (1 + 4096 + 41, Some((1, 41))));
+        assert_eq!((l.wants, l.wanted()), (1 + 4096 + 41, Some((1, 41))));
+        l.set_wants([Some((0, 7)), Some((0, 9))]);
+        assert_eq!((l.wanted(), l.wanted_too()), (Some((0, 7)), Some((0, 9))));
         l.set_want(None);
-        assert_eq!((l.want, l.wanted()), (0, None));
+        assert_eq!((l.wants, l.wanted(), l.wanted_too()), (0, None, None));
     }
 
     #[test]
@@ -1592,7 +1613,7 @@ mod live_tests {
         o.slots[0].freq = 14_550_000;
         assert!(!o.levels_only(&old));
         let mut o = l;
-        o.want = 1;
+        o.wants = 1;
         assert!(!o.levels_only(&old));
     }
 

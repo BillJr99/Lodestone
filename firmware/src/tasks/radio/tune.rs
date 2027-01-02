@@ -78,7 +78,8 @@ impl Radio {
     /// on, so none of them takes a voice filter. That is what keeps the crossband's source chip from getting the
     /// filters it must not have.
     pub(super) fn voice_rx_off(&self, s: u8) -> u16 {
-        radio_chip::slot_voice_off(&self.live.mode, s, self.rx_af_off)
+        // SCAN-30: the mate's stop gets the same voice filter off as a slot
+        if self.is_mate(s) { self.rx_af_off } else { radio_chip::slot_voice_off(&self.live.mode, s, self.rx_af_off) }
     }
 
     /// SND-16 (0 7 5 7): chip `n`'s REG_28 noise gate and REG_73 AFC for the set-up, from [`rx_data_bits`],
@@ -115,7 +116,10 @@ impl Radio {
         let mut s = Steps::default();
         let _ = self.path.rx(want, cause, now_ms() as u32, &mut s); // refused: stays as it is
         self.run(&s).await;
-        self.tuned_at = [now_ms() as u32; 2]; // SCAN-29, WATCH-17.7: a chip just given the path settles as a tuned one
+        // SCAN-29, WATCH-17.7: a chip just given the path settles as a tuned one (WATCH-2.2: both had theirs already)
+        if !self.path.holds(Hold::Kept) {
+            self.tuned_at = [now_ms() as u32; 2];
+        }
     }
 
     /// Tune chip `n` to a slot (or sleep it): only when it changes. Waking and sleeping take PWR-21's settle
@@ -153,7 +157,7 @@ impl Radio {
     pub(super) fn tune_start(&mut self, n: u8, want: Option<(u8, Freq10)>) -> Option<u32> {
         let asleep = self.maybe_awake & 1 << n == 0;
         // BCR-23.1: a chip kept receiving beside the broadcast stays so while the watch doesn't want it
-        let kept = self.rx_kept & 1 << n != 0 && self.rx_set[n as usize].is_some() && self.beside_bcast(n);
+        let kept = self.rx_kept & 1 << n != 0 && self.rx_set[n as usize].is_some() && self.beside(n);
         if !self.has(n) || radio_chip::tune_unchanged(self.tuned[n as usize], want, asleep, kept) {
             return None;
         }
@@ -175,11 +179,12 @@ impl Radio {
         self.light[n as usize] = (from && !asleep && self.rx_set[n as usize].is_some()).then(|| old.map(|o| o.0) == want.map(|w| w.0));
         self.tuned[n as usize] = want;
         #[cfg(feature = "bench-core")]
-        self.turns.tuned(now_ms() as u32, n, want); // WATCH-17.1, WATCH-17.4: what the chip actually did
+        self.turns.tuned(now_ms() as u32, n, want.map(|(s, f)| (if self.is_mate(s) { self.active } else { s }, f))); // WATCH-17.1, SCAN-30: both chips' stops, WATCH-17.4: what the chip actually did
         if want.is_none() {
             // BCR-23.1: beside a broadcast the chip isn't slept (REG_30 = 0 turns its AF DAC off: a click in the
             // broadcast) but kept receiving, muted; its set-up stays known for the light retune back
-            if self.rx_set[n as usize].is_some() && self.beside_bcast(n) {
+            // (WATCH-2.2: likewise beside a kept slot, whose packet a step would click in: a scan's stop gone to its band)
+            if self.rx_set[n as usize].is_some() && self.beside(n) {
                 self.chip(n).af_out(bk4829::AfOut::Mute);
                 self.rx_kept |= 1 << n;
                 self.ldo_kept |= 1 << n;
@@ -223,6 +228,8 @@ impl Radio {
         };
         let slot = match s {
             s if s < SLOTS as u8 => self.slots[s as usize],
+            // SCAN-30: a dual scan's other stop, as its channel is set up
+            s if self.is_mate(s) => self.mate_rx(f),
             SCOPE_SLOT => {
                 let m = self.scope.as_ref().map_or(0, |sc| sc.mode);
                 SlotRx { freq: f, am: m == 2, narrow: m == 1, ..SlotRx::DEFAULT }
@@ -250,7 +257,7 @@ impl Radio {
         match (light, self.rx_set[n as usize]) {
             (Some(same_slot), Some(p)) if radio_chip::light_ok(&p, &setup) => radio_chip::retune_light(&mut self.chip(n), &setup, sq, !same_slot),
             // BCR-23.2 (ferrite#179): beside a broadcast a turn to a slot set up otherwise keeps receive on too
-            (Some(_), Some(p)) if self.beside_bcast(n) => radio_chip::retune_changed(&mut self.chip(n), &p, &setup, sq),
+            (Some(_), Some(p)) if self.beside(n) => radio_chip::retune_changed(&mut self.chip(n), &p, &setup, sq),
             _ => radio_chip::tune_rest_sq(&mut self.chip(n), &setup, sq),
         }
         self.rx_set[n as usize] = Some(setup);
@@ -315,6 +322,13 @@ impl Radio {
         }
         self.ldo_kept = 0;
         self.rx_kept = 0;
+    }
+
+    /// Audio that isn't chip `n`'s may be playing or decoded while it is retuned or let go, so its receive stays on
+    /// (REG_30 = 0 clicks in the shared audio): the broadcast's (BCR-23.1), or the other chip's while both are listened
+    /// to (WATCH-2.2: a packet on the kept slot, a call beside it).
+    fn beside(&self, n: u8) -> bool {
+        self.beside_bcast(n) || self.kept_both()
     }
 
     /// BCR-23.1: the broadcast plays beside chip `n` (the SI4732 on, not HF mode) and the chip has been awake.

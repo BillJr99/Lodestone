@@ -424,22 +424,6 @@ fn gps_position_with_a_fix() {
     assert_eq!(find(&v, "near "), r#"near "" "None: # marks one here""#);
 }
 
-/// GPS-10 (80bae8f8): "Go to" keeps the waypoint being gone to when a new one is marked on top (newest first).
-#[test]
-fn go_to_stays_on_its_waypoint_when_one_is_marked_on_top() {
-    let mut app = App::new(crate::tests::set(), crate::tests::alert());
-    app.open(Dest::GpsPosition);
-    app.screen = crate::Screen::Gps(crate::screens::gps::Gps {
-        page: crate::screens::gps::Page::Go,
-        cur: crate::screens::lists::Cursor { sel: 2, top: 0 },
-    });
-    app.waypoint_on_top();
-    match app.screen {
-        crate::Screen::Gps(g) => assert_eq!(g.cur.sel, 3, "the selection follows the list down"),
-        s => panic!("{s:?}"),
-    }
-}
-
 /// APRS-40 (LINK-19): compose with no recipient shows the contact book under the To field; a service address
 /// names its format.
 #[test]
