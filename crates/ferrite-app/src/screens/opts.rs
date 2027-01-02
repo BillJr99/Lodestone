@@ -272,9 +272,6 @@ impl View for Options {
                     }
                     app.back();
                     if store.data().request(op) {
-                        if matches!(op, Op::MarkHere) {
-                            app.waypoint_on_top();
-                        }
                         match op {
                             // INBOX-3.2: each message read takes its log entry with it (INBOX-7.1), as one read does
                             // DEC-22: and the pages among them

@@ -147,7 +147,7 @@ fn populated() -> SimFlash {
     assert!(s.request(Op::DtmfName(3, Buf::from(b"Gate"))));
     let mut cfg = AprsCfg { f5k: 28_878, beacon: 3, power: 1, ssid: 9, ..AprsCfg::DEFAULT };
     cfg.comment[..3].copy_from_slice(b"Hi!");
-    assert!(s.request(Op::AprsCfg(cfg)));
+    assert!(s.set_aprs_cfg(&cfg));
     assert!(s.request(Op::Quick(1, Some(Buf::from(b"QRT")))));
     for n in 0..3 {
         assert!(s.log(&ev(n)));
@@ -244,6 +244,11 @@ fn a_dead_chip_mounts_as_failed() {
     assert!(s.zone_name(0).is_none() && s.zone_at(NO_ZONE, 0).is_none() && s.by_number(0).is_none() && s.located(0).is_none());
     assert!(!s.request(Op::NewZone) && !s.request(Op::Draft(Draft::default())));
     assert!(!s.put_with_position(ch(1, NO_ZONE, "x"), None));
+    // The settings are kept in RAM even with no chip, but nothing is queued to save.
+    let cfg = AprsCfg { beacon: 1, ..AprsCfg::DEFAULT };
+    assert!(s.set_aprs_cfg(&cfg));
+    assert_eq!(s.aprs_cfg(), cfg, "the value is used");
+    assert!(s.idle(), "no chip: nothing queued to save");
 }
 
 /// Each record of `got` reads as it did `before` or as it would `after` (a change that spans several records,
@@ -352,7 +357,7 @@ fn log_and_aprs_changes_with_the_chip_gone() {
     sweep("contact", true, &|s| s.request(Op::SaveContact(Contact { call: Buf::from(b"VA3AAA"), name: Buf::from(b"Al") })));
     sweep("delete contact", true, &|s| s.request(Op::DeleteContact(Buf::from(b"VE3KPW-9"))));
     sweep("quick", true, &|s| s.request(Op::Quick(0, Some(Buf::from(b"CQ")))));
-    sweep("aprs settings", true, &|s| s.request(Op::AprsCfg(AprsCfg { beacon: 1, ..s.aprs_cfg() })) && s.run(Job::AprsSave));
+    sweep("aprs settings", true, &|s| s.set_aprs_cfg(&AprsCfg { beacon: 1, ..s.aprs_cfg() }) && s.run(Job::AprsSave));
     sweep("wipe", true, &|s| s.request(Op::Wipe));
 }
 

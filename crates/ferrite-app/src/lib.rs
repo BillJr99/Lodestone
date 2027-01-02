@@ -124,7 +124,7 @@ pub const ALERT_MS: u16 = 500;
 /// Edit in place ends after 8 s idle (EDIT-6); menus go home after the menu timeout (MENU-28, 0 7 9: 30 s).
 pub const EDIT_IDLE_MS: u32 = 8000;
 pub const MENU_TIMEOUT_MS: u32 = 30_000;
-/// Watch pause (0 1 6 1, default 1 min).
+/// Watch pause (0 1 7 1, default 1 min).
 pub const PAUSE_S: u16 = 60;
 /// After a transmission, watch waits this long with the active slot quiet, or until a key (WATCH-16; nicFW's 30 s).
 pub const TX_PAUSE_S: u16 = 30;
@@ -556,6 +556,8 @@ pub struct App {
     /// APRS-3.1: per-entry callsign saved alongside `back` so nested APRS screens keep their own selection
     /// (zero padded bytes, not a [`Buf`], to keep App small: a callsign never holds a NUL).
     back_aprs_call: [[u8; 10]; BACK_DEPTH],
+    /// What a page over a list acts on ([`screens::held`]).
+    pub(crate) held: screens::held::Held,
     pub(crate) drawn: Drawn,
     /// The zones page's Nearby row (CHAN-29): the nearest positioned channel, found again only when the fix moved
     /// about 100 m or the channels changed. 12 bytes.
@@ -713,6 +715,7 @@ impl App {
             packet: None,
             back: [None; BACK_DEPTH],
             back_aprs_call: [[0; 10]; BACK_DEPTH],
+            held: screens::held::Held::NONE,
             near: screens::zones::NearCache::NONE,
             near_list: screens::zones::NearList::NONE,
             view_count: (0, 0),
@@ -1078,7 +1081,7 @@ impl App {
     /// SCAN-19: PTT on a scanning slot ends the scan; stopped on a hit, the slot moves there (its channel, or its
     /// VFO), so the transmission goes out on the hit; otherwise on the frequency the scan started from.
     /// The slot a PTT keys (KEY-7): PTT B keys slot B; PTT A and the side connector's key the active slot.
-    /// Lodestone M1: with slot roles on (0 1 6 5), PTT A and the side key always key slot A, the operating slot.
+    /// Lodestone M1: with slot roles on (0 1 7 5), PTT A and the side key always key slot A, the operating slot.
     pub(crate) fn ptt_target(&self, k: u8) -> u8 {
         if k == ferrite_core::keys::PTT_B {
             1
@@ -1111,7 +1114,7 @@ impl App {
         self.send_slot(slot); // SCAN-6 (ferrite#213): the receiver back from the scan's last step
     }
 
-    /// SCAN-6: SIDE2 stops a scan; with Return to "Last hit" (0 1 6 4) the slot moves to the scan's last hit,
+    /// SCAN-6: SIDE2 stops a scan; with Return to "Last hit" (0 1 7 4) the slot moves to the scan's last hit,
     /// as a PTT on a hit does (SCAN-19); else it stays where the scan started. Either way the slot is sent again:
     /// the Radio task's receiver is still on the scan's last step, which the slot doesn't show (ferrite#213).
     pub(crate) fn stop_scan(&mut self, slot: u8, store: &impl ChannelStore) {
@@ -1281,6 +1284,9 @@ impl App {
             self.show_toast(head.as_bytes(), ferrite_ui::widgets::fit(event.as_bytes(), &ferrite_ui::assets::UI_12, room), true);
         } else {
             self.alert &= !ALERT_WAIT;
+            // A key held when the alert opens was for the screen under it: its release must not silence the
+            // alert or go home. A PTT is left held, so its release still unkeys.
+            self.keys.kill_keys();
             self.open(Dest::Alert);
         }
     }
@@ -1593,7 +1599,9 @@ impl App {
     }
 
     pub fn key_down_tagged(&mut self, key: Key, now: u32, store: &impl ChannelStore, tag: ferrite_core::cw_input::Tag) {
-        self.tick_keys(now, store);
+        if self.tick_keys(now, store) && !matches!(key, Key::Ptt(_)) {
+            return;
+        }
         if store.nearby_applying() {
             if let Key::Ptt(key) = key {
                 self.ptt_block |= ptt_block_bit(key) << 4;
@@ -1756,7 +1764,13 @@ impl App {
     }
 
     pub fn key_up_tagged(&mut self, key: Key, now: u32, store: &impl ChannelStore, tag: ferrite_core::cw_input::Tag) {
-        self.tick_keys(now, store);
+        let closed = self.tick_keys(now, store);
+        // A page closed under this key: its release was for that page. Drop it (the key is already dead); a PTT
+        // still unkeys.
+        if closed && !matches!(key, Key::Ptt(_)) {
+            self.keys.release(key, now);
+            return;
+        }
         self.lpm_combo_up(key);
         if let Key::Ptt(k) = key {
             let refused = ptt_block_bit(k) << 4;
@@ -1809,7 +1823,9 @@ impl App {
 
     /// Knob: +1 per click clockwise.
     pub fn knob(&mut self, d: i8, now: u32, store: &impl ChannelStore) {
-        self.tick_keys(now, store);
+        if self.tick_keys(now, store) {
+            return;
+        }
         if store.nearby_applying() {
             return;
         }
@@ -1924,7 +1940,16 @@ impl App {
         if relay != 0 && self.relay_mask == 0 {
             self.toast_rr(txtr!("Watch off"), txtr!("HF needs the relay"), false); // WATCH-11.2
         }
+        let ended = self.scan_mask & !scan;
         (self.rx_mask, self.scan_mask, self.relay_mask) = (rx, scan, relay);
+        // SCAN-30.5: the watch comes back with the dual scan's end (or its setting off).
+        if let Some((s, t0)) = self.radio.dual_pause {
+            let bit = 1 << s;
+            let over = scan & bit == 0 && (ended & bit != 0 || now.wrapping_sub(t0) > 1_000);
+            if over || !self.set.dual_scan || self.aprs_c() {
+                self.dual_pause(None);
+            }
+        }
         if let Some(t) = self.toast.filter(|t| after(now, t.until)) {
             self.toast = None;
             self.drawn.popup_gone |= t.center;
@@ -1990,9 +2015,11 @@ impl App {
         self.now / 1000 + self.rounds as u32 * (u32::MAX / 1000)
     }
 
-    fn tick_keys(&mut self, now: u32, store: &impl ChannelStore) {
+    /// True: the page the key coming was for has just closed ([`screens::held::follow`]).
+    fn tick_keys(&mut self, now: u32, store: &impl ChannelStore) -> bool {
         self.rounds = self.rounds.wrapping_add((now < self.now && after(now, self.now)) as u8);
         self.now = now;
+        let closed = screens::held::follow(self, store);
         screens::qmenu::expire(self); // HOME-17: closed by time before the input is looked at
         let mut evs = [None; 8];
         let mut n = 0;
@@ -2003,7 +2030,7 @@ impl App {
             }
         });
         if self.swallowing() || store.nearby_applying() {
-            return; // no long press or repeat while a managed channel commits
+            return closed; // no long press or repeat while a managed channel commits
         }
         for e in evs.into_iter().flatten() {
             if self.qmenu.is_some() {
@@ -2025,6 +2052,7 @@ impl App {
                 self.out.push(RadioCmd::Monitor { slot, on: false });
             }
         }
+        closed
     }
 
     // ---- what keys do ----
@@ -2372,7 +2400,21 @@ impl App {
         if self.low_power() {
             return 0; // PWR-24.4: the active slot alone
         }
+        if self.radio.dual_pause.is_some_and(|p| p.0 == self.active) {
+            return 1 << self.active & !self.off; // SCAN-30.5: both receivers are the scan's
+        }
         ([0, 0b011, 0b111][self.watch as usize % 3] | (self.aprs_c() as u8) << aprs::APRS_SLOT) & !self.off // WATCH-2.1
+    }
+
+    /// SCAN-30.5: a dual scan pauses the watch, or gives it back. True when that changed what is listened to.
+    pub(crate) fn dual_pause(&mut self, p: Option<(u8, u32)>) -> bool {
+        let old = self.watch_mask();
+        self.radio.dual_pause = p;
+        let new = self.watch_mask();
+        if new != old {
+            self.out.push(RadioCmd::Watch(new));
+        }
+        new | 1 << self.active != old | 1 << self.active
     }
 
     /// HOME-15.1: slot `s` is turned off.
@@ -2428,10 +2470,11 @@ impl App {
         true
     }
 
-    /// The radio-wide settings the Radio task keeps: scan inputs (0 1 6 3, SCAN-22) and the subtone level
+    /// The radio-wide settings the Radio task keeps: scan inputs (0 1 7 3, SCAN-22), dual scan (0 1 6, SCAN-30) and the subtone level
     /// (0 8 8 1, TONE-16).
     pub(crate) fn send_radio_settings(&mut self) {
         self.out.push(RadioCmd::ScanTx(self.set.scan_tx));
+        self.out.push(RadioCmd::DualScan(self.set.dual_scan));
         self.out.push(RadioCmd::ToneLevel(self.set.tone_level));
         self.out.push(RadioCmd::RxPpm(self.set.rx_ppm));
         self.out.push(RadioCmd::BeepVol(self.set.beep_vol.clamp(1, 3)));

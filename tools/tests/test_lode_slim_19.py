@@ -97,8 +97,9 @@ class SettingsLayoutTest(unittest.TestCase):
         self.assertTrue("aprs_share, spare_local, sat_min_el" in persist, "the saved settings lost the Local zone's spare byte")
         store = read(f"{STORE}/settings.rs")
         # 630 less the two RAD950 offset bytes lode-slim-22 removed from the end of the slots, after every other field;
-        # S6 adds speaker gain, S7 adds one byte shared by five audio settings, and M15 row 95 adds the ppm correction.
-        self.assertTrue("pub const SAVE_LEN: usize = 631;" in store, "the save length changed, shifting older records")
+        # S6 adds speaker gain, S7 adds one byte shared by five audio settings, M15 row 95 adds the ppm correction,
+        # and SCAN-30 adds Dual scan after it (the flag byte was full).
+        self.assertTrue("pub const SAVE_LEN: usize = 632;" in store, "the save length changed, shifting older records")
 
 
 if __name__ == "__main__":

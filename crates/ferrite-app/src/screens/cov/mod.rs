@@ -22,6 +22,7 @@ mod fm;
 mod gps;
 mod groups;
 mod heatmap;
+mod held;
 mod hf;
 mod info;
 mod home;
