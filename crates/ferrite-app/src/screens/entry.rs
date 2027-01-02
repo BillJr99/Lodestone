@@ -134,6 +134,7 @@ impl FreqSet {
                 let Some(p) = data.preset(i) else { return Err(txtr!("No preset: deleted meanwhile")) };
                 let p = range_edge(p, matches!(self, FreqSet::RangeStart(_)), f)?;
                 data.request(crate::data::Op::Preset(i, p));
+                super::held::preset_written(app, i, &p);
                 Ok(())
             }
         }
@@ -578,6 +579,12 @@ fn commit(e: Entry, app: &mut App, store: &impl ChannelStore) {
     }
     let Some(f) = e.freq() else { return };
     if let EntryFor::Setting(fs) = e.to {
+        if let FreqSet::RangeStart(i) | FreqSet::RangeEnd(i) = fs {
+            let st = super::held::preset_state(app, store.data(), i);
+            if st != super::held::State::Ok {
+                return super::held::refuse_range(app, store, st);
+            }
+        }
         // MENU-31: the setting's own range; a refusal leaves the digits on show to fix
         return match fs.set(app, store, f) {
             Ok(()) => app.back(),
@@ -620,7 +627,7 @@ fn commit(e: Entry, app: &mut App, store: &impl ChannelStore) {
             if let Some(Err(r)) = ch.map(|c| crate::chfield::check_edit(&crate::chan::Channel { rx: f, ..c })) {
                 return app.refusal_toast(r);
             }
-            super::chedit::edit(app, |c| c.rx = f);
+            super::chedit::edit(app, store, |c| c.rx = f);
             app.back();
         }
         EntryFor::Repeater => {
