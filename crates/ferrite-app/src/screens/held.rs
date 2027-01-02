@@ -11,9 +11,8 @@
 //! action checks the identity again at the moment of its OK key ([`channel_state`], [`preset_state`], [`zone_state`]).
 
 use super::browse::{self, Browse};
-use super::aprs::Aprs;
 use super::confirm::{Ask, Confirm};
-use super::contacts::Book;
+use super::contacts::{Book, Contacts};
 use super::entry::{Entry, EntryFor, FreqSet};
 use super::gps::{Gps, Page as GpsPage};
 use super::lists::Cursor;
