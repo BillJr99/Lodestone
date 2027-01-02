@@ -799,7 +799,7 @@ fn a_draft_comes_back_and_is_ram_only() {
     assert!(s.request(Op::Draft(Draft { to: Buf::from(b"VE3KPW"), text: Buf::from(b"hello there") })));
     assert_eq!(s.draft().text.as_bytes(), b"hello there", "the draft is held");
     let s = mount(s.into_parts().0);
-    assert_eq!(s.draft(), Draft::default(), "RAM only, as before");
+    assert!(s.draft() == Draft::default(), "RAM only, as before");
 }
 
 /// BOOT-14 with the APRS task behind the store: Wipe puts aprs_cfg back to the defaults and the beacon reads
