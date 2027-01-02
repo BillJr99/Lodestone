@@ -295,10 +295,9 @@ pub(crate) fn sel(app: &mut App, s: Sel, store: &impl ChannelStore) {
         };
         if st != super::held::State::Ok {
             if matches!(app.screen, Screen::Aprs(_)) {
-                app.show_toast(b"Station", super::held::body(st), false);
-            } else {
-                return super::held::refuse_contact(app, store, st);
+                return super::held::refuse_station(app, store, st);
             }
+            return super::held::refuse_contact(app, store, st);
         }
     }
     match (s, app.screen) {

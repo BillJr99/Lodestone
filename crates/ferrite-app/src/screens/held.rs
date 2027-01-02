@@ -10,6 +10,7 @@
 //! range presets and waypoints by a hash of what they hold (nearest row wins for two equal ones). A destructive
 //! action checks the identity again at the moment of its OK key ([`channel_state`], [`preset_state`], [`zone_state`]).
 
+use super::aprs::Aprs;
 use super::browse::{self, Browse};
 use super::confirm::{Ask, Confirm};
 use super::contacts::{Book, Contacts};
@@ -277,6 +278,8 @@ pub(crate) fn follow(app: &mut App, store: &impl ChannelStore) -> bool {
         // nothing on screen.
         let keep = match app.held.list {
             BOOK => matches!(app.screen, Screen::Compose(_)),
+            // Compose's book searches a chunk a tick too: keep the search while compose is up.
+            SEARCH => matches!(app.screen, Screen::Compose(_)),
             ENDED => true,
             CONTACTS => matches!(app.screen, Screen::Contacts(_) | Screen::Options(_)),
             STATION => matches!(app.screen, Screen::Aprs(a) if a.station) || matches!(app.screen, Screen::Options(_)),
@@ -612,18 +615,26 @@ pub(crate) fn hold_station(app: &mut App, d: &dyn Data, i: u16) {
     }
 }
 
-/// The row of the message [`message_id`] picks, wherever the messages list has moved it. None: gone.
-pub(crate) fn message_row(app: &App, d: &dyn Data) -> Option<u16> {
+/// The stored message [`message_id`] picks, wherever the messages list has moved it. None: gone. Two equal
+/// messages share one id, so the nearest row to the held one wins (as the preset and waypoint paths do).
+pub(crate) fn message_row(app: &App, d: &dyn Data, thread_idx: Option<u16>) -> Option<u16> {
     if app.held.list != MESSAGES {
         return None;
     }
-    (0..d.messages()).find(|&i| d.message(i).is_some_and(|m| message_id(&m) == app.held.id))
+    let sel = app.held.sel;
+    let n = super::msgs::rows_count(d, thread_idx);
+    let find = |k: u16| {
+        [sel.checked_sub(k), sel.checked_add(k)].into_iter().flatten().find(|&r| {
+            r < n && super::msgs::msg_at(d, thread_idx, r).is_some_and(|i| d.message(i).is_some_and(|m| message_id(&m) == app.held.id))
+        })
+    };
+    (0..=sel.max(n)).find_map(find).and_then(|r| super::msgs::msg_at(d, thread_idx, r))
 }
 
 /// The message a page over the messages acts on: the held one wherever it moved, or the row's when none is held.
-pub(crate) fn message_choice(app: &App, d: &dyn Data, fallback: Option<u16>) -> Option<u16> {
+pub(crate) fn message_choice(app: &App, d: &dyn Data, thread_idx: Option<u16>, fallback: Option<u16>) -> Option<u16> {
     if app.held.list == MESSAGES {
-        message_row(app, d)
+        message_row(app, d, thread_idx)
     } else {
         fallback
     }
@@ -637,18 +648,44 @@ pub(crate) fn hold_message(app: &mut App, d: &dyn Data, thread_idx: Option<u16>,
 }
 
 /// Compose's address book (APRS-38): the row of the station picked at `sel`, wherever a packet or a contact has moved
-/// it. By the counts and the newest station, which are in RAM: the book is some hundred reads to make.
-pub(crate) fn book_row(app: &mut App, d: &dyn Data, sel: u16) -> u16 {
+/// it. By the counts and the newest station, which are in RAM: the book is some hundred reads to make. None: the
+/// picked station is gone (or still being searched), so no row may stand in for it.
+pub(crate) fn book_row(app: &mut App, d: &dyn Data, sel: u16) -> Option<u16> {
+    if app.held.list == ENDED && app.held.n == BOOK {
+        return None;
+    }
     let first = d.station_ram(0).map_or(0, |s| call_id(s.call.as_bytes()));
     let ver = Mix::new().h(&d.contacts()).h(&d.messages()).h(&d.stations()).h(&first).get();
     if (app.held.list, app.held.sel, app.held.ver) == (BOOK, sel, ver) {
-        return sel;
+        return Some(sel);
     }
     let b = Book::new(d);
     match app.held.step_hash(BOOK, sel, b.len(), ver, &|i| b.row(d, i).map(|r| call_id(r.1.as_bytes()))) {
-        Now::At(i) => i,
-        _ => sel,
+        Now::At(i) => Some(i),
+        _ if app.held.list == BOOK => Some(app.held.sel),
+        _ => None,
     }
+}
+
+/// Compose's address book: the picked station is gone; toast and clear the hold, no recipient written.
+pub(crate) fn refuse_book(app: &mut App) {
+    app.show_toast(b"Station", body(State::Gone), false);
+    app.held = Held::NONE;
+}
+
+/// A message action refused at its OK key: the held message is gone; toast and clear the hold.
+pub(crate) fn refuse_message(app: &mut App) {
+    app.show_toast(b"Message", body(State::Gone), false);
+    app.held = Held::NONE;
+}
+
+/// A station action refused at its OK key: toast and leave the station page for the heard list, keeping its row.
+pub(crate) fn refuse_station(app: &mut App, store: &impl ChannelStore, s: State) {
+    app.show_toast(b"Station", body(s), false);
+    if let Screen::Aprs(a) = app.screen {
+        app.screen = Screen::Aprs(Aprs { cur: within(a.cur, store.data().stations()), station: false });
+    }
+    app.held = Held::NONE;
 }
 
 /// One of our own channel writes: the content snapshot follows it.

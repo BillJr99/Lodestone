@@ -387,12 +387,22 @@ fn compose(app: &mut App, store: &impl ChannelStore, to: &[u8]) {
     app.open(Dest::Compose);
 }
 
+/// APRS-46.1: the held message is gone at its OK key: toast and back to the grouped list, nothing acted on.
+fn message_gone(app: &mut App, data: &dyn crate::data::Data, s: Msgs) {
+    super::held::refuse_message(app);
+    let n = rows_count(data, None);
+    let mut cur = s.cur;
+    cur.sel = cur.sel.min(n.saturating_sub(1));
+    cur.top = cur.top.min(cur.sel);
+    app.screen = Screen::Msgs(Msgs { cur, open: false, thread_idx: None });
+}
+
 /// The message selected under the options page: stop sending it (APRS-13.1) or send it again (APRS-13.2), and say
 /// so. Sending again refuses as compose does (LINK-19, KISS-10, APRS-8, APRS-13.3).
 pub(crate) fn stop_or_resend(app: &mut App, store: &impl ChannelStore, stop: bool) {
     let Screen::Msgs(s) = app.screen else { return };
     let data = store.data();
-    let Some(k) = super::held::message_choice(app, data, msg_at(data, s.thread_idx, s.cur.sel)) else { return };
+    let Some(k) = super::held::message_choice(app, data, s.thread_idx, msg_at(data, s.thread_idx, s.cur.sel)) else { message_gone(app, data, s); return };
     let Some(m) = data.message(k) else { return };
     if stop {
         let ok = data.request(Op::StopMessage(k));
@@ -424,7 +434,7 @@ pub(crate) fn stop_or_resend(app: &mut App, store: &impl ChannelStore, stop: boo
 pub(crate) fn delete(app: &mut App, store: &impl ChannelStore) {
     let Screen::Msgs(s) = app.screen else { return };
     let data = store.data();
-    let Some(k) = super::held::message_choice(app, data, msg_at(data, s.thread_idx, s.cur.sel)) else { return };
+    let Some(k) = super::held::message_choice(app, data, s.thread_idx, msg_at(data, s.thread_idx, s.cur.sel)) else { message_gone(app, data, s); return };
     let Some(m) = data.message(k) else { return };
     if !data.request(Op::DeleteMessage(k)) {
         return app.toast_r(txtr!("Not deleted"), txt!("try again"));
@@ -1246,7 +1256,10 @@ impl View for Compose {
             let d = store.data();
             let b = super::contacts::Book::new(d);
             let n = b.len();
-            let at = super::held::book_row(app, d, (s.quick as u16).min(n - 1)).min(n - 1);
+            let Some(at) = super::held::book_row(app, d, (s.quick as u16).min(n - 1)) else {
+                return super::held::refuse_book(app);
+            };
+            let at = at.min(n - 1);
             let book = match (e.key, e.press) {
                 (Key::Up | Key::Down, Short | Repeat) => Some((at as i32 + if e.key == Key::Up { -1 } else { 1 }).rem_euclid(n as i32) as u16),
                 (Key::Left | Key::Right, Short | Repeat) => Some(b.jump(at, if e.key == Key::Left { -1 } else { 1 })),
@@ -1422,11 +1435,12 @@ impl View for Compose {
         let mut me = self.resolved(cx.store);
         if me.book_up(cx.store) {
             // APRS-38: the station picked stays picked wherever a packet or contact has moved it
-            let at = super::held::book_row(app, cx.store.data(), me.quick as u16);
-            if let Ok(q) = u8::try_from(at) {
-                if q != me.quick {
-                    me.quick = q;
-                    app.screen = Screen::Compose(me);
+            if let Some(at) = super::held::book_row(app, cx.store.data(), me.quick as u16) {
+                if let Ok(q) = u8::try_from(at) {
+                    if q != me.quick {
+                        me.quick = q;
+                        app.screen = Screen::Compose(me);
+                    }
                 }
             }
         }
