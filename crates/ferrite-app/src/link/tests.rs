@@ -2976,6 +2976,24 @@ fn remote_keys_off_refuses_aprs_record_write() {
     assert_eq!(pc.put_aprs(2, 0), 0, "turning it off is accepted");
 }
 
+/// LINK-43 with MENU 0 5 open: a phone write of the APRS settings is not undone by a later change on the
+/// page; the App's first load must not overwrite a change already waiting.
+#[test]
+fn aprs_page_change_keeps_a_phone_write() {
+    let mut pc = Pc::new(true);
+    pc.keys("MENU 0 5");
+    let mut rec = pc.read(what::APRS, 0).unwrap();
+    rec[2] = if rec[2] == 5 { 4 } else { 5 }; // a beacon mode
+    rec[7] = 9; // SSID
+    rec[3] = 0; // power Low, so the page's change is visible
+    assert_eq!(pc.write(what::APRS, 0, &rec, 100).0, 0);
+    assert!(groups::change(&mut pc.app, &[5, 6, 3], 1), "the page's Power row changes");
+    pc.pass(200, &LiveAll::default());
+    let c = crate::data::Data::aprs_cfg(&pc.st);
+    assert_eq!((c.beacon, c.ssid), (rec[2], rec[7]), "the phone write stays");
+    assert_eq!(c.power, 1, "the page's change applies on top");
+}
+
 #[test]
 fn remote_keys_off_refuses_settings_record_arming() {
     let mut pc = Pc::off();

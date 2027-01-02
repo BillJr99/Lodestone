@@ -1958,6 +1958,7 @@ impl<N: Nor, D: Data> FlashStore<N, D> {
         self.sats.prefs.set(None);
         self.sats.pending.set(None);
         self.aprs.set(AprsCfg::DEFAULT);
+        self.extra.set_aprs_cfg(&AprsCfg::DEFAULT);	// the simulator's own APRS engine, as at the mount
         self.aprs_changed.set(None);
         self.draft.set(Draft::default());
         self.channels_gone();

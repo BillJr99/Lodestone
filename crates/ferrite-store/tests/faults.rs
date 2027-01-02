@@ -244,6 +244,11 @@ fn a_dead_chip_mounts_as_failed() {
     assert!(s.zone_name(0).is_none() && s.zone_at(NO_ZONE, 0).is_none() && s.by_number(0).is_none() && s.located(0).is_none());
     assert!(!s.request(Op::NewZone) && !s.request(Op::Draft(Draft::default())));
     assert!(!s.put_with_position(ch(1, NO_ZONE, "x"), None));
+    // The settings are kept in RAM even with no chip, but nothing is queued to save.
+    let cfg = AprsCfg { beacon: 1, ..AprsCfg::DEFAULT };
+    assert!(s.set_aprs_cfg(&cfg));
+    assert_eq!(s.aprs_cfg(), cfg, "the value is used");
+    assert!(s.idle(), "no chip: nothing queued to save");
 }
 
 /// Each record of `got` reads as it did `before` or as it would `after` (a change that spans several records,

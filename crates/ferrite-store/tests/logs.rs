@@ -762,6 +762,7 @@ fn messages_stop_resend_and_room() {
     }
     assert!(!s.send_room());
     assert!(!send(&s, b"five"), "a fifth refused");
+    assert_eq!(s.draft().text.as_bytes(), b"five", "the draft waits for room");
     assert_eq!(s.messages(), 4, "and not saved, so never left pending");
     assert!(s.request(Op::StopMessage(3))); // "one", the oldest
     assert_eq!(s.message(3).map(|m| m.state), Some(MsgState::Cancelled));
@@ -782,6 +783,39 @@ fn messages_stop_resend_and_room() {
     for t in [&b"a"[..], b"b", b"c", b"d"] {
         assert!(send(&s, t), "room for four again");
     }
+}
+
+/// APRS-13: a compose draft is held by the store while you are away (compose left and come back), and it is RAM
+/// only, as it was before the APRS settings were kept once: power off loses it.
+#[test]
+fn a_draft_comes_back_and_is_ram_only() {
+    use ferrite_app::radio_data::RadioData;
+    let mount = |f: SimFlash| {
+        let d = RadioData::new();
+        d.set_callsign(b"VA7FER-9");
+        FlashStore::mount(f, d)
+    };
+    let s = mount(SimFlash::new());
+    assert!(s.request(Op::Draft(Draft { to: Buf::from(b"VE3KPW"), text: Buf::from(b"hello there") })));
+    assert_eq!(s.draft().text.as_bytes(), b"hello there", "the draft is held");
+    let s = mount(s.into_parts().0);
+    assert_eq!(s.draft(), Draft::default(), "RAM only, as before");
+}
+
+/// BOOT-14 with the APRS task behind the store: Wipe puts aprs_cfg back to the defaults and the beacon reads
+/// the defaults at once.
+#[test]
+fn wipe_makes_the_beacon_use_the_default_settings_at_once() {
+    use ferrite_app::radio_data::RadioData;
+    let d = RadioData::new();
+    let mut out = [0u8; ferrite_app::aprs_live::FRAME_MAX];
+    d.aprs.tick(0, ferrite_app::aprs_live::Sending::All, true, b"VA7FER", None, &AprsCfg::DEFAULT, &mut out);
+    let s = FlashStore::mount(SimFlash::new(), d);
+    s.set_aprs_cfg(&AprsCfg { beacon: 2, ..AprsCfg::DEFAULT });
+    assert!(s.beacon().next_s.is_some(), "the saved settings drive the beacon");
+    assert!(s.request(Op::Wipe));
+    assert_eq!(s.aprs_cfg(), AprsCfg::DEFAULT);
+    assert!(s.beacon().next_s.is_none(), "and Wipe uses the defaults at once");
 }
 
 /// APRS-46.1: Delete message takes one message either way: the list skips it at once and after a power cycle;

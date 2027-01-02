@@ -1115,11 +1115,15 @@ impl App {
     pub(crate) fn aprs_tick(&mut self, data: &dyn Data) {
         if self.aprs_st & LOADED == 0 {
             self.aprs_st |= LOADED;
-            let c = data.aprs_cfg();
-            if c != self.aprs {
-                self.aprs = c;
-                if self.aprs_c() {
-                    self.send_slot(APRS_SLOT);
+            // A change already waiting (a phone link's write, or a menu edit before the first tick) is newer
+            // than the owner's copy: do not load over it.
+            if self.aprs_st & DIRTY == 0 {
+                let c = data.aprs_cfg();
+                if c != self.aprs {
+                    self.aprs = c;
+                    if self.aprs_c() {
+                        self.send_slot(APRS_SLOT);
+                    }
                 }
             }
         }
