@@ -60,6 +60,9 @@ mod tests {
     use super::*;
     use crate::sim::SimFlash;
 
+    /// The published table is a process-wide static; the tests that write it serialize here.
+    static PA_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn cal() -> PaCal {
         PaCal::new(10, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
     }
@@ -72,6 +75,7 @@ mod tests {
 
     #[test]
     fn a_record_round_trips_and_is_read_back() {
+        let _g = PA_LOCK.lock().unwrap();
         let f = Flash::new(SimFlash::new());
         assert!(write(&f, cal()).unwrap(), "the first write stores");
         assert_eq!(read(&f).unwrap(), Some(cal()));
@@ -79,8 +83,21 @@ mod tests {
         assert_eq!(read(&f).unwrap(), Some(cal()));
     }
 
+    /// N2: a write publishes the stored table and an erase publishes the default curve.
+    #[test]
+    fn write_and_erase_publish_the_table() {
+        let _g = PA_LOCK.lock().unwrap();
+        let f = Flash::new(SimFlash::new());
+        let c = cal();
+        assert!(write(&f, c).unwrap());
+        assert_eq!(ferrite_core::pacal::pa_table(), c.table);
+        erase(&f).unwrap();
+        assert_eq!(ferrite_core::pacal::pa_table(), ferrite_core::pacal::DEFAULT_TABLE);
+    }
+
     #[test]
     fn erase_leaves_none() {
+        let _g = PA_LOCK.lock().unwrap();
         let f = Flash::new(SimFlash::new());
         write(&f, cal()).unwrap();
         erase(&f).unwrap();

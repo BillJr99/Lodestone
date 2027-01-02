@@ -1300,6 +1300,22 @@ fn a_stopped_before_start_does_not_kill_the_session() {
     ferrite_core::msg::PA_CAL_ACTIVE.store(false, core::sync::atomic::Ordering::Relaxed);
 }
 
+/// Card lode-pa-cal K1: a transmission already running when the phone starts a session blocks it; the
+/// session never arms a point.
+#[cfg(feature = "tx")]
+#[test]
+fn start_refuses_a_running_transmission() {
+    let mut pc = Pc::new(true);
+    pc.app.radio.keyed = Some(0);
+    let (s, a) = pc.ask(msg::PA_CAL, &[0, 1]);
+    assert_eq!(s, Status::Invalid as u8, "a running transmission blocks the start");
+    assert!(text(&a).contains("transmission"), "{}", text(&a));
+    let (_, state) = pc.ask(msg::PA_CAL, &[1]);
+    assert!(text(&state).starts_with("pa active=0"), "{}", text(&state));
+    while pc.app.pop_cmd().is_some() {}
+    ferrite_core::msg::PA_CAL_ACTIVE.store(false, core::sync::atomic::Ordering::Relaxed);
+}
+
 // ---- CMD and MORE (LINK-34) ----
 
 impl Pc {

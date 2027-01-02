@@ -719,7 +719,11 @@ impl Radio {
         if why != Refusal::CalSession && self.tx.pa_cal_arm.take().is_some() {
             self.live.pa_cal = ferrite_core::msg::PA_CAL_STOPPED;
         }
-        self.tx.plan = None;
+        // Card lode-pa-cal K2: a CalSession refusal keeps the session's queued plan, so the person's
+        // next PTT on the planned slot can still key. Any other refusal drops it.
+        if !ferrite_app::pacal::cal_plan_kept(why) {
+            self.tx.plan = None;
+        }
         let refusals = self.live.tx.refusals.wrapping_add(1); // TX-50
         // TX-24.2: refused because a transmission is under way: that one carries on, still keyed (reporting it
         // unkeyed stopped an SSTV picture when an APRS frame or a PTT came due during it). The same holds for

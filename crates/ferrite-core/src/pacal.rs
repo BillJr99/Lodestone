@@ -136,6 +136,16 @@ mod tests {
         assert_eq!(PaCal::decode(&bad), None, "crc");
     }
 
+    /// N2: the published table goes out byte for byte and reads back the same.
+    #[test]
+    fn the_published_table_round_trips() {
+        let table = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 255];
+        set_pa_table(table);
+        assert_eq!(pa_table(), table);
+        set_pa_table(DEFAULT_TABLE);
+        assert_eq!(pa_table(), DEFAULT_TABLE);
+    }
+
     /// A table that keys the bias on silence, falls, or carries unknown flags is no record.
     #[test]
     fn a_bad_table_reads_as_none() {

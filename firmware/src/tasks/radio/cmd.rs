@@ -201,9 +201,12 @@ impl Radio {
                 // starts the session clock; a disarm ends the session and drops any running carrier.
                 match arm {
                     Some(_) => {
-                        // Card lode-pa-cal F1: an already-keyed crossband repeater blocks the arm.
-                        let repeater_keyed = self.xb.is_some() && self.path.keyed().is_some();
-                        if !ferrite_app::pacal::cal_arm_ok(repeater_keyed) {
+                        // Card lode-pa-cal F1/K1: a transmission already running (the crossband keyed, a
+                        // remote PTT, an SSB or FT8 run, a satellite pass) blocks the arm. The session is
+                        // told it stopped so the screen cancels instead of waiting for a point that never keys.
+                        let running = self.tx_owns() || self.sat.is_some();
+                        if !ferrite_app::pacal::cal_arm_ok(running) {
+                            self.live.pa_cal = ferrite_core::msg::PA_CAL_STOPPED;
                             return self.refuse(self.active, Refusal::CalSession);
                         }
                         if !self.tx.pa_cal_active {
@@ -574,6 +577,7 @@ fn cal_blocks(c: &RadioCmd) -> bool {
         RadioCmd::Transmit { on: true, .. }
             | RadioCmd::TransmitData { on: true, .. }
             | RadioCmd::Ft8Tx(_)
+            | RadioCmd::Crossband(Some(_))
             | RadioCmd::DigiKey { .. }
             | RadioCmd::SatUp(_)
             | RadioCmd::SatTone { .. }

@@ -40,9 +40,16 @@ pub fn cal_key_allowed(local_ptt: bool) -> bool {
     local_ptt
 }
 
-/// Card lode-pa-cal F1: a session cannot arm while the crossband repeater is already keyed.
-pub fn cal_arm_ok(repeater_keyed: bool) -> bool {
-    !repeater_keyed
+/// Card lode-pa-cal F1/K1: a session cannot arm while a transmission is already running (the crossband
+/// repeater keyed, a remote PTT, an SSB or FT8 run, a satellite pass).
+pub fn cal_arm_ok(transmission_running: bool) -> bool {
+    !transmission_running
+}
+
+/// Card lode-pa-cal K2: a `CalSession` refusal keeps the session's queued plan, so the person's next PTT
+/// on the planned slot can still key. Any other refusal drops the plan.
+pub fn cal_plan_kept(why: ferrite_core::txplan::Refusal) -> bool {
+    why == ferrite_core::txplan::Refusal::CalSession
 }
 
 /// Card lode-pa-cal H4: the firmware's own ten-second gap, in microseconds.
@@ -90,8 +97,8 @@ pub fn cal_published(cal: Option<PaCal>) -> [u8; 17] {
 /// A phone command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cmd {
-    /// Start a session. The dummy load must be confirmed first.
-    Start { confirmed: bool },
+    /// Start a session. The dummy load must be confirmed first, and no transmission may be running.
+    Start { confirmed: bool, busy: bool },
     /// Record the hundredths of a watt read on the wattmeter for `point`.
     Watts { point: u8, centiwatts: u32 },
     /// Skip `point`: no reading, the default shape keeps its place.
@@ -113,6 +120,8 @@ pub enum Refusal {
     Active,
     /// The dummy load was not confirmed.
     DummyLoad,
+    /// A transmission is already running: no session starts.
+    TxBusy,
     /// The radio is keyed: no command changes a keyed session.
     Keyed,
     /// The point is not 0..6.
@@ -281,12 +290,17 @@ impl PaCalSession {
     /// A phone command.
     pub fn cmd(&mut self, c: Cmd, now_ms: u32) -> Action {
         match c {
-            Cmd::Start { confirmed } => {
+            Cmd::Start { confirmed, busy } => {
                 if self.st.active {
                     return Action::Refuse(Refusal::Active);
                 }
                 if !confirmed {
                     return Action::Refuse(Refusal::DummyLoad);
+                }
+                // K1: a transmission already running (a remote PTT, FT8, a data key-up) blocks the
+                // session, so no point of it can be marked keyed by that other run.
+                if busy {
+                    return Action::Refuse(Refusal::TxBusy);
                 }
                 self.st.active = true;
                 self.st.confirmed = true;
@@ -477,7 +491,7 @@ mod tests {
 
     fn started() -> PaCalSession {
         let mut s = PaCalSession::new(10);
-        assert_eq!(s.cmd(Cmd::Start { confirmed: true }, 0), Action::None);
+        assert_eq!(s.cmd(Cmd::Start { confirmed: true, busy: false }, 0), Action::None);
         s
     }
 
@@ -500,9 +514,12 @@ mod tests {
     #[test]
     fn no_key_without_the_dummy_load_and_no_phone_key() {
         let mut s = PaCalSession::new(10);
-        assert_eq!(s.cmd(Cmd::Start { confirmed: false }, 0), Action::Refuse(Refusal::DummyLoad));
+        assert_eq!(
+            s.cmd(Cmd::Start { confirmed: false, busy: false }, 0),
+            Action::Refuse(Refusal::DummyLoad)
+        );
         assert_eq!(s.ptt(0), Action::None, "no session, no key");
-        assert_eq!(s.cmd(Cmd::Start { confirmed: true }, 0), Action::None);
+        assert_eq!(s.cmd(Cmd::Start { confirmed: true, busy: false }, 0), Action::None);
         assert_eq!(s.ptt(0), Action::KeyUp { point: 0, dac: POINTS[0] });
         // The phone recording a reading without a PTT keys nothing.
         s.key_down(0);
@@ -667,11 +684,32 @@ mod tests {
         assert!(cal_key_allowed(true), "the person's local PTT keys");
     }
 
-    /// F1: arming is refused while the crossband repeater is already keyed.
+    /// F1: arming is refused while a transmission is already running.
     #[test]
     fn arm_refused_while_repeater_keyed() {
         assert!(!cal_arm_ok(true));
         assert!(cal_arm_ok(false));
+    }
+
+    /// K1: a running transmission blocks the Start; no session arms and no point can be marked keyed.
+    #[test]
+    fn start_refuses_a_running_transmission() {
+        let mut s = PaCalSession::new(10);
+        assert_eq!(
+            s.cmd(Cmd::Start { confirmed: true, busy: true }, 0),
+            Action::Refuse(Refusal::TxBusy)
+        );
+        assert!(!s.state().active);
+        assert_eq!(s.ptt(0), Action::None, "no session, no key");
+    }
+
+    /// K2: a `CalSession` refusal keeps the queued plan; any other refusal drops it.
+    #[test]
+    fn a_cal_session_refusal_keeps_the_plan() {
+        use ferrite_core::txplan::Refusal as TxRefusal;
+        assert!(cal_plan_kept(TxRefusal::CalSession));
+        assert!(!cal_plan_kept(TxRefusal::InProgress));
+        assert!(!cal_plan_kept(TxRefusal::Locked));
     }
 
     /// H1: the firmware's drive function never exceeds the factory Low level.
@@ -698,6 +736,14 @@ mod tests {
         assert_eq!(cal_key_end(0, KEY_MAX_MS * 1_000, true), KeyEnd::Wait);
         assert_eq!(cal_key_end(0, KEY_MAX_MS * 1_000 - 1, false), KeyEnd::Wait);
         assert_eq!(cal_key_end(0, KEY_MAX_MS * 1_000, false), KeyEnd::End);
+    }
+
+    /// N1: the core's default table is byte-for-byte ussb's PA curve, so an erase and a fresh mount
+    /// publish the same curve.
+    #[test]
+    fn the_core_default_table_matches_the_pa_curve() {
+        assert_eq!(ferrite_core::pacal::DEFAULT_TABLE, ussb::pa::DEFAULT_LUT);
+        assert_eq!(cal_published(None), ussb::pa::DEFAULT_LUT);
     }
 
     /// H5: the published table is the stored one, or the default with no record.

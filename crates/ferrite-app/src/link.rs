@@ -389,7 +389,11 @@ impl Session {
             return Status::Ok;
         }
         let cmd = match p {
-            [0, confirmed] => PaCmd::Start { confirmed: *confirmed != 0 },
+            [0, confirmed] => PaCmd::Start {
+                confirmed: *confirmed != 0,
+                // K1: a transmission already running (a remote PTT, a data key-up) blocks the session.
+                busy: app.tx_busy() || app.remote_keyed(),
+            },
             [2, point, c0, c1, c2, c3] => PaCmd::Watts {
                 point: *point,
                 centiwatts: u32::from_le_bytes([*c0, *c1, *c2, *c3]),
@@ -1651,6 +1655,7 @@ fn refusal_text(r: PaRefusal) -> &'static [u8] {
         PaRefusal::NotActive => b"refused: no session is active",
         PaRefusal::Active => b"refused: a session is already active",
         PaRefusal::DummyLoad => b"refused: confirm the dummy load first",
+        PaRefusal::TxBusy => b"refused: a transmission is running",
         PaRefusal::Keyed => b"refused: the radio is keyed",
         PaRefusal::BadPoint => b"refused: the point is 0 to 5",
         PaRefusal::NotKeyed => b"refused: key this point first",
