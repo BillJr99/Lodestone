@@ -204,7 +204,7 @@ impl Sstv {
     pub fn poll(&mut self, app: &mut App, store: &Store, live: &LiveAll, now_ms: u32, sample: WatchSample) {
         if app.sstv.watch_claimed() && app.sstv.open { self.release(app, store); }
         // SSTV-1: the screen gone (BACK, or something took its place) and nothing going out: the decoders back
-        if app.sstv.open && !matches!(app.screen(), Screen::Sstv(_)) && matches!(self.tx, Tx::Idle) && app.sstv.send.is_none() {
+        if matches!(self.tx, Tx::Idle) && app.sstv.send.is_none() && app.sstv_screen_gone() {
             app.sstv_close(store);
         }
         self.receive(app, store, live, now_ms, sample);

@@ -151,10 +151,15 @@ impl App {
         if self.radio.keyed == Some(s) {
             return Ok(s);
         }
-        // Refused on the way (the refused screen is up, as for PTT): let go, and say why.
+        // Refused on the way (the refused screen is up, as for PTT): let go, and say why. A picture coming in
+        // leaves the SSTV screen and its toast in place (the refusal no longer opens the refused screen there),
+        // so ask the shared checks again for the reason.
         let why = match self.screen {
             Screen::TxRefused(t) => short(t.why),
-            _ => txt!("not keyed"),
+            _ => match crate::screens::transmit::key_refusal(self, s) {
+                Some(r) => short(r),
+                None => txt!("not keyed"),
+            },
         };
         self.remote = None;
         self.press(Key::Ptt(ptt), false, now, store);

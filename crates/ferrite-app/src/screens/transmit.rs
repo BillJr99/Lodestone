@@ -82,7 +82,7 @@ pub fn ptt_refusal(app: &App, slot: u8) -> Option<Refusal> {
 /// picture, an APRS frame) refuses it too, here, before anything is sent (TX-24.2, SSTV-5.6): the Radio task's own
 /// refusal was answered with an unkey, which cut the picture and left the SSTV screen stuck on "Sending". The
 /// automatic transmissions wait for it instead (`App::tx_busy`).
-fn key_refusal(app: &App, slot: u8) -> Option<Refusal> {
+pub(crate) fn key_refusal(app: &App, slot: u8) -> Option<Refusal> {
     if app.radio.data_keyed {
         return Some(Refusal::InProgress);
     }
@@ -105,11 +105,14 @@ pub fn ptt(app: &mut App, slot: u8) {
         return app.toast_rr(txtr!("Not sent"), txtr!("ARISS listening on C"), false);
     }
     let emergency = txplan::emergency(tx_freq(app, slot));
-    // SSTV-5.6 (tx-exclusive review): a person's PTT while a picture comes in is refused without leaving the
-    // screen or ending the picture; a real emergency still asks first below (TX-3). VOX and a remote key keep
-    // the refusal screen they have always shown.
-    if !app.virtual_ptt && !emergency && matches!(key_refusal(app, slot), Some(Refusal::SstvRx)) {
-        app.ptt_block |= app.local_ptt << 4; // the held-edge fence: holding it does not key when the picture ends
+    // SSTV-5.6 (tx-exclusive review): a PTT while a picture comes in is refused without leaving the screen or
+    // ending the picture: the firmware's poll closes the receive as soon as the SSTV screen is gone, so going
+    // home here would lose a half-received picture. A real emergency outranks it below (TX-3); with the screen
+    // already closed (a background watch) the refusal screen stays as it was.
+    if !emergency && app.sstv.open && matches!(key_refusal(app, slot), Some(Refusal::SstvRx)) {
+        if !app.virtual_ptt {
+            app.ptt_block |= app.local_ptt << 4; // the held-edge fence: holding it does not key when the picture ends
+        }
         return app.toast_tt(txt!("SSTV receiving"), txt!(""), false);
     }
     if app.radio.mode != super::activity::Mode::Xb {

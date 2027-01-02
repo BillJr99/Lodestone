@@ -4,7 +4,7 @@
 
 use crate::chan::ChannelStore;
 use crate::data::{DataWrite, WatchWrite};
-use crate::App;
+use crate::{App, Screen};
 use ferrite_core::msg::RadioCmd;
 use ferrite_core::sstv::{self, Event, Header, HEADER_LEN, ROW_LEN, SLOTS, WIDTH};
 
@@ -230,6 +230,12 @@ impl App {
     pub fn sstv_open(&mut self, st: &impl ChannelStore) {
         self.sstv_enter();
         self.sstv_prepare(st);
+    }
+
+    /// SSTV-1: the screen that showed the picture is gone (BACK, or something took its place), so the
+    /// firmware's poll ends the receive. A screen opened over the SSTV screen (the emergency prompt) counts.
+    pub(crate) fn sstv_screen_gone(&self) -> bool {
+        self.sstv.open && !matches!(self.screen, Screen::Sstv(_))
     }
 
     /// The screen closed: the decoders back, the watch as it was. A picture still coming in ends there, marked
