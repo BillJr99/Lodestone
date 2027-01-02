@@ -33,6 +33,49 @@ impl Sink for Wire {
     }
 }
 
+/// A store over another that reports a nearby apply, so the link sees what the radio does while one runs.
+struct Protected<S> {
+    st: S,
+    own: crate::nearby::NearbyOwnership,
+}
+
+impl<S: crate::chan::ChannelStore> crate::chan::ChannelStore for Protected<S> {
+    fn nearby_ownership(&self) -> crate::nearby::NearbyOwnership {
+        self.own
+    }
+    fn queue_write(&self, w: crate::chan::ChanWrite) -> bool { self.st.queue_write(w) }
+    fn zones(&self) -> crate::chan::ZoneId { self.st.zones() }
+    fn zone_name(&self, z: crate::chan::ZoneId) -> Option<crate::chan::Name> { self.st.zone_name(z) }
+    fn zone_len(&self, z: crate::chan::ZoneId) -> u16 { self.st.zone_len(z) }
+    fn zone_at(&self, z: crate::chan::ZoneId, i: u16) -> Option<Channel> { self.st.zone_at(z, i) }
+    fn count(&self) -> u16 { self.st.count() }
+    fn data(&self) -> &dyn crate::data::Data { self.st.data() }
+}
+
+/// Every number from 0 to `n` holds a channel and none has a position, so a `READ_MANY` of positions spends a blank
+/// on each: with [`crate::link::BLANK_MAX`] of them, a scan stops early unless the channels are protected.
+struct Many {
+    st: Sample,
+    n: u16,
+}
+
+impl crate::chan::ChannelStore for Many {
+    fn zones(&self) -> crate::chan::ZoneId { 1 }
+    fn zone_name(&self, z: crate::chan::ZoneId) -> Option<crate::chan::Name> {
+        (z == 0).then(|| crate::chan::Name::from(b"Z"))
+    }
+    fn zone_len(&self, z: crate::chan::ZoneId) -> u16 { if z == 0 { self.n } else { 0 } }
+    fn zone_at(&self, z: crate::chan::ZoneId, i: u16) -> Option<Channel> {
+        (z == 0 && i < self.n).then(|| crate::chan::channel(i, 0, 146_520_000 + i as u32 * 125, "M", crate::slot::DEFAULT_CFG))
+    }
+    fn count(&self) -> u16 { self.n }
+    fn get(&self, num: u16) -> Option<Channel> {
+        (num < self.n).then(|| crate::chan::channel(num, 0, 146_520_000 + num as u32 * 125, "M", crate::slot::DEFAULT_CFG))
+    }
+    fn zone_of(&self, n: u16) -> Option<crate::chan::ZoneId> { (n < self.n).then_some(0) }
+    fn data(&self) -> &dyn crate::data::Data { self.st.data() }
+}
+
 impl Pc {
     fn new(trusted: bool) -> Self {
         let mut app = App::new(crate::tests::set(), crate::tests::alert());
@@ -1997,6 +2040,84 @@ pub(crate) fn chan_rec(n: u16, rx: u32, name: &[u8]) -> Vec<u8> {
     let n = w.n;
     out.truncate(n);
     out
+}
+
+/// LINK-39/LINK-40: while a nearby apply owns channels, `USED` leaves their bits clear and `READ_MANY` never asks
+/// for them, as `record` refuses them. An `Owned` set clears exactly its bits; an `Indeterminate` one protects every
+/// index, so `USED` is all clear and a `POSITION` scan spends no blank on them and reaches the end instead of
+/// stopping after [`crate::link::BLANK_MAX`] protected channels.
+#[test]
+fn used_and_read_many_leave_out_nearby_protected_channels() {
+    fn ask(app: &mut App, link: &mut Session, st: &Protected<Many>, seq: u8, ty: u8, p: &[u8]) -> (u8, Vec<u8>) {
+        let mut w = [0u8; MAX_WIRE];
+        let n = wire::build(ty, seq, p, &mut w).unwrap();
+        for &c in &w[..n] {
+            link.feed(c, 1000);
+        }
+        let mut out = Wire(Vec::new());
+        for k in 0..8u32 {
+            link.poll(app, st, &Device::default(), &LiveAll::default(), 1000 + k, &mut out);
+            if !out.0.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(out.0.last(), Some(&0), "one delimited answer");
+        let k = out.0.len() - 1;
+        let f = wire::parse(&mut out.0[..k]).unwrap();
+        assert_eq!((f.ty, f.seq), (ty | wire::ANSWER, seq));
+        (f.payload[0], f.payload[1..].to_vec())
+    }
+
+    fn used_bits(app: &mut App, link: &mut Session, st: &Protected<Many>, seq: &mut u8) -> Vec<bool> {
+        let mut bits = Vec::new();
+        let mut first = 0u16;
+        while first < MAX_CHANNELS {
+            let mut p = std::vec![what::CHANNEL];
+            p.extend_from_slice(&first.to_le_bytes());
+            *seq = seq.wrapping_add(1);
+            let (s, a) = ask(app, link, st, *seq, msg::USED, &p);
+            assert_eq!(s, 0);
+            let k = (MAX_CHANNELS - first).min(crate::link::USED_MAX);
+            assert_eq!(
+                (u16::from_le_bytes([a[0], a[1]]), u16::from_le_bytes([a[2], a[3]])),
+                (MAX_CHANNELS, first)
+            );
+            bits.extend((0..k).map(|i| a[4 + i as usize / 8] >> (i % 8) & 1 != 0));
+            first += k;
+        }
+        bits
+    }
+
+    let mut app = App::new(crate::tests::set(), crate::tests::alert());
+    while app.pop_cmd().is_some() {}
+    let free = Protected { st: Many { st: Sample::new(), n: MAX_CHANNELS }, own: crate::nearby::NearbyOwnership::Free };
+    let owned = Protected {
+        st: Many { st: Sample::new(), n: MAX_CHANNELS },
+        own: crate::nearby::NearbyOwnership::Owned { indices: [0, 1, 2, 9, 11], generation: 1 },
+    };
+    let indet = Protected { st: Many { st: Sample::new(), n: MAX_CHANNELS }, own: crate::nearby::NearbyOwnership::Indeterminate };
+    let mut link = Session::new(true);
+    let mut seq = 0u8;
+
+    let want = used_bits(&mut app, &mut link, &free, &mut seq);
+    assert!(want.iter().filter(|&&b| b).count() > 100, "the many-channel store holds channels");
+    let got = used_bits(&mut app, &mut link, &owned, &mut seq);
+    for i in 0..MAX_CHANNELS as usize {
+        let protect = matches!(i, 0 | 1 | 2 | 9 | 11);
+        assert_eq!(got[i], want[i] && !protect, "USED bit {i}");
+    }
+    let none = used_bits(&mut app, &mut link, &indet, &mut seq);
+    assert!(none.iter().all(|&b| !b), "every index protected: USED is all clear");
+
+    // READ_MANY of POSITION: a protected index is not asked, so it spends none of the scan's blanks
+    let mut p = std::vec![what::POSITION];
+    p.extend_from_slice(&0u16.to_le_bytes());
+    p.extend_from_slice(&MAX_CHANNELS.to_le_bytes());
+    seq = seq.wrapping_add(1);
+    let (s, a) = ask(&mut app, &mut link, &indet, seq, msg::READ_MANY, &p);
+    assert_eq!(s, 0);
+    assert_eq!(u16::from_le_bytes([a[0], a[1]]), MAX_CHANNELS, "the scan reaches the end, not a blank limit in");
+    assert!(a[2..].is_empty(), "no protected channel was listed");
 }
 
 /// LINK-39: `USED` gives a bit for every channel number, set where a channel is, in parts of 1,880 from a first index

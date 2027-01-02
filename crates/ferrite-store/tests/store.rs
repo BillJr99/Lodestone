@@ -1383,3 +1383,57 @@ fn a_poll_during_a_flash_wait_can_replace_a_queued_channel() {
     assert!(s.idle());
     assert_eq!(s.by_num(next.num).unwrap().0, next);
 }
+
+/// LINK-39: the firmware store's `held8` (one pass over eight records) answers as the per-index `held` it replaced:
+/// a bit per index in order, none past the last, a protected channel left out. Every start is compared with a plain
+/// loop, so a run across a 63-record sector edge and the short last byte cannot pass by luck.
+#[test]
+fn held8_matches_a_plain_loop_over_every_index() {
+    let s = mount(seeded());
+    let plain = |from: u16| {
+        let mut b = 0;
+        for k in 0..8 {
+            let n = from.saturating_add(k);
+            if n < MAX_CHANNELS && !s.nearby_protects(n) && s.zone_of(n).is_some() {
+                b |= 1 << k;
+            }
+        }
+        b
+    };
+    for from in 0..=MAX_CHANNELS {
+        assert_eq!(s.held8(from), plain(from), "held8({from})");
+    }
+    // the runs that cross a 63-record sector edge and the last, short byte
+    for from in [60u16, 61, 62, 63, 3995, 3996, 3997, 3998, 3999, 4000] {
+        assert_eq!(s.held8(from), plain(from), "held8({from})");
+    }
+    s.nearby_test_own([0, 1, 2, 9, 11], 1);
+    for from in [0u16, 8, 9, 16, 60, 63, 3999, 4000] {
+        assert_eq!(s.held8(from), plain(from), "held8({from}) with a nearby apply");
+    }
+}
+
+/// CHAN-36/LINK-71: the mount's zone counts count only held records. A record whose CRC is good but whose squelch
+/// byte is erased (a latent case no write path makes) is not a channel, as `member`, the mount pass and the hash say.
+#[test]
+fn a_record_with_an_erased_squelch_byte_is_not_counted() {
+    let before = mount(seeded());
+    let num = 9u16;
+    let z = before.zone_of(num).unwrap();
+    let (n, len) = (before.count(), before.zone_len(z));
+    let mut img = unmount(before).image();
+    let base = SimFlash::at(ferrite_store::records::ch_addr(num));
+    let rlen = ferrite_store::records::CH_LEN;
+    let mut rec = [0xFFu8; ferrite_store::records::CH_LEN];
+    rec.copy_from_slice(&img[base..base + rlen]);
+    assert!(ferrite_store::records::ch_valid(&rec), "the record starts valid");
+    rec[ferrite_store::records::CH_ZONE_LO + 1] = 0xFF;
+    let crc = ferrite_store::crc16(&rec[..62]);
+    rec[62..64].copy_from_slice(&crc.to_le_bytes());
+    assert!(ferrite_store::records::ch_valid(&rec), "still valid with an erased squelch byte");
+    img[base..base + rlen].copy_from_slice(&rec);
+    let after = mount(SimFlash::from_image(&img));
+    assert_eq!(after.count(), n - 1, "not in the all-channels count");
+    assert_eq!(after.zone_len(z), len - 1, "not in its zone's count");
+    assert!(after.get(num).is_none(), "get refuses it as `member` does");
+}
