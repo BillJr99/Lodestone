@@ -275,11 +275,31 @@ pub(crate) enum Sel {
 /// Runs `s` on the screen the options page came from (already back on it).
 pub(crate) fn sel(app: &mut App, s: Sel, store: &impl ChannelStore) {
     let d = store.data();
-    let call = match app.screen {
-        Screen::Aprs(a) if a.station => d.station(a.cur.sel).map(|st| st.call),
-        Screen::Contacts(c) => d.contact(c.cur.sel).map(|c| c.call),
-        _ => None,
+    let call = if let Some(c) = super::held::held_contact(app, store) {
+        Some(c.call)
+    } else if let Some(s) = super::held::held_station(app, d) {
+        Some(s.call)
+    } else {
+        match app.screen {
+            Screen::Aprs(a) if a.station => d.station(a.cur.sel).map(|st| st.call),
+            Screen::Contacts(c) => d.contact(c.cur.sel).map(|c| c.call),
+            _ => None,
+        }
     };
+    // APRS-40/41: the options act on the item picked, checked again at this OK key
+    if let Some(c) = &call {
+        let st = if matches!(app.screen, Screen::Aprs(a) if a.station) {
+            super::held::station_state(app, d, c.as_bytes())
+        } else {
+            super::held::contact_state(app, store, c.as_bytes())
+        };
+        if st != super::held::State::Ok {
+            if matches!(app.screen, Screen::Aprs(_)) {
+                return super::held::refuse_station(app, store, st);
+            }
+            return super::held::refuse_contact(app, store, st);
+        }
+    }
     match (s, app.screen) {
         (Sel::Fixed, Screen::Gps(g)) => match d.waypoint(g.cur.sel) {
             Some(w) => {
@@ -333,6 +353,7 @@ pub(crate) fn typed(app: &mut App, to: TextFor, t: &[u8], store: &impl ChannelSt
     let c = Contact { call: app.contact_call, name: Buf::from(t) };
     app.back();
     if store.data().request(Op::SaveContact(c)) {
+        super::held::contact_written(app, &c);
         app.show_toast(crate::text::load(txt!("Contact saved")).as_bytes(), c.call.as_bytes(), false);
     } else {
         app.toast_r(txtr!("1016 contacts"), txt!("delete one first"));

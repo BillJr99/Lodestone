@@ -2134,6 +2134,12 @@ impl App {
         }
         // MENU-25: hold MENU is this screen's options, on every screen the same way.
         if (e.key, e.press) == (Key::Menu, Long) && !self.screen.own_hold_menu() {
+            // APRS-40/41: remember what the options act on before they open
+            match self.screen {
+                Screen::Contacts(c) => screens::held::hold_contact(self, store, c.cur.sel),
+                Screen::Aprs(a) if a.station => screens::held::hold_station(self, store.data(), a.cur.sel),
+                _ => {}
+            }
             if !self.screen.options(self) {
                 self.show_toast(txtr!("No options here").read().as_bytes(), b"", false);
             }
